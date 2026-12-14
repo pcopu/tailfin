@@ -8,7 +8,7 @@ import simd
 @MainActor enum CloudPipelineSmoke {
     struct RawUniforms {
         var camera,rawSetup,weather,optical,sun,solarColor,baseAmbient,topAmbient,groundBounce:SIMD4<Float>
-        var cacheNear,cacheFar,history,midSky,horizon:SIMD4<Float>
+        var cacheNear,cacheFar,history,midSky,horizon,warmSky,zenithSky:SIMD4<Float>
         var nearSpecial,portWing,starboardWing,flash,flashAxis:SIMD4<Float>
         var inverseProjection,cameraWorld:simd_float4x4
     }
@@ -84,6 +84,7 @@ import simd
             baseAmbient:SIMD4(0.25,0.35,0.46,0),topAmbient:SIMD4(0.72,0.82,0.92,0),groundBounce:SIMD4(0.27,0.35,0.42,0),
             cacheNear:SIMD4(0,0,40960,0),cacheFar:SIMD4(0,0,249600,0),history:SIMD4(1,0,0,0),
             midSky:SIMD4(0.4,0.5,0.75,0),horizon:SIMD4(0.51,0.64,0.8,0),
+            warmSky:SIMD4(0.77,0.54,0.31,0),zenithSky:SIMD4(0.21,0.37,0.78,0),
             nearSpecial:SIMD4(0,2,0.8,0),portWing:.zero,starboardWing:.zero,flash:.zero,flashAxis:.zero,
             inverseProjection:mid,cameraWorld:mid)
         var resolveU=ResolveUniforms(rawAndResolvedSize:SIMD4(repeating:Float(size)),subpixelHistory:.zero,

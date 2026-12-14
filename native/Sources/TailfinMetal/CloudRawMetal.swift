@@ -13,7 +13,7 @@ struct TailfinRawUniforms {
     float4 baseAmbient, topAmbient, groundBounce;
     float4 cacheNear, cacheFar; // center x/z, width in metres, unused
     float4 history; // phase index, rain column, lightning, IMC strength
-    float4 midSky, horizon;
+    float4 midSky, horizon, warmSky, zenithSky; // horizon.w = Earth horizon dip
     float4 nearSpecial,portWing,starboardWing,flash,flashAxis; // local cloud/start/sunVis/strobe; port.w = lights
     float4x4 inverseProjection,cameraWorld;
 };
@@ -133,6 +133,27 @@ float4 tailfinAirShafts(float3 ray,float start,float end,float phase,constant Ta
     return float4(light,trans);
 }
 
+float3 tailfinSkyWithoutDiscs(float3 ray,constant TailfinRawUniforms &u) {
+    const float3 dir=normalize(ray);
+    const float limb=dir.y+u.horizon.w,up=max(limb,0.0f);
+    const float high=smoothstep(3000.0f,12000.0f,u.camera.y);
+    const float mid=1-exp(-up*(high*9.8f+9.2f)),zenith=pow(clamp(up,0.0f,1.0f),0.53f);
+    const float cosine=dot(dir,u.sun.xyz);
+    const float warm=pow(clamp(cosine*0.5f+0.5f,0.0f,1.0f),3.8f)*(1-smoothstep(0.0f,0.23f,up))*(1-u.sun.w*0.84f);
+    const float band=(1-smoothstep(0.0f,0.062f,up))*smoothstep(-0.07f,0.0f,limb)*high*(1-u.sun.w*0.72f);
+    const float low=1-smoothstep(0.12f,0.46f,u.sun.y);
+    const float anti=pow(clamp(-cosine*0.5f+0.5f,0.0f,1.0f),2.4f)*(1-smoothstep(0.0f,0.24f,up))*low*(1-u.sun.w);
+    const float day=smoothstep(-0.145f,0.05f,u.sun.y);
+    const float3 horizon=mix(u.horizon.xyz,u.warmSky.xyz,float3(warm))+float3(0.18f,0.38f,0.48f)*(band*0.14f*day)
+        +float3(0.12f,0.05f,0.14f)*(anti*0.35f*day);
+    float3 sky=mix(mix(horizon,u.midSky.xyz,float3(mid)),u.zenithSky.xyz,float3(zenith));
+    sky=mix(sky,u.horizon.xyz*0.5f+u.baseAmbient.xyz*0.34f,float3(smoothstep(0.0f,0.16f,-limb)));
+    const float pos=max(cosine,0.0f);
+    const float mie=pow(pos,12.0f)*0.13f+pow(pos,145.0f)*0.72f+pow(pos,1700.0f)*1.1f;
+    const float boost=mix(1.34f,0.72f,smoothstep(0.05f,0.48f,up));
+    return sky+u.solarColor.xyz*(mie*boost*u.nearSpecial.z*smoothstep(-0.06f,0.02f,limb));
+}
+
 float3 tailfinWeatherPoint(float3 p,constant TailfinRawUniforms &u) {
     const float2 d=p.xz-u.camera.xz;
     return p+float3(u.weather.z,dot(d,d)*(0.5f/6371000.0f),u.weather.w);
@@ -228,7 +249,12 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
         const float4 ranks=blueNoise.sample(nearestRepeat,(float2(i)+0.5f)/64,level(0.0f))*(255.0f/256.0f)+0.5f/256.0f;
         const float4 rand=fract(ranks+float4(0.618034f,0.414214f,0.754878f,0.56984f)*u.history.x);
         const float stride=rand.b*0.088f+0.956f,skipScale=rand.a*0.19f+0.905f;
-        const float3 phase=tailfinPhase(dot(ray,u.sun.xyz));
+        const float cosine=dot(ray,u.sun.xyz);
+        const float3 phase=tailfinPhase(cosine);
+        const float3 horizonTint=tailfinSkyWithoutDiscs(float3(ray.x,max(ray.y,-u.horizon.w+0.005f),ray.z),u);
+        const float sunward=pow(max(cosine,0.0f),7.0f);
+        const float3 nearTint=mix(u.midSky.xyz*0.82f,horizonTint,float3(sunward*0.27f+0.095f));
+        const float aerosol=(1-smoothstep(2200.0f,11000.0f,u.camera.y))*0.7f+sunward*0.18f;
         const float3 direct=u.solarColor.xyz*smoothstep(-0.075f,0.055f,u.sun.y);
         const TailfinNear near=tailfinNearField(ray,scene,rand.r,direct,u,noiseBase,detail);
         accum=near.light;trans=near.trans;hitDist=near.hit;hitWeight=near.weight;
@@ -260,7 +286,13 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
                 const float path=mix(stepLen,min(stepLen,fine),rand.r);
                 empty=0;
                 const float4 light=tailfinLocal(parcel,blend,lod,rand.g,density,shape,u,nearField,farField,nearLight,farLight,detail);
-                const float3 color=tailfinRadiance(phase,light,shape,direct,density,u)+tailfinFlash(u.camera.xyz+offset,u);
+                const float3 unattenuated=tailfinRadiance(phase,light,shape,direct,density,u)+tailfinFlash(u.camera.xyz+offset,u);
+                const float intoLimb=smoothstep(18000.0f,102000.0f,distance);
+                const float rayleigh=exp((u.camera.y+max(0.0f,parcel.y))*(-1.0f/16400));
+                const float3 extinction=float3(0.43f,0.75f,1.48f)*rayleigh+aerosol+intoLimb*1.18f;
+                const float3 through=exp(-extinction*(u.solarColor.w*distance));
+                const float3 inscatter=mix(nearTint,horizonTint,float3(intoLimb));
+                const float3 color=mix(inscatter,unattenuated,through);
                 const float next=exp(-density*path*u.optical.y),w=trans*(1-next);
                 accum+=color*w;hitDist+=distance*w;hitWeight+=w;trans*=next;
             } else { empty+=1; }

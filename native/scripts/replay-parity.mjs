@@ -445,3 +445,36 @@ return i=>{
 };`)({node,vector,mixNode,clampNode,smoothNode,unary,dtNode});
 const nearExpected=Array.from({length:144},(_,i)=>nearOracle(i)).flat();
 console.log(nearExpected.length+' IMC and fringe volume components, delta '+close(run('--cloud-near'),nearExpected,1e-11));
+
+for(const [name,indices] of Object.entries({gb:[1,2],ba:[2,3],xxy:[0,0,1],yzz:[1,2,2],zyx:[2,1,0]}))
+  Object.defineProperty(N.prototype,name,{get(){return new N(indices.map(i=>this.v[i]));}});
+const skySource=read('src/atmosphere/sky-shader.ts');
+const skyOracle=new Function('env',`
+const {node,vector,mixNode,clampNode,smoothNode,unary,dtNode,sampleTexture}=env;
+const Fn=f=>(...x)=>f(x),float=node,vec2=vector,vec3=vector,exp=unary(Math.exp),sqrt=unary(Math.sqrt),
+  floor=unary(Math.floor),fract=unary(x=>x-Math.floor(x)),pow=(a,b)=>node(a).zip(b,Math.pow),
+  min=(a,b)=>node(a).zip(b,Math.min),max=(a,b)=>node(a).zip(b,Math.max),mix=mixNode,clamp=clampNode,
+  smoothstep=smoothNode,dot=dtNode,length=v=>node(Math.hypot(...v.v)),normalize=v=>v.div(length(v));
+const If=(test,f)=>{if(test.v[0])f();};
+const textureLevel=(tex,p)=>tex(p),texture3DLevel=textureLevel,EARTH_RADIUS_M=6371000,WEATHER_WORLD_SPAN=64000;
+const raw=normalize(vec3(-.53,.29,-.795)),MOON_DIRECTION={x:raw.x,y:raw.y,z:raw.z};
+`+strip(skySource.slice(skySource.indexOf('export function createSkyRadianceEval')))
+  +';return {createSkyRadianceEval,createAerialPerspectiveFn};')({node,vector,mixNode,clampNode,smoothNode,unary,dtNode,sampleTexture});
+const skyExpected=[];
+const normalized=a=>{const norm=Math.hypot(...a);return vector(...a.map(x=>x/norm));};
+for(let i=0;i<192;i++){
+  const sun=normalized([.51,i%33/32-.57,-.64]);
+  const ray=i%13===0?sun:i%11===0?normalized([-.53,.29,-.795]):normalized([.6,i%23/22*1.5-.65,-.7]);
+  const u={uCameraPos:vector(i*17,1800+i*911%12000,i*(-43)),uSunDir:sun,uSunColor:vector(1,.76,.45),
+    uZenithColor:vector(.17,.37,.78),uMidSkyColor:vector(.31,.53,.79),uHorizonColor:vector(.57,.72,.84),uHorizonWarmColor:vector(.91,.61,.38),
+    uCloudTopAmbient:vector(.56,.66,.82),uCloudBaseAmbient:vector(.25,.34,.47),uElapsed:node(i*1.27),uEarthHorizonDip:node(i%29/800),
+    uSkyCover:node(i%11/12),uStormDarkening:node(i%7/8),uSunVisibility:node(i%19/18),uCirrusStrength:node(i%17/16),
+    uAerialExtinction:node(.000013),uWindOffset:vector(i*73/64000,i*(-17)/64000),
+    weatherTexture:p=>vector(.55+Math.sin(p.x.v[0]*17-p.y.v[0]*31)*.37,.47+Math.cos(p.y.v[0]*20)*.35,.63+Math.sin(p.x.v[0]*53)*.28,.59),
+    detail3DTexture:p=>vector(.55+Math.cos(p.x.v[0]*17-p.z.v[0]*20)*.37,.47+Math.sin(p.y.v[0]*26)*.35,
+      .57+Math.cos(p.x.v[0]*30)*.34,.59+Math.sin(p.z.v[0]*7)*.34)};
+  const sky=skyOracle.createSkyRadianceEval(u)(ray,node(i%4!==1?1:0),node(i%5!==2?1:0));
+  const aerial=skyOracle.createAerialPerspectiveFn(u)(vector(.32,.41,.52),vector(i*812-13000,i*717%3200,i*(-1021)+40000));
+  skyExpected.push(...sky.v,...aerial.v);
+}
+console.log(skyExpected.length+' sky/cirrus/celestial and aerial perspective values, delta '+close(run('--sky-radiance'),skyExpected,1e-10));

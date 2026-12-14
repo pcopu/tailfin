@@ -513,3 +513,28 @@ if CommandLine.arguments.contains("--cloud-near") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
 }
+
+if CommandLine.arguments.contains("--sky-radiance") {
+    func normalized(_ x:SIMD3<Double>)->SIMD3<Double> {x/sqrt(x.x*x.x+x.y*x.y+x.z*x.z)}
+    let moon=normalized(SIMD3(-0.53,0.29,-0.795))
+    var result=[Double]()
+    for i in 0..<192 {
+        let n=Double(i), y=Double(i%23)/22*1.5-0.65
+        let sun=normalized(SIMD3(0.51,Double(i%33)/32-0.57,-0.64))
+        let ray=i%13==0 ? sun : i%11==0 ? moon : normalized(SIMD3(0.6,y,-0.7))
+        let u=SkyRadiance.Input(camera:SIMD3(n*17,1800+Double(i*911%12000),n*(-43)),sun:sun,sunColor:SIMD3(1,0.76,0.45),
+            zenith:SIMD3(0.17,0.37,0.78),mid:SIMD3(0.31,0.53,0.79),horizon:SIMD3(0.57,0.72,0.84),
+            warm:SIMD3(0.91,0.61,0.38),cloudTop:SIMD3(0.56,0.66,0.82),cloudBase:SIMD3(0.25,0.34,0.47),
+            elapsed:n*1.27,dip:Double(i%29)/800,cover:Double(i%11)/12,storm:Double(i%7)/8,visibility:Double(i%19)/18,
+            cirrus:Double(i%17)/16,aerial:0.000013,wind:SIMD2(n*73,n*(-17)))
+        let c=SkyRadiance.evaluate(u,ray:ray,disc:i%4 != 1,cirrus:i%5 != 2,weather:{p in
+            SIMD4(0.55+sin(p.x*17-p.y*31)*0.37,0.47+cos(p.y*20)*0.35,0.63+sin(p.x*53)*0.28,0.59)
+        },detail:{p in
+            SIMD4(0.55+cos(p.x*17-p.z*20)*0.37,0.47+sin(p.y*26)*0.35,0.57+cos(p.x*30)*0.34,0.59+sin(p.z*7)*0.34)
+        })
+        let p=SIMD3(n*812-13000,Double(i*717%3200),n*(-1021)+40000)
+        let a=SkyRadiance.aerial(u,surface:SIMD3(0.32,0.41,0.52),at:p)
+        result += [c.x,c.y,c.z,a.x,a.y,a.z]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(result))
+}
