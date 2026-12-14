@@ -1930,3 +1930,23 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--decode-mapzen-fix
         FileHandle.standardOutput.write(rgb);exit(0)
     } catch {FileHandle.standardError.write(Data("Invalid Terrarium PNG\n".utf8));exit(2)}
 }
+
+if CommandLine.arguments.contains("--nasa-night-source") {
+    struct Row:Encodable {let coord:SIMD2<Double>;let zoom,left,top:Int;let uv:SIMD2<Double>;let scale:Double;let urls:[String]}
+    var rows=[Row]()
+    for i in 0..<128 {
+        let p=SIMD2(Double(i*293%17000)/100-85,i==127 ? 180 : Double(i*827%36000)/100-180)
+        let o=NightLightMosaic(latitude:p.x,longitude:p.y)!
+        rows.append(.init(coord:p,zoom:o.zoom,left:o.left,top:o.top,uv:o.uv,scale:o.scale,urls:o.tiles.map {$0.url.absoluteString}))
+    }
+    let plan=NightLightMosaic(latitude:46.58,longitude:7.98)!
+    let bytes=try await plan.load { tile in Data(repeating:UInt8(1+tile.x+tile.y*3),count:65536) }
+    for y in 0..<3 {for x in 0..<3 {
+        precondition(bytes[(y*256+100)*768+x*256+155]==UInt8(1+x+y*3))
+    }}
+    do {
+        _=try await plan.load {tile in Data(repeating:0,count:tile.x==1 ? 1 : 65536)}
+        exit(2)
+    } catch {}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}

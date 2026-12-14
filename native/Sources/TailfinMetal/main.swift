@@ -406,6 +406,17 @@ if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--c
     }
 }
 
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-nasa-night-tile" {
+    do {
+        guard let coord=TerrainStart.parse(CommandLine.arguments[2]),
+              let plan=NightLightMosaic(latitude:coord.x,longitude:coord.y),let tile=plan.tiles.first
+        else {throw MapzenTerrain.Issue.invalid}
+        let alpha=try await NightLightMosaic.read(tile)
+        print("NASA VIIRS \(plan.key): \(alpha.count) alpha samples, \(alpha.filter{$0>0}.count) nonzero")
+        exit(0)
+    } catch {FileHandle.standardError.write(Data((String(describing:error)+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-mapzen-tile" {
     let a=CommandLine.arguments
     do {
@@ -661,9 +672,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -786,6 +797,11 @@ private enum Scene {
         const float2 uv=(p-pose.grid.xy)/(pose.grid.z*(pose.grid.w-1.f));
         return any(uv<0.f) || any(uv>1.f);
     }
+    #endif
+    #ifdef TAILFIN_NASA_NIGHT
+    #define NIGHT_ARGS , constant float4 &nightView [[buffer(9)]], texture2d<float> nightMask [[texture(14)]]
+    #else
+    #define NIGHT_ARGS
     #endif
     struct Surface { float4 position [[position]]; float3 world; float3 coastal; };
     float elevation(float2 p) {
@@ -1042,7 +1058,7 @@ private enum Scene {
     #endif
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS) {
         #ifdef TAILFIN_TERRAIN_CLIPMAP
         if(outsideClipmapData(s.world.xz,p)) discard_fragment();
         #endif
@@ -1057,12 +1073,16 @@ private enum Scene {
         #ifdef TAILFIN_LOCAL_OCEAN
         return half4(half3(shadeCoastal(s,p,photo*light,photo,normal.y,current,previous)),1);
         #else
+        #ifdef TAILFIN_NASA_NIGHT
+        return half4(half3(photo*light+viirsEmission(s.world.xz,photo,p.sun.y,normal.y,nightView,nightMask)),1);
+        #else
         return half4(half3(photo*light),1);
+        #endif
         #endif
     }
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
                              texture3d<half, access::sample> noise [[texture(0)]],
-                             texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CLOUD_FRAG_INPUTS CASCADE_ARGS) {
+                             texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CLOUD_FRAG_INPUTS CASCADE_ARGS NIGHT_ARGS) {
         #ifdef TAILFIN_TERRAIN_CLIPMAP
         if(outsideClipmapData(s.world.xz,p)) discard_fragment();
         #endif
@@ -1083,9 +1103,12 @@ private enum Scene {
         float3 distance=s.world-p.eye.xyz;
         #ifdef TAILFIN_LOCAL_OCEAN
         const float3 physical=shadeCoastal(s,p,pairedPhoto*light,pairedPhoto,n.y,current,previous);
-        const float3 lit=select(1.055f*pow(physical,float3(1.0f/2.4f))-0.055f,12.92f*physical,physical<=0.0031308f);
+        float3 lit=select(1.055f*pow(physical,float3(1.0f/2.4f))-0.055f,12.92f*physical,physical<=0.0031308f);
         #else
-        const float3 lit=grass*light;
+        float3 lit=grass*light;
+        #endif
+        #ifdef TAILFIN_NASA_NIGHT
+        lit+=viirsEmission(s.world.xz,pairedPhoto,p.sun.y,n.y,nightView,nightMask);
         #endif
         float3 background=mix(lit,p.lens.www*float3(.45,.62,.79),f);
         return half4(half3(clouds(normalize(distance),length(distance),background,s.position.xy,p,noise CLOUD_ARGS)),1);
@@ -1152,6 +1175,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var initialSurface:SurfaceMetal?
     private let terrainCascade:TerrainCascadeMetal?
     private let terrainClipmap:TerrainClipmapMetal?
+    private let nightLights:NightEmissionMetal?
     private let terrainPlaceholder:MTLTexture
     private var surface:SurfaceMetal?,oldSurface:SurfaceMetal?,surfaceBlend:SurfaceTransition?,surfaceStart=0.0
     private var worldTask:Task<Void,Never>?,worldStatus=""
@@ -1203,6 +1227,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         NSLayoutConstraint.activate([button.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-12),
                                      button.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-8)])
     }
+    fileprivate func enableNASACredits(mapzen:Bool) {
+        let button=NSButton(title:NightLightMosaic.credits,target:self,action:#selector(showNASACredits))
+        button.bezelStyle = .rounded
+        button.translatesAutoresizingMaskIntoConstraints=false;addSubview(button)
+        NSLayoutConstraint.activate([button.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-12),
+                                     button.bottomAnchor.constraint(equalTo:bottomAnchor,constant:mapzen ? -38 : -8)])
+    }
+    @objc private func showNASACredits() {NSWorkspace.shared.open(NightLightMosaic.source)}
     @objc private func showMapzenCredits() {NSWorkspace.shared.open(MapzenTerrain.credits)}
     fileprivate var flightHangar:LocalHangar?,flightHangarState:URL?
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
@@ -1237,13 +1269,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,clipmap:Bool=false) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,clipmap:Bool=false,nasaNight:Bool=false) throws {
         self.terrainStream=terrainStream
         self.wingSpill=wingSpill
         self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean;self.distantOcean=distantOcean;self.tropicalOverride=tropicalOverride;self.waterReflections=waterReflections
         surfaceInput=worldInput
         self.terrainCascade=try terrainCascade.map {try TerrainCascadeMetal($0,gpu:gpu)}
         self.terrainClipmap=clipmap ? try TerrainClipmapMetal(gpu:gpu) : nil
+        self.nightLights=nasaNight ? try NightEmissionMetal(device:gpu) : nil
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
         initialSurface=world;surface=world
         if world != nil {worldStatus="\nWorld: base tiles · local"}
@@ -1288,7 +1321,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let world {samples=world.heights}
         initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
-        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,reflections:waterReflections,harbor:harborScene != nil,cascades:terrainCascade != nil,clipmap:clipmap),options:nil)
+        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,reflections:waterReflections,harbor:harborScene != nil,cascades:terrainCascade != nil,clipmap:clipmap,nasaNight:nasaNight),options:nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"terrain")
         descriptor.fragmentFunction = lib.makeFunction(name:"landscape")
@@ -2003,6 +2036,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),
             sunElevation:oceanElevation).palette : nil
         let latitude=localOcean ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
+        let nightFrame:(texture:MTLTexture,view:NightEmissionMetal.View)?
+        if let nightLights {
+            if let anchor=surfaceInput?.anchor ?? geoAnchor {
+                nightFrame=nightLights.prepare(anchor:anchor,point:SIMD2(flight.position.x,flight.position.z),sunY:light.y)
+            } else {nightFrame=(nightLights.blank,.init(transform:.zero))}
+        } else {nightFrame=nil}
         let tropical=tropicalOverride ?? latitude.map(OceanReef.tropical) ?? 0
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
@@ -2071,6 +2110,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.setVertexBuffer(oldSurface?.heights ?? samples,offset:0,index:2)
             encoder.setFragmentTexture(surface?.color ?? terrainPlaceholder,index:5)
             encoder.setFragmentTexture(oldSurface?.color ?? surface?.color ?? terrainPlaceholder,index:6)
+            if let nightFrame {
+                var placement=nightFrame.view
+                encoder.setFragmentBytes(&placement,length:MemoryLayout<NightEmissionMetal.View>.stride,index:9)
+                encoder.setFragmentTexture(nightFrame.texture,index:14)
+            }
             if let terrainCascade {
                 var placement=terrainCascade.placement
                 encoder.setVertexBuffer(terrainCascade.mid?.heights ?? samples,offset:0,index:3)
@@ -2339,7 +2383,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
-            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false
+            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
@@ -2428,6 +2472,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     destinationRoot=URL(fileURLWithPath:args[i+1],isDirectory:true)
                 case "--destination" where destinationID == nil:
                     destinationID=args[i+1]
+                case "--night-lights" where !nasaNight && args[i+1]=="nasa-viirs":
+                    nasaNight=true
                 case "--terrain-mapzen" where mapzenOrigin==nil:
                     guard let point=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     mapzenOrigin=point
@@ -2629,11 +2675,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     throw NSError(domain:"No compatible source aircraft control nodes. Use --inspect-airframe-rig to see missing nodes.",code:9)
                 }
             }
+            if nasaNight && (terrain==nil || localOcean || waterReflections || harborFile != nil) {
+                throw NSError(domain:"NASA night overlay requires anchored terrain and the ordinary terrain renderer.",code:3)
+            }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,clipmap:clipmap)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,clipmap:clipmap,nasaNight:nasaNight)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if mapzenOrigin != nil {view.enableMapzenCredits()}
+            if nasaNight {view.enableNASACredits(mapzen:mapzenOrigin != nil)}
             if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL);view.flightHangarState=hangarState}
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL

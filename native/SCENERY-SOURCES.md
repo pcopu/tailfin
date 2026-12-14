@@ -8,7 +8,7 @@ Reference implementation: Felix Yang’s Tailfin at `522c6550e0181cd64bef41434d4
 | Daytime satellite/aerial imagery | [Esri World Imagery](https://developers.arcgis.com/documentation/mapping-and-location-services/mapping/basemaps/arcgis-styles/) | Not enabled. Esri's current developer path requires authorized application access and provider attribution. A public HTTP response from a legacy tile address does not establish permission. |
 | Daytime alternate imagery | [EOX Sentinel-2 cloudless 2021](https://eox.at/2022/05/sentinel-2-cloudless-2021/), [EOxCloudless terms](https://cloudless.eox.at/documentation/license) | Not enabled by default. Noncommercial attribution/share-alike conditions or a separate commercial license apply. |
 | Buildings and mapped surface features | [OpenFreeMap](https://openfreemap.org/quick_start/) vector tiles, OpenMapTiles / [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [current public service terms](https://openfreemap.org/tos/) | Not bundled and not a satellite source. Public service use must comply with its interactive and user-initiated download limits. |
-| Night-light mask | [NASA GIBS / VIIRS Night Lights](https://nasa-gibs.github.io/gibs-api-docs/) | Separate from the daytime texture; not substituted for satellite scenery. |
+| Night-light mask | [NASA GIBS / VIIRS Night Lights](https://nasa-gibs.github.io/gibs-api-docs/) | Opt-in near-dusk terrain lighting, using the original 2016 mask. Never used as a daytime texture. |
 
 ## Use the original live elevation
 
@@ -25,3 +25,11 @@ swift run --package-path native TailfinMetal --check-mapzen-terrain 46.58,7.98
 ```
 
 Credit: Mapzen Terrain Tiles via the AWS Open Data Registry; see underlying dataset credits above, including NOAA and USGS for worldwide inputs, Copernicus EU-DEM for Europe, and other regional sources. Refer to the credited project for region-specific terms before republishing derived material.
+
+## Use the original nighttime light mask
+
+Add `--night-lights nasa-viirs` to a georeferenced local terrain or Mapzen flight. The client fetches only the local original 3×3 NASA VIIRS Night Lights window near dusk and replaces the mask only when its valid tiles are complete; no disk downloads. This opt-in applies the original VIIRS/dusk/slope/land-lamp inputs, but has no road/bridge data or water-light reflection. It is not available with the experimental ocean/harbor renderer. Credits open the official NASA GIBS documentation.
+
+```sh
+swift run --package-path native TailfinMetal --check-nasa-night-tile 46.58,7.98
+```
