@@ -89,6 +89,9 @@ try {
  fixture(d=>d.materials[5].name='Readout');
  assert.deepEqual(JSON.parse(execFileSync(shell,[...inspect,'--experimental'])).map(v=>v.airbusReadout),
                   [false,false,false,false,false,true,true]);
+ fixture(d=>d.materials[5].name='Panes');
+ assert.deepEqual(JSON.parse(execFileSync(shell,[...inspect,'--experimental'])).map(v=>v.airbusPanes),
+                  [false,false,false,false,false,true,true]);
  for(const change of [
    d=>d.materials[5].alphaMode='BLEND',
    d=>delete d.meshes[3].primitives[0].attributes.TEXCOORD_0,

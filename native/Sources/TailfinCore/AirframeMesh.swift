@@ -311,6 +311,7 @@ public struct AirframeMesh: Sendable {
                     let pfd=optics && (node.name=="MFD_PFD_Screen" || material?.name=="Mat_CockpitScreenPFD")
                     let mfd=optics && !pfd && (node.name=="MFD_Nav_Screen" || material?.name=="Mat_CockpitScreenMFD")
                     let readout=optics && material?.name=="Readout"
+                    let panes=optics && material?.name=="Panes"
                     let cutoff=alpha=="MASK" ? (material?.alphaCutoff ?? 0.5) : nil
                     let decal=alpha=="BLEND" && ["GitHub_livery","X_livery"].contains(material?.name ?? "")
                     if decal {
@@ -329,7 +330,7 @@ public struct AirframeMesh: Sendable {
                         guard slice.count==positions.count else {throw Issue.geometry}
                         uv=slice;imageIndex=try texture(info.index)
                     }
-                    if (pfd || mfd || readout),uv==nil,let index=part.attributes["TEXCOORD_0"] {
+                    if (pfd || mfd || readout || panes),uv==nil,let index=part.attributes["TEXCOORD_0"] {
                         let t=try at(d.accessors,index)
                         let slice=try access(index,type:"VEC2",dimensions:2,kinds:[5121,5123,5126],normalized:t.componentType != 5126)
                         guard slice.count==positions.count else {throw Issue.geometry}
@@ -352,7 +353,7 @@ public struct AirframeMesh: Sendable {
                         let strength=material?.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1
                         guard glow.count==3,glow.allSatisfy({(0...1).contains($0)}),(0...64).contains(strength) else {throw Issue.geometry}
                         binding=AirframeOptics.Binding(prop:prop,lamp:lamp,emission:SIMD3(glow[0],glow[1],glow[2]),
-                            baseIntensity:strength,emissionMap:emissionIndex,canopy:canopy,backlight:material?.name=="Mat_CockpitBacklight",pfd:pfd && uv != nil,mfd:mfd && uv != nil,airbusReadout:readout && uv != nil)
+                            baseIntensity:strength,emissionMap:emissionIndex,canopy:canopy,backlight:material?.name=="Mat_CockpitBacklight",pfd:pfd && uv != nil,mfd:mfd && uv != nil,airbusReadout:readout && uv != nil,airbusPanes:panes && uv != nil)
                     }
                     guard surfaces.count<4096 else {throw Issue.limits}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
@@ -466,7 +467,7 @@ public struct AirframeMesh: Sendable {
                 if let id=surfaces[i].material,let lamp=shared[id] {
                     let old=surfaces[i].optics
                     surfaces[i].optics=AirframeOptics.Binding(prop:old.prop,lamp:lamp,emission:old.emission,
-                        baseIntensity:old.baseIntensity,emissionMap:old.emissionMap,canopy:old.canopy,backlight:old.backlight,pfd:old.pfd,mfd:old.mfd,airbusReadout:old.airbusReadout)
+                        baseIntensity:old.baseIntensity,emissionMap:old.emissionMap,canopy:old.canopy,backlight:old.backlight,pfd:old.pfd,mfd:old.mfd,airbusReadout:old.airbusReadout,airbusPanes:old.airbusPanes)
                 }
             }
         }

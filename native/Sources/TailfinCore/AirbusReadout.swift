@@ -23,13 +23,13 @@ public struct AirbusReadout: Sendable {
         return ["STD",padded(heading,3),padded(ias,3),padded(selectedMeters/0.3048,5),
                 padded(floor(verticalFeet/100+0.5)*100,0),"STD"]
     }
+    static let glyphs=CirrusPFD.digits.merging([
+            "B":[6,5,6,5,6],"C":[7,4,4,4,7],"E":[7,4,6,4,7],"G":[7,4,5,5,7],"H":[5,5,7,5,5],
+            "U":[5,5,5,5,7],"V":[5,5,5,5,2],"X":[5,5,2,5,5],"Y":[5,5,2,2,2],"J":[3,1,1,5,7],"Q":[7,5,5,7,1],"Z":[7,1,2,4,7],":":[0,2,0,2,0],"%":[5,1,2,4,5],"/":[1,1,2,4,4]
+        ]) { a,_ in a }
     public static func render(values:[String],autopilot:Bool)->[UInt8]? {
         guard values.count==6,values.allSatisfy({$0.count<=10}) else {return nil}
         var pixels=[UInt8](repeating:255,count:width*height*4)
-        let glyphs=CirrusPFD.digits.merging([
-            "B":[6,5,6,5,6],"C":[7,4,4,4,7],"E":[7,4,6,4,7],"G":[7,4,5,5,7],"H":[5,5,7,5,5],
-            "U":[5,5,5,5,7],"V":[5,5,5,5,2],"X":[5,5,2,5,5],"Y":[5,5,2,2,2],"/":[1,1,2,4,4]
-        ]) { a,_ in a }
         func rect(_ x:Int,_ y:Int,_ w:Int,_ h:Int,_ color:Int) {
             for row in max(0,y)..<min(y+h,height) {for col in max(0,x)..<min(x+w,width) {
                 let j=(row*width+col)*4

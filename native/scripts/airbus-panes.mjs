@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {stripTypeScriptTypes as types} from 'node:module';
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const get=file=>execFileSync('git',['show',pin+':src/'+file],{encoding:'utf8'});
+const src=get('avionics/widebody-displays.ts');
+const events=[];
+const ctx={save(){},restore(){},fillRect(...r){events.push(['rect',...r]);},translate(x,y){events.push(['at',x,y]);}};
+const createPaint=(width,height)=>{events.push(['image',width,height]);return {ctx,texture:{}};};
+const trackAttitude=()=>{let a,b;return f=>{const yes=a!==f.rollDeg||b!==f.pitchDeg;a=f.rollDeg;b=f.pitchDeg;return yes;}};
+const sail=new Function('createPaint','trackAttitude','compass','horizon','engines','label','stroke','id',
+ 'const cyan=0,white=0,green=0,purple=0;'+types(src.slice(src.indexOf('export function createAirbusDisplays'))).replace('export ','')+';return createAirbusDisplays({});')(
+ createPaint,trackAttitude,()=>events.push(['ND']),()=>events.push(['PFD']),()=>events.push(['ENGINE']),()=>{},()=>{},x=>String(x));
+assert.deepEqual(events,[['image',2560,768],['image',2048,200]]);
+const t={rollDeg:0,pitchDeg:0,locationLabel:'',locationTag:'',activeWaypoint:'',headingDeg:0,tasKt:0,iasKt:0,altFt:0,selectedAltM:0,vsiFpm:0};
+events.length=0;sail.update(t,1,true);
+assert.deepEqual(events.filter(a=>['ND','PFD','ENGINE'].includes(a[0])).map(a=>a[0]),['ND','PFD','ENGINE','PFD','ND']);
+assert.deepEqual(events.filter(a=>a[0]==='at').slice(0,6),[0,1,2,3,4].map(i=>['at',i*512,0]).concat([['at',0,384]]));
+events.length=0;sail.update(t,1.01,true);assert.deepEqual(events,[]);
+sail.update({...t,rollDeg:16},1.02,true);
+assert.deepEqual(events.filter(a=>a[0]==='at'),[['at',512,0],['at',1536,0]]);
+assert.match(get('aircraft/models/a350/assemble.ts'),/m\.name === 'Panes' \? displays\.screen : displays\.readout/);
+const bin='native/.build/debug/TailfinReplay',planes=mode=>execFileSync(bin,['--airbus-panes-rgba',mode],{maxBuffer:8_000_000});
+const a=planes('normal'),b=planes('turn'),c=planes('route');
+const W=2560,H=768,S=W*4;
+assert.equal(a.length,S*H);assert.equal(b.length,a.length);assert.equal(c.length,a.length);
+const section=(r,k)=>Buffer.concat(Array.from({length:384},(_,y)=>r.subarray(y*S+k*2048,y*S+(k+1)*2048)));
+assert.deepEqual(section(a,0),section(a,4));assert.deepEqual(section(a,1),section(a,3));
+for(const i of [0,2,4])assert.deepEqual(section(a,i),section(b,i));
+for(const i of [1,3])assert.notDeepEqual(section(a,i),section(b,i));
+assert.deepEqual(a.subarray(384*S),b.subarray(384*S));
+assert.notDeepEqual(a.subarray(384*S),c.subarray(384*S));
+const rgb=(r,x,y)=>[...r.subarray(4*(y*W+x),4*(y*W+x+1))];
+assert.deepEqual(rgb(a,10,10),[4,8,16,255]);assert.deepEqual(rgb(a,2400,740),[4,8,16,255]);
+assert.deepEqual(rgb(a,25,444),[236,242,253,255]);
+console.log('A350: pinned 5-pane placement and selective dispatch; pixel atlas identity/symmetry, attitude-only isolation and optional real navigation fields.');

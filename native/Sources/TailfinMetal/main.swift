@@ -414,10 +414,10 @@ if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--insp
         struct Entry:Encodable {
             let prop:AirframeOptics.Prop,lamp:AirframeOptics.Lamp
             let emission:SIMD3<Float>,base:Float
-            let propImage,emissiveImage,canopy,backlight,pfd,mfd,airbusReadout:Bool
+            let propImage,emissiveImage,canopy,backlight,pfd,mfd,airbusReadout,airbusPanes:Bool
         }
         let entries=model.surfaces.map {s in Entry(prop:s.optics.prop,lamp:s.optics.lamp,emission:s.optics.emission,
-            base:s.optics.baseIntensity,propImage:s.paint != nil,emissiveImage:s.optics.emissionMap != nil,canopy:s.optics.canopy,backlight:s.optics.backlight,pfd:s.optics.pfd,mfd:s.optics.mfd,airbusReadout:s.optics.airbusReadout)}
+            base:s.optics.baseIntensity,propImage:s.paint != nil,emissiveImage:s.optics.emissionMap != nil,canopy:s.optics.canopy,backlight:s.optics.backlight,pfd:s.optics.pfd,mfd:s.optics.mfd,airbusReadout:s.optics.airbusReadout,airbusPanes:s.optics.airbusPanes)}
         FileHandle.standardOutput.write(try JSONEncoder().encode(entries));print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -955,7 +955,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var controlsRig=AirframeControls()
     private var rigStatus=""
     private let pilotEye:SIMD3<Double>
-    private var pfdDisplay=CirrusPFDMetal(),airbusPanel=AirbusReadoutMetal()
+    private var pfdDisplay=CirrusPFDMetal(),airbusPanel=AirbusReadoutMetal(),airbusPanes=AirbusPanesMetal()
     private var aircraftBuffer: MTLBuffer?
     private var aircraftDraws=[AirframePaintMetal.Draw]()
     private var skyPipeline: MTLRenderPipelineState?
@@ -1733,10 +1733,19 @@ private final class FlightView: MTKView, MTKViewDelegate {
             readoutTexture=airbusPanel.update(gpu:gpu,elapsed:elapsed,state:flight.instruments,
                 selectedMeters:flight.selectedAltitude,autopilot:flight.autopilot)
         } else {readoutTexture=nil}
+        let panesTexture:MTLTexture?
+        if materialOptics,profile == .heavy,cockpit,visible.aircraft,
+           aircraftDraws.contains(where:{$0.optics.airbusPanes}),let gpu=device {
+            let position=SIMD2(flight.position.x,flight.position.z)
+            let coords=mesh?.height(at:position) != nil ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:position) : nil
+            panesTexture=airbusPanes.update(gpu:gpu,elapsed:elapsed,frame:.init(flight:flight.instruments,
+                selectedMeters:flight.selectedAltitude,autopilot:flight.autopilot,waypoint:flight.route?.current.name,
+                coordinates:coords,altMode:Altitude.mode(current:flight.position.y,target:flight.effectiveAltitude,verticalSpeed:flight.velocity.y).rawValue))
+        } else {panesTexture=nil}
         let oceanPalette=localOcean ? FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,
             weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),
             sunElevation:oceanElevation).palette : nil
-        let latitude=localOcean ? (worldInput?.anchor ?? geoAnchor)?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
+        let latitude=localOcean ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
         let tropical=tropicalOverride ?? latitude.map(OceanReef.tropical) ?? 0
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
@@ -1829,7 +1838,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
                 encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
                 let encoderTargetIsHDR=target.colorAttachments[0].texture?.pixelFormat == .rgba16Float
-                let indexed=Array(aircraftDraws.enumerated()).filter { (!cockpit && !(profile == .heavy && $0.element.optics.airbusReadout)) || $0.element.optics.prop != .none || $0.element.optics.canopy || ($0.element.optics.pfd && displays.pfd != nil) || ($0.element.optics.mfd && displays.mfd != nil) || ($0.element.optics.airbusReadout && readoutTexture != nil) }
+                let indexed=Array(aircraftDraws.enumerated()).filter { (!cockpit && !(profile == .heavy && ($0.element.optics.airbusReadout || $0.element.optics.airbusPanes))) || $0.element.optics.prop != .none || $0.element.optics.canopy || ($0.element.optics.pfd && displays.pfd != nil) || ($0.element.optics.mfd && displays.mfd != nil) || ($0.element.optics.airbusReadout && readoutTexture != nil) || ($0.element.optics.airbusPanes && panesTexture != nil) }
                 let opaque=indexed.filter {!$0.element.decal && $0.element.optics.prop == .none && !$0.element.optics.canopy}
                 let decals=indexed.filter {$0.element.decal}
                 let props=indexed.filter { !$0.element.decal && ($0.element.optics.prop != .none || $0.element.optics.canopy) }
@@ -1866,12 +1875,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     encoder.setFragmentTexture(surface.texture,index:0)
                     encoder.setFragmentSamplerState(surface.sampler,index:0)
                     encoder.setFragmentBytes(&paint,length:MemoryLayout<SIMD2<Float>>.stride,index:1)
-                    let display=surface.optics.pfd ? displays.pfd : surface.optics.mfd ? displays.mfd : surface.optics.airbusReadout ? readoutTexture : nil
+                    let display=surface.optics.pfd ? displays.pfd : surface.optics.mfd ? displays.mfd : surface.optics.airbusReadout ? readoutTexture : surface.optics.airbusPanes ? panesTexture : nil
                     let panelLight=CirrusAvionics.light(sun:oceanElevation,wetness:style.rainWetness)
-                    let glow=display != nil ? Float(surface.optics.airbusReadout ? AirbusReadout.gain(sun:oceanElevation) : panelLight.display) : surface.optics.backlight ? Float(panelLight.backlight) :
+                    let glow=display != nil ? Float(surface.optics.airbusReadout ? AirbusReadout.gain(sun:oceanElevation) : surface.optics.airbusPanes ? AirbusPanes.gain(sun:oceanElevation) : panelLight.display) : surface.optics.backlight ? Float(panelLight.backlight) :
                         (materialEffects.map {surface.optics.intensity($0)} ?? surface.optics.baseIntensity)
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
-                        controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? (surface.optics.airbusReadout ? 3 : 2) : surface.optics.canopy ? 1 : 0))
+                        controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)

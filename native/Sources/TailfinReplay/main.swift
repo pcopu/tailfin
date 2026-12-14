@@ -1728,3 +1728,21 @@ if CommandLine.arguments.contains("--airbus-readout-rgba") {
     let v=AirbusReadout.values(heading:275,ias:214,selectedMeters:10_000,verticalFeet:1100)!
     FileHandle.standardOutput.write(Data(AirbusReadout.render(values:v,autopilot:true)!));exit(0)
 }
+
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--airbus-panes-rgba" {
+    let mode=CommandLine.arguments[2]
+    func data(_ roll:Double)->AirbusPanes.Frame {
+        let f=FlightInstruments(positionY:5900,groundY:0,speedMPS:132,climbMPS:5,
+            yaw:-1.23,pitch:0.08,roll:roll,throttle:0.83,rpm:2100,baseLoad:1,load:1,flaps:0)
+        return .init(flight:f,selectedMeters:6500,autopilot:true,location:mode=="route" ? "LOFOTEN" : nil,
+                     tag:mode=="route" ? "ENLK" : nil,waypoint:mode=="route" ? "LOCAL FIX" : nil,
+                     coordinates:mode=="route" ? SIMD2(68.20,14.20) : nil)
+    }
+    var atlas=AirbusPanes()
+    let first=atlas.update(elapsed:1,data(0))!
+    if mode=="turn" {
+        guard atlas.update(elapsed:1.01,data(0))==nil else {exit(2)}
+        FileHandle.standardOutput.write(Data(atlas.update(elapsed:1.02,data(0.23))!))
+    } else {FileHandle.standardOutput.write(Data(first))}
+    exit(0)
+}

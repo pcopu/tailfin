@@ -8,8 +8,8 @@ public enum AirframeOptics {
         public let prop:Prop,lamp:Lamp
         public let emission:SIMD3<Float>,baseIntensity:Float
         public let emissionMap:Int?
-        public let canopy,backlight,pfd,mfd,airbusReadout:Bool
-        public static let inert=Binding(prop:.none,lamp:.none,emission:.zero,baseIntensity:1,emissionMap:nil,canopy:false,backlight:false,pfd:false,mfd:false,airbusReadout:false)
+        public let canopy,backlight,pfd,mfd,airbusReadout,airbusPanes:Bool
+        public static let inert=Binding(prop:.none,lamp:.none,emission:.zero,baseIntensity:1,emissionMap:nil,canopy:false,backlight:false,pfd:false,mfd:false,airbusReadout:false,airbusPanes:false)
         public func opacity(_ effects:AirframeControls.Effects)->Float {
             switch prop {case .none:1;case .blade:Float(effects.bladeOpacity);case .blur:Float(effects.blurOpacity)}
         }
