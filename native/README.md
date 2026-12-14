@@ -231,3 +231,5 @@ it yet. Run `TailfinReplay --cloud-camera-matrix` for the 576 camera basis and
 reverse-Z round trips. The palette and atmosphere input replay adds 4,992
 linear-sRGB values and 2,856 control values compared with upstream. Both
 offscreen Apple gates remain required before the native graph is enabled.
+
+The staged HDR path fits its offscreen scene and depth to the existing quality budget before either clear or cloudy rendering, then presents at the drawable’s original size. On a 2× 1000×650 point window, the portable fitting check selects 1412×917 (Performance), 1894×1231 (Balanced), or the full 2000×1300 (High/Ultra). The live default path is unchanged; the Apple GPU presentation and cloud shaders remain unverified.

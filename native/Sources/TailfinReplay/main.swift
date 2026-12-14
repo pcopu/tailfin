@@ -722,3 +722,31 @@ if CommandLine.arguments.contains("--regional-departures") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(result))
 }
+
+if CommandLine.arguments.contains("--retina-scene-sizing") {
+    let drawables=[SIMD2(1000,650),SIMD2(2000,1300),SIMD2(1300,2000),SIMD2(1,1),SIMD2(0,1),
+                   SIMD2(-1,5),SIMD2(Int.max,Int.max),SIMD2(Int.max,1),SIMD2(1,Int.max)]
+    let rows=FlightQuality.allCases.map { quality in
+        drawables.map { size -> [Int]? in
+            guard let fit=quality.sceneSize(drawableWidth:size.x,drawableHeight:size.y) else {return nil}
+            // Portable portion of both staged branches: a clear scene uses
+            // just the fitted base, while clouds add a bounded schedule.
+            if size==SIMD2(2000,1300) {
+                for visible in [false,true] {
+                    let env=FlightAtmosphere(weather:.goldenCumulus,cloudsVisible:visible,weatherEffects:true,
+                                             cockpit:false,rawCoverage:0.7,altitude:4200,sunElevation:35)
+                    precondition(env.enabled==visible)
+                    if env.enabled {
+                        var schedule=CloudFrameSchedule(),history=CloudHistory()
+                        let work=schedule.begin(width:fit.x,height:fit.y,quality:quality,enabled:env.enabled,
+                                                history:history.begin(position:.zero,rotation:SIMD4(0,0,0,1),viewProjection:.identity))
+                        precondition(work.map { $0.size.raw.x<=quality.budget.raw && $0.size.raw.y<=quality.budget.raw &&
+                            $0.size.resolved.x<=quality.budget.resolve && $0.size.resolved.y<=quality.budget.resolve } ?? false)
+                    }
+                }
+            }
+            return [fit.x,fit.y]
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}

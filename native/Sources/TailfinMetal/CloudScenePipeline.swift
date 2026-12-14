@@ -59,7 +59,9 @@ import TailfinCore
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting)throws->Void)throws -> Work? {
         guard !clouds.isEncoding else {return nil}
-        let buffer=try targets.match(width:drawable.width,height:drawable.height,pixelBudget:quality.budget.pixels)
+        guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
+        else {return nil}
+        let buffer=try targets.match(width:size.x,height:size.y,pixelBudget:quality.budget.pixels)
         let c=conditions,s=c.weather.style
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:c.daylight.anglesDegrees.x)

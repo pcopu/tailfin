@@ -16,6 +16,21 @@ public enum FlightQuality: String,CaseIterable,Sendable {
         }
     }
 
+    /// Bound the HDR scene and depth before the cloud-enabled decision.
+    /// The drawable itself stays at display resolution.
+    public func sceneSize(drawableWidth:Int,drawableHeight:Int)->SIMD2<Int>? {
+        guard drawableWidth>0,drawableHeight>0 else {return nil}
+        let limit=8192, budget=budget.pixels
+        if drawableWidth<=limit,drawableHeight<=limit,drawableWidth<=budget/drawableHeight {
+            return SIMD2(drawableWidth,drawableHeight)
+        }
+        let w=Double(drawableWidth),h=Double(drawableHeight)
+        let factor=min(Double(limit)/w,Double(limit)/h,sqrt(Double(budget)/(w*h)))
+        let width=min(limit,max(1,Int((w*factor).rounded(.down))))
+        let height=min(limit,budget/width,max(1,Int((h*factor).rounded(.down))))
+        return SIMD2(width,height)
+    }
+
     public func sizes(pixelWidth:Int,pixelHeight:Int)->(raw:SIMD2<Int32>,resolve:SIMD2<Int32>) {
         let b=budget
         let width=Double(max(0,min(Int(Int32.max),pixelWidth))),height=Double(max(0,min(Int(Int32.max),pixelHeight)))

@@ -585,3 +585,23 @@ for(const profile of [originalFlight.LIGHT_CRUISE,originalFlight.HEAVY_CRUISE]) 
   }
 }
 console.log('12 regional departures on low/high terrain, delta '+close(run('--regional-departures').flat(),expectedDepartures,1e-8));
+
+const sceneSizes=run('--retina-scene-sizing');
+const hdrBudgets=[1296000,2332800,3800000,8294400];
+for(let tier=0;tier<hdrBudgets.length;tier++) {
+  const s=sceneSizes[tier];
+  assert.deepEqual(s[0],[1000,650]);
+  if(tier<2) {
+    assert(s[1][0]<2000&&s[1][1]<1300);
+    assert(Math.abs(s[1][0]*650-s[1][1]*1000)<1000);
+  } else assert.deepEqual(s[1],[2000,1300]);
+  assert.deepEqual(s[2],[s[1][1],s[1][0]]);
+  assert.deepEqual(s.slice(3,6),[[1,1],null,null]);
+  assert.deepEqual(s[7],[8192,1]);
+  assert.deepEqual(s[8],[1,8192]);
+  for(const size of s.filter(Boolean)) {
+    assert(size.every(n=>Number.isInteger(n)&&n>=1&&n<=8192));
+    assert(size[0]*size[1]<=hdrBudgets[tier]);
+  }
+}
+console.log('36 staged HDR sizing cases passed; Retina targets '+sceneSizes.map(s=>s[1].join('x')).join(', '));

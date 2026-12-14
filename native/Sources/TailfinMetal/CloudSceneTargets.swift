@@ -36,9 +36,11 @@ import Metal
                 return {float4(p*float2(2.0f,-2.0f)+float2(-1.0f,1.0f),0,1),p};
             }
             fragment half4 tailfinPresentColor(TailfinPresentVertex v [[stage_in]],
-                                               texture2d<half,access::sample> image [[texture(0)]]) {
+                                               texture2d<half,access::sample> image [[texture(0)]],
+                                               constant uint &scaled [[buffer(0)]]) {
                 constexpr sampler samplePixels(coord::normalized,address::clamp_to_edge,filter::nearest);
-                return half4(image.sample(samplePixels,v.uv).rgb,1);
+                constexpr sampler interpolate(coord::normalized,address::clamp_to_edge,filter::linear);
+                return half4((scaled != 0 ? image.sample(interpolate,v.uv) : image.sample(samplePixels,v.uv)).rgb,1);
             }
             """
         let lib=try gpu.makeLibrary(source:shader,options:nil)
@@ -73,6 +75,8 @@ import Metal
         guard let e=command.makeRenderCommandEncoder(descriptor:pass) else {throw Issue.encoder}
         e.setRenderPipelineState(presentPipeline)
         e.setFragmentTexture(image,index:0)
+        var scaled:UInt32=(image.width != drawable.width || image.height != drawable.height) ? 1 : 0
+        e.setFragmentBytes(&scaled,length:MemoryLayout<UInt32>.stride,index:0)
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
         e.endEncoding()
     }
