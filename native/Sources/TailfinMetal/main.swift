@@ -578,6 +578,31 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-rolling-cascade" {
+    do {
+        let args=CommandLine.arguments
+        let start=try await LocalTerrainCascade.load(URL(fileURLWithPath:args[2],isDirectory:true))
+        let rolling=try LocalTerrainCascade.rolling(URL(fileURLWithPath:args[3],isDirectory:true),initial:start)
+        let movement=RollingTerrainCascade.Movement(position:SIMD2(30_100,0),forward:SIMD2(1,0),altitude:1000)
+        let plan=RollingTerrainCascade.Plan(movement)
+        let first=try await rolling.prepare(movement)
+        let before=await rolling.snapshot()
+        guard before.far.mesh.origin==start.rings.far.mesh.origin else {throw TerrainCascade.Issue.invalid}
+        let staged:[Double]
+        if let first {
+            guard let newest=try await rolling.prepare(movement),
+                  !(await rolling.admit(first,at:movement.position)),
+                  await rolling.admit(newest,at:movement.position) else {throw TerrainCascade.Issue.invalid}
+            staged=[newest.rings.far.mesh.origin.x,newest.rings.mid?.mesh.origin.x ?? -1,
+                    newest.rings.detail?.mesh.origin.x ?? -1,newest.rings.height(at:movement.position) ?? -1]
+        } else {staged=[]}
+        let after=await rolling.snapshot()
+        let values:[String:[Double]]=["plan":(0..<3).flatMap{[plan.centers[$0].x,plan.snapped($0).x,plan.snaps[$0],plan.thresholds[$0]]},
+            "before":[before.far.mesh.origin.x,before.height(at:.zero) ?? -1],
+            "staged":staged,"after":[after.far.mesh.origin.x,after.height(at:movement.position) ?? -1]]
+        FileHandle.standardOutput.write(try JSONEncoder().encode(values));exit(0)
+    } catch {FileHandle.standardError.write(Data("Rolling cascade fixture failed.\n".utf8));exit(1)}
+}
 if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-terrain-cascades" {
     struct Report:Encodable {let loaded:[Bool];let center:SIMD3<Double>?;let height:Double?;let offEdge:Double?;let spans:[Double?]}
     do {
@@ -1319,7 +1344,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var samples: MTLBuffer?
     private var surfaceInput:LocalSurfaceInput?
     private var initialSurface:SurfaceMetal?
-    private let terrainCascade:TerrainCascadeMetal?
+    private var terrainCascade:TerrainCascadeMetal?
+    private var initialTerrainCascade:TerrainCascadeMetal?
+    private let rollingCascade:RollingTerrainCascade?
     private let terrainClipmap:TerrainClipmapMetal?
     private let nightLights:NightEmissionMetal?
     private let terrainPlaceholder:MTLTexture
@@ -1423,12 +1450,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false) throws {
         self.terrainStream=terrainStream
         self.wingSpill=wingSpill
         self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean;self.distantOcean=distantOcean;self.tropicalOverride=tropicalOverride;self.waterReflections=waterReflections
         surfaceInput=worldInput
-        self.terrainCascade=try terrainCascade.map {try TerrainCascadeMetal($0,gpu:gpu)}
+        let admittedCascade=try terrainCascade.map {try TerrainCascadeMetal($0,gpu:gpu)}
+        self.terrainCascade=admittedCascade
+        self.initialTerrainCascade=admittedCascade
+        self.rollingCascade=rollingCascade
         self.terrainClipmap=clipmap ? try TerrainClipmapMetal(gpu:gpu) : nil
         self.nightLights=nasaNight ? try NightEmissionMetal(device:gpu) : nil
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
@@ -1898,6 +1928,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         flight=startingFlight;weather=startingWeather;daylight = .midday
         resetGeneration+=1;atlasTask?.cancel();mesh=initialMesh;samples=initialSamples
         worldTask?.cancel()
+        if let initialTerrainCascade,let rollingCascade {
+            terrainCascade=initialTerrainCascade
+            Task { await rollingCascade.reset(to:initialTerrainCascade.rings) }
+        }
         surface=initialSurface;oldSurface=nil;surfaceBlend=nil
         terrainIssue=false;nextStreamRequest=0
         paused=false;elapsed=0;flightRate=FlightPlaybackRate.standard;last=nil;weatherTravel = .zero;thunder=FlightThunder.Clock();lightningCell=nil
@@ -1916,6 +1950,31 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func resignFirstResponder() -> Bool { keys.removeAll(); return super.resignFirstResponder() }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
+    private func prepareRollingCascade(around point:SIMD2<Double>,direction:SIMD2<Double>,now:Double) {
+        guard let rollingCascade,worldTask==nil,now>=nextStreamRequest,let gpu=device else {return}
+        nextStreamRequest=now+1.5
+        let token=resetGeneration
+        let movement=RollingTerrainCascade.Movement(position:point,forward:direction,altitude:flight.position.y)
+        worldTask=Task { [weak self] in
+            defer {self?.worldTask=nil}
+            do {
+                guard let candidate=try await rollingCascade.prepare(movement),
+                      let self,self.resetGeneration==token,!Task.isCancelled else {return}
+                let far=try SurfaceMetal(candidate.rings.far.surface,gpu:gpu)
+                let composite=try TerrainCascadeMetal(candidate.rings,gpu:gpu)
+                let here=SIMD2(self.flight.position.x,self.flight.position.z)
+                guard await rollingCascade.admit(candidate,at:here),
+                      self.resetGeneration==token,!Task.isCancelled else {return}
+                // No await between the complete GPU-buffer tuple assignments.
+                self.terrainCascade=composite;self.surface=far;self.mesh=far.snapshot.mesh;self.samples=far.heights
+                self.worldStatus="\nWorld: updated complete local rings"
+            } catch {
+                if let self,self.resetGeneration==token,!Task.isCancelled {
+                    self.worldStatus="\nWorld: keeping last complete local rings"
+                }
+            }
+        }
+    }
     private func prepareWorldSurface(around point:SIMD2<Double>,now:Double) {
         if surfaceBlend != nil,now-surfaceStart>=0.45 {surfaceBlend=nil;oldSurface=nil}
         guard let input=surfaceInput,let surface,worldTask==nil,surfaceBlend==nil,now>=nextStreamRequest else {return}
@@ -2138,6 +2197,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 localCloud:rainLocalCloud,rain:amount,clouds:visible.clouds,imc:visible.imc,effects:layers.weatherEffects,
                 cockpit:cockpit,weatherJump:jump,fov:Double(fov),height:Double(drawableSize.height))
         }
+        prepareRollingCascade(around:point,direction:SIMD2(Double(forward.x),Double(forward.z)),now:now)
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)
         let light=flybySun.map(Daylight.direction(for:)) ?? daylight.direction
@@ -2565,7 +2625,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
-            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false
+            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,cascadeMotion=false
+            var rollingCascade:RollingTerrainCascade?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
@@ -2582,6 +2643,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
                 case "--city-shadows" where !cityShadows && args[i+1]=="experimental":cityShadows=true
+                case "--terrain-cascade-motion" where !cascadeMotion && args[i+1]=="experimental":cascadeMotion=true
                 case "--terrain-clipmap" where !clipmap && args[i+1]=="experimental":
                     clipmap=true
                 case "--terrain-cascades-experimental" where cascadeDirectory==nil:
@@ -2751,7 +2813,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 }
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
-            if clipmap && cascadeDirectory==nil {throw TerrainCascade.Issue.invalid}
+            if (clipmap || cascadeMotion) && cascadeDirectory==nil {throw TerrainCascade.Issue.invalid}
             if let cascadeDirectory {
                 guard terrain==nil,worldDirectory==nil,streamDirectory==nil,destinationRoot==nil,hubRoot==nil,
                       destinationID==nil,atlasFile==nil,photoID==nil,!localOcean,!waterReflections,harborFile==nil
@@ -2759,6 +2821,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let stage=try await LocalTerrainCascade.load(cascadeDirectory,start:geographicStart)
                 terrain=OfflineTerrain.SceneData(anchor:stage.anchor,mesh:stage.rings.far.mesh,spawn:stage.origin,yaw:0,route:[],region:nil)
                 worldInitial=stage.rings.far.surface;cascades=stage.rings
+                if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage)}
             }
             if tileCacheParent != nil && worldDirectory==nil {throw LocalTileDiskCache.Issue.path}
             if let worldDirectory {
@@ -2887,7 +2950,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}

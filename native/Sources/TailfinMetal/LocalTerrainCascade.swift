@@ -7,6 +7,30 @@ enum LocalTerrainCascade {
         let rings:TerrainCascade,anchor:GeoAnchor,origin:SIMD2<Double>
         let loaded:[Bool]
     }
+    static func rolling(_ root:URL,initial:Prepared)throws -> RollingTerrainCascade {
+        let u=root.standardizedFileURL
+        guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
+        let inputs:[LocalSurfaceInput?]=try ["far","mid","detail"].enumerated().map { i,name in
+            let dir=u.appendingPathComponent(name,isDirectory:true)
+            guard dir.resolvingSymlinksInPath().path==dir.path else {throw TerrainCascade.Issue.invalid}
+            guard FileManager.default.fileExists(atPath:dir.path) else {
+                if i==0 {throw TerrainCascade.Issue.invalid}
+                return nil
+            }
+            let source=try LocalSurfaceInput.open(dir,allowCascade:true)
+            guard source.anchor.coordinates(at:source.anchor.center)==initial.anchor.coordinates(at:initial.anchor.center)
+            else {throw TerrainCascade.Issue.invalid}
+            return source
+        }
+        return RollingTerrainCascade(initial:initial.rings,read:{ index,center,snap in
+            guard let source=inputs[index] else {return nil}
+            do {
+                let staged=try await source.stream.request(at:center,base:source.base,detail:index==2 ? source.detail:nil,snap:snap)
+                return staged.status == .retained ? nil:TerrainCascade.Ring(staged.surface)
+            } catch is CancellationError {throw CancellationError()}
+            catch {return nil}
+        })
+    }
     static func load(_ root:URL,start:SIMD2<Double>?=nil)async throws->Prepared {
         let u=root.standardizedFileURL
         guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}

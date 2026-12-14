@@ -45,10 +45,12 @@ public actor SurfaceStream {
         try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,budgetFallbacks:budgetFallbacks,source:source)
     }
     public func cancelPending() {generation &+= 1}
-    private func footprint(_ point:SIMD2<Double>)throws -> (SIMD2<Double>,SIMD2<Double>) {
+    private func footprint(_ point:SIMD2<Double>,snap:Double?=nil)throws -> (SIMD2<Double>,SIMD2<Double>) {
         guard point.x.isFinite,point.y.isFinite else {throw Issue.invalid}
-        let step=Double(count/4)*spacing
-        let c=SIMD2((point.x/step).rounded(),(point.y/step).rounded())*step
+        let step=snap ?? Double(count/4)*spacing
+        guard step.isFinite,step>=1 else {throw Issue.invalid}
+        let c=snap==nil ? SIMD2((point.x/step).rounded(),(point.y/step).rounded())*step
+            : SIMD2(floor(point.x/step+0.5),floor(point.y/step+0.5))*step
         let span=Double(count-1)*spacing*0.5
         return (c-SIMD2(repeating:span),c+SIMD2(repeating:span))
     }
@@ -67,8 +69,8 @@ public actor SurfaceStream {
         }
         throw Issue.uncovered
     }
-    public func request(at point:SIMD2<Double>,base:Level,detail:Level?=nil)async throws -> Result {
-        let (origin,end)=try footprint(point)
+    public func request(at point:SIMD2<Double>,base:Level,detail:Level?=nil,snap:Double?=nil)async throws -> Result {
+        let (origin,end)=try footprint(point,snap:snap)
         generation &+= 1
         let ticket=generation
         let levels:[Level]

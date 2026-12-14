@@ -133,3 +133,7 @@ The authorized imagery route preflights the actual 16 km window before network w
 ### Experimental dynamic city waterfront reflections
 
 Use `--city-reflections experimental` with local vector terrain, experimental ocean and experimental HDR (no custom harbor override). The admitted city mesh now supplies the original reflected-camera pass, with matched terrain-offset curvature and invalidation on replacement, rather than needing a separate authored harbor mesh. It reuses the 896 × 504 waterfront target, receiver compositing and 24 Hz planning policy. The Dot ran the pinned 256 receiver replays, 128 camera projections and 500 cadence checks. Native texture capture, water and facade appearance, and Apple GPU timing are unverified; lighting is simplified.
+
+### Experimental rolling terrain cascade
+
+Add `--terrain-cascade-motion experimental` to the local three-ring terrain mode. The original distance thresholds, forward biases and snap spacing choose replacement complete paired DEM and imagery windows from the supplied shelves. The old scene survives missing, stale, or incompatible candidates; Metal uploads far/mid/detail before the visible buffer tuple is replaced. Dot fixtures cross 30 km and verify exact original focus/snap math, three actual paired windows, stale candidate rejection and missing-data retention. Fixed supplied grid resolutions remain in use; this is not yet an origin rebase, continuous fine-tier fade, dynamic provider cascade, or verified Apple GPU result.
