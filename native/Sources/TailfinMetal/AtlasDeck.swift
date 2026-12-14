@@ -15,13 +15,16 @@ enum AtlasDeck {
 import AppKit
 
 @MainActor final class AtlasPicker:NSObject,NSSearchFieldDelegate {
-    private let atlas:LocalAtlas
+    private let atlas:LocalAtlas,stateFile:URL?
+    private var state:AtlasPreferences
+    private let collection=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let save=NSButton(title:"Save place",target:nil,action:nil)
     private let query=NSSearchField(frame:.zero),filter=NSPopUpButton(frame:.zero,pullsDown:false)
     private let results=NSPopUpButton(frame:.zero,pullsDown:false),notice=NSTextField(labelWithString:"")
     private var matches=[LocalAtlas.Destination]()
     private let selectButton:NSButton
-    init(_ atlas:LocalAtlas,button:NSButton) {
-        self.atlas=atlas;selectButton=button
+    init(_ atlas:LocalAtlas,button:NSButton,state:AtlasPreferences,stateFile:URL?) {
+        self.atlas=atlas;selectButton=button;self.state=state;self.stateFile=stateFile
         super.init()
         query.placeholderString="Search places, aliases, ICAO or country"
         query.delegate=self
@@ -29,33 +32,60 @@ import AppKit
         filter.addItem(withTitle:"All regions and landscapes")
         filter.addItems(withTitles:atlas.filters.map(\.label))
         filter.target=self;filter.action=#selector(refresh)
+        collection.addItems(withTitles:["All destinations","Saved","Recent choices"])
+        collection.target=self;collection.action=#selector(refresh)
+        save.target=self;save.action=#selector(toggleSave)
+        save.isHidden=stateFile==nil
+        collection.isHidden=stateFile==nil
+        results.target=self;results.action=#selector(selectionChanged)
         refresh()
     }
     func controlTextDidChange(_ obj:Notification) {refresh()}
     @objc private func refresh() {
+        let previous=selection?.id
         let slot=filter.indexOfSelectedItem-1
         let group=atlas.filters.indices.contains(slot) ? atlas.filters[slot].id : ""
-        matches=atlas.search(query.stringValue,filter:group)
+        switch collection.indexOfSelectedItem {
+        case 1: matches=atlas.linked(state.saved)
+        case 2: matches=atlas.linked(state.recent)
+        default: matches=atlas.search(query.stringValue,filter:group)
+        }
+        query.isEnabled=collection.indexOfSelectedItem==0
+        filter.isEnabled=query.isEnabled
         results.removeAllItems()
         results.addItems(withTitles:matches.map {$0.label+" · "+$0.localizedRegion})
+        if let previous,let index=matches.firstIndex(where:{$0.id==previous}) {results.selectItem(at:index)}
         selectButton.isEnabled = !matches.isEmpty
+        selectionChanged()
         notice.stringValue=matches.isEmpty ? "No local catalog match." : "\(matches.count) matches · terrain coverage not checked"
     }
+    @objc private func selectionChanged() {
+        save.isEnabled=selection != nil
+        save.title=selection.map {state.saved.contains($0.id)} == true ? "Remove from saved" : "Save place"
+    }
+    @objc private func toggleSave() {
+        guard let stateFile,let selection else {return}
+        var updated=state
+        updated.toggle(selection.id)
+        do {try updated.write(stateFile);state=updated;refresh()}
+        catch {notice.stringValue="Could not save the local Atlas preferences."}
+    }
+
     private var selection:LocalAtlas.Destination? {
         matches.indices.contains(results.indexOfSelectedItem) ? matches[results.indexOfSelectedItem] : nil
     }
-    static func choose(_ atlas:LocalAtlas)->LocalAtlas.Destination? {
+    static func choose(_ atlas:LocalAtlas,state:AtlasPreferences,stateFile:URL?)->LocalAtlas.Destination? {
         let alert=NSAlert()
         alert.messageText="Tailfin Offline Atlas"
         alert.informativeText="Browse the local catalog. The selected location will only open if the supplied terrain covers it."
         let select=alert.addButton(withTitle:"Check terrain and fly")
         alert.addButton(withTitle:"Cancel")
-        let picker=AtlasPicker(atlas,button:select)
-        let stack=NSStackView(views:[picker.query,picker.filter,picker.results,picker.notice])
+        let picker=AtlasPicker(atlas,button:select,state:state,stateFile:stateFile)
+        let stack=NSStackView(views:[picker.collection,picker.query,picker.filter,picker.results,picker.save,picker.notice])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing=8
-        stack.frame=NSRect(x:0,y:0,width:420,height:120)
+        stack.frame=NSRect(x:0,y:0,width:420,height:170)
         picker.query.widthAnchor.constraint(equalToConstant:380).isActive=true
         picker.results.widthAnchor.constraint(equalToConstant:380).isActive=true
         alert.accessoryView=stack

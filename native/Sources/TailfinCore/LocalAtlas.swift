@@ -101,6 +101,10 @@ public struct LocalAtlas:Sendable {
         return Array(hits.sorted {$0.score==$1.score ? $0.ordinal<$1.ordinal : $0.score>$1.score}
             .prefix(max(0,min(1000,limit)))).map(\.item)
     }
+    public func linked(_ ids:[String])->[Destination] {
+        let catalog=Dictionary(uniqueKeysWithValues:destinations.map {($0.id,$0)})
+        return ids.compactMap {catalog[$0]}
+    }
     private static func normalize(_ value:String)->String {
         value.decomposedStringWithCompatibilityMapping.lowercased()
             .replacingOccurrences(of:#"(\p{Latin})\p{M}+"#,with:"$1",options:.regularExpression)

@@ -1013,3 +1013,20 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--airframe-contr
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(result))
 }
+
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--atlas-preference-replay" {
+    let file=URL(fileURLWithPath:CommandLine.arguments[2])
+    var state=try AtlasPreferences.load(file)
+    for i in 0..<93 {
+        let id="place-"+String((i*37)%29)
+        if i%4 != 0 {state.remember(id)}
+        if i%6 == 0 {state.toggle(id)}
+        if i%11 == 0 {
+            try state.write(file)
+            state=try AtlasPreferences.load(file)
+        }
+    }
+    try state.write(file)
+    let reread=try AtlasPreferences.load(file)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(reread))
+}
