@@ -616,6 +616,11 @@ if CommandLine.arguments == [CommandLine.arguments[0],"--check-metal-cloud-cache
     catch { FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1) }
 }
 
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-metal-cloud-pipeline"] {
+    do { print(try CloudPipelineSmoke.run());exit(0) }
+    catch { FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1) }
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.setActivationPolicy(.regular)

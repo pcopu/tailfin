@@ -188,3 +188,9 @@ is not enabled; the full sky attenuation, near-field IMC and post-composite ligh
 windscreen rain remain separate work. Air shafts, rain-column attenuation and
 the premultiplied composite now have staged Metal implementations; the scalar
 replay matched 1,152 upstream components within 2.23e-16.
+
+The bounded `swift run -c release --package-path native TailfinMetal --check-metal-cloud-pipeline`
+command is an Apple-only source/texture smoke for staged raw, resolve and
+composite kernels. It verifies an 8×8 clear fixture stays unchanged and that a
+synthetic cloud changes the same texture chain. It does not open a window or
+load user scenery. This check is prepared, not run on the Linux development host.
