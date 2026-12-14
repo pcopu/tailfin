@@ -8,6 +8,7 @@ struct TerrainStreamInput: Sendable {
         let spacing:Double?
         let region:String?
     }
+    let region:FlightRegion?
     let stream:TerrainStream
     let start:SIMD2<Double>
     let yaw:Double
@@ -36,7 +37,7 @@ struct TerrainStreamInput: Sendable {
         let provider=try LocalTerrainTiles(directory:directory)
         let stream=try TerrainStream(anchor:anchor,zoom:c.zoom,spacing:c.spacing ?? 125,capacity:96,
                                      provider:{ address in try provider.read(address) })
-        return TerrainStreamInput(stream:stream,start:region?.spawn ?? .zero,yaw:region?.yaw ?? 0,route:region?.route ?? [])
+        return TerrainStreamInput(region:region,stream:stream,start:region?.spawn ?? .zero,yaw:region?.yaw ?? 0,route:region?.route ?? [])
     }
 }
 

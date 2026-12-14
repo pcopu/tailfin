@@ -8,6 +8,19 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--list-destinations"]) {
     exit(0)
 }
 
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-destination" {
+    do {
+        let root=URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)
+        let selection=try LocalDestinations.select(root:root,identifier:CommandLine.arguments[3])
+        let (scene,_)=try await selection.load()
+        print("\(selection.region.label) | \(selection.region.icao) | \(selection.rolling ? "rolling" : "fixed") | \(scene.mesh.count)² terrain | \(scene.route.count) points | spawn \(scene.spawn.x),\(scene.spawn.y)")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terrain" {
     do {
         let terrain = try OfflineTerrain.load(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
@@ -595,9 +608,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=10 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=12 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?
+            var destinationRoot:URL?, destinationID:String?
             var aircraft: AirframeMesh?
             var profile: FlightAirframe?
             var originalClouds: Bool?
@@ -615,6 +629,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                         throw NSError(domain:"TailfinMetal: --aircraft accepts light or heavy",code:3)
                     }
                     profile=parsed
+                case "--destination-root" where destinationRoot == nil:
+                    destinationRoot=URL(fileURLWithPath:args[i+1],isDirectory:true)
+                case "--destination" where destinationID == nil:
+                    destinationID=args[i+1]
                 case "--terrain" where terrain == nil && streamInput == nil:
                     terrain = try OfflineTerrain.load(directory:url)
                 case "--terrain-stream" where terrain == nil && streamInput == nil:
@@ -632,17 +650,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
             }
+            var stream:TerrainStream?
+            if destinationRoot != nil || destinationID != nil {
+                guard let root=destinationRoot,let id=destinationID,terrain==nil,streamInput==nil
+                else {throw LocalDestinations.Issue.layout}
+                let (scene,rolling)=try await LocalDestinations.select(root:root,identifier:id).load()
+                terrain=scene;stream=rolling
+            }
             if let input=streamInput {
                 let first=try await input.stream.update(around:input.start)
-                terrain=OfflineTerrain.SceneData(mesh:first.mesh,spawn:input.start,yaw:input.yaw,route:input.route,region:nil)
+                terrain=OfflineTerrain.SceneData(mesh:first.mesh,spawn:input.start,yaw:input.yaw,route:input.route,region:input.region)
+                stream=input.stream
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:streamInput?.stream)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream)
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)
-            win.title=streamInput != nil ? "Tailfin Metal · Rolling local terrain" :
-                (terrain == nil ? "Tailfin Metal · Procedural development scene" : "Tailfin Metal · Local elevation tiles")
+            win.title=terrain?.region.map { "Tailfin Metal · "+$0.label } ?? (stream != nil ? "Tailfin Metal · Rolling local terrain" :
+                (terrain == nil ? "Tailfin Metal · Procedural development scene" : "Tailfin Metal · Local elevation tiles"))
             win.contentView = view
             win.center()
             win.makeKeyAndOrderFront(nil)

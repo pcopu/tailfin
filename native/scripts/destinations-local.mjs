@@ -1,0 +1,63 @@
+// End-to-end named destination launch preflight against disposable Terrarium tiles.
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const repo=fileURLToPath(new URL('../..',import.meta.url));
+const root=mkdtempSync(join(tmpdir(),'tailfin-destinations-'));
+const run=(...args)=>spawnSync('swift',['run','--package-path','native','TailfinMetal',...args],
+  {cwd:repo,encoding:'utf8'});
+const regions=[
+  ['swiss-alps','Swiss Alps','LSZS',46.58,7.98,'4200.0,1800.0',8],
+  ['norwegian-fjords','Norway Fjords','ENAL',62.12,7.05,'-29500.0,-5500.0',0],
+  ['sf-bay','SF Bay','KSFO',37.82,-122.46,'2500.0,45500.0',0],
+];
+const tile=Buffer.alloc(256*256*3);
+for(let i=0;i<tile.length;i+=3) {tile[i]=135;tile[i+1]=208;} // 2000 m synthetic plateau
+function rejected(...args) {
+  const out=run('--check-destination',root,...args);
+  assert.equal(out.status,1,out.stderr);
+  assert.equal(out.stdout,'');
+}
+try {
+  for(const [id,label,icao,latitude,longitude,spawn,points] of regions) {
+    const directory=join(root,id), tiles=join(directory,'tiles');
+    mkdirSync(tiles,{recursive:true});
+    writeFileSync(join(tiles,'0-0.rgb'),tile);
+    mkdirSync(join(tiles,'0'));
+    writeFileSync(join(tiles,'0','0-0.rgb'),tile);
+    for(const rolling of [false,true]) {
+      const manifest=join(directory,rolling?'stream.json':'terrain.json');
+      writeFileSync(manifest,JSON.stringify({latitude,longitude,zoom:0,spacing:450,region:id,
+        ...(rolling?{}:{tiles:[{x:0,y:0}]})}));
+      const out=run('--check-destination',root,id);
+      assert.equal(out.status,0,id+' rolling='+rolling+' '+out.stderr);
+      assert.equal(out.stdout.trim(),`${label} | ${icao} | ${rolling?'rolling':'fixed'} | 129² terrain | ${points} points | spawn ${spawn}`);
+      rmSync(manifest);
+    }
+  }
+  const swiss=join(root,'swiss-alps'), other=join(root,'sf-bay'), manifest=join(swiss,'stream.json');
+  const config=JSON.stringify({latitude:46.58,longitude:7.98,zoom:0,spacing:450,region:'swiss-alps'});
+  writeFileSync(manifest,config);
+  writeFileSync(join(swiss,'terrain.json'),config);
+  rejected('swiss-alps'); // ambiguous fixed/rolling
+  rmSync(join(swiss,'terrain.json'));
+  rejected('../swiss-alps');
+  writeFileSync(manifest,JSON.stringify({latitude:37.82,longitude:-122.46,zoom:0,spacing:450,region:'sf-bay'}));
+  rejected('swiss-alps'); // conflicting region in otherwise valid manifest
+  rmSync(manifest);
+  writeFileSync(join(other,'stream.json'),config);
+  symlinkSync(join(other,'stream.json'),manifest);
+  rejected('swiss-alps'); // no manifest symlink imports
+  rmSync(manifest);
+  rmSync(join(swiss,'tiles'),{recursive:true});
+  symlinkSync(join(other,'tiles'),join(swiss,'tiles'),'dir');
+  writeFileSync(manifest,config);
+  rejected('swiss-alps'); // no terrain directory symlink imports
+  console.log('6 named local destinations loaded through fixed/rolling preflight; 5 invalid inputs rejected.');
+} finally {
+  rmSync(root,{force:true,recursive:true});
+}

@@ -1,0 +1,53 @@
+import Foundation
+import TailfinCore
+
+/// App launch routing for caller-supplied terrain; never fetches a remote source.
+enum LocalDestinations {
+    struct Selection {
+        let region:FlightRegion
+        let directory:URL
+        let rolling:Bool
+        func load() async throws -> (OfflineTerrain.SceneData,TerrainStream?) {
+            if rolling {
+                let input=try TerrainStreamInput.open(directory:directory)
+                guard input.region==region else {throw Issue.region}
+                let first=try await input.stream.update(around:input.start)
+                guard first.mesh.height(at:input.start) != nil else {throw Issue.layout}
+                return (OfflineTerrain.SceneData(mesh:first.mesh,spawn:input.start,yaw:input.yaw,
+                                                 route:input.route,region:region),input.stream)
+            }
+            let scene=try OfflineTerrain.load(directory:directory)
+            guard scene.region==region else {throw Issue.region}
+            return (scene,nil)
+        }
+    }
+    enum Issue:LocalizedError {
+        case unknown,layout,region
+        var errorDescription:String? {
+            switch self {
+            case .unknown: "Unknown destination. Use --list-destinations."
+            case .layout: "Expected a local destination folder containing exactly one of terrain.json or stream.json, with regular manifests and a local tiles folder."
+            case .region: "The terrain manifest's region must match the selected destination."
+            }
+        }
+    }
+
+    static func select(root:URL, identifier:String) throws -> Selection {
+        guard let region=FlightRegion(rawValue:identifier) else {throw Issue.unknown}
+        let parent=root.standardizedFileURL.resolvingSymlinksInPath()
+        let child=parent.appendingPathComponent(region.rawValue,isDirectory:true)
+        let tileDir=child.appendingPathComponent("tiles",isDirectory:true)
+        for directory in [child,tileDir] {
+            let info=try directory.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+            guard directory.resolvingSymlinksInPath().path==directory.path,
+                  info.isDirectory==true,info.isSymbolicLink != true else {throw Issue.layout}
+        }
+        let contents=try FileManager.default.contentsOfDirectory(atPath:child.path)
+        let local=contents.contains("terrain.json"), rolling=contents.contains("stream.json")
+        guard local != rolling else {throw Issue.layout}
+        let manifest=child.appendingPathComponent(local ? "terrain.json" : "stream.json")
+        let info=try manifest.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true else {throw Issue.layout}
+        return Selection(region:region,directory:child,rolling:rolling)
+    }
+}

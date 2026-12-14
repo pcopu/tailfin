@@ -232,4 +232,15 @@ reverse-Z round trips. The palette and atmosphere input replay adds 4,992
 linear-sRGB values and 2,856 control values compared with upstream. Both
 offscreen Apple gates remain required before the native graph is enabled.
 
+### Named local destinations
+
+Use one root directory with a subfolder named `swiss-alps`, `norwegian-fjords`, or `sf-bay`. Each subfolder needs its matching `region` in either `terrain.json` (fixed) or `stream.json` (rolling), not both, plus the corresponding local `tiles` layout described above. No map or search provider is contacted.
+
+```sh
+swift run --package-path native TailfinMetal --check-destination /path/to/destinations swiss-alps
+swift run --package-path native TailfinMetal --destination-root /path/to/destinations --destination swiss-alps
+```
+
+The headless check runs on Linux and macOS and verifies the same loader the window uses. It rejects mismatched destinations instead of launching another region. `node native/scripts/destinations-local.mjs` exercises all three destinations in both modes using synthetic terrain. The interactive window still requires macOS and Metal. This is a local preset selector, not the global Atlas, geocoding, or shared Flyby links.
+
 The staged HDR path fits its offscreen scene and depth to the existing quality budget before either clear or cloudy rendering, then presents at the drawable’s original size. On a 2× 1000×650 point window, the portable fitting check selects 1412×917 (Performance), 1894×1231 (Balanced), or the full 2000×1300 (High/Ultra). The live default path is unchanged; the Apple GPU presentation and cloud shaders remain unverified.
