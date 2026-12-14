@@ -1,0 +1,118 @@
+#if os(macOS)
+import Foundation
+import AVFoundation
+import TailfinCore
+
+/// An opt-in local audio adapter. No asset URLs or outbound requests.
+@MainActor final class FlightAudioMetal {
+    private struct Voice {
+        let player:AVAudioPlayerNode
+        let speed:AVAudioUnitVarispeed
+        let band:AVAudioUnitEQ
+        func aim(volume:Double,rate:Double=1,pan:Double=0,hz:Double?=nil) {
+            player.volume=Float(max(0,min(1,volume)))
+            player.pan=Float(max(-1,min(1,pan)))
+            speed.rate=Float(max(0.25,min(4,rate)))
+            if let hz {band.bands[0].frequency=Float(max(20,min(18_000,hz)))}
+        }
+    }
+    private let engine:AVAudioEngine
+    private let fan:[Voice],wind:Voice,piston:Voice,cabin:Voice
+    private let hasPiston,hasCabin:Bool
+    private var playing=false
+    private var lastUpdate = -1.0
+    enum Issue:Error {case format,asset}
+
+    init(localAssets:URL?)throws {
+        guard let format=AVAudioFormat(standardFormatWithSampleRate:48_000,channels:1),
+              let harmonic=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2400),
+              let noise=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:96_000),
+              let tone=harmonic.floatChannelData?[0],let air=noise.floatChannelData?[0]
+        else {throw Issue.format}
+        harmonic.frameLength=2400
+        for i in 0..<2400 {
+            let phase=Double(i)*2*Double.pi*40/48_000
+            tone[i]=Float(FlightAudio.fanPartials.reduce(0) { $0+$1.1*sin(phase*Double($1.0)) }*0.29)
+        }
+        noise.frameLength=96_000
+        var state:UInt32=85,brown=0.0
+        for i in 0..<96_000 {
+            state=1664525 &* state &+ 1013904223
+            let n=Double(state>>8)/8_388_608-1
+            brown=(brown+0.025*n)/1.025
+            let edge=min(1,Double(min(i,95_999-i))/480)
+            air[i]=Float(2.8*brown*edge)
+        }
+        let engine=AVAudioEngine()
+        self.engine=engine
+        func make(_ loop:AVAudioPCMBuffer,filter:Bool=false)->Voice {
+            let player=AVAudioPlayerNode(),rate=AVAudioUnitVarispeed(),eq=AVAudioUnitEQ(numberOfBands:1)
+            for node in [player,rate,eq] as [AVAudioNode] {engine.attach(node)}
+            eq.bands[0].filterType = .bandPass
+            eq.bands[0].frequency=109
+            eq.bands[0].bandwidth=1.25
+            eq.bands[0].bypass = !filter
+            engine.connect(player,to:rate,format:loop.format)
+            engine.connect(rate,to:eq,format:loop.format)
+            engine.connect(eq,to:engine.mainMixerNode,format:loop.format)
+            player.volume=0
+            player.scheduleBuffer(loop,at:nil,options:.loops)
+            return Voice(player:player,speed:rate,band:eq)
+        }
+        func local(_ name:String,overlap:Double)throws -> AVAudioPCMBuffer? {
+            guard let localAssets else {return nil}
+            let base=localAssets.standardizedFileURL.resolvingSymlinksInPath()
+            let url=base.appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath:url.path) else {return nil}
+            let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+            guard info.isRegularFile==true,info.isSymbolicLink != true,let bytes=info.fileSize,(1...12_000_000).contains(bytes)
+            else {throw Issue.asset}
+            let file=try AVAudioFile(forReading:url)
+            let format=file.processingFormat
+            guard (1...2).contains(format.channelCount),(8_000...48_000).contains(format.sampleRate),
+                  file.length>0,Double(file.length)<=format.sampleRate*45,
+                  let pcm=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(file.length))
+            else {throw Issue.asset}
+            try file.read(into:pcm)
+            let frames=Int(pcm.frameLength)
+            let shortened=frames-FlightAudio.overlapLength(frames:frames,sampleRate:format.sampleRate,seconds:overlap)
+            guard shortened>0,let from=pcm.floatChannelData,
+                  let loop=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(shortened)),
+                  let to=loop.floatChannelData else {throw Issue.asset}
+            loop.frameLength=AVAudioFrameCount(shortened)
+            for channel in 0..<Int(format.channelCount) {
+                let data=Array(UnsafeBufferPointer(start:from[channel],count:frames))
+                FlightAudio.overlapLoop(data,sampleRate:format.sampleRate,seconds:overlap).withUnsafeBufferPointer {
+                    to[channel].update(from:$0.baseAddress!,count:shortened)
+                }
+            }
+            return loop
+        }
+        let recordedPiston=try local("piston.mp3",overlap:0.59),recordedCabin=try local("cabin.mp3",overlap:1.12)
+        hasPiston=recordedPiston != nil;hasCabin=recordedCabin != nil
+        fan=[make(harmonic),make(harmonic)];wind=make(noise,filter:true)
+        piston=make(recordedPiston ?? harmonic);cabin=make(recordedCabin ?? noise,filter:true)
+        engine.mainMixerNode.outputVolume=0.25
+    }
+
+    func toggle()throws {
+        if playing {engine.pause();playing=false;return}
+        try engine.start()
+        for v in fan+[wind,piston,cabin] where !v.player.isPlaying {v.player.play()}
+        playing=true;lastUpdate = -1
+    }
+
+    func update(_ t:FlightAudio.Targets,now:Double,paused:Bool) {
+        guard playing,now-lastUpdate>=0.045 else {return}
+        lastUpdate=now
+        engine.mainMixerNode.outputVolume=paused ? 0.06 : 0.25
+        for i in fan.indices {
+            let f=t.fans[i]
+            fan[i].aim(volume:f.level*f.tone,rate:f.hz/40,pan:f.pan)
+        }
+        wind.aim(volume:(t.flow+t.speed*0.25)*t.windGain,hz:t.windHz)
+        piston.aim(volume:t.pistonGain*(hasPiston ? 0.40 : 0.16),rate:hasPiston ? t.pistonRate : t.chopHz/40)
+        cabin.aim(volume:t.cabinGain*(hasCabin ? 0.30 : 0.10),hz:165)
+    }
+}
+#endif

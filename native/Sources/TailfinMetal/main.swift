@@ -325,12 +325,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let geoAnchor:GeoAnchor?
     private let openingFlyby:PreparedFlyby?
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
+    private let flightSound:FlightAudioMetal?
     private let album:FlightAlbum?
     private var photographRequested=false,photographInFlight=false
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · O open folder · V revisit latest")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · O open folder · V revisit latest\nWith audio enabled: U toggle audio")
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -346,10 +347,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil) throws {
         self.terrainStream=terrainStream
         geoAnchor=terrain?.anchor
         self.album=album
+        self.flightSound=flightSound
         self.openingFlyby=openingFlyby
         self.profile=profile
         let mesh = terrain?.mesh
@@ -472,6 +474,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
         if !event.isARepeat {
+            if event.keyCode==32,let flightSound {
+                do {try flightSound.toggle()} catch {photoStatus="\nAudio unavailable: "+error.localizedDescription}
+                return
+            }
             if event.keyCode==40,album != nil,!photographInFlight {
                 photographRequested=true
                 return
@@ -685,6 +691,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             up=simd_cross(right,forward)
             fov=Float(pose.fovDegrees)
         }
+        if let flightSound {
+            let d=flight.instruments
+            let ahead=SIMD3<Float>(-sin(Float(flight.yaw)),0,-cos(Float(flight.yaw)))
+            let listener=eye-body
+            let front=max(0,Double(simd_dot(listener,ahead))/max(1,Double(simd_length(listener))))
+            flightSound.update(FlightAudio.targets(aircraft:profile,mode:camera.mode,ias:d.indicatedKnots,rpm:d.rpm,throttle:d.throttle,
+                bank:d.rollDegrees,inCloud:inCloud,weather:weather,rain:style.rainIntensity,front:front),now:now,paused:paused)
+        }
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)
         let light=flybySun.map(Daylight.direction(for:)) ?? daylight.direction
@@ -786,16 +800,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=14 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=18 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var destinationRoot:URL?, destinationID:String?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
+            var enableAudio=false,audioDirectory:URL?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--flight-audio" where !enableAudio && args[i+1]=="enabled":
+                    enableAudio=true
+                case "--audio-directory" where audioDirectory == nil:
+                    audioDirectory=URL(fileURLWithPath:args[i+1],isDirectory:true)
                 case "--revisit-photo" where photoID == nil:
                     guard let id=UUID(uuidString:args[i+1]) else {throw FlightAlbum.Issue.badRecord}
                     photoID=id
@@ -873,8 +892,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 profile=plan.aircraft
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
+            guard audioDirectory==nil || enableAudio else {throw FlightAudioMetal.Issue.asset}
+            let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory) : nil
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound)
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],

@@ -817,3 +817,27 @@ if CommandLine.arguments.contains("--framed-flyby") {
     let frames=codes.map(FlightPlaceCode.decodeFrame)
     FileHandle.standardOutput.write(try JSONEncoder().encode(frames))
 }
+
+if CommandLine.arguments.contains("--flight-audio-controls") {
+    var rows=[FlightAudio.Targets]()
+    let aircraft:[FlightAirframe?]=[nil,.light,.heavy]
+    for (kind,vehicle) in aircraft.enumerated() {
+        for mode in FlightCameraMode.allCases {
+            for i in 0..<12 {
+                let n=Double(i),weather:Weather=i%2==0 ? .imcStorm : .skyClear
+                rows.append(FlightAudio.targets(aircraft:vehicle,mode:mode,ias:n*32,rpm:n*290,throttle:n/9,
+                    bank:n*7-20,inCloud:n/16,weather:weather,rain:(n-2)/8,front:Double(kind+i%3)/4))
+            }
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}
+
+if CommandLine.arguments.contains("--flight-audio-loops") {
+    let reports=[(0,8000.0,0.59),(31,44100,0.59),(519,48000,1.12),(51_200,48000,0.59),(123_456,44100,1.12)]
+        .map { n,rate,seconds in
+            FlightAudio.overlapLoop((0..<n).map {Float(($0*61)%1021-510)/512},sampleRate:rate,seconds:seconds)
+                .map { $0.bitPattern }
+        }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(reports))
+}
