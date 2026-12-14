@@ -55,7 +55,7 @@ import TailfinCore
         if let bad=draft.invalid.first, !composing {
             let labels=[t("studio.airline"),"GitHub","X"]
             status.stringValue=labels[bad.rawValue]+": "+(bad.clean(draft[bad].text).unicodeScalars.count>bad.limit ?
-                t("studio.limit").replacingOccurrences(of:"{limit}",with:String(bad.limit)) : t("studio.invalid"))
+                t("studio.limit").replacingOccurrences(of:"{{limit}}",with:String(bad.limit)) : t("studio.invalid"))
         } else {
             status.stringValue=selection == nil ? "Export for local baking. The draft alone does not repaint the aircraft." :
                 "A matching prepared aircraft is available."
@@ -71,7 +71,8 @@ import TailfinCore
         let actions=NSStackView(views:[
             NSButton(title:"TAILFIN",target:self,action:#selector(brand)),NSButton(title:"Felix Yang",target:self,action:#selector(creator)),
             NSButton(title:t("studio.hide"),target:self,action:#selector(hide)),NSButton(title:t("studio.factory"),target:self,action:#selector(factory))])
-        let p=NSStackView(views:[swatch,actions]+inputs.indices.map{NSStackView(views:[toggles[$0],inputs[$0]])}+[status])
+        let rows:[NSView]=inputs.indices.map{NSStackView(views:[toggles[$0],inputs[$0]])}
+        let p=NSStackView(views:[swatch,actions]+rows+[status])
         p.orientation = .vertical;p.alignment = .leading;p.spacing=9
         for input in inputs {input.widthAnchor.constraint(equalToConstant:260).isActive=true}
         status.widthAnchor.constraint(lessThanOrEqualToConstant:420).isActive=true

@@ -175,6 +175,8 @@ if CommandLine.arguments.contains("--flight-hub-source") {
         let daylight:[String:[Double]]
         let surfaces:[[String]]
         let solar:[[Double]]
+        let rates:[Double]
+        let rateSteps:[[Double]]
     }
     let maps=Dictionary(uniqueKeysWithValues:FlightLanguage.tags.map { tag in
         let labels=Dictionary(uniqueKeysWithValues:FlightLanguage.keys.map {($0,FlightLanguage.text($0,locale:tag))})
@@ -186,10 +188,15 @@ if CommandLine.arguments.contains("--flight-hub-source") {
     for x in [-100.0,-12,0,12,65,320] {for y in [-721.0,-360,-60,0,359,360,720.5] {
         draft.setSun(elevation:x,azimuth:y);solar.append([draft.sun.x,draft.sun.y])
     }}
+    let steps=[0.0,0.001,0.016,0.049,0.05,0.075,0.1,0.12,0.25,1,300].flatMap { time in
+        FlightPlaybackRate.options.flatMap { rate in
+            [false,true].map { paused in [time,rate,paused ? 1.0 : 0.0,FlightPlaybackRate.delta(seconds:time,rate:rate,paused:paused)]}
+        }
+    }
     let report=View(tags:FlightLanguage.tags,names:FlightLanguage.names,tabs:FlightHubSettings.tabOrder,
        weather:FlightHubSettings.weather.map(\.rawValue),strings:maps,
        daylight:Dictionary(uniqueKeysWithValues:Daylight.allCases.map {($0.rawValue,[$0.anglesDegrees.x,$0.anglesDegrees.y])}),
-       surfaces:[FlightHubSettings.visibleTabs(audio:false,album:false),FlightHubSettings.visibleTabs(audio:true,album:true)],solar:solar)
+       surfaces:[FlightHubSettings.visibleTabs(audio:false,album:false),FlightHubSettings.visibleTabs(audio:true,album:true)],solar:solar,rates:FlightPlaybackRate.options,rateSteps:steps)
     FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
 }
 

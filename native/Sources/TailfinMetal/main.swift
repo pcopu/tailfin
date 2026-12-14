@@ -731,6 +731,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var nextStreamRequest=0.0
     private var keys = Set<String>()
     private var paused=false, showControls=true
+    private var flightRate=FlightPlaybackRate.standard
     private let geoAnchor:GeoAnchor?
     private var courseStart:TimedCourse?,course:TimedCourse?
     private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
@@ -1018,7 +1019,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
                     altitude:flight.selectedAltitude,camera:camera.mode,weather:weather,daylight:daylight,
                     sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
-                    effects:flightSound?.effectsVolume,music:flightSound?.radioVolume)
+                    effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
                                          rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache)
                 do {
@@ -1028,7 +1029,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         if let album,let path=try LocalPhotoHandoff(album:album).run(){photoStatus="\nSaved "+path.lastPathComponent}
                     case .apply(let next):
                         if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
-                        handling=next.flight;flashOverride=nil
+                        handling=next.flight;flashOverride=nil;flightRate=next.rate
                         flight.setAutopilot(next.autopilot)
                         flight.setFlaps(next.flaps)
                         if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
@@ -1162,7 +1163,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         worldTask?.cancel()
         surface=initialSurface;oldSurface=nil;surfaceBlend=nil
         terrainIssue=false;nextStreamRequest=0
-        paused=false;elapsed=0;weatherTravel = .zero;thunder=FlightThunder.Clock();lightningCell=nil
+        paused=false;elapsed=0;flightRate=FlightPlaybackRate.standard;last=nil;weatherTravel = .zero;thunder=FlightThunder.Clock();lightningCell=nil
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
         survey=SurveyCamera();surveySubject=nil
         keys.removeAll();flybySun=nil;flybyCoverage=nil
@@ -1254,7 +1255,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             flight=frame.flight;camera=frame.camera
             dt=1/Double(take.clock);elapsed=Double(captureIndex+1)/Double(take.clock)
         } else {
-            dt=paused ? 0 : min(0.05,max(0,now-(last ?? now)));elapsed+=dt
+            dt=FlightPlaybackRate.delta(seconds:now-(last ?? now),rate:flightRate,paused:paused);elapsed+=dt
         }
         last=now
         let axes=FlightKeyboard.axes(keys)

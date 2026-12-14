@@ -381,3 +381,9 @@ Optionally supply an existing cache parent with `--world-tile-cache DIR` alongsi
 
 Open **Edit Paint** in the Hangar to select the original aircraft-specific paint, edit/toggle airline, GitHub and X markings, use the TAILFIN or Felix presets, hide all markings, or reset to factory. Visible invalid markings block saving; hidden text follows the original normalization. An exact already-prepared finish can be selected directly and is recorded only after verified boarding. Otherwise export the finish JSON, pass it to the local livery baker, then install its output with `prepare-hangar-variant.mjs` and reopen the Hangar. Export does not overwrite an existing file, repaint the active model, or save an unavailable finish as a flown aircraft. This is a draft/preparation workflow, not the upstream live 3D studio. The Dot validated 170 editor transitions against the pinned original source for both aircraft; the AppKit path has been syntax-parsed, not run on macOS.
 
+
+
+### Simulation rate
+
+Flight Hub > Flight has the original session-only **Simulation Rate** options (0.25×, 0.5×, 1×, 1.5×, 2×). The native live viewport matches the upstream elapsed-time clamp and pause rule; the flight integrator retains its own bounded timestep. Reset restores 1×; fixed-time showcase export is not rescaled. The Dot checked 110 clock cases against the original live viewport expression and 897 original localized menu strings. The AppKit picker was syntax-checked only.
+

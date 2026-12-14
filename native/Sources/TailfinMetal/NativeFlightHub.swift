@@ -9,6 +9,7 @@ import TailfinCore
     }
     private let box=NSAlert(),tabs=NSTabView(),language=NSPopUpButton(frame:.zero,pullsDown:false)
     private let trim=NSPopUpButton(frame:.zero,pullsDown:false),flaps=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let rate=NSPopUpButton(frame:.zero,pullsDown:false)
     private let camera=NSPopUpButton(frame:.zero,pullsDown:false),weather=NSPopUpButton(frame:.zero,pullsDown:false)
     private let daylight=NSPopUpButton(frame:.zero,pullsDown:false),flashes=NSPopUpButton(frame:.zero,pullsDown:false)
     private let autopilot=NSButton(checkboxWithTitle:"",target:nil,action:nil)
@@ -99,6 +100,11 @@ import TailfinCore
             let selected=p.indexOfSelectedItem
             p.removeAllItems();p.addItems(withTitles:keys.map(t));p.selectItem(at:selected)
         }
+        let index=rate.indexOfSelectedItem,number=NumberFormatter()
+        number.locale=Locale(identifier:locale);number.maximumFractionDigits=2
+        rate.removeAllItems()
+        rate.addItems(withTitles:FlightPlaybackRate.options.map {(number.string(from:NSNumber(value:$0)) ?? String($0))+"×"})
+        rate.selectItem(at:index>=0 ? index : (FlightPlaybackRate.options.firstIndex(of:original.rate) ?? 2))
         flashes.item(at:0)?.title="System Reduce Motion"
         flashes.item(at:2)?.title="Full lightning effects"
         for item in tabs.tabViewItems {
@@ -147,7 +153,7 @@ import TailfinCore
             slider.widthAnchor.constraint(equalToConstant:230).isActive=true
         }
         tab("flight",[autopilot,row("flight.response",trim),level,row("flight.flaps",flaps),
-                      row("flight.selected",altitude),row("flight.camera",camera)])
+                      row("flight.selected",altitude),row("flight.rate",rate),row("flight.camera",camera)])
         tab("conditions",[row("sky.weather",weather),row("sky.time",daylight),row("sky.elevation",elevation),
                            row("sky.direction",azimuth),row("sky.cover",coverage),row("sky.reduce",flashes)])
         if original.effects != nil {tab("audio",[row("radio.effects",effects),row("radio.music",music)])}
@@ -170,6 +176,7 @@ import TailfinCore
         var next=original
         let soft:Bool?=flashes.indexOfSelectedItem==0 ? nil : flashes.indexOfSelectedItem==1
         next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:soft,language:selectedLanguage)
+        if let speed=FlightPlaybackRate.options[safe:rate.indexOfSelectedItem] {next.rate=speed}
         next.autopilot=autopilot.state == .on;next.flaps=wing
         if altitude.doubleValue != original.altitude {next.altitude=min(12000,max(4000,(altitude.doubleValue/1000).rounded()*1000))}
         next.camera=camera;next.weather=weather;next.daylight=day

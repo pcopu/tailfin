@@ -42,6 +42,16 @@ public enum FlightLanguage {
     public static var keys:[String] {FlightHubStrings.local["en"]?.keys.sorted() ?? []}
 }
 
+/// The live viewport clock; the flight integrator retains its own original step clamp.
+public enum FlightPlaybackRate {
+    public static let options=[0.25,0.5,1.0,1.5,2.0]
+    public static let standard=1.0
+    public static func delta(seconds:Double,rate:Double,paused:Bool)->Double {
+        guard !paused,seconds.isFinite,seconds>0,options.contains(rate) else {return 0}
+        return min(seconds,0.1)*rate
+    }
+}
+
 public struct FlightHubSettings {
     public static let weather:[Weather]=[.skyClear,.goldenCumulus,.clearAlpine,.overcastRain,.thunderstorm,.imcStorm]
     public static let altitudeRange=4000.0...12000.0
@@ -60,13 +70,14 @@ public struct FlightHubSettings {
     public var sun:SIMD2<Double>
     public var coverage:Double
     public var hud:Bool
+    public var rate:Double
     public var effects,music:Double?
 
     public init(flight:FlightHandling,autopilot:Bool,flaps:Double,altitude:Double,camera:FlightCameraMode,
-                weather:Weather,daylight:Daylight,sun:SIMD2<Double>,coverage:Double,hud:Bool,effects:Double?,music:Double?) {
+                weather:Weather,daylight:Daylight,sun:SIMD2<Double>,coverage:Double,hud:Bool,effects:Double?,music:Double?,rate:Double=FlightPlaybackRate.standard) {
         self.flight=flight;self.autopilot=autopilot;self.flaps=flaps;self.altitude=altitude;self.camera=camera
         self.weather=weather;self.daylight=daylight;self.sun=sun;self.coverage=coverage;self.hud=hud
-        self.effects=effects;self.music=music
+        self.effects=effects;self.music=music;self.rate=rate
     }
     public mutating func changeDaylight(_ next:Daylight) {
         daylight=next;sun=next.anglesDegrees

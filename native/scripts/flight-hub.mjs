@@ -18,6 +18,14 @@ assert.deepEqual(result.tabs,[...tabs.matchAll(/\['([^']+)'/g)].map(m=>m[1]));
 assert.deepEqual(result.surfaces,[['flight','conditions','graphics'],['flight','conditions','audio','graphics','album']]);
 assert.deepEqual(result.weather,weather.WEATHER_OPTIONS.map(v=>v.id));
 assert.deepEqual(result.daylight,Object.fromEntries(weather.TIME_OF_DAY_PRESETS.map(v=>[v.id,[v.sunElevation,v.sunAzimuth]])));
+const flight=read('src/ui/menu/FlightOptions.tsx');
+assert.deepEqual(result.rates,JSON.parse(flight.match(/const speeds = (\[[^\]]+\])/)[1]));
+assert(flight.includes('viewportControls.setTimeScale(1)'));
+const clock=read('src/engine/three/ThreeWebGPUViewport.tsx').match(/const dt = (vp.paused[^;]+);/)[1];
+const originalStep=new Function('vp','rawDeltaMs','return '+clock);
+assert.equal(result.rateSteps.length,110);
+for(const [seconds,timeScale,paused,dt] of result.rateSteps)
+  assert.equal(dt,originalStep({paused:!!paused,timeScale},seconds*1000));
 const cases=[[],['zh'],['zh-HK'],['zh-MO'],['zh-Hant-CN'],['zh-Hans-TW'],['pt-PT','es'],
   ['en_US','fr-FR'],['ru-u-ca-gregory'],['zh-u-ca-gregory'],['de-de','fr'],['??','ko-KR'],
   ['de-1901-1901','ja'],['en-a-ab-a-aa','ko'],['zh-x-test'],['eng','pl'],['zho-TW'],['cmn-Hant'],
@@ -46,4 +54,4 @@ try {
   assert.equal(execFileSync(metal,['--flight-language',file,'auto'],{encoding:'utf8'}).trim(),'auto');
   assert.equal(JSON.parse(readFileSync(file)).language,undefined);
 }finally{rmSync(folder,{recursive:true,force:true});}
-console.log(`Native Flight Hub: ${count} pinned language decisions, ${Object.values(result.strings).reduce((n,v)=>n+Object.keys(v).length,0)} exact menu strings, 42 solar choices and original tab/weather order.`);
+console.log(`Native Flight Hub: ${count} pinned language decisions, ${Object.values(result.strings).reduce((n,v)=>n+Object.keys(v).length,0)} exact menu strings, 42 solar choices, 110 simulation clock cases and original tab/weather order.`);
