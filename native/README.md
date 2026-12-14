@@ -393,3 +393,9 @@ Flight Hub > Flight has the original session-only **Simulation Rate** options (0
 
 Flight Hub > Graphics exposes the original shared Aircraft, Volumetric Clouds, Real-Earth Terrain and Weather Effects switches. They start enabled and are session-only. Aircraft/land visibility does not remove flight physics or local terrain streaming. Cloud visibility gates legacy raymarch and HDR work and invalidates cloud history; weather effects gates the HDR rain column and electrical effects separately. Clear-cloud thunderstorms can still encode depth and lightning on the opt-in HDR path; IMC electrical effects require active clouds. Thunder is cleared when disabled; the original IMC rain floor still applies independently inside the audio mixer. No separate ocean control is offered because the native terrain draw does not have a separate endless-ocean layer. Existing renderer and asset defaults are unchanged. Dot replay compares 768 pinned upstream combinations and four pass schedules; no Apple SDK or visual validation performed.
 
+
+
+### Live HDR quality
+
+When the experimental HDR renderer is explicitly enabled, Flight Hub > Graphics exposes the original Auto, Performance, Balanced, High and Ultra modes. Auto uses the original frame-time controller with native live presentation-loop samples; resize/reconfiguration keeps the native scene caps and resets history on a tier change. An explicit setting is retained with the existing local `--handling` file (or `--flight-render-quality FILE MODE`); `default` clears it. Without a preference, existing fixed Balanced behavior and legacy renderer selection are unchanged. Showcase remains fixed Balanced. Replay compared 1,536 upstream cloud-size fields, 83 quality decisions and initial mode states exactly. No Metal timing, Apple GPU, or macOS UI claim.
+

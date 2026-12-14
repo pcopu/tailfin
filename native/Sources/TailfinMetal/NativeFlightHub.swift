@@ -14,6 +14,7 @@ import TailfinCore
     private let daylight=NSPopUpButton(frame:.zero,pullsDown:false),flashes=NSPopUpButton(frame:.zero,pullsDown:false)
     private let autopilot=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let level=NSButton(checkboxWithTitle:"",target:nil,action:nil),hud=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let qualityMenu=NSPopUpButton(frame:.zero,pullsDown:false)
     private let aircraft=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let clouds=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let terrain=NSButton(checkboxWithTitle:"",target:nil,action:nil)
@@ -27,10 +28,11 @@ import TailfinCore
     private let heavy:Bool
     private let hasAlbum:Bool
     private let rendering:String
+    private let quality:FlightQuality.Controller?
     private let tileCache:LocalTileDiskCache?
 
-    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil) {
-        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache
+    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil) {
+        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
         azimuth=NSSlider(value:draft.sun.y,minValue:0,maxValue:359,target:nil,action:nil)
@@ -109,6 +111,9 @@ import TailfinCore
         rate.removeAllItems()
         rate.addItems(withTitles:FlightPlaybackRate.options.map {(number.string(from:NSNumber(value:$0)) ?? String($0))+"×"})
         rate.selectItem(at:index>=0 ? index : (FlightPlaybackRate.options.firstIndex(of:original.rate) ?? 2))
+        if let quality, original.flight.quality == .auto {
+            qualityMenu.item(at:0)?.title=t("quality.auto")+" · "+t("quality."+quality.level.rawValue)
+        }
         flashes.item(at:0)?.title="System Reduce Motion"
         flashes.item(at:2)?.title="Full lightning effects"
         for item in tabs.tabViewItems {
@@ -168,6 +173,14 @@ import TailfinCore
         var renderingControls:[NSView]=[hud,row("graphics.rendering",NSTextField(labelWithString:rendering)),
                                         label("graphics.layers"),aircraft,clouds,terrain,weatherFx]
         if tileCache != nil {renderingControls.append(NSButton(title:"Map cache…",target:self,action:#selector(manageCache)))}
+        if let quality {
+            let options=FlightQuality.Preference.allCases,active=original.flight.quality ?? .balanced
+            choose(qualityMenu,options.map {"quality."+$0.rawValue},options.firstIndex(of:active) ?? 2)
+            renderingControls.insert(row("graphics.title",qualityMenu),at:1)
+            if let ms=quality.measured {
+                renderingControls.insert(row("graphics.frame",NSTextField(labelWithString:String(format:"%.1f ms",ms))),at:2)
+            }
+        }
         tab("graphics",renderingControls)
         if hasAlbum {tab("album",[label("tabs.album"),label("menu.photograph")])}
         tabs.widthAnchor.constraint(equalToConstant:520).isActive=true
@@ -184,7 +197,10 @@ import TailfinCore
               let day=Daylight.allCases[safe:daylight.indexOfSelectedItem] else {return .cancel}
         var next=original
         let soft:Bool?=flashes.indexOfSelectedItem==0 ? nil : flashes.indexOfSelectedItem==1
-        next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:soft,language:selectedLanguage)
+        next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:soft,
+                                   language:selectedLanguage,quality:original.flight.quality)
+        if quality != nil,let option=FlightQuality.Preference.allCases[safe:qualityMenu.indexOfSelectedItem],
+           option != (original.flight.quality ?? .balanced) {next.flight.quality=option}
         if let speed=FlightPlaybackRate.options[safe:rate.indexOfSelectedItem] {next.rate=speed}
         next.autopilot=autopilot.state == .on;next.flaps=wing
         if altitude.doubleValue != original.altitude {next.altitude=min(12000,max(4000,(altitude.doubleValue/1000).rounded()*1000))}

@@ -807,8 +807,10 @@ if CommandLine.arguments.contains("--cloud-quality") {
         let ms=i%128==0 ? 240.0 : i<950 ? 51 : i<2400 ? 39 : i<6900 ? 10 : 12
         if c.observe(ms) { states.append([Double(i),Double(FlightQuality.allCases.firstIndex(of:c.level)!),c.measured!]) }
     }
-    struct QualityResults:Encodable { let sizes:[Int],states:[[Double]] }
-    FileHandle.standardOutput.write(try JSONEncoder().encode(QualityResults(sizes:sizes,states:states)))
+    struct QualityResults:Encodable { let sizes:[Int],states:[[Double]];let initial:[String:String] }
+    let options:[FlightQuality.Preference?]=[nil]+FlightQuality.Preference.allCases.map(Optional.some)
+    let initial=Dictionary(uniqueKeysWithValues:options.map {($0?.rawValue ?? "default",FlightQuality.Preference.controller($0).level.rawValue)})
+    FileHandle.standardOutput.write(try JSONEncoder().encode(QualityResults(sizes:sizes,states:states,initial:initial)))
 }
 
 if CommandLine.arguments.contains("--cloud-frame-schedule") {

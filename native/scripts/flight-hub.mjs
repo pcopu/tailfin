@@ -53,5 +53,15 @@ try {
   assert.notEqual(spawnSync(metal,['--flight-language',file,'unsupported']).status,0);
   assert.equal(execFileSync(metal,['--flight-language',file,'auto'],{encoding:'utf8'}).trim(),'auto');
   assert.equal(JSON.parse(readFileSync(file)).language,undefined);
+  const choice=(...args)=>execFileSync(metal,['--flight-render-quality',file,...args],{encoding:'utf8'}).trim();
+  assert.equal(choice(),'default');
+  for(const mode of ['auto','performance','balanced','high','ultra']) {
+    assert.equal(choice(mode),mode);assert.equal(choice(),mode);
+    assert.equal(JSON.parse(readFileSync(file)).quality,mode);
+  }
+  assert.notEqual(spawnSync(metal,['--flight-render-quality',file,'unknown']).status,0);
+  assert.equal(choice(),'ultra');
+  assert.equal(choice('default'),'default');
+  assert.equal(JSON.parse(readFileSync(file)).quality,undefined);
 }finally{rmSync(folder,{recursive:true,force:true});}
 console.log(`Native Flight Hub: ${count} pinned language decisions, ${Object.values(result.strings).reduce((n,v)=>n+Object.keys(v).length,0)} exact menu strings, 42 solar choices, 110 simulation clock cases and original tab/weather order.`);

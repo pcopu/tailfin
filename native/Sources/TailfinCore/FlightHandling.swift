@@ -12,9 +12,10 @@ public struct FlightHandling:Codable,Sendable,Equatable {
     public var autoLevel:Bool
     public var reduceFlashes:Bool?
     public var language:String?
+    public var quality:FlightQuality.Preference?
     private let version:Int
-    public init(turnResponse:Response = .standard,autoLevel:Bool=true,reduceFlashes:Bool?=nil,language:String?=nil) {
-        self.turnResponse=turnResponse;self.autoLevel=autoLevel;self.reduceFlashes=reduceFlashes;self.language=language;version=1
+    public init(turnResponse:Response = .standard,autoLevel:Bool=true,reduceFlashes:Bool?=nil,language:String?=nil,quality:FlightQuality.Preference?=nil) {
+        self.turnResponse=turnResponse;self.autoLevel=autoLevel;self.reduceFlashes=reduceFlashes;self.language=language;self.quality=quality;version=1
     }
     public enum Issue:LocalizedError {
         case invalid
@@ -29,13 +30,14 @@ public struct FlightHandling:Codable,Sendable,Equatable {
             init?(intValue:Int){return nil}
         }
         let any=try decoder.container(keyedBy:Key.self)
-        guard Set(any.allKeys.map(\.stringValue)).isSubset(of:["turnResponse","autoLevel","reduceFlashes","language","version"]) else {throw Issue.invalid}
+        guard Set(any.allKeys.map(\.stringValue)).isSubset(of:["turnResponse","autoLevel","reduceFlashes","language","quality","version"]) else {throw Issue.invalid}
         let c=try decoder.container(keyedBy:CodingKeys.self)
         if c.contains(.version),try c.decode(Int.self,forKey:.version) != 1 {throw Issue.invalid}
         self.init(turnResponse:(try? c.decode(Response.self,forKey:.turnResponse)) ?? .standard,
                   autoLevel:(try? c.decode(Bool.self,forKey:.autoLevel)) ?? true,
                   reduceFlashes:try? c.decode(Bool.self,forKey:.reduceFlashes),
-                  language:(try? c.decode(String.self,forKey:.language)).flatMap { FlightLanguage.tags.contains($0) ? $0 : nil })
+                  language:(try? c.decode(String.self,forKey:.language)).flatMap { FlightLanguage.tags.contains($0) ? $0 : nil },
+                  quality:try? c.decode(FlightQuality.Preference.self,forKey:.quality))
     }
 
     public static func load(_ file:URL)throws -> Self {

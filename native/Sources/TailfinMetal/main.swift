@@ -71,6 +71,20 @@ if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--f
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--flight-render-quality" {
+    do {
+        let a=CommandLine.arguments
+        guard [3,4].contains(a.count) else {throw FlightHandling.Issue.invalid}
+        let file=URL(fileURLWithPath:a[2])
+        var prefs=try FlightHandling.load(file)
+        if a.count==4 {
+            guard a[3]=="default" || FlightQuality.Preference(rawValue:a[3]) != nil else {throw FlightHandling.Issue.invalid}
+            prefs.quality=FlightQuality.Preference(rawValue:a[3]);try prefs.save(file)
+        }
+        print(prefs.quality?.rawValue ?? "default");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--inspect-livery-draft" {
     do {
         let a=CommandLine.arguments
@@ -682,6 +696,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdr:CloudScenePipeline?
     private var hdrScenePSO,hdrSkyPSO,hdrAircraftPSO:MTLRenderPipelineState?
     private var hdrPolicy=LiveHDRPolicy()
+    fileprivate var renderQuality=FlightQuality.Preference.controller(nil)
     private var hdrStatus=""
     private var pipeline: MTLRenderPipelineState?
     private var aircraftPipeline: MTLRenderPipelineState?
@@ -1023,7 +1038,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
                     effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
-                                         rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache)
+                                         rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
+                                         quality:hdrPolicy.enabled ? renderQuality : nil)
                 do {
                     switch menu.run() {
                     case .cancel: break
@@ -1031,6 +1047,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         if let album,let path=try LocalPhotoHandoff(album:album).run(){photoStatus="\nSaved "+path.lastPathComponent}
                     case .apply(let next):
                         if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
+                        if next.flight.quality != handling.quality {
+                            renderQuality.select(next.flight.quality == .auto ? nil : next.flight.quality?.manual ?? .balanced)
+                            invalidateLayerHistory=true
+                        }
                         handling=next.flight;flashOverride=nil;flightRate=next.rate
                         if layers.clouds != next.layers.clouds {invalidateLayerHistory=true}
                         if layers.weatherEffects && !next.layers.weatherEffects {
@@ -1265,6 +1285,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } else {
             dt=FlightPlaybackRate.delta(seconds:now-(last ?? now),rate:flightRate,paused:paused);elapsed+=dt
         }
+        if showcase==nil,hdrPolicy.enabled,!paused,let previous=last {
+            let old=renderQuality.level
+            _=renderQuality.observe((now-previous)*1000)
+            if renderQuality.level != old {hdr?.resetHistory()}
+        }
         last=now
         let axes=FlightKeyboard.axes(keys)
         let style=weather.style
@@ -1489,7 +1514,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 portPosition:.zero,starboardPosition:.zero,lightning:transient?.intensity ?? 0,strobe:0,wingLights:0)
             do {
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
-                                     hero:heroPosition,quality:.balanced,flash:transient,renderScene:{ target,palette in
+                                     hero:heroPosition,quality:showcase == nil ? renderQuality.level : .balanced,flash:transient,renderScene:{ target,palette in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette)
                 }) else {throw CloudRenderGraph.Issue.encoder}
                 presentedLight=work.presentedLight;useLegacy=false
@@ -1835,6 +1860,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes)
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
+                view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)
             }
             if let courseConfiguration {
                 guard terrain != nil,chosenPhoto == nil else {throw TimedCourse.Issue.invalid}

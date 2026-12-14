@@ -40,6 +40,16 @@ public enum FlightQuality: String,CaseIterable,Sendable {
         return (SIMD2(max(64,round(rw*rawScale)),max(64,round(rh*rawScale))),SIMD2(round(width*fullScale),round(height*fullScale)))
     }
 
+    /// No selection keeps the shipped native HDR default. Auto is explicit.
+    public enum Preference:String,CaseIterable,Codable,Sendable {
+        case auto,performance,balanced,high,ultra
+        public var manual:FlightQuality? {FlightQuality(rawValue:rawValue)}
+        public static func controller(_ preference:Self?)->Controller {
+            if let preference {return Controller(manual:preference.manual)}
+            return Controller(manual:.balanced)
+        }
+    }
+
     public struct Controller:Sendable {
         public private(set) var level:FlightQuality
         public private(set) var manual:FlightQuality?

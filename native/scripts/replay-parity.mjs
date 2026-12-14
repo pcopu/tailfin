@@ -498,6 +498,10 @@ for(tick=0;tick<9700;tick++){
   qc.observe(tick%128===0?240:tick<950?51:tick<2400?39:tick<6900?10:12);
 }
 const nativeQuality=run('--cloud-quality');
+const initial={default:'balanced'};
+for(const mode of ['auto',...budgets.QUALITY_LEVELS])
+  budgets.createFlightQuality(s=>{initial[mode]=s.level;},mode);
+assert.deepEqual(nativeQuality.initial,initial);
 assert.deepEqual(nativeQuality.sizes,allSizes);
 assert.deepEqual(nativeQuality.states,qualityExpected);
 console.log(allSizes.length+' cloud size fields and '+qualityExpected.length+' automatic/manual quality publications match exactly.');
