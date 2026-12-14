@@ -54,11 +54,13 @@ type checking, MSL compilation, and rendering remain separate checks.
   4,849,664 bytes matching the
   original. A CPU implementation of the original cloud-field graph matched
   1,152 field values across all six weather presets. The optional Metal path
-  uses this graph and original base/weather textures but keeps the development
-  16-step integrator rather than the browser’s temporal render pipeline. `swift build -c release
+  uses this graph, original base/weather textures, curved cloud shell and a
+  fixed blue-noise phase, but keeps the development 16-step integrator rather than the browser’s temporal render pipeline. `swift build -c release
   --package-path native` followed by `python3 native/scripts/check-cloud-field-msl.py`
   checks the generated Metal expressions via portable Clang. Apple shader
-  compilation and GPU filtering are still unverified.
+  compilation and GPU filtering are still unverified. The CPU checks cover
+  154 exact cloud interval endpoints, 16,384 exact blue-noise bytes, and 16
+  exact subpixel offsets; temporal jitter/history are not enabled.
 - 3,360 lateral readings matched exactly across 480 sequential steps.
 - 3,600 propulsion readings matched exactly across 720 sequential steps.
 - 532 altitude/atmosphere values and 378 altitude modes matched exactly.

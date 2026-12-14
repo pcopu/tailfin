@@ -110,7 +110,7 @@ for opt_in in (False, True):
     code = subprocess.check_output(["clang++", "-E", "-P", "-x", "c++", "-"],input=pre,text=True)
     assert "CLOUD_" not in code
     assert code.count("[[texture(0)]]") == 2
-    assert code.count("[[texture(1)]]") == code.count("[[texture(2)]]") == (2 if opt_in else 0)
+    assert code.count("[[texture(1)]]") == code.count("[[texture(2)]]") == code.count("[[texture(3)]]") == (2 if opt_in else 0)
     assert code.count("originalCloudField(") == (2 if opt_in else 0)
     assert ("float billow=float(noise.sample(" in code) != opt_in
     print("Preprocessed", "original" if opt_in else "development", "shader binding contract.")

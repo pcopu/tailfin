@@ -204,3 +204,26 @@ for(const id of ids){
 }
 const fieldActual=JSON.parse(execFileSync('swift',['run','-c','release','--package-path','native','TailfinReplay','--cloud-field'],{cwd:root,encoding:'utf8'}));
 console.log(fieldExpected.length+' cloud field components, delta '+close(fieldActual,fieldExpected,1e-11));
+const rankOracle=new Function('const THREE={DataTexture:class{constructor(a){this.data=a;}}};'
+  +strip(noImports(read('src/atmosphere/cloud-sampling.ts')))+';return {createCloudSamplingTexture,setCloudSubpixel}')();
+const shifts=Array.from({length:8},(_,i)=>{let pair;rankOracle.setCloudSubpixel({set:(x,y)=>pair=[x,y]},i);return pair;}).flat();
+const [swiftRanks,swiftShifts]=run('--cloud-sampling');
+assert.deepEqual(swiftRanks,Array.from(rankOracle.createCloudSamplingTexture().data));
+assert.deepEqual(swiftShifts,shifts);
+console.log(swiftRanks.length+' cloud blue-noise bytes and '+shifts.length+' subpixel offsets match exactly.');
+
+N.prototype.lessThan=function(x){return this.zip(x,(a,b)=>a<b);};
+N.prototype.greaterThan=function(x){return this.zip(x,(a,b)=>a>b);};
+N.prototype.greaterThanEqual=function(x){return this.zip(x,(a,b)=>a>=b);};
+N.prototype.and=function(x){return this.zip(x,(a,b)=>a&&b);};
+N.prototype.or=function(x){return this.zip(x,(a,b)=>a||b);};
+N.prototype.not=function(){return new N(this.v.map(x=>!x));};
+N.prototype.select=function(a,b){return this.v[0]?a:b;};
+const rays=read('src/atmosphere/cloud-raymarch-shader.ts');
+const intersect=new Function('env',`const {node,vector,unary}=env,Fn=f=>(...args)=>f(args),float=node,vec2=vector,
+  MAX_CLOUD_DIST=115000, EARTH_CURVATURE_FACTOR=.5/6371000,sqrt=unary(Math.sqrt),
+  max=(a,b)=>node(a).zip(b,Math.max),min=(a,b)=>node(a).zip(b,Math.min);
+`+strip(rays.slice(rays.indexOf('type Scalar ='),rays.indexOf('export function buildCloudRaymarchMaterial')))+';return intersectLayer')({node,vector,unary});
+const intervals=[-40,100,2400,3200,6500,10000,15000].flatMap(y=>[-1,-.93,-.15,-.013,-.000001,0,.000001,.013,.15,.93,1]
+  .flatMap(d=>intersect(node(y),node(d),node(2400),node(6500)).v));
+console.log(intervals.length+' cloud-layer interval endpoints, delta '+close(run('--cloud-layer'),intervals,1e-9));

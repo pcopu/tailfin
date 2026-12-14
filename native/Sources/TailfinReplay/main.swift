@@ -246,3 +246,20 @@ if CommandLine.arguments.contains("--cloud-field") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }
+
+if CommandLine.arguments.contains("--cloud-sampling") {
+    let tile=CloudSampling.rankRGBA().map(Int.init)
+    let shifts=CloudSampling.subpixel.map { [$0.x,$0.y] }
+    print(String(decoding:try JSONEncoder().encode([tile.map(Double.init),shifts.flatMap{$0}]),as:UTF8.self))
+}
+
+if CommandLine.arguments.contains("--cloud-layer") {
+    var rows=[Double]()
+    for y in [-40.0,100,2400,3200,6500,10000,15000] {
+        for dy in [-1.0,-0.93,-0.15,-0.013,-0.000001,0,0.000001,0.013,0.15,0.93,1] {
+            let pair=CloudRayGeometry.intersect(y:y,vertical:dy,bottom:2400,top:6500)
+            rows.append(pair.x);rows.append(pair.y)
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}

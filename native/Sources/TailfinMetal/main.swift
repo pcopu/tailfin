@@ -31,9 +31,9 @@ private enum Scene {
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
-    #define CLOUD_FN_INPUTS , texture3d<float, access::sample> originalBase, texture2d<float, access::sample> originalWeather
-    #define CLOUD_FRAG_INPUTS , texture3d<float, access::sample> originalBase [[texture(1)]], texture2d<float, access::sample> originalWeather [[texture(2)]]
-    #define CLOUD_ARGS , originalBase, originalWeather
+    #define CLOUD_FN_INPUTS , texture3d<float, access::sample> originalBase, texture2d<float, access::sample> originalWeather, texture2d<float, access::sample> rankTexture
+    #define CLOUD_FRAG_INPUTS , texture3d<float, access::sample> originalBase [[texture(1)]], texture2d<float, access::sample> originalWeather [[texture(2)]], texture2d<float, access::sample> rankTexture [[texture(3)]]
+    #define CLOUD_ARGS , originalBase, originalWeather, rankTexture
     #else
     #define CLOUD_FN_INPUTS
     #define CLOUD_FRAG_INPUTS
@@ -84,27 +84,55 @@ private enum Scene {
         return {position,world};
     }
 
-    float3 clouds(float3 ray, float maxDistance, float3 background, constant Pose &p,
+    #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
+    constexpr float tailfinCurvature = 0.5f / 6371000.0f;
+    float2 cloudLayer(float y, float dy, float bottom, float top) {
+        const float a=(1.0f-dy*dy)*tailfinCurvature;
+        const float hi=dy*dy+a*4.0f*(top-y), lo=dy*dy+a*4.0f*(bottom-y);
+        const float upper=sqrt(max(hi,0.0f)), lower=sqrt(max(lo,0.0f));
+        constexpr float eps=1.e-9f;
+        const bool descending=dy<0, above=y>top, below=y<bottom;
+        const float enterTop=(y-top)*2.0f/max(eps,upper-dy);
+        const float enterBase=(bottom-y)*2.0f/max(eps,lower+dy);
+        const float enter=above ? enterTop : (below ? enterBase : 3.6f);
+        const float exitTop=descending ? (upper-dy)/max(eps,a*2.0f) : (top-y)*2.0f/max(eps,upper+dy);
+        const float exitBase=(y-bottom)*2.0f/max(eps,lower-dy);
+        const float end=descending && y>=bottom && lo>0 ? exitBase : exitTop;
+        return float2(min(enter,115000.0f),hi>0 && (!above || descending) ? min(end,115000.0f) : 0.0f);
+    }
+    #endif
+    float3 clouds(float3 ray, float maxDistance, float3 background, float2 pixel, constant Pose &p,
                   texture3d<half, access::sample> noise CLOUD_FN_INPUTS) {
         if (p.fog.z <= 0) return background;
         float lo=0, hi=min(maxDistance,24000.0f);
-        const float base = p.cloudCoverage.y;
+        #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
+        const float2 interval=cloudLayer(p.eye.y,ray.y,max(100.0f,p.fog.x-360.0f),p.fog.y+160.0f);
+        lo=min(interval.x,hi);
+        hi=min(hi,interval.y);
+        constexpr sampler ranked(coord::normalized,address::repeat,filter::nearest);
+        const float phase=rankTexture.sample(ranked,pixel/64.0f,level(0.0f)).r*(255.0f/256.0f)+0.5f/256.0f;
+        #else
+        const float phase=0.5f;
+        const float base=p.fog.x;
         if (abs(ray.y) < 0.0001f) {
             if (p.eye.y < base || p.eye.y > p.fog.y) return background;
         } else {
             float a=(base-p.eye.y)/ray.y, b=(p.fog.y-p.eye.y)/ray.y;
             lo=max(0.0f,min(a,b)); hi=min(hi,max(a,b));
         }
+        #endif
         if (hi <= lo) return background;
         constexpr sampler tile(coord::normalized,address::repeat,filter::linear);
         const float step=(hi-lo)/16;
         float3 scattered=float3(0);
         float transmittance=1;
         for (int i=0;i<16 && transmittance>0.015f;++i) {
-            float3 q=p.eye.xyz+ray*(lo+(float(i)+0.5f)*step);
+            float3 q=p.eye.xyz+ray*(lo+(float(i)+phase)*step);
             float height=(q.y-p.fog.x)/(p.fog.y-p.fog.x);
             #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
-            q.xz-=p.wind.xy;
+            const float2 delta=q.xz-p.eye.xz;
+            q.y+=dot(delta,delta)*tailfinCurvature;
+            q.xz+=p.wind.xy;
             const CloudFieldUniforms field = {p.cloudLayers,p.cloudStyle,p.cloudCoverage};
             const float d=originalCloudField(q,field,originalBase,originalWeather).a;
             #else
@@ -130,7 +158,7 @@ private enum Scene {
                                texture3d<half, access::sample> noise [[texture(0)]] CLOUD_FRAG_INPUTS) {
         float3 ray=normalize(p.forward.xyz+p.right.xyz*s.ndc.x/p.lens.x+p.up.xyz*s.ndc.y/p.lens.y);
         float3 sky=mix(float3(.65,.77,.88),float3(.25,.48,.75),smoothstep(0.0f,.8f,ray.y))*p.lens.w;
-        return half4(half3(clouds(ray,24000,sky,p,noise CLOUD_ARGS)),1);
+        return half4(half3(clouds(ray,24000,sky,s.position.xy,p,noise CLOUD_ARGS)),1);
     }
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
                              texture3d<half, access::sample> noise [[texture(0)]] CLOUD_FRAG_INPUTS) {
@@ -142,7 +170,7 @@ private enum Scene {
         float f=1-exp(-length(s.world-p.eye.xyz)*p.lens.z);
         float3 distance=s.world-p.eye.xyz;
         float3 background=mix(grass*light,p.lens.www*float3(.45,.62,.79),f);
-        return half4(half3(clouds(normalize(distance),length(distance),background,p,noise CLOUD_ARGS)),1);
+        return half4(half3(clouds(normalize(distance),length(distance),background,s.position.xy,p,noise CLOUD_ARGS)),1);
     }
     """
 }
@@ -162,7 +190,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var skyPipeline: MTLRenderPipelineState?
     private var skyDepth: MTLDepthStencilState?
     private var cloudTexture: MTLTexture?
-    private var baseTexture, weatherTexture: MTLTexture?
+    private var baseTexture, weatherTexture, samplingTexture: MTLTexture?
     private var originalCloudField: CloudField?
     private var weatherTravel=SIMD2<Double>.zero
     private let heroPosition:SIMD2<Double>
@@ -261,8 +289,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
             map.withUnsafeBytes {
                 w.replace(region:MTLRegionMake2D(0,0,256,256),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:256*4)
             }
+            let rank=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:64,height:64,mipmapped:false)
+            rank.storageMode = .shared; rank.usage = .shaderRead
+            guard let r=gpu.makeTexture(descriptor:rank) else { throw NSError(domain:"TailfinMetal",code:7) }
+            CloudSampling.rankRGBA().withUnsafeBytes {
+                r.replace(region:MTLRegionMake2D(0,0,64,64),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:64*4)
+            }
             baseTexture=b
             weatherTexture=w
+            samplingTexture=r
             weather = .goldenCumulus
         }
         let ds = MTLDepthStencilDescriptor()
@@ -329,7 +364,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let inCloud: Double
         if let originalCloudField {
             weatherTravel+=SIMD2(style.windX,style.windZ)*dt
-            let sample=flight.position-SIMD3(weatherTravel.x,0,weatherTravel.y)
+            let sample=flight.position+SIMD3(weatherTravel.x,0,weatherTravel.y)
             inCloud=coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:heroPosition).w : 0
         } else {
             inCloud=cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather)
@@ -389,16 +424,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
                        Float(originalCloudField == nil ? style.windZ : weatherTravel.y),Float(elapsed),Float(style.stormDarkening)),
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
-            cloudCoverage:SIMD4(Float(coverage),Float(style.cloudBase-(originalCloudField == nil ? 0 : 320)),0,0))
+            cloudCoverage:SIMD4(Float(coverage),0,0,0))
         pass.depthAttachment.clearDepth = 0
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setRenderPipelineState(skyPipeline)
         encoder.setDepthStencilState(skyDepth)
         encoder.setFragmentTexture(cloudTexture,index:0)
-        if let baseTexture,let weatherTexture {
+        if let baseTexture,let weatherTexture,let samplingTexture {
             encoder.setFragmentTexture(baseTexture,index:1)
             encoder.setFragmentTexture(weatherTexture,index:2)
+            encoder.setFragmentTexture(samplingTexture,index:3)
         }
         encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
