@@ -33,5 +33,29 @@ try {
   fs.writeFileSync(input,tile.subarray(0,tile.length-1));
   assert.equal(run().status,1,'must reject a truncated tile');
   assert.equal(fs.existsSync(output),false);
+  const world=path.join(dir,'world');fs.mkdirSync(world);
+  function shelf(name,value) {
+    fs.mkdirSync(path.join(world,name,'0'),{recursive:true});
+    const data=Buffer.alloc(256*256*3);for(let i=0;i<data.length;i+=3)data.set(value,i);
+    fs.writeFileSync(path.join(world,name,'0','0-0.rgb'),data);
+  }
+  shelf('elevation',[128,123,0]);shelf('imagery',[100,110,120]);
+  fs.writeFileSync(path.join(world,'surface.json'),JSON.stringify({latitude:10,longitude:10,spacing:125,baseDEM:0,baseColor:0,vectorSurfaceZoom:4}));
+  fs.mkdirSync(path.join(world,'vectors','4'),{recursive:true});
+  const shoreline=path.join(world,'vectors','4','8-7.pbf');
+  const check=()=>{
+    const r=spawnSync('swift',['run','--package-path','native','--skip-build','TailfinMetal','--check-world-surface',world,'10,10'],{encoding:'utf8'});
+    assert.equal(r.status,0,r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const base=check();
+  assert.equal(base.elevation,123);
+  assert.deepEqual(base.rgba,[100,110,120,255]);
+  fs.writeFileSync(shoreline,layer('water',[feature(3,ring(2,2,252,252))]));
+  assert.deepEqual(check(),{...base,rgba:[60,91,105,255]});
+  fs.writeFileSync(shoreline,Buffer.from([0xff]));
+  assert.deepEqual(check(),base);
+  fs.unlinkSync(shoreline);fs.symlinkSync(input,shoreline);
+  assert.deepEqual(check(),base);
   console.log('Vector surface CLI: water, hole, bridge, excluded tunnel and reject paths passed');
 } finally {fs.rmSync(dir,{recursive:true,force:true})}

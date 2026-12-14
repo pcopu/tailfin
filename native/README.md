@@ -499,3 +499,7 @@ Use `--preview-vector-surface TILE.pbf WIDTH_METRES NEW.ppm` to inspect admitted
 ### Authorized daytime imagery
 
 `--terrain-esri-authorized LAT,LON` joins the original Esri World Imagery and Mapzen elevation in a live native surface, off by default. Review the [required authorization and attribution](SCENERY-SOURCES.md#authorized-daytime-imagery-macos-opt-in) before using the mode. Synthetic paired-surface verification passed; actual Esri and Apple runtime are not validated.
+
+### Local mapped surface colors
+
+An opt-in `vectorSurfaceZoom` in the local `--world-surface` configuration projects admitted water, roads and bridge deck masks onto the native terrain surface. Missing or malformed coverage retains the base imagery. See [setup and limitations](SCENERY-SOURCES.md#use-local-vectors-in-the-terrain-renderer).

@@ -1,0 +1,70 @@
+import Foundation
+
+/// Local-only, transactional imagery tint from a complete shelf of raw OpenMapTiles PBF files.
+public struct LocalVectorSurface: Sendable {
+    public static let size=512
+    public let root:URL
+    public let zoom:Int
+    public init(root:URL,zoom:Int)throws {
+        guard (0...18).contains(zoom),root.isFileURL,
+              root.resolvingSymlinksInPath().path==root.path,
+              (try? root.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true
+        else {throw VectorSurfaceTile.Issue.invalid}
+        self.root=root;self.zoom=zoom
+    }
+
+    public func paint(anchor:GeoAnchor,mesh:GroundMesh,rgba:[UInt8])throws->[UInt8] {
+        let end=mesh.origin+SIMD2(repeating:Double(mesh.count-1)*mesh.spacing)
+        guard rgba.count==mesh.count*mesh.count*4 else {throw VectorSurfaceTile.Issue.invalid}
+        guard let needed=try? TerrainStream.addresses(anchor:anchor,zoom:zoom,min:mesh.origin,max:end,limit:32),
+              !needed.isEmpty else {return rgba}
+        var masks=[TerrainStream.Address:[UInt8]]()
+        for address in needed {
+            try Task.checkCancellation()
+            let folder=root.appendingPathComponent(String(zoom),isDirectory:true)
+            let path=folder.appendingPathComponent("\(address.x)-\(address.y).pbf")
+            guard folder.resolvingSymlinksInPath().path==folder.path,
+                  path.resolvingSymlinksInPath().path==path.path,
+                  FileManager.default.fileExists(atPath:path.path) else {return rgba}
+            guard let info=try? path.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),info.isRegularFile==true,info.isSymbolicLink != true,
+                  let count=info.fileSize,(1..<VectorSurfaceTile.limit).contains(count)
+            else {return rgba}
+            let data:Data
+            do {
+                let handle=try FileHandle(forReadingFrom:path);defer {try? handle.close()}
+                data=try handle.read(upToCount:count+1) ?? Data()
+            } catch {return rgba}
+            guard data.count==count else {return rgba}
+            let latitude=atan(sinh(Double.pi*(1-2*(Double(address.y)+0.5)/Double(1<<zoom))))
+            let meters=40_075_016.68557849*cos(latitude)/Double(1<<zoom)
+            guard let mask=try? VectorSurfaceTile.mask(data,meters:meters,size:Self.size) else {return rgba}
+            masks[address]=mask
+        }
+        var output=rgba
+        let tiles=Double(1<<zoom),size=Self.size
+        for y in 0..<mesh.count {
+            try Task.checkCancellation()
+            for x in 0..<mesh.count {
+                let point=mesh.origin+SIMD2(Double(x),Double(y))*mesh.spacing
+                guard let p=anchor.tileFraction(world:point,zoom:zoom),p.x.isFinite,p.y.isFinite,(0..<tiles).contains(p.y)
+                else {return rgba}
+                let wrapped=p.x.truncatingRemainder(dividingBy:tiles)
+                let xx=wrapped<0 ? wrapped+tiles:wrapped
+                let column=min(Int(xx),Int(tiles)-1),row=Int(p.y)
+                let px=min(size-1,max(0,Int((xx-Double(column))*Double(size))))
+                let py=min(size-1,max(0,Int((p.y-Double(row))*Double(size))))
+                guard let mask=masks[.init(zoom:zoom,x:column,y:row)] else {return rgba}
+                let i=(py*size+px)*3, j=(y*mesh.count+x)*4
+                // Ground-color preview only. Do not change geometry, true water depth or physics.
+                let water=mask[i]>0,bridge=mask[i+2]>0,road=mask[i+1]>0
+                let color:[Int],mix:Int
+                if bridge {color=[113,108,101];mix=57}
+                else if road {color=[68,65,61];mix=18+Int(mask[i+1])/4}
+                else if water {color=[30,77,94];mix=57}
+                else {continue}
+                for c in 0..<3 {output[j+c]=UInt8((Int(rgba[j+c])*(100-mix)+color[c]*mix+50)/100)}
+            }
+        }
+        return output
+    }
+}

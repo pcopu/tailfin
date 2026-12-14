@@ -152,7 +152,12 @@ public enum VectorSurfaceTile {
 extension VectorSurfaceTile {
     /// CPU preview for admitted vectors: even-odd water with dry holes, round road decks.
     /// Deliberately does not claim browser Canvas antialiasing, lamps or shore distance.
-    public static func preview(_ data:Data,meters:Double,size s:Int=256)throws->Data {
+    public static func preview(_ data:Data,meters:Double,size:Int=256)throws->Data {
+        let rgb=try mask(data,meters:meters,size:size)
+        var output=Data("P6\n\(size) \(size)\n255\n".utf8)
+        output.append(contentsOf:rgb);return output
+    }
+    public static func mask(_ data:Data,meters:Double,size s:Int=256)throws->[UInt8] {
         guard meters.isFinite,(1...5_000_000).contains(meters),(16...512).contains(s) else {throw Issue.invalid}
         let shapes=try decode(data),scale=Double(s)
         var work=0,rgb=[UInt8](repeating:0,count:s*s*3)
@@ -207,7 +212,6 @@ extension VectorSurfaceTile {
                 }
             }
         }
-        var output=Data("P6\n\(s) \(s)\n255\n".utf8);output.append(contentsOf:rgb)
-        return output
+        return rgb
     }
 }

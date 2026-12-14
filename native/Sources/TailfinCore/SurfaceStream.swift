@@ -28,16 +28,19 @@ public actor SurfaceStream {
     public enum Issue:Error {case uncovered,stale,invalid,missing(Key)}
     public typealias Source=@Sendable (Key) async throws -> Data?
     let anchor:GeoAnchor,spacing:Double,count:Int,capacity:Int
+    public typealias Overlay=@Sendable (GeoAnchor,GroundMesh,[UInt8]) throws->[UInt8]
     private let source:Source
+    private let overlay:Overlay?
     private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
     public private(set) var current:Snapshot?
-    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,source:@escaping Source)throws {
+    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,source:@escaping Source)throws {
         guard (20...1000).contains(spacing),(9...257).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
         (self.anchor,self.spacing,self.count,self.capacity,self.source)=(anchor,spacing,count,budget,source)
+        self.overlay=overlay
     }
     /// A transaction can stage different coverage without replacing an actor's admitted snapshot.
     public func stagingFork()throws->SurfaceStream {
-        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,source:source)
+        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,source:source)
     }
     public func cancelPending() {generation &+= 1}
     private func footprint(_ point:SIMD2<Double>)throws -> (SIMD2<Double>,SIMD2<Double>) {
@@ -110,7 +113,9 @@ public actor SurfaceStream {
                   let color=Self.color(coord,zoom:level.color,tiles:image) else {throw Issue.uncovered}
             rgba += [color.x,color.y,color.z,255]
         }}
-        return Snapshot(mesh:mesh,rgba:rgba,level:level,generation:ticket)
+        let painted=try overlay?(anchor,mesh,rgba) ?? rgba
+        guard painted.count==rgba.count else {throw Issue.invalid}
+        return Snapshot(mesh:mesh,rgba:painted,level:level,generation:ticket)
     }
     private static let linear=(0...255).map { k -> Double in
         let s=Double(k)/255
