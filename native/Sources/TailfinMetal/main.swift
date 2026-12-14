@@ -392,6 +392,17 @@ if CommandLine.arguments.count>2 && CommandLine.arguments[1]=="--check-vector-fa
     do {FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)}
     catch {exit(1)}
 }
+if CommandLine.arguments.count>2 && CommandLine.arguments[1]=="--check-bridge-deck-points" {
+    guard CommandLine.arguments.count<=1024 else {exit(1)}
+    let result=CommandLine.arguments.dropFirst(2).map { value -> Bool in
+        let fields=value.split(separator:",")
+        guard fields.count==2,let x=Double(fields[0]),let z=Double(fields[1]),x.isFinite,z.isFinite
+        else {return false}
+        return BridgeLandmark.gate.coversDeck(SIMD2(x,z))
+    }
+    do {FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)}
+    catch {exit(1)}
+}
 if CommandLine.arguments.dropFirst()==["--check-brooklyn-bridge"] ||
     (CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-bridge-landmark") {
     guard let bridge=BridgeLandmark(rawValue:CommandLine.arguments.count==2 ? "brooklyn":CommandLine.arguments[2])

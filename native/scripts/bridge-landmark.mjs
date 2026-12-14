@@ -27,6 +27,21 @@ ${body(original('landmarks/architecture.ts'))}
 ${body(original('landmarks/'+file+'.ts'))}
 return ${fn}();`)();
 const cli=(...args)=>JSON.parse(execFileSync('swift',['run','--package-path','native','--skip-build','TailfinMetal',...args],{encoding:'utf8',maxBuffer:16*1024*1024}));
+if(id==='gate'){
+  const section=new Function(`const BRIDGES=${JSON.stringify(values)};
+${body(sites.slice(sites.indexOf('export const HALF_SUSPENSION'),sites.indexOf('export function isBridge')))}
+return gateSection;`)();
+  const samples=[];
+  const c=Math.cos(values.gate.angle),s=Math.sin(values.gate.angle);
+  for(let i=-74;i<=72;i++){
+    for(const [offset,hit] of [[0,true],[-26,true],[26,true],[-34,false],[34,false]]){
+      const [x,,z]=section(i*values.gate.span/144,offset);
+      samples.push([`${x*c-z*s},${z*c+x*s}`,hit]);
+    }
+  }
+  assert.deepEqual(cli('--check-bridge-deck-points',...samples.map(x=>x[0])),samples.map(x=>x[1]));
+  console.log(samples.length+' original curved deck side/center points agree with the native mask');
+}
 const surface=cli('--check-bridge-landmark',id);
 assert.equal(surface.length,bridge.indices.length*8);
 let mismatched=0,maxPosition=0,maxNormal=0;
@@ -63,6 +78,10 @@ try {
   // Authored sea-level geometry never adds the fixture's artificial 100 m ground datum.
   for(let i=0;i<bridge.indices.length;i++)for(let axis=0;axis<3;axis++){
     assert(Math.abs(data.positions[i*3+axis]-surface[i*8+axis])<0.00001,'window anchor cannot displace geometry');
+  }
+  if(id==='gate'){
+    fs.writeFileSync(path.join(root,'surface.json'),JSON.stringify({latitude:at[0],longitude:at[1],spacing:20,baseDEM:0,baseColor:0,vectorSurfaceZoom:4}));
+    assert.deepEqual(cli('--check-vector-building-geometry',root,site),{positions:[],normals:[]});
   }
   console.log('Local bridge window: requires complete coverage, holds sea-level datum on raised synthetic terrain');
 } finally {fs.rmSync(root,{recursive:true,force:true})}

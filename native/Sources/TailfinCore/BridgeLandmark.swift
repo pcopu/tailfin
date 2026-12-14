@@ -1,7 +1,7 @@
 import Foundation
 
 public enum BridgeLandmark:String,CaseIterable,Sendable {
-    case brooklyn,towerBridge,harbour
+    case brooklyn,towerBridge,harbour,gate
 
     public struct Placement:Sendable {
         public let coordinates:SIMD2<Double>
@@ -12,12 +12,15 @@ public enum BridgeLandmark:String,CaseIterable,Sendable {
         case .brooklyn: return .init(coordinates:BrooklynBridgeMesh.location,angle:BrooklynBridgeMesh.angle,
                                      span:BrooklynBridgeMesh.span,width:BrooklynBridgeMesh.width,padding:600)
         case .towerBridge: return .init(coordinates:SIMD2(51.505515,-0.075367),angle:0.394,span:278,width:29,padding:200)
+        case .gate: return .init(coordinates:SIMD2(37.820107,-122.47861),angle:-0.0922,span:GoldenGateBridgeMesh.span,width:55,padding:1480)
         case .harbour: return .init(coordinates:SIMD2(-33.85228,151.21067),angle:0.482,span:835,width:106,padding:520)
         }
     }
     public func coversDeck(_ point:SIMD2<Double>)->Bool {
         let p=placement,c=cos(p.angle),s=sin(p.angle)
-        return abs(point.x*c+point.y*s)<=p.width*0.5 && abs(point.y*c-point.x*s)<=p.span*0.5
+        let local=SIMD2(point.x*c+point.y*s,point.y*c-point.x*s)
+        if self == .gate {return GoldenGateBridgeMesh.coversDeck(local,width:p.width)}
+        return abs(local.x)<=p.width*0.5 && abs(local.y)<=p.span*0.5
     }
     public func mesh(origin:SIMD2<Double> = .zero)->[VectorBuildingMesh.Vertex] {
         if self == .brooklyn {return BrooklynBridgeMesh.make(origin:origin)}
@@ -26,6 +29,7 @@ public enum BridgeLandmark:String,CaseIterable,Sendable {
         case .brooklyn:break
         case .towerBridge:Self.tower(&a)
         case .harbour:Self.sydney(&a)
+        case .gate:GoldenGateBridgeMesh.build(&a)
         }
         return a.translated(origin)
     }

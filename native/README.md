@@ -519,3 +519,5 @@ The local vector scene can now stage the elevated Brooklyn Bridge procedural mes
 Local buildings carry original paint tags, footprint seeds, height and site through the native facade shader. The shader implements source window and dusk terms; original shadow/reflection sampling and Apple GPU proof remain open.
 
 The optional local vector terrain now stages the source-authored Tower Bridge and Sydney Harbour Bridge meshes. Each geometry and its own coverage/placement passes independently against the pinned source and a synthetic terrain window.
+
+All four hand-authored upstream bridge meshes are now staged through admitted local terrain. The Golden Gate route also retains both curved deck approaches and original structural geometry. Independent pinned Dot oracles matched 152,472 expanded vertices across the four bridges; no Apple runtime claim.
