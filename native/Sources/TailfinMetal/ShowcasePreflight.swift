@@ -1,0 +1,96 @@
+import Foundation
+import TailfinCore
+
+/// Offline preflight for one authored overflight. Reports port flight/camera
+/// state, not a prerecorded movie or proof that Apple's live renderer ran.
+enum ShowcasePreflight {
+    struct Pose:Encodable {
+        let index:Int
+        let time:Double
+        let position:[Double]
+        let camera:CameraInput.Saved
+        let heading:Double
+    }
+    struct Report:Encodable {
+        let destination,aircraft,weather:String
+        let shot,elevationZoom,imageryZoom:Int
+        let spanMeters:Double
+        let sun,subject:[Double]
+        let poses:[Pose]
+    }
+
+    static func make(plan:ShowcasePlan,catalog:LocalAtlas,input:LocalSurfaceInput) async throws -> Report {
+        guard plan.total<=7200 else {throw ShowcasePlan.Issue.plan}
+        let timeline=try (0..<plan.total).map(plan.frame)
+        let first=timeline[0]
+        var profile:FlightAirframe = .light, weather:Weather?,id:String?,mode:LocalAtlas.Mode?,sun:SIMD2<Double>?
+        for cue in first.cues {
+            guard cue.shot==nil,cue.timeScale==nil else {throw ShowcasePlan.Issue.unsupported}
+            let args=cue.args ?? []
+            switch cue.call {
+            case "setAircraft":
+                guard id==nil,let aircraft=args.first?.string,["sr22t","a350-1000"].contains(aircraft)
+                else {throw ShowcasePlan.Issue.unsupported}
+                profile=aircraft=="sr22t" ? .light : .heavy
+            case "overfly":
+                guard id==nil,args.count==2,let lens=args.last?.number else {throw ShowcasePlan.Issue.unsupported}
+                id=args.first?.string
+                mode=lens==7 ? .formation : .survey
+            case "setWeather": weather=args.first?.string.flatMap(Weather.init(rawValue:))
+            case "setTimeOfDay":
+                guard args.count==2,let y=args[0].number,let x=args[1].number else {throw ShowcasePlan.Issue.unsupported}
+                sun=SIMD2(y,x)
+            case nil: break
+            default: throw ShowcasePlan.Issue.unsupported
+            }
+        }
+        guard let id,let mode,let place=catalog.destinations.first(where:{$0.id==id}),
+              timeline.dropFirst().allSatisfy({$0.cues.isEmpty}) else {throw ShowcasePlan.Issue.unsupported}
+        let frame=try place.frame(profile,mode:mode)
+        let at=try input.origin(SIMD2(frame.lat,frame.lon))
+        guard input.detail != nil,input.detail != input.base else {throw ShowcasePlan.Issue.detail}
+        let surface=try await input.initial(SIMD2(frame.lat,frame.lon),checkDetail:true)
+        guard surface.status == .detail else {throw ShowcasePlan.Issue.detail}
+        let grid=surface.surface.mesh
+        let span=first.spanMeters ?? 24000
+        let extent=SIMD2<Double>(repeating:span/2)
+        guard grid.height(at:at-extent) != nil,grid.height(at:at+extent) != nil else {throw ShowcasePlan.Issue.detail}
+        let start=try PreparedFlyby.make(frame,anchor:input.anchor,mesh:grid)
+        guard let subject=start.subject,let ground=grid.height(at:subject.point) else {throw ShowcasePlan.Issue.detail}
+        let conditions=weather ?? start.weather
+        let daylight=sun ?? start.sun
+        var camera=CameraInput()
+        camera.select(start.camera)
+        if let orbit=start.orbit {camera.restoreFlyby(orbit,mode:start.camera)}
+        var flight=FixedWing(tuning:profile.tuning,position:start.position,yaw:start.yaw,altitude:frame.altM)
+        var pointer:SIMD2<Double>?
+        var poses:[Pose]=[]
+        for item in timeline {
+            try Task.checkCancellation()
+            for event in item.pointer {
+                let p=SIMD2(event.x,event.y)
+                switch event.kind {
+                case "down": pointer=p
+                case "move":
+                    if let prior=pointer {camera.drag(horizontal:p.x-prior.x,vertical:p.y-prior.y,subjectFOV:subject.fov)}
+                    pointer=p
+                case "up": pointer=nil
+                case "wheel": camera.scroll(p.y,subjectFOV:subject.fov)
+                default: throw ShowcasePlan.Issue.plan
+                }
+            }
+            flight.step(FlightStep(dt:item.dt,elapsed:item.time+item.dt,weather:conditions),
+                        ground:{x,z in grid.height(at:SIMD2(x,z)) ?? .nan},
+                        surroundingPeak:{x,z,yaw in TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,
+                            elevation:{grid.height(at:$0) ?? .nan},regionalMax:{grid.maximum(near:$0,radius:$1)})})
+            let p=flight.position
+            guard p.x.isFinite,p.y.isFinite,p.z.isFinite,grid.height(at:SIMD2(p.x,p.z)) != nil else {throw ShowcasePlan.Issue.detail}
+            poses.append(Pose(index:item.index,time:item.time+item.dt,position:[p.x,p.y,p.z],camera:camera.saved,
+                              heading:flight.instruments.headingDegrees))
+        }
+        let level=surface.surface.level
+        return Report(destination:id,aircraft:frame.aircraft,weather:conditions.rawValue,shot:frame.shotId,
+                      elevationZoom:level.dem,imageryZoom:level.color,spanMeters:span,sun:[daylight.x,daylight.y],
+                      subject:[subject.point.x,subject.elevation ?? ground,subject.point.y,subject.fov],poses:poses)
+    }
+}

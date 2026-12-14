@@ -135,6 +135,15 @@ public struct ShowcasePlan {
         cues=events;tracks=orbits+wheels
     }
 
+    public static func read(_ url:URL,fps:Double)throws -> Self {
+        let info=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,(1...131072).contains(info.fileSize ?? 0)
+        else {throw Issue.plan}
+        let file=try FileHandle(forReadingFrom:url)
+        defer {try? file.close()}
+        return try Self(try file.read(upToCount:131073) ?? Data(),fps:fps)
+    }
+
     public func frame(_ index:Int)throws -> Frame {
         guard (0..<total).contains(index) else {throw Issue.plan}
         let instant=cues[index] ?? []

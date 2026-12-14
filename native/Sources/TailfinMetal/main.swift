@@ -5,14 +5,24 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--showcase-plan"
     struct Report:Encodable {let initialShot,fps:Int;let duration:Double;let frames:[ShowcasePlan.Frame]}
     do {
         let url=URL(fileURLWithPath:CommandLine.arguments[2])
-        let info=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
-        guard info.isRegularFile==true,info.isSymbolicLink != true,(1...131072).contains(info.fileSize ?? 0),
-              let fps=Double(CommandLine.arguments[3]) else {throw ShowcasePlan.Issue.plan}
-        let file=try FileHandle(forReadingFrom:url)
-        defer {try? file.close()}
-        let plan=try ShowcasePlan(try file.read(upToCount:131073) ?? Data(),fps:fps)
+        guard let fps=Double(CommandLine.arguments[3]) else {throw ShowcasePlan.Issue.plan}
+        let plan=try ShowcasePlan.read(url,fps:fps)
         guard plan.total<=7200 else {throw ShowcasePlan.Issue.plan}
         let report=Report(initialShot:plan.initialShot,fps:plan.fps,duration:plan.duration,frames:try (0..<plan.total).map(plan.frame))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));print("");exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
+if CommandLine.arguments.count==6 && CommandLine.arguments[1]=="--showcase-preflight" {
+    do {
+        let a=CommandLine.arguments
+        guard let fps=Double(a[5]) else {throw ShowcasePlan.Issue.plan}
+        let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
+        let catalog=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:a[4],isDirectory:true))
+        let report=try await ShowcasePreflight.make(plan:plan,catalog:catalog,input:input)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report));print("");exit(0)
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
