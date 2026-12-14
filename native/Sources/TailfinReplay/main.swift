@@ -231,4 +231,5 @@ if CommandLine.arguments.contains("--survey-camera") {
 if CommandLine.arguments.contains("--cloud-texture-bytes") {
     FileHandle.standardOutput.write(Data(CloudTextures.baseRGBA()))
     FileHandle.standardOutput.write(Data(CloudTextures.weatherRGBA()))
+    FileHandle.standardOutput.write(Data(CloudTextures.detailRGBA()))
 }

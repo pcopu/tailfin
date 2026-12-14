@@ -40,7 +40,8 @@ type checking, MSL compilation, and rendering remain separate checks.
 - 124 weather/daylight preset parameters matched exactly. 41,867 stored Worley
   noise samples matched the upstream Float32 voxel bits exactly before GPU
   texture conversion. The CPU port also generates the complete 96³ RGBA base
-  volume and 256² RGBA weather map with all 3,801,088 bytes matching the
+  volume, 64³ RGBA curl-detail volume and 256² RGBA weather map with all
+  4,849,664 bytes matching the
   original; the development Metal pass does not consume those textures yet.
 - 3,360 lateral readings matched exactly across 480 sequential steps.
 - 3,600 propulsion readings matched exactly across 720 sequential steps.

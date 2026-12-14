@@ -4,9 +4,10 @@ import Foundation
 public enum CloudTextures {
     public static let baseSize=96
     public static let weatherSize=256
+    public static let detailSize=64
 
     private static func axis(_ x: Double,_ size: Int,_ smooth: Bool) -> (Int,Int,Double) {
-        let wrap = ((x.truncatingRemainder(dividingBy:1)+1).truncatingRemainder(dividingBy:1))*Double(size)
+        let wrap = (smooth ? ((x.truncatingRemainder(dividingBy:1)+1).truncatingRemainder(dividingBy:1)) : x)*Double(size)
         let lo=Int(floor(wrap)),t=wrap-Double(lo)
         return (lo%size,(lo+1)%size,smooth ? t*t*(3-2*t) : t)
     }
@@ -49,6 +50,50 @@ public enum CloudTextures {
                     let f=unit((fbm-lower)/(1-lower+0.0001))
                     out.append(byte(f*0.62+macro*0.38))
                     out.append(byte(b)); out.append(byte(c)); out.append(byte(d))
+                }
+            }
+        }
+        return out
+    }
+
+    public static func detailRGBA() -> [UInt8] {
+        let d5=CloudNoise.worley(size:32,period:5,seed:21013)
+        let d10=CloudNoise.worley(size:48,period:10,seed:37199)
+        let d18=CloudNoise.worley(size:48,period:18,seed:54881)
+        var rng=CloudNoise.Generator(seed:61333)
+        let v8=(0..<512).map { _ in rng.next() }
+        let v16=(0..<4096).map { _ in rng.next() }
+        let n=detailSize,inv=1/Double(n)
+        var billows=[Float](),potential=[Float]()
+        billows.reserveCapacity(n*n*n);potential.reserveCapacity(n*n*n)
+        for z in 0..<n {
+            let w=Double(z)*inv
+            for y in 0..<n {
+                let v=Double(y)*inv
+                for x in 0..<n {
+                    let u=Double(x)*inv
+                    let r=value3(d5,32,u,v,w,false),g=value3(d10,48,u,v,w,false),b=value3(d18,48,u,v,w,false)
+                    let wisp=value3(v8,8,u,v,w,true)*0.56+value3(v16,16,u,v,w,true)*0.44
+                    potential.append(Float(wisp))
+                    billows.append(Float(r*0.61+g*0.32+b*0.21+(wisp-0.5)*0.38))
+                }
+            }
+        }
+        func at(_ x:Int,_ y:Int,_ z:Int)->Double {
+            Double(potential[((z&(n-1))*n+(y&(n-1)))*n+(x&(n-1))])
+        }
+        var out=[UInt8]()
+        out.reserveCapacity(n*n*n*4)
+        for z in 0..<n {
+            for y in 0..<n {
+                for x in 0..<n {
+                    let cx=at(x,y+1,z)-at(x,y-1,z)-at(x+15,y+31,z+8)+at(x+15,y+31,z+6)
+                    let cy=at(x+34,y+9,z+26)-at(x+34,y+9,z+24)-at(x+1,y,z)+at(x-1,y,z)
+                    let cz=at(x+16,y+31,z+7)-at(x+14,y+31,z+7)-at(x+34,y+10,z+25)+at(x+34,y+8,z+25)
+                    let warped=value3(billows,n,1+(Double(x)+4.8*cx)*inv,
+                        1+(Double(y)+4.8*cy)*inv,1+(Double(z)+4.8*cz)*inv,false)
+                    out.append(byte(warped));out.append(byte(0.5+cx*1.65))
+                    out.append(byte(0.5+cy*1.65));out.append(byte(0.5+cz*1.65))
                 }
             }
         }
