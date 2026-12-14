@@ -46,7 +46,7 @@ float3 tailfinViewPosition(float2 uv,float depth,float4x4 inverseProjection) {
 kernel void tailfinResolveClouds(texture2d<float,access::sample> rawCloud [[texture(0)]],
                                 texture2d<float,access::sample> rawMeta [[texture(1)]],
                                 texture2d<float,access::sample> prior [[texture(2)]],
-                                texture2d<float,access::read> sceneDistance [[texture(3)]],
+                                texture2d<float,access::sample> sceneDistance [[texture(3)]],
                                 texture2d<float,access::write> target [[texture(4)]],
                                 constant TailfinResolveInputs &u [[buffer(0)]],
                                 uint2 pixel [[thread_position_in_grid]]) {
@@ -56,7 +56,8 @@ kernel void tailfinResolveClouds(texture2d<float,access::sample> rawCloud [[text
     const float2 uv=(float2(pixel)+0.5f)/resolveSize;
     const float2 rawPixel=uv*rawSize-u.subpixelHistory.xy, center=floor(rawPixel)+0.5f;
     // The preceding pass must provide linear hit distance, 115 km for sky.
-    const float logDepth=log2(sceneDistance.read(pixel).r+1.0f);
+    constexpr sampler nearestDepth(coord::normalized,address::clamp_to_edge,filter::nearest);
+    const float logDepth=log2(sceneDistance.sample(nearestDepth,uv,level(0.0f)).r+1.0f);
     const float fg=smoothstep(4.6f,6.0f,logDepth);
     const float historyValid=u.subpixelHistory.z,motion=u.subpixelHistory.w;
     const float sharp=mix(1.39f,2.88f,historyValid*(1-motion*0.6f));

@@ -206,3 +206,9 @@ upstream automatic/manual budget publications. The staged frame scheduler
 allows only one graph in flight, promotes only completed output to history,
 and clears once after disabling or resizing. Run `TailfinReplay --cloud-frame-schedule`
 for failure, stale-completion, resize and reset checks.
+
+`CloudRenderGraph` now binds all three stages to the scheduler and reallocates
+raw/resolve targets independently of drawable size. The caller must supply
+linear scene distance and both finished cloud caches. The interactive view
+continues to use the development renderer while Apple compilation and
+end-to-end graph presentation remain unverified.
