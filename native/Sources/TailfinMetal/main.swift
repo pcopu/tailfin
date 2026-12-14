@@ -60,6 +60,24 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--flight-hub-inv
     }
 }
 
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-world-surface" {
+    struct Result:Encodable {let status:String;let elevationZoom,imageryZoom,count:Int;let elevation:Double;let rgba:[UInt8]}
+    do {
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        guard let coordinates=TerrainStart.parse(CommandLine.arguments[3]),
+              let point=input.anchor.world(latitude:coordinates.x,longitude:coordinates.y)
+        else {throw SurfaceStream.Issue.invalid}
+        let run=try await input.stream.request(at:point,base:input.base,detail:input.detail)
+        let grid=run.surface.mesh
+        guard let altitude=grid.height(at:point) else {throw SurfaceStream.Issue.uncovered}
+        let report=Result(status:run.status.rawValue,elevationZoom:run.surface.level.dem,imageryZoom:run.surface.level.color,
+                          count:grid.count,elevation:altitude,rgba:Array(run.surface.rgba.prefix(4)))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));print("");exit(0)
+    } catch {
+        FileHandle.standardError.write(Data(("Local world surface unavailable: "+error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--inspect-airframe-rig" {
     do {
         guard let profile=FlightAirframe(rawValue:CommandLine.arguments[3]) else {throw AirframeMesh.Issue.geometry}
@@ -233,7 +251,7 @@ private enum Scene {
     #define CLOUD_FRAG_INPUTS
     #define CLOUD_ARGS
     #endif
-    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; };
+    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; float4 surface; };
     struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct NodePose { float4 x,y,z,t,nx,ny,nz; };
@@ -266,7 +284,7 @@ private enum Scene {
             +310*cos((p.x+p.y)/880)+145*sin((p.x-p.y)/410);
     }
     vertex Surface terrain(uint v [[vertex_id]], constant Pose &p [[buffer(0)]],
-                           device const float *samples [[buffer(1)]]) {
+                           device const float *samples [[buffer(1)]],device const float *previous [[buffer(2)]]) {
         const uint tiles=p.grid.w > 0 ? uint(p.grid.w) - 1 : 160;
         constexpr uint2 corner[6] = {uint2(0,0),uint2(1,0),uint2(1,1),
                                       uint2(0,0),uint2(1,1),uint2(0,1)};
@@ -277,7 +295,8 @@ private enum Scene {
         float h=elevation(xz);
         if (p.grid.w > 0) {
             xz = p.grid.xy + float2(ij)*p.grid.z;
-            h = samples[ij.y*uint(p.grid.w)+ij.x];
+            const uint k=ij.y*uint(p.grid.w)+ij.x;
+            h = p.surface.x>0.5f ? mix(previous[k],samples[k],p.surface.y) : samples[k];
         }
         float3 world=float3(xz.x,h,xz.y);
         float3 d=world-p.eye.xyz;
@@ -374,20 +393,31 @@ private enum Scene {
         float3 ray=normalize(p.forward.xyz+p.right.xyz*s.ndc.x/p.lens.x+p.up.xyz*s.ndc.y/p.lens.y);
         return half4(half3(mix(horizon.xyz,zenith.xyz,smoothstep(0.0f,0.8f,ray.y))),1);
     }
-    fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]]) {
+    float3 terrainImage(float2 xz,constant Pose &p,texture2d<float> current,texture2d<float> previous) {
+        constexpr sampler rock(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float2 uv=((xz-p.grid.xy)/p.grid.z+0.5f)/p.grid.w;
+        return mix(previous.sample(rock,uv).rgb,current.sample(rock,uv).rgb,p.surface.y);
+    }
+    fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]]) {
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w);
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.0f,2800.0f,s.world.y));
-        return half4(half3(grass*light),1);
+        return half4(half3((p.surface.x>0.5f ? terrainImage(s.world.xz,p,current,previous) : grass)*light),1);
     }
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
-                             texture3d<half, access::sample> noise [[texture(0)]] CLOUD_FRAG_INPUTS) {
+                             texture3d<half, access::sample> noise [[texture(0)]],
+                             texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CLOUD_FRAG_INPUTS) {
         float3 n=normalize(cross(dfdx(s.world),dfdy(s.world)));
         n*= n.y < 0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(n,p.sun.xyz)*p.sun.w);
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),
                          smoothstep(1600.0f,2800.0f,s.world.y));
+        if(p.surface.x>0.5f) {
+            const float3 rgb=terrainImage(s.world.xz,p,current,previous);
+            grass=select(1.055f*pow(rgb,float3(1.0f/2.4f))-0.055f,12.92f*rgb,rgb<=0.0031308f);
+        }
         float f=1-exp(-length(s.world-p.eye.xyz)*p.lens.z);
         float3 distance=s.world-p.eye.xyz;
         float3 background=mix(grass*light,p.lens.www*float3(.45,.62,.79),f);
@@ -399,7 +429,7 @@ private enum Scene {
 @MainActor
 private final class FlightView: MTKView, MTKViewDelegate {
     private struct Uniforms {
-        var eye, forward, right, up, lens, grid, sun, fog, wind, cloudLayers, cloudStyle, cloudCoverage: SIMD4<Float>
+        var eye, forward, right, up, lens, grid, sun, fog, wind, cloudLayers, cloudStyle, cloudCoverage,surface: SIMD4<Float>
     }
     private struct AircraftPose {
         var origin, forward, right, up: SIMD4<Float>
@@ -440,6 +470,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
+    private let surfaceInput:LocalSurfaceInput?,initialSurface:SurfaceMetal?
+    private let terrainPlaceholder:MTLTexture
+    private var surface:SurfaceMetal?,oldSurface:SurfaceMetal?,surfaceBlend:SurfaceTransition?,surfaceStart=0.0
+    private var worldTask:Task<Void,Never>?,worldStatus=""
     private var mesh: GroundMesh?
     private let initialMesh:GroundMesh?
     private var initialSamples:MTLBuffer?
@@ -475,8 +509,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil) throws {
         self.terrainStream=terrainStream
+        surfaceInput=worldInput
+        let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
+        initialSurface=world;surface=world
+        if world != nil {worldStatus="\nWorld: base tiles · local"}
+        let dummy=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
+        dummy.storageMode = .shared;dummy.usage = .shaderRead
+        guard let placeholder=gpu.makeTexture(descriptor:dummy) else {throw SurfaceStream.Issue.invalid}
+        terrainPlaceholder=placeholder
         self.airframeClip=airframeClip
         animatedAircraft=(airframeClip != nil || controlRig) ? aircraft : nil
         controlRigEnabled=controlRig
@@ -510,6 +552,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         samples = heights.withUnsafeBytes {
             gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
         }
+        if let world {samples=world.heights}
         initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
         let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds),options:nil)
@@ -746,6 +789,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         flight=startingFlight;weather=startingWeather;daylight = .midday
         resetGeneration+=1;mesh=initialMesh;samples=initialSamples
+        worldTask?.cancel()
+        surface=initialSurface;oldSurface=nil;surfaceBlend=nil
         terrainIssue=false;nextStreamRequest=0
         paused=false;elapsed=0;weatherTravel = .zero
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
@@ -760,6 +805,37 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func keyUp(with event: NSEvent) { if let key=FlightKeyboardMetal.browser[event.keyCode] {keys.remove(key)} }
     override func resignFirstResponder() -> Bool { keys.removeAll(); return super.resignFirstResponder() }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    private func prepareWorldSurface(around point:SIMD2<Double>,now:Double) {
+        if surfaceBlend != nil,now-surfaceStart>=0.45 {surfaceBlend=nil;oldSurface=nil}
+        guard let input=surfaceInput,let surface,worldTask==nil,surfaceBlend==nil,now>=nextStreamRequest else {return}
+        nextStreamRequest=now+1.5
+        let token=resetGeneration,gpu=device,detail=flight.position.y<=6500 ? input.detail : nil
+        worldTask=Task { [weak self] in
+            defer {self?.worldTask=nil}
+            do {
+                let result=try await input.stream.request(at:point,base:input.base,detail:detail)
+                guard let self,gpu != nil,self.resetGeneration==token,!Task.isCancelled else {return}
+                if result.status == .retained {
+                    self.worldStatus="\nWorld: retained loaded terrain · replacement unavailable"
+                    return
+                }
+                self.worldStatus="\nWorld: "+result.status.rawValue+" tiles · local"
+                guard surface.snapshot.generation != result.surface.generation,let gpu else {return}
+                guard let transition=SurfaceTransition.reproject(from:surface.snapshot,to:result.surface) else {
+                    self.worldStatus="\nWorld: next coverage does not overlap · keeping last surface"
+                    return
+                }
+                let previous=try SurfaceMetal(transition.from,gpu:gpu),next=try SurfaceMetal(transition.to,gpu:gpu)
+                self.surfaceBlend=transition;self.surfaceStart=ProcessInfo.processInfo.systemUptime
+                self.oldSurface=previous;self.surface=next;self.mesh=next.snapshot.mesh;self.samples=next.heights
+            } catch {
+                if let self,self.resetGeneration==token,!Task.isCancelled {
+                    self.worldStatus="\nWorld: local data missing · keeping last surface"
+                }
+            }
+        }
+    }
 
     private func prepareRollingTerrain(around p:SIMD2<Double>,now:Double) {
         guard let terrainStream,let mesh,streamTask==nil,now>=nextStreamRequest else { return }
@@ -811,22 +887,30 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         let point=SIMD2(flight.position.x,flight.position.z)
         prepareRollingTerrain(around:point,now:now)
-        let localHeight=mesh?.height(at:point) ?? 0
-        let elevation: (SIMD2<Double>) -> Double = { [mesh,terrainStream] p in
-            mesh?.height(at:p) ?? (mesh == nil ? Scene.height(p.x,p.y) : (terrainStream == nil ? 0 : localHeight))
+        prepareWorldSurface(around:point,now:now)
+        let blend=surfaceBlend,time=now-surfaceStart
+        let localHeight=blend?.height(at:point,elapsed:time) ?? mesh?.height(at:point) ?? 0
+        let elevation: (SIMD2<Double>) -> Double = { [mesh,terrainStream,surfaceInput] p in
+            blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)
+                ?? (mesh == nil ? Scene.height(p.x,p.y) : (terrainStream == nil && surfaceInput == nil ? 0 : localHeight))
         }
         let travel=SIMD2(flight.velocity.x,flight.velocity.z)
         // Leave a safety margin for heading changes and never feed a new ground
         // step an unloaded cell. A missing window cannot reset height to zero.
         let nextPoint=point+travel*max(0.1,dt)
-        let waitingForTerrain=terrainStream != nil && mesh?.height(at:nextPoint)==nil
+        let waitingForTerrain=(terrainStream != nil || surfaceInput != nil) && mesh?.height(at:nextPoint)==nil
         if !waitingForTerrain {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axes.roll,
                           rudder:axes.rudder, throttle:axes.throttle,level:axes.level),
                     ground:{ elevation(SIMD2($0,$1)) },
                     surroundingPeak:{ [mesh] x,z,yaw in
                         TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation,
-                            regionalMax:{ mesh?.maximum(near:$0,radius:$1) })
+                            regionalMax:{ point,radius in
+                                let a=mesh?.maximum(near:point,radius:radius)
+                                let b=blend?.from.mesh.maximum(near:point,radius:radius)
+                                if let a,let b {return max(a,b)}
+                                return a ?? b
+                            })
                     })
         }
         let cockpit = camera.mode == .cockpit
@@ -883,7 +967,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                        Float(originalCloudField == nil ? style.windZ : weatherTravel.y),Float(elapsed),Float(style.stormDarkening)),
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
-            cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)))
+            cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)),
+            surface:SIMD4(surface == nil ? 0 : 1,Float(blend == nil ? 1 : SurfaceTransition.weight(time)),0,0))
         let animated:[AirframeAffine]?
         if controlRigEnabled,let animatedAircraft {
             let u=AirframeControls.Input(dt:dt,elapsed:elapsed,rpm:flight.engine.rpm,throttle:flight.engine.throttle,
@@ -916,6 +1001,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.setDepthStencilState(depth)
             encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
             encoder.setVertexBuffer(samples,offset:0,index:1)
+            encoder.setVertexBuffer(oldSurface?.heights ?? samples,offset:0,index:2)
+            encoder.setFragmentTexture(surface?.color ?? terrainPlaceholder,index:5)
+            encoder.setFragmentTexture(oldSurface?.color ?? surface?.color ?? terrainPlaceholder,index:6)
             encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
             if !cockpit, let aircraftBuffer, let aircraftPipeline=modelPipeline {
@@ -1015,7 +1103,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } ?? ""
         let d=flight.instruments
         let warning=(d.stallWarning ? " · STALL" : "")+(paused ? " · PAUSED" : "")
-        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)"
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)"
     }
 }
 
@@ -1030,9 +1118,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=34 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=36 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
+            var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var profile: FlightAirframe?
@@ -1085,6 +1174,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     destinationID=args[i+1]
                 case "--terrain" where terrain == nil && streamDirectory == nil:
                     terrain = try OfflineTerrain.load(directory:url)
+                case "--world-surface" where worldDirectory == nil:
+                    worldDirectory=url
                 case "--terrain-stream" where terrain == nil && streamDirectory == nil:
                     streamDirectory=url
                 case "--framed-flyby" where geographicStart == nil:
@@ -1104,6 +1195,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     aircraft=try AirframeMesh.read(file:url)
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
+            }
+            if let worldDirectory {
+                guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
+                      atlasFile==nil,framed==nil,photoID==nil else {throw SurfaceStream.Issue.invalid}
+                let input=try LocalSurfaceInput.open(worldDirectory)
+                guard let location=geographicStart ?? input.anchor.coordinates(at:input.anchor.center)
+                else {throw SurfaceStream.Issue.invalid}
+                guard let point=input.anchor.world(latitude:location.x,longitude:location.y)
+                else {throw SurfaceStream.Issue.invalid}
+                let result=try await input.stream.request(at:point,base:input.base)
+                terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:result.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
+                worldInput=input;worldInitial=result.surface
             }
             if let atlasFile {
                 guard streamDirectory != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
@@ -1140,7 +1243,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
-            if geographicStart != nil && streamDirectory == nil {throw TerrainStream.Issue.configuration}
+            if geographicStart != nil && streamDirectory == nil && worldDirectory == nil {throw TerrainStream.Issue.configuration}
             if let directory=streamDirectory {
                 streamInput=try TerrainStreamInput.open(directory:directory,geographicStart:geographicStart)
             }
@@ -1188,7 +1291,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial)
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             if let radioStation,let sound {view.showRadio(sound.selectStation(radioStation))}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),

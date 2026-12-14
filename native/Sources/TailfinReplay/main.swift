@@ -1030,3 +1030,70 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--atlas-preferen
     let reread=try AtlasPreferences.load(file)
     FileHandle.standardOutput.write(try JSONEncoder().encode(reread))
 }
+
+if CommandLine.arguments.contains("--surface-detail-profiles") {
+    let altitudes=[1000.0,4500,4500.01,6500,6500.01,15000]
+    let widths=[0.0,520,520.01,1070,1070.01,2120,2120.01,3970,3970.01,1e9]
+    let profiles=altitudes.flatMap {h in widths.map {w in
+        let p=SurfaceDetail.profile(altitude:h,frameWidth:w)
+        return [p.window,p.bias,p.recenter,p.zoom]
+    }}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(profiles))
+}
+
+if CommandLine.arguments.contains("--world-surface-streaming") {
+    actor Fixture {
+        var requests=[SurfaceStream.Key]()
+        var missing=Set<SurfaceStream.Layer>()
+        var slow=false
+        func configure(missing:Set<SurfaceStream.Layer>,slow:Bool=false) {self.missing=missing;self.slow=slow}
+        func count()->Int {requests.count}
+        func tile(_ key:SurfaceStream.Key)async throws -> Data? {
+            requests.append(key)
+            if slow {try await Task.sleep(nanoseconds:60_000_000)}
+            if key.address.zoom>0,missing.contains(key.layer) {return nil}
+            let rgb:[UInt8]
+            if key.layer == .imagery {rgb=key.address.zoom==0 ? [80,150,30] : [180,90,210]}
+            else {rgb=key.address.zoom==0 ? [132,0,0] : [136,0,0]}
+            return Data((0..<256*256).flatMap {_ in rgb})
+        }
+    }
+    let f=Fixture(),anchor=GeoAnchor(latitude:2,longitude:179.999)!
+    let base=SurfaceStream.Level(dem:0,color:0),detail=SurfaceStream.Level(dem:1,color:1)
+    let stream=try SurfaceStream(anchor:anchor,spacing:800,count:17,budget:12,source:{try await f.tile($0)})
+    await f.configure(missing:[.imagery])
+    let low=try await stream.request(at:.zero,base:base,detail:detail)
+    precondition(low.status == .base && low.surface.mesh.height(at:.zero)==1024 && low.surface.rgba.prefix(4).elementsEqual([80,150,30,255]))
+    await f.configure(missing:[])
+    let high=try await stream.request(at:.zero,base:base,detail:detail)
+    precondition(high.status == .detail && high.surface.mesh.height(at:.zero)==2048 && high.surface.rgba.prefix(4).elementsEqual([180,90,210,255]))
+    let interpolation=SurfaceTransition(from:low.surface,to:high.surface)!
+    precondition(interpolation.height(at:.zero,elapsed:0)==1024)
+    precondition(interpolation.height(at:.zero,elapsed:0.225)==1536)
+    precondition(interpolation.height(at:.zero,elapsed:1)==2048)
+    let before=await f.count()
+    _=try await stream.request(at:.zero,base:base,detail:detail)
+    let after=await f.count()
+    precondition(before==after)
+    let shifted=try await stream.request(at:SIMD2(3200,0),base:base,detail:detail).surface
+    let reprojected=SurfaceTransition.reproject(from:low.surface,to:shifted)!
+    precondition(shifted.mesh.origin != low.surface.mesh.origin)
+    precondition(reprojected.height(at:SIMD2(3200,0),elapsed:0)==1024)
+    precondition(reprojected.height(at:SIMD2(3200,0),elapsed:0.225)==1536)
+    precondition(reprojected.height(at:SIMD2(3200,0),elapsed:0.45)==2048)
+    let exposed=shifted.mesh.origin+SIMD2(repeating:Double(shifted.mesh.count-1)*shifted.mesh.spacing)
+    precondition(low.surface.mesh.height(at:exposed)==nil && reprojected.height(at:exposed,elapsed:0)==2048)
+    precondition(reprojected.from.rgba.prefix(4).elementsEqual([80,150,30,255]))
+    precondition(reprojected.from.rgba.suffix(4).elementsEqual([180,90,210,255]))
+    let delayed=Fixture();await delayed.configure(missing:[],slow:true)
+    let interrupted=try SurfaceStream(anchor:anchor,spacing:100,count:17,budget:8,source:{try await delayed.tile($0)})
+    let remote=Task {try await interrupted.request(at:.zero,base:base,detail:detail)}
+    while await delayed.count()==0 {await Task.yield()}
+    await interrupted.cancelPending()
+    let newest=try await interrupted.request(at:SIMD2(1200,0),base:base)
+    do {_=try await remote.value;preconditionFailure("stale generation published")}
+    catch SurfaceStream.Issue.stale {}
+    let active=await interrupted.current
+    precondition(active?.generation==newest.surface.generation)
+    print("Injected paired surfaces: missing imagery falls back to real base, detail replaces only on complete coverage, smooth 0/50/100% handoff, repeated request cached, cancelled generation cannot publish.")
+}

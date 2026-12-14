@@ -1,0 +1,177 @@
+import Foundation
+
+/// Fully local/injected streaming contract. Sources return decoded bytes,
+/// never transport credentials. An incomplete pair cannot become a surface.
+public actor SurfaceStream {
+    public enum Layer:String,Sendable,Hashable {case elevation,imagery}
+    public struct Key:Sendable,Hashable {
+        public let address:TerrainStream.Address
+        public let layer:Layer
+    }
+    public struct Level:Sendable,Equatable {
+        public let dem,color:Int
+        public init(dem:Int,color:Int) {self.dem=dem;self.color=color}
+    }
+    public struct Snapshot:Sendable {
+        public let mesh:GroundMesh
+        /// Sampled sRGB bytes over the same grid as mesh; rows run north to south.
+        public let rgba:[UInt8]
+        public let level:Level
+        public let generation:UInt64
+    }
+    public struct Result:Sendable {
+        public enum Detail:String,Sendable {case base,detail,retained}
+        public let surface:Snapshot
+        public let status:Detail
+    }
+    public enum Issue:Error {case uncovered,stale,invalid,missing(Key)}
+    public typealias Source=@Sendable (Key) async throws -> Data?
+    let anchor:GeoAnchor,spacing:Double,count:Int,capacity:Int
+    private let source:Source
+    private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
+    public private(set) var current:Snapshot?
+    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,source:@escaping Source)throws {
+        guard (20...1000).contains(spacing),(9...129).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
+        (self.anchor,self.spacing,self.count,self.capacity,self.source)=(anchor,spacing,count,budget,source)
+    }
+    public func cancelPending() {generation &+= 1}
+    public func request(at point:SIMD2<Double>,base:Level,detail:Level?=nil)async throws -> Result {
+        guard point.x.isFinite,point.y.isFinite else {throw Issue.invalid}
+        generation &+= 1
+        let ticket=generation
+        let step=Double(count/4)*spacing
+        let c=SIMD2((point.x/step).rounded(),(point.y/step).rounded())*step
+        let span=Double(count-1)*spacing*0.5,origin=c-SIMD2(repeating:span),end=c+SIMD2(repeating:span)
+        let levels=detail.map {$0==base ? [base] : [$0,base]} ?? [base]
+        for (rank,level) in levels.enumerated() {
+            do {
+                if let current,current.mesh.origin==origin,current.level==level {
+                    return Result(surface:current,status:detail != nil && rank==0 && level != base ? .detail : .base)
+                }
+                let made=try await assemble(origin:origin,end:end,level:level,ticket:ticket)
+                try check(ticket)
+                current=made
+                return Result(surface:made,status:detail != nil && rank==0 && level != base ? .detail : .base)
+            } catch {
+                try check(ticket)
+                // Honest coarse retry on a missing or failed detail layer.
+            }
+        }
+        if let current,current.mesh.height(at:point) != nil {return Result(surface:current,status:.retained)}
+        throw Issue.uncovered
+    }
+    private func check(_ ticket:UInt64)throws {
+        try Task.checkCancellation()
+        guard generation==ticket else {throw Issue.stale}
+    }
+    private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64)async throws -> Snapshot {
+        let dem=try TerrainStream.addresses(anchor:anchor,zoom:level.dem,min:origin,max:end,limit:capacity/2)
+        let rgb=try TerrainStream.addresses(anchor:anchor,zoom:level.color,min:origin,max:end,limit:capacity/2)
+        var heights=[EarthElevation.Key:TerrariumTile](),image=[TerrainStream.Address:Data]()
+        for key in dem.map({Key(address:$0,layer:.elevation)})+rgb.map({Key(address:$0,layer:.imagery)}) {
+            try check(ticket)
+            let bytes:Data
+            if let hit=cache[key] {bytes=hit}
+            else {
+                let supplied=try await source(key)
+                try check(ticket)
+                guard let supplied,supplied.count==256*256*3 else {throw Issue.missing(key)}
+                bytes=supplied
+            }
+            cache[key]=bytes;lru.removeAll {$0==key};lru.append(key)
+            if lru.count>capacity {cache.removeValue(forKey:lru.removeFirst())}
+            if key.layer == .elevation {
+                heights[.init(x:key.address.x,y:key.address.y)]=TerrariumTile(rgb:Array(bytes),stride:3)
+            } else {image[key.address]=bytes}
+        }
+        guard let sampler=EarthElevation(zoom:level.dem,tiles:heights),
+              let mesh=GroundMesh(count:count,spacing:spacing,origin:origin,sample:{sampler.height(world:$0,anchor:anchor)})
+        else {throw Issue.uncovered}
+        var rgba=[UInt8]();rgba.reserveCapacity(count*count*4)
+        for y in 0..<count {for x in 0..<count {
+            let p=origin+SIMD2(Double(x),Double(y))*spacing
+            guard let coord=anchor.tileFraction(world:p,zoom:level.color),
+                  let color=Self.color(coord,zoom:level.color,tiles:image) else {throw Issue.uncovered}
+            rgba += [color.x,color.y,color.z,255]
+        }}
+        return Snapshot(mesh:mesh,rgba:rgba,level:level,generation:ticket)
+    }
+    private static let linear=(0...255).map { k -> Double in
+        let s=Double(k)/255
+        return s<=0.04045 ? s/12.92 : pow((s+0.055)/1.055,2.4)
+    }
+    static func color(_ t:SIMD2<Double>,zoom:Int,tiles:[TerrainStream.Address:Data])->SIMD3<UInt8>? {
+        let n=1<<zoom,w=n*256
+        let px=t.x.truncatingRemainder(dividingBy:Double(n))*256-0.5,py=t.y*256-0.5
+        guard px.isFinite,(0...Double(w-1)).contains(py) else {return nil}
+        let x=Int(floor(px)),y=Int(floor(py)),fx=px-Double(x),fy=py-Double(y)
+        func at(_ x:Int,_ y:Int)->SIMD3<Double>? {
+            let i=(x%w+w)%w
+            guard let v=tiles[.init(zoom:zoom,x:i/256,y:y/256)] else {return nil}
+            let p=((y%256)*256+i%256)*3
+            return SIMD3(linear[Int(v[p])],linear[Int(v[p+1])],linear[Int(v[p+2])])
+        }
+        let nx=fx==0 ? x : x+1,ny=fy==0 ? y : y+1
+        guard let a=at(x,y),let b=at(nx,y),let c=at(x,ny),let d=at(nx,ny) else {return nil}
+        let top=a+(b-a)*fx,bot=c+(d-c)*fx,out=top+(bot-top)*fy
+        func channel(_ v:Double)->UInt8 {
+            let s=v<=0.0031308 ? v*12.92 : 1.055*pow(v,1/2.4)-0.055
+            return UInt8(max(0,min(255,(s*255).rounded())))
+        }
+        return SIMD3(channel(out.x),channel(out.y),channel(out.z))
+    }
+}
+
+public enum SurfaceDetail {
+    public struct Profile:Equatable,Sendable { public let window,bias,recenter,zoom:Int }
+    public static func profile(altitude:Double,frameWidth:Double = .infinity)->Profile {
+        switch frameWidth {
+        case ...520: return Profile(window:920,bias:0,recenter:128,zoom:19)
+        case ...1070: return Profile(window:1860,bias:0,recenter:260,zoom:18)
+        case ...2120: return Profile(window:3850,bias:0,recenter:510,zoom:17)
+        case ...3970: return Profile(window:6650,bias:0,recenter:835,zoom:17)
+        default:
+            return altitude<=4500 ? Profile(window:9200,bias:4200,recenter:1300,zoom:16)
+                : altitude<=6500 ? Profile(window:14000,bias:6000,recenter:1900,zoom:15)
+                : Profile(window:28000,bias:11000,recenter:3500,zoom:14)
+        }
+    }
+}
+
+/// Continuous interpolation is valid only when grid points mean the same
+/// world positions. A recentered footprint is a different placement.
+public struct SurfaceTransition:Sendable {
+    public let from,to:SurfaceStream.Snapshot
+    public init?(from:SurfaceStream.Snapshot,to:SurfaceStream.Snapshot) {
+        guard from.mesh.origin==to.mesh.origin,from.mesh.spacing==to.mesh.spacing,
+              from.mesh.count==to.mesh.count else {return nil}
+        self.from=from;self.to=to
+    }
+    public static func reproject(from old:SurfaceStream.Snapshot,to new:SurfaceStream.Snapshot)->Self? {
+        let a=old.mesh,b=new.mesh
+        guard a.spacing==b.spacing,a.count==b.count else {return nil}
+        if a.origin==b.origin {return Self(from:old,to:new)}
+        let offset=(b.origin-a.origin)/b.spacing
+        guard abs(offset.x)<Double(b.count),abs(offset.y)<Double(b.count),
+              abs(offset.x-offset.x.rounded())<1e-6,abs(offset.y-offset.y.rounded())<1e-6,
+              let mesh=GroundMesh(count:b.count,spacing:b.spacing,origin:b.origin,sample:{ a.height(at:$0) ?? b.height(at:$0) })
+        else {return nil}
+        let ox=Int(offset.x.rounded()),oy=Int(offset.y.rounded())
+        var rgba=new.rgba
+        for y in 0..<b.count {for x in 0..<b.count {
+            guard (0..<a.count).contains(x+ox),(0..<a.count).contains(y+oy) else {continue}
+            let src=((y+oy)*a.count+x+ox)*4,dst=(y*b.count+x)*4
+            for channel in 0..<4 {rgba[dst+channel]=old.rgba[src+channel]}
+        }}
+        let aligned=SurfaceStream.Snapshot(mesh:mesh,rgba:rgba,level:old.level,generation:old.generation)
+        return Self(from:aligned,to:new)
+    }
+    public static func weight(_ seconds:Double)->Double {
+        let x=max(0,min(1,seconds/0.45))
+        return x*x*(3-2*x)
+    }
+    public func height(at point:SIMD2<Double>,elapsed:Double)->Double? {
+        guard let a=from.mesh.height(at:point),let b=to.mesh.height(at:point) else {return nil}
+        return a+(b-a)*Self.weight(elapsed)
+    }
+}
