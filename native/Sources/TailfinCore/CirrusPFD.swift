@@ -20,7 +20,7 @@ public enum CirrusPFD {
         "-":[0,0,7,0,0],".":[0,0,0,0,2],"I":[7,2,2,2,7],"A":[2,5,7,5,5],"S":[7,4,7,1,7],
         "T":[7,2,2,2,2],"K":[5,6,4,6,5],"D":[6,5,5,5,6],"F":[7,4,6,4,4],"L":[4,4,4,4,7],"M":[5,7,7,5,5],
         "N":[5,7,7,7,5],"O":[7,5,5,5,7],"P":[7,5,7,4,4],"R":[6,5,6,5,5],"W":[5,5,7,7,5]]
-    public static func render(_ f:Input,vision:CirrusTerrainVision.Image?=nil,display:CirrusNavigation.Display?=nil)->[UInt8]? {
+    public static func render(_ f:Input,vision:CirrusTerrainVision.Image?=nil,display:CirrusNavigation.Display?=nil,com:CirrusComPosition.Com?=nil,coordinates:SIMD2<Double>?=nil)->[UInt8]? {
         guard [f.indicated,f.trueSpeed,f.altitude,f.vertical,f.roll,f.pitch,f.heading,f.barometer]
             .allSatisfy({$0.isFinite && abs($0)<1_000_000}) else {return nil}
         typealias RGB=SIMD3<Double>
@@ -162,6 +162,13 @@ public enum CirrusPFD {
                 label(alert.rawValue,256,y+(h-10)/2,2,alert == .stall ? 0xffffff : 0x090d16)
             }
         }
+        if let com {
+            let w=min(1,max(0,com.opacity))
+            let color=hex(rgb(com.color)*w+rgb(0x070c14)*(1-w))
+            label(com.text,57,18,1,color)
+            if com.indicator {rect(4,18,2,2,0x28c76f)}
+        }
+        if let position=CirrusComPosition.position(coordinates) {label(position,464,18,1,0x7dd3fc)}
         CirrusNavigation.softkeys(CirrusNavigation.pfdKeys,rect:rect,label:{label($0,$1,$2,1,$3)})
         return rgba
     }

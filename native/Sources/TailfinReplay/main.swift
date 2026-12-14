@@ -1828,3 +1828,19 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-map-route-
     let pixels=CirrusMFD.render(f,map:.init(position:.zero,heading:0),navigation:nav,route:route){_ in nil}!
     FileHandle.standardOutput.write(Data(pixels));exit(0)
 }
+
+if CommandLine.arguments.contains("--cirrus-com-position-source") {
+    struct Row:Encodable {let station,phase,text:String;let color:Int;let opacity:Double;let indicator:Bool;let coordinate:String?}
+    let stations=CabinRadio.Station.allCases
+    let phases:[CabinRadio.Phase]=[.off,.connecting,.playing,.error]
+    let coords:[SIMD2<Double>?]=[nil,SIMD2(89.999,-179.999),SIMD2(5.005,10.125),SIMD2(-7.005,-8.125),
+        SIMD2(-0.0,0.0),SIMD2(-0.0049,0.005),SIMD2(90.01,0),SIMD2(68.2,14.2),SIMD2(5,180.1)]
+    var rows=[Row]()
+    for i in 0..<360 {
+        let sta=stations[(i/4)%stations.count],phase=phases[i%4]
+        let r=CirrusComPosition.com(station:sta,phase:phase,elapsed:Double(i)*0.017)
+        rows.append(.init(station:sta.rawValue,phase:phase.rawValue,text:r.text,color:r.color,opacity:r.opacity,indicator:r.indicator,
+                          coordinate:CirrusComPosition.position(coords[i%coords.count])))
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}

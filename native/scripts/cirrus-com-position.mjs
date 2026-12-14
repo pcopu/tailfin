@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {stripTypeScriptTypes as types} from 'node:module';
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const get=p=>execFileSync('git',['show',pin+':src/'+p],{encoding:'utf8'});
+const src=get('avionics/pfd-overlays.ts');
+const stationSrc=get('config/radio.catalog.ts').match(/= \[([\s\S]*?)\] as const;/)[1];
+const stations=Function('return ['+stationSrc+'];')();
+const body=src.slice(src.indexOf('  const radioStation ='),src.indexOf("  ctx.fillStyle = '#e879f9';",src.indexOf('  const radioStation =')));
+const source=new Function('ctx','t','elapsed','getRadioStation',body);
+const format=get('navigation/global-geocoder.ts');
+const formatFn=Function(types(format.slice(format.indexOf('export function formatLatLon')).split('\n}\n')[0]+'\n}').replace('export ','')+';return formatLatLon;')();
+const coords=[null,[89.999,-179.999],[5.005,10.125],[-7.005,-8.125],[-0,0],[-0.0049,0.005],[90.01,0],[68.2,14.2],[5,180.1]];
+const rows=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--cirrus-com-position-source']));
+assert.equal(rows.length,360);
+rows.forEach((r,i)=>{
+ let label,indicator=false;
+ const ctx={fillStyle:'',beginPath(){},arc(){indicator=true;},fill(){},fillText(t){label=t;}};
+ source(ctx,{radioStation:r.station,radioState:r.phase},i*0.017,id=>stations.find(s=>s.id===id));
+ assert.equal(r.text,label);assert.equal(r.indicator,indicator);
+ const color=ctx.fillStyle;
+ assert.equal(r.color,color.startsWith('#')?parseInt(color.slice(1),16):0xf59e0b);
+ assert.equal(r.opacity,color.startsWith('#')?1:Number(color.split(', ').at(-1).slice(0,-1)));
+ const p=coords[i%coords.length];
+ assert.equal(r.coordinate??null,p&&Math.abs(p[0])<=90&&Math.abs(p[1])<=180?formatFn(...p,2):null);
+});
+console.log('Cirrus COM/position: 360 exact original labels/colors/phase and geographic formatting cases including binary rounding and unavailable coverage.');

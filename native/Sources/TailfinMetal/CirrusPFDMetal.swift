@@ -9,7 +9,7 @@ import TailfinCore
     private var previousTerrain:String?
     private var absorbingRadar=false, radarWeather:Weather?,radarLocation:String?,lastElapsed=0.0
     mutating func update(gpu:MTLDevice,dt:Double,cockpit:Bool,instruments:FlightInstruments,
-                         position:SIMD2<Double>,overlay:CirrusNavigation.Display,route:ScenicRoute?,coordinates:SIMD2<Double>?,altitude:Double,terrainRevision:String?,elapsed:Double,weather:Weather,location:String?,
+                         position:SIMD2<Double>,station:CabinRadio.Station,radioPhase:CabinRadio.Phase,overlay:CirrusNavigation.Display,route:ScenicRoute?,coordinates:SIMD2<Double>?,altitude:Double,terrainRevision:String?,elapsed:Double,weather:Weather,location:String?,
                          primary:Bool,multi:Bool,density:((SIMD3<Double>)->Double)?,
                          elevation:(SIMD2<Double>)->Double?)->(pfd:MTLTexture?,mfd:MTLTexture?) {
         guard primary || multi else {return (nil,nil)}
@@ -20,11 +20,11 @@ import TailfinCore
         }
         lastElapsed=elapsed
         let refresh=schedule.update(dt:dt,cockpit:cockpit,roll:instruments.rollDegrees,
-            pitch:instruments.pitchDegrees,station:nil,radio:nil)
+            pitch:instruments.pitchDegrees,station:station.rawValue,radio:radioPhase.rawValue)
         if primary && (refresh.pfd || pfd==nil) {
             let chart=vision.update(position:position,altitude:altitude,aglFeet:instruments.heightFeet,
                 heading:instruments.headingDegrees,elapsed:elapsed,revision:cockpit ? terrainRevision : nil,elevation:elevation)
-            if let pixels=CirrusPFD.render(.init(instruments,ocean:false),vision:chart,display:overlay) {
+            if let pixels=CirrusPFD.render(.init(instruments,ocean:false),vision:chart,display:overlay,com:CirrusComPosition.com(station:station,phase:radioPhase,elapsed:elapsed),coordinates:coordinates) {
                 pfd=Self.upload(pixels,gpu:gpu) ?? pfd
             }
         }

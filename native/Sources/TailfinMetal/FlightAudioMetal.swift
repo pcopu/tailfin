@@ -170,6 +170,8 @@ import TailfinCore
         thunderPlayer.play()
     }
 
+    var radioStation:CabinRadio.Station {radio.station}
+    var radioPhase:CabinRadio.Phase {radio.phase}
     var radioVolume:Double {radio.volume}
     var effectsVolume:Double {flightMix.effects}
     func changeEffectsVolume(_ value:Double) {flightMix.setEffectsVolume(value)}
