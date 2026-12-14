@@ -9,7 +9,8 @@ import TailfinCore
         var state:SIMD4<Float>
     }
     private let target,depth:MTLTexture
-    private let vertices:MTLBuffer
+    private let vertices:MTLBuffer?
+    private var previousGeneration:UInt64?
     private let count:Int
     private let pipeline:MTLRenderPipelineState
     private let depthState:MTLDepthStencilState
@@ -18,7 +19,7 @@ import TailfinCore
     private(set) var available=false
     var texture:MTLTexture {target}
 
-    init(gpu:MTLDevice,scene:LocalHarbor)throws {
+    init(gpu:MTLDevice,scene:LocalHarbor?)throws {
         func texture(_ format:MTLPixelFormat, sampled:Bool)throws ->MTLTexture {
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:896,height:504,mipmapped:false)
             d.storageMode = .private;d.usage=sampled ? [.renderTarget,.shaderRead] : [.renderTarget]
@@ -26,14 +27,18 @@ import TailfinCore
             return t
         }
         target=try texture(.rgba16Float,sampled:true);depth=try texture(.depth32Float,sampled:false)
-        count=scene.vertices.count
-        let buffer=scene.vertices.withUnsafeBytes {
-            gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
-        }
-        guard let buffer else {throw CloudRenderGraph.Issue.texture};vertices=buffer
-        let lib=try gpu.makeLibrary(source:Self.source,options:nil)
+        count=scene?.vertices.count ?? 0
+        if let scene {
+            let buffer=scene.vertices.withUnsafeBytes {
+                gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+            }
+            guard let buffer else {throw CloudRenderGraph.Issue.texture}
+            vertices=buffer
+        } else {vertices=nil}
+        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? VectorFacadeMetal.code+Self.citySource:""),options:nil)
         let p=MTLRenderPipelineDescriptor()
-        p.vertexFunction=lib.makeFunction(name:"harborVertex");p.fragmentFunction=lib.makeFunction(name:"harborFragment")
+        p.vertexFunction=lib.makeFunction(name:scene==nil ? "cityHarborVertex":"harborVertex")
+        p.fragmentFunction=lib.makeFunction(name:scene==nil ? "cityHarborFragment":"harborFragment")
         p.colorAttachments[0].pixelFormat = .rgba16Float;p.depthAttachmentPixelFormat = .depth32Float
         pipeline=try gpu.makeRenderPipelineState(descriptor:p)
         let d=MTLDepthStencilDescriptor();d.depthCompareFunction = .greaterEqual;d.isDepthWriteEnabled=true
@@ -45,9 +50,13 @@ import TailfinCore
     }
     func invalidate() {serial &+= 1;timing.invalidate();available=false}
     func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
-                visible:Bool)throws -> View {
-        let active=visible && camera.eye.y<9600
-        let fresh=timing.plan(elapsed:elapsed,height:camera.eye.y,fov:fov,aspect:aspect,visible:visible,geometry:count>0)
+                visible:Bool,surface:SurfaceMetal?=nil,sun:SIMD3<Float> = SIMD3(0,1,0))throws -> View {
+        let dynamic=vertices==nil
+        if dynamic && previousGeneration != surface?.snapshot.generation {invalidate();previousGeneration=surface?.snapshot.generation}
+        let buffer=vertices ?? surface?.buildingVertices
+        let vertexCount=dynamic ? surface?.snapshot.buildings.count ?? 0:count
+        let active=visible && camera.eye.y<9600 && buffer != nil && vertexCount>0
+        let fresh=timing.plan(elapsed:elapsed,height:camera.eye.y,fov:fov,aspect:aspect,visible:visible,geometry:vertexCount>0)
         if !active {invalidate();return View(matrix:last,state:.zero)}
         if !fresh {return View(matrix:last,state:SIMD4(available ? 1 : 0,0,0,0))}
         let p=MTLRenderPassDescriptor()
@@ -59,9 +68,14 @@ import TailfinCore
         let transform=Self.matrix(LocalHarbor.mirror(camera))
         var uniform=transform
         e.setRenderPipelineState(pipeline);e.setDepthStencilState(depthState)
-        e.setVertexBuffer(vertices,offset:0,index:0)
+        e.setVertexBuffer(buffer,offset:0,index:0)
         e.setVertexBytes(&uniform,length:MemoryLayout<simd_float4x4>.stride,index:1)
-        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
+        if dynamic {
+            var eye=SIMD4(Float(camera.eye.x),Float(camera.eye.z),0,0),light=SIMD4(sun,0)
+            e.setVertexBytes(&eye,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
+            e.setFragmentBytes(&light,length:MemoryLayout<SIMD4<Float>>.stride,index:0)
+        }
+        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertexCount)
         e.endEncoding()
         serial &+= 1;let ticket=serial
         command.addCompletedHandler { [weak self] result in
@@ -87,6 +101,26 @@ import TailfinCore
         return {view*geometry[i].point,geometry[i].color};
     }
     fragment half4 harborFragment(Pixel p [[stage_in]]) {return half4(p.color);}
+    """
+    private static let citySource="""
+
+    struct CityReflectionVertex {float4 point, normal, material, site;};
+    struct CityReflectionPixel {float4 position [[position]];float3 local, normal;float4 paint [[flat]];float2 site [[flat]];};
+    vertex CityReflectionPixel cityHarborVertex(uint i [[vertex_id]],device const CityReflectionVertex *geometry [[buffer(0)]],
+            constant float4x4 &view [[buffer(1)]],constant float4 &eye [[buffer(2)]]) {
+        const CityReflectionVertex g=geometry[i];
+        float4 point=g.point;
+        const float2 delta=point.xz-eye.xy;
+        point.y-=dot(delta,delta)/(2.f*6371000.f);
+        return {view*point,float3(g.point.x-g.site.x,g.point.y-g.material.y,g.point.z-g.site.y),g.normal.xyz,g.material,g.site.zw};
+    }
+    fragment half4 cityHarborFragment(CityReflectionPixel p [[stage_in]],constant float4 &sun [[buffer(0)]]) {
+        const float3 n=normalize(p.normal);
+        float3 light=float3(.35);
+        if(p.paint.z==1) light=pow(city_paint(p.paint.x),float3(2.2f))*(.42f+.58f*max(0.f,dot(n,sun.xyz)));
+        if(p.paint.z>=2) light=city_facade(p.local,n,p.paint,p.site,sun.xyz,1.f);
+        return half4(half3(light),1);
+    }
     """
 }
 #endif

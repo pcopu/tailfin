@@ -24,9 +24,10 @@ enum VectorBuildingsMetal {
     struct Building {float4 point, normal, material, site;};
     struct Pixel {float4 clip [[position]];float3 normal; float distance;float4 material [[flat]];float3 local;float2 site [[flat]];float3 world;};
     vertex Pixel vectorBuilding(uint i [[vertex_id]],constant Camera &camera [[buffer(0)]],
-                 const device Building *vertices [[buffer(1)]]) {
+                 const device Building *vertices [[buffer(1)]],constant float4 &geometryFlags [[buffer(2)]]) {
         Building v=vertices[i];
         float3 d=v.point.xyz-camera.eye.xyz;
+        if(geometryFlags.x>.5f) d.y-=dot(d.xz,d.xz)/(2.f*6371000.f);
         return {float4(dot(d,camera.right.xyz)*camera.lens.x,dot(d,camera.up.xyz)*camera.lens.y,.08f,dot(d,camera.fwd.xyz)),v.normal.xyz,length(d),v.material,
                 float3(v.point.x-v.site.x,v.point.y-v.material.y,v.point.z-v.site.y),v.site.zw,v.point.xyz};
     }
