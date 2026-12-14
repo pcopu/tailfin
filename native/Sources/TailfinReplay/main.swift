@@ -808,3 +808,9 @@ if CommandLine.arguments.contains("--photo-album") {
     precondition(remainder==[a])
     print("Photo album: save/reopen, newest-first, original+thumbnail bytes, incomplete record, unsafe symlink, invalid image, remove and seven camera control roundtrips verified.")
 }
+
+if CommandLine.arguments.contains("--framed-flyby") {
+    let codes=Array(CommandLine.arguments.dropFirst(2))
+    let frames=codes.map(FlightPlaceCode.decodeFrame)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(frames))
+}

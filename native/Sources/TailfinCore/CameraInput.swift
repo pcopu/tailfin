@@ -35,6 +35,12 @@ public struct CameraInput: Sendable {
         return true
     }
 
+    public mutating func restoreFlyby(_ view:FlightPlaceCode.Frame.Orbit,mode:FlightCameraMode) {
+        select(mode)
+        if mode == .cockpit {(cockpitYaw,cockpitPitch)=(view.yaw,view.pitch)}
+        else {(orbitYaw,orbitPitch,zoom)=(view.yaw,view.pitch,view.zoom)}
+    }
+
     public init() {}
 
     public mutating func select(_ mode: FlightCameraMode, cockpitPitchDegrees: Double = 0) {

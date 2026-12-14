@@ -41,7 +41,10 @@ public enum Daylight: String, CaseIterable, Sendable {
         }
     }
     public var direction: SIMD3<Double> {
-        let a = anglesDegrees * (.pi / 180)
+        Self.direction(for:anglesDegrees)
+    }
+    public static func direction(for degrees:SIMD2<Double>)->SIMD3<Double> {
+        let a = degrees * (.pi / 180)
         return SIMD3(sin(a.y)*cos(a.x),sin(a.x),-cos(a.y)*cos(a.x))
     }
 }

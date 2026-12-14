@@ -60,6 +60,22 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terr
     }
 }
 
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-framed-flyby" {
+    do {
+        guard let frame=FlightPlaceCode.decodeFrame(CommandLine.arguments[3]) else {throw TerrainStream.Issue.configuration}
+        let input=try TerrainStreamInput.open(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true),
+                                              geographicStart:SIMD2(frame.lat,frame.lon))
+        let window=try await input.stream.update(around:input.start)
+        let plan=try PreparedFlyby.make(frame,anchor:input.anchor,mesh:window.mesh)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(plan.report(frame)))
+        print("")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--make-flight-place" {
     guard let point=TerrainStart.parse(CommandLine.arguments[2]),let code=FlightPlaceCode.encode(point)
     else {FileHandle.standardError.write(Data("Expected a WGS84 latitude in ±85°, longitude in ±180°.\n".utf8));exit(1)}
@@ -307,6 +323,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var keys = Set<String>()
     private var paused=false, showControls=true
     private let geoAnchor:GeoAnchor?
+    private let openingFlyby:PreparedFlyby?
+    private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let album:FlightAlbum?
     private var photographRequested=false,photographInFlight=false
     private var photoStatus=""
@@ -328,10 +346,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil) throws {
         self.terrainStream=terrainStream
         geoAnchor=terrain?.anchor
         self.album=album
+        self.openingFlyby=openingFlyby
         self.profile=profile
         let mesh = terrain?.mesh
         self.mesh = mesh
@@ -428,6 +447,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             detailTexture=detail
             weather = .goldenCumulus
         }
+        if let openingFlyby {applyFlyby(openingFlyby)}
         let ds = MTLDepthStencilDescriptor()
         ds.depthCompareFunction = .greater
         ds.isDepthWriteEnabled = true
@@ -488,8 +508,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case .autopilot: flight.setAutopilot(!flight.autopilot)
         case .flaps: flight.setFlaps(FlightKeyboard.nextFlaps(flight.flapsTarget))
         case .daylight:
+            flybySun=nil
             let a=Daylight.allCases; daylight=a[(a.firstIndex(of:daylight)!+1)%a.count]
         case .weather:
+            flybyCoverage=nil
             let a=Weather.allCases; weather=a[(a.firstIndex(of:weather)!+1)%a.count]
         case .pause: paused.toggle(); keys.removeAll()
         case .hud: hud.isHidden.toggle()
@@ -513,13 +535,21 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
         resetGeneration+=1
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
-        weather=plan.weather;daylight=plan.daylight
+        weather=plan.weather;daylight=plan.daylight;flybySun=nil;flybyCoverage=nil
         camera.select(plan.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
         if let orbit=plan.orbit {_=camera.restore(orbit,mode:plan.camera)}
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=nil
         keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
         photoStatus="\nRevisited photo location · camera controls restored"
         return true
+    }
+
+    private func applyFlyby(_ flyby:PreparedFlyby) {
+        flight=FixedWing(tuning:profile.tuning,position:flyby.position,yaw:flyby.yaw,altitude:flyby.position.y)
+        weather=flyby.weather;flybyCoverage=flyby.coverage;flybySun=flyby.sun
+        camera.select(flyby.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
+        if let orbit=flyby.orbit {camera.restoreFlyby(orbit,mode:flyby.camera)}
+        surveySubject=flyby.subject
     }
 
     private func resetFlight() {
@@ -529,7 +559,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         paused=false;elapsed=0;weatherTravel = .zero
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
         survey=SurveyCamera();surveySubject=nil
-        keys.removeAll()
+        keys.removeAll();flybySun=nil;flybyCoverage=nil
+        if let openingFlyby {applyFlyby(openingFlyby)}
     }
     override func mouseDragged(with event: NSEvent) {
         camera.drag(horizontal:event.deltaX,vertical:event.deltaY,subjectFOV:surveySubject?.fov ?? 26)
@@ -577,7 +608,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         last=now;elapsed+=dt
         let axes=FlightKeyboard.axes(keys)
         let style=weather.style
-        let coverage=style.densityMultiplier>0 ? min(0.98,max(0.06,0.51*style.coverageScale+style.coverageBias)) : 0
+        let coverage=style.densityMultiplier>0 ? min(0.98,max(0.06,(flybyCoverage ?? 0.51)*style.coverageScale+style.coverageBias)) : 0
         let inCloud: Double
         if let originalCloudField {
             weatherTravel+=SIMD2(style.windX,style.windZ)*dt
@@ -640,9 +671,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)
-        let tint = Float(max(0.18,0.5+0.5*daylight.direction.y) * (1-style.stormDarkening*0.4))
-        let sun = SIMD4(Float(daylight.direction.x),Float(daylight.direction.y),Float(daylight.direction.z),
-                        Float(style.sunVisibility*style.sunIntensityScale*max(0,daylight.direction.y)))
+        let light=flybySun.map(Daylight.direction(for:)) ?? daylight.direction
+        let tint = Float(max(0.18,0.5+0.5*light.y) * (1-style.stormDarkening*0.4))
+        let sun = SIMD4(Float(light.x),Float(light.y),Float(light.z),
+                        Float(style.sunVisibility*style.sunIntensityScale*max(0,light.y)))
         let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
@@ -742,7 +774,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             var destinationRoot:URL?, destinationID:String?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?
             var profile: FlightAirframe?
-            var originalClouds: Bool?
+            var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
@@ -770,6 +802,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     terrain = try OfflineTerrain.load(directory:url)
                 case "--terrain-stream" where terrain == nil && streamDirectory == nil:
                     streamDirectory=url
+                case "--framed-flyby" where geographicStart == nil:
+                    guard let frame=FlightPlaceCode.decodeFrame(args[i+1]) else {throw TerrainStream.Issue.configuration}
+                    framed=frame;geographicStart=SIMD2(frame.lat,frame.lon)
                 case "--flight-place" where geographicStart == nil:
                     guard let coordinates=FlightPlaceCode.decode(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     geographicStart=coordinates
@@ -805,6 +840,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:first.mesh,spawn:input.start,yaw:input.yaw,route:input.route,region:input.region)
                 stream=input.stream
             }
+            let flyby:PreparedFlyby?
+            if let framed {
+                guard let terrain,photoID==nil,originalClouds != false,
+                      profile==nil || profile==framed.airframe else {throw TerrainStream.Issue.configuration}
+                flyby=try PreparedFlyby.make(framed,anchor:terrain.anchor,mesh:terrain.mesh)
+                profile=framed.airframe;originalClouds=true
+            } else {flyby=nil}
             let chosenPhoto:FlightAlbum.Photo?
             if let id=photoID {
                 guard let album,let terrain else {throw FlightAlbum.Issue.badFrame}
@@ -814,7 +856,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby)
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],

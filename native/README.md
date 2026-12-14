@@ -262,3 +262,7 @@ Opt into `--album DIRECTORY`, then press **K** to capture the rendered scene (wi
 Use `--album-list DIRECTORY` to list newest-first metadata, and `--album-delete DIRECTORY UUID` to remove a known entry. This native library is not an IndexedDB importer and does not publish or send pictures. Run `swift run --package-path native TailfinReplay --photo-album` for the portable persistence check. The Mac capture, thumbnail output, and in-window revisit still require Apple verification.
 
 To open a specific photo rather than the latest, use `--album DIRECTORY --revisit-photo UUID` with the photo’s local terrain pack. The saved aircraft is used if omitted. A mismatched aircraft or an uncovered photo aborts rather than launching a different flight.
+
+### Framed Flyby codes (local terrain)
+
+Use `--terrain-stream DIRECTORY --framed-flyby 'CODE_OR_LINK'` to restore aircraft, initial position/heading and altitude (subject to ground clearance), weather, coverage, sun angles, shot, orbit and optional survey target. The local terrain pack must cover the launch point and provide ground at the subject unless the code specifies its elevation. This uses the original density field; it does not open the link or download terrain. `--check-framed-flyby DIRECTORY 'CODE_OR_LINK'` returns the prepared pose, subject and canonical re-export without a window. The Dot test uses the exact upstream Lofoten example in [sharing.md](../docs/sharing.md) with synthetic local elevations. The original three-second live visual acceptance has not been run on Apple hardware.
