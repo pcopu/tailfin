@@ -24,6 +24,7 @@ public struct AirframeMesh: Sendable {
         public var optics:AirframeOptics.Binding
         let node:Int
         let material:Int?
+        let materialName:String?
     }
     public struct LocalPaint:Decodable,Sendable {
         public struct Finish:Codable,Sendable {
@@ -357,7 +358,7 @@ public struct AirframeMesh: Sendable {
                     }
                     guard surfaces.count<4096 else {throw Issue.limits}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
-                                            optics:binding,node:i,material:part.material))
+                                            optics:binding,node:i,material:part.material,materialName:material?.name))
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3

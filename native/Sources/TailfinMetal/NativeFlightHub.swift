@@ -5,7 +5,7 @@ import TailfinCore
 /// The subset of upstream Flight Menu controls backed by the native flight.
 @MainActor final class NativeFlightHub:NSObject {
     enum Result {
-        case cancel,apply(FlightHubSettings),album,atlas
+        case cancel,apply(FlightHubSettings),album,atlas,hangar
     }
     private let box=NSAlert(),tabs=NSTabView(),language=NSPopUpButton(frame:.zero,pullsDown:false)
     private let trim=NSPopUpButton(frame:.zero,pullsDown:false),flaps=NSPopUpButton(frame:.zero,pullsDown:false)
@@ -27,15 +27,15 @@ import TailfinCore
     private let preferred=Locale.preferredLanguages
     private let original:FlightHubSettings
     private let heavy:Bool
-    private let hasAlbum,hasAtlas:Bool
-    private var atlasButton:NSButton?,albumButton:NSButton?
+    private let hasAlbum,hasAtlas,hasHangar:Bool
+    private var atlasButton:NSButton?,albumButton:NSButton?,hangarButton:NSButton?
     private let rendering:String
     private let quality:FlightQuality.Controller?
     private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
 
-    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false) {
-        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas
+    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false) {
+        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
         azimuth=NSSlider(value:draft.sun.y,minValue:0,maxValue:359,target:nil,action:nil)
@@ -146,6 +146,7 @@ import TailfinCore
         box.addButton(withTitle:"Cancel")
         if hasAtlas {atlasButton=box.addButton(withTitle:t("tabs.atlas"))}
         if hasAlbum {albumButton=box.addButton(withTitle:t("tabs.album"))}
+        if hasHangar {hangarButton=box.addButton(withTitle:t("tabs.hangar"))}
         let mode=FlightHandling.Response.allCases
         choose(trim,mode.map {"response."+$0.rawValue},mode.firstIndex(of:original.flight.turnResponse) ?? 1)
         let flapsValues=[0.0,0.5,1.0]
@@ -198,6 +199,8 @@ import TailfinCore
            result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .atlas}
         if let albumButton,let slot=box.buttons.firstIndex(where:{$0 === albumButton}),
            result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .album}
+        if let hangarButton,let slot=box.buttons.firstIndex(where:{$0 === hangarButton}),
+           result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .hangar}
         guard result == .alertFirstButtonReturn,
               let mode=mode[safe:trim.indexOfSelectedItem],let wing=flapsValues[safe:flaps.indexOfSelectedItem],
               let camera=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1),

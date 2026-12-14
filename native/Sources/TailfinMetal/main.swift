@@ -105,6 +105,18 @@ if CommandLine.arguments.dropFirst().first=="--inspect-livery-draft" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-live-finish" {
+    do {
+        let a=CommandLine.arguments
+        let hangar=try LocalHangar(root:URL(fileURLWithPath:a[2],isDirectory:true))
+        guard let craft=FlightAirframe(rawValue:a[3]) else {throw LocalHangar.Issue.unavailable}
+        let current=try hangar.board(profile:craft,id:a[4],optics:true)
+        let next=try hangar.board(profile:craft,id:a[5],optics:true)
+        try AirframeLiveFinish.verify(aircraft:current.aircraft,variant:next.aircraft)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(next.choice));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if ["--hangar-inventory","--hangar-board"].contains(CommandLine.arguments.dropFirst().first ?? "") {
     do {
         let a=CommandLine.arguments,boarding=a[1]=="--hangar-board"
@@ -1043,6 +1055,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
     private var openingFlyby:PreparedFlyby?
     fileprivate var flightAtlas:LocalAtlas?,flightAtlasState:URL?
+    fileprivate var flightHangar:LocalHangar?,flightHangarState:URL?
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let flightSound:FlightAudioMetal?
     private var thunder=FlightThunder.Clock()
@@ -1318,11 +1331,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
                                          rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
-                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil)
+                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil)
                 do {
                     switch menu.run() {
                     case .cancel: break
                     case .atlas: try openLiveAtlas()
+                    case .hangar: try swapLiveFinish()
                     case .album:
                         if let album,let path=try LocalPhotoHandoff(album:album).run(){photoStatus="\nSaved "+path.lastPathComponent}
                     case .apply(let next):
@@ -1437,6 +1451,29 @@ private final class FlightView: MTKView, MTKViewDelegate {
         keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
         photoStatus="\nRevisited photo location · camera controls restored"
         return true
+    }
+
+    private func swapLiveFinish()throws {
+        guard let hangar=flightHangar,let original=animatedAircraft,let gpu=device else {throw LocalHangar.Issue.unavailable}
+        let state=try flightHangarState.map(HangarFinishes.load) ?? HangarFinishes()
+        let cards=try hangar.inventory(state).filter {$0.profile==profile}
+        let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
+        guard let choice=LocalHangarPicker.select(cards,profile:profile,locale:locale,live:true) else {return}
+        let proposed=try hangar.board(profile:profile,id:choice.id,optics:materialOptics)
+        try AirframeLiveFinish.verify(aircraft:original,variant:proposed.aircraft)
+        let vertices=proposed.aircraft.vertices
+        guard let buffer=vertices.withUnsafeBytes({
+            gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+        }) else {throw AirframeMesh.Issue.limits}
+        let draws=try AirframePaintMetal.draws(gpu:gpu,model:proposed.aircraft,count:vertices.count)
+        if let store=flightHangarState {
+            var saved=try HangarFinishes.load(store)
+            try saved.saveFinish(proposed.choice.finish,for:profile)
+            try saved.save(store)
+        }
+        // All checks, resource creation and persistence precede the single visible commit.
+        aircraftBuffer=buffer;aircraftDraws=draws
+        photoStatus="\nApplied local paint · "+proposed.choice.label
     }
 
     /// A current-window choice is immediate. Otherwise stage only the existing local source;
@@ -2401,6 +2438,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
+            if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL);view.flightHangarState=hangarState}
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
                 view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)

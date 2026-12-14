@@ -40,7 +40,7 @@ function stock(names,path){
 const withoutLetters=({tailLetters,...finish})=>finish;
 try {
   writeFileSync(base,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64'));
-  const defs=[['light','sr22t',['Mat_FuselagePaint'],'meridian'],['heavy','a350-1000',['Skin','Wing','Fin'],'glacier']];
+  const defs=[['light','sr22t',['Mat_FuselagePaint','Panel'],'meridian'],['heavy','a350-1000',['Skin','Wing','Fin','Panel'],'glacier']];
   const variants=[];
   for(const [swift,id,surfaces,livery] of defs){
     const path=join(root,id);mkdirSync(path);
@@ -69,6 +69,25 @@ try {
     const choice=portable('--hangar-board',root,item.swift,item.prepared.digest,state);
     assert.deepEqual(withoutLetters(choice.finish),item.expected);
   }
+  const savedBefore=readFileSync(state,'utf8');
+  for(const item of variants){
+    const take=portable('--check-live-finish',root,item.swift,'stock',item.prepared.digest);
+    assert.deepEqual(withoutLetters(take.finish),item.expected);
+    assert.equal(portable('--check-live-finish',root,item.swift,item.prepared.digest,'stock').id,'stock');
+    const rest=readFileSync(item.original);
+    const jsonSize=rest.readUInt32LE(12);
+    const doc=JSON.parse(rest.subarray(20,20+jsonSize));
+    const binBytes=Buffer.from(rest.subarray(28+jsonSize));
+    const nudge=Buffer.from(binBytes);
+    nudge.writeFloatLE(0.125,0);
+    writeFileSync(item.original,encodeGLB(doc,nudge));
+    assert.notEqual(spawnSync(bin,['--check-live-finish',root,item.swift,'stock',item.prepared.digest]).status,0);
+    doc.materials.at(-1).emissiveFactor=[0.2,0.1,0.1];
+    writeFileSync(item.original,encodeGLB(doc,binBytes));
+    assert.notEqual(spawnSync(bin,['--check-live-finish',root,item.swift,'stock',item.prepared.digest]).status,0);
+    writeFileSync(item.original,rest);
+  }
+  assert.equal(readFileSync(state,'utf8'),savedBefore);
   const stored=JSON.parse(readFileSync(state));
   for(const item of variants){
     const key=oracle.storageCatalog.settings.finish(item.id)[0];
@@ -90,5 +109,5 @@ try {
   const foreign=join(root,'foreign.json');writeFileSync(foreign,'{"unrelated":42}');
   assert.notEqual(spawnSync(bin,['--hangar-board',root,'light','stock',foreign]).status,0);
   assert.equal(readFileSync(foreign,'utf8'),'{"unrelated":42}');
-  console.log('Hangar: both pinned aircraft profiles and normalized finishes, compiled livery package + digest, independent saved slots and corrupt/missing/symlink refusals verified.');
+  console.log('Hangar: both pinned aircraft profiles and normalized finishes, compiled livery package + digest, independent saved slots, live stock↔baked compatibility and changed geometry/non-paint/corrupt/missing/symlink refusals verified.');
 }finally{rmSync(root,{recursive:true,force:true});}

@@ -59,11 +59,12 @@ import TailfinCore
         paint.selectItem(at:i)
         changePaint()
     }
-    static func select(_ planes:[LocalHangar.Aircraft],profile:FlightAirframe?,locale:String)->LocalHangar.Choice? {
+    static func select(_ planes:[LocalHangar.Aircraft],profile:FlightAirframe?,locale:String,live:Bool=false)->LocalHangar.Choice? {
         let box=NSAlert()
         box.messageText=FlightLanguage.text("tabs.hangar",locale:locale)
-        box.informativeText="Board a locally prepared aircraft. No aircraft assets are downloaded."
-        let go=box.addButton(withTitle:FlightLanguage.text("hangar.switch",locale:locale))
+        box.informativeText=live ? "Apply a prepared finish to the current aircraft. Flight and camera stay unchanged." :
+            "Board a locally prepared aircraft. No aircraft assets are downloaded."
+        let go=box.addButton(withTitle:FlightLanguage.text(live ? "studio.save" : "hangar.switch",locale:locale))
         box.addButton(withTitle:"Cancel")
         let picker=LocalHangarPicker(planes:planes,profile:profile,button:go,locale:locale)
         let panel=NSStackView(views:[picker.plane,picker.detail,
