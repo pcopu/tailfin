@@ -351,6 +351,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
     private let animatedAircraft:AirframeMesh?,airframeClip:String?
+    private let pilotEye:SIMD3<Double>
     private var aircraftBuffer: MTLBuffer?
     private var aircraftDraws=[AirframePaintMetal.Draw]()
     private var skyPipeline: MTLRenderPipelineState?
@@ -402,6 +403,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil) throws {
         self.terrainStream=terrainStream
         self.airframeClip=airframeClip;animatedAircraft=airframeClip==nil ? nil : aircraft
+        pilotEye=aircraft?.pilotEye ?? SIMD3(0,1.12,0)
         geoAnchor=terrain?.anchor
         self.album=album
         self.flightSound=flightSound
@@ -755,7 +757,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let d=flight.instruments
             let pose=cockpitCamera.step(dt:dt,elapsed:elapsed,turbulence:weather.turbulenceScale,
                 inCloud:inCloud,load:d.load,throttle:d.throttle,position:flight.position,yaw:flight.yaw,
-                pitch:flight.pitch,bank:flight.bank,input:camera,pilotEye:SIMD3(0,1.12,0))
+                pitch:flight.pitch,bank:flight.bank,input:camera,pilotEye:pilotEye)
             eye=SIMD3<Float>(pose.eye)
             forward=SIMD3<Float>(pose.forward)
             right=SIMD3<Float>(pose.right)

@@ -21,7 +21,7 @@ function put({bad='',normalized=false}={}) {
       {bufferView:0,componentType:5126,count:3,type:'VEC3'},
       {bufferView:1,componentType:5126,count:3,type:'VEC3'},
       {bufferView:2,componentType:normalized?5123:5126,count:3,type:'VEC2',...(normalized?{normalized:true}:{})}],
-    nodes:[{mesh:0,scale:[-1,1,1]}],scenes:[{nodes:[0]}],meshes:[{primitives:[
+    nodes:[{mesh:0,scale:[-1,1,1],children:[1]},{name:'Pilot_Eye_Anchor',translation:[2,3,4]}],scenes:[{nodes:[0]}],meshes:[{primitives:[
       {attributes:{POSITION:0,NORMAL:1,...(bad==='no-uv'?{}:{TEXCOORD_0:2})},material:0},
       {attributes:{POSITION:0,NORMAL:1,TEXCOORD_0:2},material:1},
     ]}],
@@ -48,6 +48,7 @@ try {
     assert.deepEqual(m.textures,[{bytes:png.toString('base64'),mime:'image/png',sampling:[9728,9986,33648,33071]}]);
     assert.deepEqual(m.surfaces,[{start:0,count:3,paint:0,cutoff:.4},{start:3,count:3,paint:0}]);
     assert.deepEqual(m.uv,[[0,0],[0,1],[1,0],[0,0],[0,1],[1,0]]);
+    assert.deepEqual(m.pilotEye,[-2,3,4]);
   }
   for(const bad of ['no-uv','external','mime','uv-set','blend']){
     put({bad});assert.notEqual(run().status,0,bad);

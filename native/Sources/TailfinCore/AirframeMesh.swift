@@ -25,6 +25,7 @@ public struct AirframeMesh: Sendable {
     public let paints:[Paint]
     public let surfaces:[Surface]
     public let clips:[Clip]
+    public let pilotEye:SIMD3<Double>?
     let restNodes:[Transform],restWorld:[AirframeAffine?],parents:[Int?],nodeOrder:[Int]
 
     public enum Issue: LocalizedError {
@@ -41,6 +42,7 @@ public struct AirframeMesh: Sendable {
 
     fileprivate struct Document: Decodable {
         struct Node: Decodable {
+            let name:String?
             let mesh: Int?, children: [Int]?, translation: [Double]?, rotation: [Double]?
             let scale: [Double]?, matrix: [Double]?, skin: Int?
         }
@@ -317,7 +319,7 @@ public struct AirframeMesh: Sendable {
         }
         for i in root.nodes { try visit(i,[],[]) }
         guard !out.isEmpty else { throw Issue.geometry }
-        let identity=try Transform(Document.Node(mesh:nil,children:nil,translation:nil,rotation:nil,scale:nil,matrix:nil,skin:nil))
+        let identity=try Transform(Document.Node(name:nil,mesh:nil,children:nil,translation:nil,rotation:nil,scale:nil,matrix:nil,skin:nil))
         var parsed=[Clip](),known=Set<String>(),totalKeys=0
         func clip(_ spec:Document.Animation,_ index:Int)throws -> Clip {
             let name=spec.name ?? "Clip "+String(index+1)
@@ -370,6 +372,10 @@ public struct AirframeMesh: Sendable {
                 else {totalKeys=before}
             }
         }
+        let anchors=order.filter {d.nodes[$0].name=="Pilot_Eye_Anchor"}
+        if anchors.count==1,let point=restWorld[anchors[0]]?.origin,
+           [point.x,point.y,point.z].allSatisfy({$0.isFinite && abs($0)<500}) {pilotEye=point}
+        else {pilotEye=nil}
         vertices=out;self.paints=paints;self.surfaces=surfaces
         clips=parsed;restNodes=nodeTransforms.map {$0 ?? identity}
         self.restWorld=restWorld;self.parents=parents;nodeOrder=order
