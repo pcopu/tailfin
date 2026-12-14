@@ -95,3 +95,7 @@ The complete local terrain path now stages the nine original Giza pyramid meshes
 ### Space Needle
 
 The complete local terrain path stages the original Space Needle, including its curved legs, observation-disk profile, bracing and light tags. The Dot oracle exactly matches all 9,636 expanded Float32 vertices, normals, mapped ground reference and paint/datum metadata. Native GPU and material parity remain unverified.
+
+### CN Tower and Tokyo Skytree
+
+The complete local terrain path includes the original shaft and decks of CN Tower and the tripod lattice, observation structures and spire of Tokyo Skytree. Executed source comparisons matched positions and tags for all 40,332 expanded vertices. CN Tower normals matched exactly; Skytree has 144 near-zero normal-component rounding differences (maximum 1.62e-17). Apple GPU rendering is unverified.
