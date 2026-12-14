@@ -14,7 +14,7 @@ enum AuthorizedDaylight {
                      transport:@escaping @Sendable (URLRequest) async throws->Data,
                      decode:@escaping @Sendable (Data)throws->Data)throws->LocalSurfaceInput {
         guard let anchor=GeoAnchor(latitude:start.x,longitude:start.y) else {throw EsriImagery.Issue.configuration}
-        let stream=try SurfaceStream(anchor:anchor,spacing:125,source:{ key in
+        let stream=try SurfaceStream(anchor:anchor,spacing:125,budgetFallbacks:(0...10).reversed().map {.init(dem:min(10,$0),color:$0)},source:{ key in
             if key.layer == .elevation {
                 return try await elevation(key.address)
             }

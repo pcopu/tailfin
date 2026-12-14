@@ -474,6 +474,37 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-nasa-night-
     } catch {FileHandle.standardError.write(Data((String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst()==["--check-authorized-daylight-budget"] {
+    struct Evidence:Encodable {let latitude:Double;let requested,used,dem,color:Int;let status:String}
+    actor Seen {
+        var keys=[Int]()
+        func add(_ z:Int) {keys.append(z)}
+    }
+    do {
+        var result=[Evidence]()
+        for point in [SIMD2(46.58,7.98),SIMD2(78.2232,15.6469),SIMD2(84.0,15.0)] {
+            let auth=try EsriImagery(authorization:["TAILFIN_ESRI_AUTHORIZED":"1","TAILFIN_ESRI_TOKEN":"synthetic-admission-only","TAILFIN_ESRI_ATTRIBUTION":"Esri fixture"])
+            let seen=Seen()
+            var elevation=Data(repeating:0,count:256*256*3)
+            for i in stride(from:0,to:elevation.count,by:3) {elevation[i]=128;elevation[i+1]=123}
+            let height=elevation,body=Data([137,80,78,71,13,10,26,10,0x7f]),picture=Data(repeating:137,count:256*256*3)
+            let input=try AuthorizedDaylight.open(point,esri:auth,elevation:{_ in height},transport:{ request in
+                let parts=request.url?.path.split(separator:"/") ?? []
+                guard parts.count>=3,let zoom=Int(parts[parts.count-3]) else {throw EsriImagery.Issue.invalid}
+                await seen.add(zoom);return body
+            },decode:{_ in picture})
+            let span=SIMD2<Double>(repeating:8000),keys=try TerrainStream.addresses(anchor:input.anchor,zoom:11,min: -span,max:span,limit:128)
+            let report=try await input.initial(nil),used=report.surface.level,seenKeys=await seen.keys
+            guard report.surface.mesh.height(at:.zero)==123,
+                  report.surface.rgba.enumerated().allSatisfy({$0.element==($0.offset%4==3 ? 255:137)}),
+                  seenKeys.count<=24,seenKeys.allSatisfy({$0==used.color}),
+                  used.color<=11,report.status == .base
+            else {throw EsriImagery.Issue.invalid}
+            result.append(Evidence(latitude:point.x,requested:keys.count,used:seenKeys.count,dem:used.dem,color:used.color,status:report.status.rawValue))
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+    } catch {FileHandle.standardError.write(Data("Authorized imagery budget fixture failed.\n".utf8));exit(1)}
+}
 if CommandLine.arguments.dropFirst()==["--check-authorized-daylight-fixture"] {
     do {
         let key="synthetic-token-not-a-credential"
@@ -501,7 +532,7 @@ if CommandLine.arguments.dropFirst()==["--check-authorized-daylight-fixture"] {
         guard result.surface.mesh.height(at:.zero)==123,pixels.count==129*129*4,
               pixels.enumerated().allSatisfy({ $0.element==($0.offset%4==3 ? 255:137) })
         else {throw EsriImagery.Issue.invalid}
-        print("Authorized daylight fixture: 129 Ã 129 complete paired elevation and imagery")
+        print("Authorized daylight fixture: 129 × 129 complete paired elevation and imagery")
         exit(0)
     } catch {FileHandle.standardError.write(Data("Authorized daylight fixture failed.\n".utf8));exit(1)}
 }
@@ -683,7 +714,7 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-destinat
         let root=URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)
         let selection=try LocalDestinations.select(root:root,identifier:CommandLine.arguments[3])
         let (scene,_)=try await selection.load()
-        print("\(selection.region.label) | \(selection.region.icao) | \(selection.rolling ? "rolling" : "fixed") | \(scene.mesh.count)Â² terrain | \(scene.route.count) points | spawn \(scene.spawn.x),\(scene.spawn.y)")
+        print("\(selection.region.label) | \(selection.region.icao) | \(selection.rolling ? "rolling" : "fixed") | \(scene.mesh.count)² terrain | \(scene.route.count) points | spawn \(scene.spawn.x),\(scene.spawn.y)")
         exit(0)
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
@@ -696,7 +727,7 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terr
         let terrain = try OfflineTerrain.load(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
         let grid=terrain.mesh
         if let r=terrain.region { print("Region: \(r.rawValue), spawn \(terrain.spawn.x),\(terrain.spawn.y), yaw \(terrain.yaw), \(terrain.route.count) route points.") }
-        print("Validated \(grid.count) Ã \(grid.count) mesh; center \(grid.height(at:grid.origin+SIMD2(repeating:Double(grid.count-1)*grid.spacing*0.5)) ?? .nan) m.")
+        print("Validated \(grid.count) × \(grid.count) mesh; center \(grid.height(at:grid.origin+SIMD2(repeating:Double(grid.count-1)*grid.spacing*0.5)) ?? .nan) m.")
         exit(0)
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
@@ -722,7 +753,7 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-framed-f
 
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--make-flight-place" {
     guard let point=TerrainStart.parse(CommandLine.arguments[2]),let code=FlightPlaceCode.encode(point)
-    else {FileHandle.standardError.write(Data("Expected a WGS84 latitude in Â±85Â°, longitude in Â±180Â°.\n".utf8));exit(1)}
+    else {FileHandle.standardError.write(Data("Expected a WGS84 latitude in ±85°, longitude in ±180°.\n".utf8));exit(1)}
     print(code)
     exit(0)
 }
@@ -1374,7 +1405,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or â/â bank Â· W/S or â/â throttle Â· Shift/Ctrl throttle\nQ/E rudder Â· L level Â· G flaps Â· P autopilot Â· [/] altitude\n1â7 camera Â· M weather Â· T daylight Â· Space pause Â· R reset\nH HUD Â· C controls Â· Y handling Â· F fullscreen Â· Esc shows controls\nJ location code Â· Shift+J framed code (local real-world terrain)\nWith album enabled: K photo Â· Shift+K flash Â· I preview/export Â· O open folder Â· V revisit latest\nWith audio enabled: U engine audio Â· Shift+U audio mix Â· B radio Â· â/= radio volume")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · Y handling · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · Shift+K flash · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · Shift+U audio mix · B radio · −/= radio volume")
     fileprivate var handling=FlightHandling(),handlingURL:URL?
     private var last: TimeInterval?
     private var elapsed = 0.0
@@ -1401,7 +1432,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.nightLights=nasaNight ? try NightEmissionMetal(device:gpu) : nil
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
         initialSurface=world;surface=world
-        if world != nil {worldStatus="\nWorld: base tiles Â· local"}
+        if world != nil {worldStatus="\nWorld: base tiles · local"}
         let dummy=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
         dummy.storageMode = .shared;dummy.usage = .shaderRead
         guard let placeholder=gpu.makeTexture(descriptor:dummy) else {throw SurfaceStream.Issue.invalid}
@@ -1431,7 +1462,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let coverage=aircraft.rigCoverage(profile)
             rigStatus="\nControl rig: \(coverage.bound.count) bound, \(coverage.absent.count) missing"
         }
-        if let aircraft,aircraft.appliedFinishAccents>0 {rigStatus+="\nLivery: \(aircraft.appliedFinishAccents) named paint accents Â· local skin unchanged"}
+        if let aircraft,aircraft.appliedFinishAccents>0 {rigStatus+="\nLivery: \(aircraft.appliedFinishAccents) named paint accents · local skin unchanged"}
         framebufferOnly=(album==nil)
         if cityShadows {cityShadow=try CityShadowMetal(gpu)}
         if worldInput?.hasLocalVectors==true {vectorBuildingPipelines=try VectorBuildingsMetal.pipelines(gpu,cityShadows:cityShadows)}
@@ -1563,7 +1594,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat,lightning:stormVisual,glass:exteriorRain)
                 hdrPolicy=LiveHDRPolicy(requested:true,available:true)
                 hdrStatus="\nExperimental HDR"
-            } catch {hdrStatus="\nExperimental HDR unavailable Â· using legacy renderer"}
+            } catch {hdrStatus="\nExperimental HDR unavailable · using legacy renderer"}
         }
         if let openingFlyby {applyFlyby(openingFlyby)}
         let ds = MTLDepthStencilDescriptor()
@@ -1757,7 +1788,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let orbit=plan.orbit {_=camera.restore(orbit,mode:plan.camera)}
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=plan.subject
         keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
-        photoStatus="\nRevisited photo location Â· camera controls restored"
+        photoStatus="\nRevisited photo location · camera controls restored"
         return true
     }
 
@@ -1781,7 +1812,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         // All checks, resource creation and persistence precede the single visible commit.
         aircraftBuffer=buffer;aircraftDraws=draws
-        photoStatus="\nApplied local paint Â· "+proposed.choice.label
+        photoStatus="\nApplied local paint · "+proposed.choice.label
     }
 
     /// A current-window choice is immediate. Otherwise stage only the existing local source;
@@ -1802,7 +1833,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         guard let input=surfaceInput else {throw LocalAtlas.Issue.terrain}
         let sequence=atlasSequence,generation=resetGeneration,profile=self.profile,label=place.label
-        photoStatus="\nLoading "+label+" from local terrain Â· current flight unchanged"
+        photoStatus="\nLoading "+label+" from local terrain · current flight unchanged"
         atlasTask=Task { [weak self] in
             defer { if self?.atlasSequence==sequence {self?.atlasTask=nil} }
             do {
@@ -1833,7 +1864,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
         invalidateLayerHistory=true;harborRenderer?.invalidate();keys.removeAll()
         applyFlyby(destination)
-        photoStatus="\n"+label+" Â· "+mode.rawValue+" Â· local terrain"
+        photoStatus="\n"+label+" · "+mode.rawValue+" · local terrain"
     }
 
     private func geographicSubject()->FlightAlbum.Conditions.Subject? {
@@ -1894,13 +1925,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let result=try await input.stream.request(at:point,base:input.base,detail:detail)
                 guard let self,gpu != nil,self.resetGeneration==token,!Task.isCancelled else {return}
                 if result.status == .retained {
-                    self.worldStatus="\nWorld: retained loaded terrain Â· replacement unavailable"
+                    self.worldStatus="\nWorld: retained loaded terrain · replacement unavailable"
                     return
                 }
-                self.worldStatus="\nWorld: "+result.status.rawValue+" tiles Â· local"
+                self.worldStatus="\nWorld: "+result.status.rawValue+" tiles · local"
                 guard surface.snapshot.generation != result.surface.generation,let gpu else {return}
                 guard let transition=SurfaceTransition.reproject(from:surface.snapshot,to:result.surface) else {
-                    self.worldStatus="\nWorld: next coverage does not overlap Â· keeping last surface"
+                    self.worldStatus="\nWorld: next coverage does not overlap · keeping last surface"
                     return
                 }
                 let previous=try SurfaceMetal(transition.from,gpu:gpu),next=try SurfaceMetal(transition.to,gpu:gpu)
@@ -1908,7 +1939,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 self.oldSurface=previous;self.surface=next;self.mesh=next.snapshot.mesh;self.samples=next.heights
             } catch {
                 if let self,self.resetGeneration==token,!Task.isCancelled {
-                    self.worldStatus="\nWorld: local data missing Â· keeping last surface"
+                    self.worldStatus="\nWorld: local data missing · keeping last surface"
                 }
             }
         }
@@ -2425,14 +2456,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     Task { @MainActor in
                         guard let self else {return}
                         self.hdrPolicy.finish(ticket,succeeded:ok)
-                        if !ok {self.hdrStatus="\nExperimental HDR failed Â· using legacy renderer"}
+                        if !ok {self.hdrStatus="\nExperimental HDR failed · using legacy renderer"}
                     }
                 }
             } catch {
                 // Never submit a command buffer that may contain a partial HDR frame.
                 hdrPolicy.finish(ticket,succeeded:false)
                 harborRenderer?.invalidate()
-                hdrStatus="\nExperimental HDR failed Â· using legacy renderer"
+                hdrStatus="\nExperimental HDR failed · using legacy renderer"
                 guard let retry=queue.makeCommandBuffer() else {return}
                 submitted=retry
             }
@@ -2465,7 +2496,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         guard let self else {return}
                         self.photographInFlight=false
                         switch result {
-                        case .success: self.photoStatus="\nPhoto saved Â· O opens album"
+                        case .success: self.photoStatus="\nPhoto saved · O opens album"
                         case .failure(let error): self.photoStatus="\nPhoto failed: "+error.localizedDescription
                         }
                     }
@@ -2490,15 +2521,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let bearing=(atan2(delta.x,-delta.y)*180 / .pi+360).truncatingRemainder(dividingBy:360)
             let distance=String(format:"%.1f",hypot(delta.x,delta.y)/1852)
             let track=String(format:"%03d",Int(bearing.rounded())%360)
-            return " Â· \(route.index+1)/\(route.waypoints.count) \(route.current.name) \(distance) nm \(track)Â°"
+            return " · \(route.index+1)/\(route.waypoints.count) \(route.current.name) \(distance) nm \(track)°"
         } ?? ""
         let d=flight.instruments
-        let warning=(d.stallWarning ? " Â· STALL" : "")+(paused ? " Â· PAUSED" : "")
+        let warning=(d.stallWarning ? " · STALL" : "")+(paused ? " · PAUSED" : "")
         let courseHUD=course.map { c in
             let t=String(format:"%.2f",c.status.elapsedSeconds)
-            return "\nCourse \(c.status.phase) Â· \(c.status.completed)/\(c.status.total) gates Â· \(t)s"
+            return "\nCourse \(c.status.phase) · \(c.status.completed)/\(c.status.total) gates · \(t)s"
         } ?? ""
-        hud.stringValue="\(Int(d.altitudeFeet)) ft Â· \(Int(d.indicatedKnots)) KIAS Â· HDG \(Int(d.headingDegrees)) Â· \(Int(d.verticalFeetPerMinute)) fpm Â· AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) Â· \(Int(d.heightFeet)) ft AGL Â· ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
     }
 }
 
@@ -2787,7 +2818,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 prompt.messageText="Fly over "+landmark.label+"?"
                 let source=worldInput==nil ? "Local elevation checked; no satellite imagery supplied." : "Local elevation and imagery checked."
                 let altitude=Int(landmark.frame.altM.rounded())
-                prompt.informativeText="\(landmark.region) Â· Formation view Â· \(landmark.frame.aircraft) Â· \(altitude) m\n"+source+"\nNo website is opened."
+                prompt.informativeText="\(landmark.region) · Formation view · \(landmark.frame.aircraft) · \(altitude) m\n"+source+"\nNo website is opened."
                 prompt.addButton(withTitle:"Fly formation")
                 prompt.addButton(withTitle:"Cancel")
                 guard prompt.runModal() == .alertFirstButtonReturn else {NSApp.terminate(nil);return}
@@ -2870,9 +2901,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)
-            win.title=terrain?.region.map { "Tailfin Metal Â· "+$0.label } ?? (stream != nil ? "Tailfin Metal Â· Rolling local terrain" :
-                (terrain == nil ? "Tailfin Metal Â· Procedural development scene" : "Tailfin Metal Â· Local elevation tiles"))
-            if esriImagery != nil {win.title="Tailfin Metal Â· Esri World Imagery"}
+            win.title=terrain?.region.map { "Tailfin Metal · "+$0.label } ?? (stream != nil ? "Tailfin Metal · Rolling local terrain" :
+                (terrain == nil ? "Tailfin Metal · Procedural development scene" : "Tailfin Metal · Local elevation tiles"))
+            if esriImagery != nil {win.title="Tailfin Metal · Esri World Imagery"}
             win.contentView = view
             win.center()
             win.makeKeyAndOrderFront(nil)
@@ -2913,7 +2944,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         view.recordShowcase(take,writer:writer,policy:policy)
         let win=NSWindow(contentRect:NSRect(x:0,y:0,width:960,height:540),styleMask:[.titled,.closable],
                          backing:.buffered,defer:false)
-        win.title="Tailfin Metal Â· Experimental local video export"
+        win.title="Tailfin Metal · Experimental local video export"
         win.delegate=self;win.contentView=view;win.center();win.makeKeyAndOrderFront(nil)
         window=win;showcaseView=view
         Task { @MainActor [weak writer] in

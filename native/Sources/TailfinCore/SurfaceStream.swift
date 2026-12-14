@@ -32,16 +32,17 @@ public actor SurfaceStream {
     public typealias Overlay=@Sendable (GeoAnchor,GroundMesh,[UInt8]) throws->([UInt8],[VectorBuildingMesh.Vertex])
     private let source:Source
     private let overlay:Overlay?
+    private let budgetFallbacks:[Level]
     private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
     public private(set) var current:Snapshot?
-    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,source:@escaping Source)throws {
+    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,budgetFallbacks:[Level]=[],source:@escaping Source)throws {
         guard (20...1000).contains(spacing),(9...257).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
         (self.anchor,self.spacing,self.count,self.capacity,self.source)=(anchor,spacing,count,budget,source)
-        self.overlay=overlay
+        self.overlay=overlay;self.budgetFallbacks=budgetFallbacks
     }
     /// A transaction can stage different coverage without replacing an actor's admitted snapshot.
     public func stagingFork()throws->SurfaceStream {
-        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,source:source)
+        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,budgetFallbacks:budgetFallbacks,source:source)
     }
     public func cancelPending() {generation &+= 1}
     private func footprint(_ point:SIMD2<Double>)throws -> (SIMD2<Double>,SIMD2<Double>) {
@@ -60,20 +61,29 @@ public actor SurfaceStream {
         let (origin,end)=try footprint(point)
         return try keys(origin:origin,end:end,level:level)
     }
+    public func admittedBudgetLevel(at point:SIMD2<Double>,requested:Level)throws->Level {
+        for level in [requested]+budgetFallbacks {
+            if (try? plan(at:point,level:level)) != nil {return level}
+        }
+        throw Issue.uncovered
+    }
     public func request(at point:SIMD2<Double>,base:Level,detail:Level?=nil)async throws -> Result {
         let (origin,end)=try footprint(point)
         generation &+= 1
         let ticket=generation
-        let levels=detail.map {$0==base ? [base] : [$0,base]} ?? [base]
+        let levels:[Level]
+        if budgetFallbacks.isEmpty {levels=detail.map {$0==base ? [base] : [$0,base]} ?? [base]}
+        else if let admitted=try? admittedBudgetLevel(at:point,requested:detail ?? base) {levels=[admitted]}
+        else {levels=[]}
         for (rank,level) in levels.enumerated() {
             do {
                 if let current,current.mesh.origin==origin,current.level==level {
-                    return Result(surface:current,status:detail != nil && rank==0 && level != base ? .detail : .base)
+                    return Result(surface:current,status:detail==level && rank==0 && level != base ? .detail : .base)
                 }
                 let made=try await assemble(origin:origin,end:end,level:level,ticket:ticket)
                 try check(ticket)
                 current=made
-                return Result(surface:made,status:detail != nil && rank==0 && level != base ? .detail : .base)
+                return Result(surface:made,status:detail==level && rank==0 && level != base ? .detail : .base)
             } catch {
                 try check(ticket)
                 // Honest coarse retry on a missing or failed detail layer.
