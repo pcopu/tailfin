@@ -27,13 +27,13 @@ private enum Scene {
     }
     static func shader(useOriginalClouds:Bool)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n" : "")+renderBody
+        return prefix+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
-    #define CLOUD_FN_INPUTS , texture3d<float, access::sample> originalBase, texture2d<float, access::sample> originalWeather, texture2d<float, access::sample> rankTexture
-    #define CLOUD_FRAG_INPUTS , texture3d<float, access::sample> originalBase [[texture(1)]], texture2d<float, access::sample> originalWeather [[texture(2)]], texture2d<float, access::sample> rankTexture [[texture(3)]]
-    #define CLOUD_ARGS , originalBase, originalWeather, rankTexture
+    #define CLOUD_FN_INPUTS , texture3d<float, access::sample> originalBase, texture2d<float, access::sample> originalWeather, texture2d<float, access::sample> rankTexture, texture3d<float, access::sample> detailTexture
+    #define CLOUD_FRAG_INPUTS , texture3d<float, access::sample> originalBase [[texture(1)]], texture2d<float, access::sample> originalWeather [[texture(2)]], texture2d<float, access::sample> rankTexture [[texture(3)]], texture3d<float, access::sample> detailTexture [[texture(4)]]
+    #define CLOUD_ARGS , originalBase, originalWeather, rankTexture, detailTexture
     #else
     #define CLOUD_FN_INPUTS
     #define CLOUD_FRAG_INPUTS
@@ -134,15 +134,21 @@ private enum Scene {
             q.y+=dot(delta,delta)*tailfinCurvature;
             q.xz+=p.wind.xy;
             const CloudFieldUniforms field = {p.cloudLayers,p.cloudStyle,p.cloudCoverage};
-            const float d=originalCloudField(q,field,originalBase,originalWeather).a;
+            const float4 water=originalCloudField(q,field,originalBase,originalWeather);
+            const float tSample=lo+(float(i)+phase)*step;
+            const float footprint=tSample*2.0f/p.lens.y*p.cloudCoverage.y;
+            const float fineStep=clamp(max(footprint*2.4f,tSample*0.0054f),17.0f,210.0f);
+            const float d = water.r < 0.268f ? 0.0f :
+                tailfinMoisture(q,max(footprint,fineStep*0.18f),water,p.cloudLayers.w,p.cloudLayers.z,p.cloudCoverage.z,detailTexture);
+            const float opacity=1-exp(-d*step*p.cloudCoverage.w);
             #else
             float edge=smoothstep(0.0f,0.15f,height)*(1-smoothstep(0.70f,1.0f,height));
             q.xz-=p.wind.xy*p.wind.z;
             float billow=float(noise.sample(tile,q*0.000077f).r);
             float detail=float(noise.sample(tile,q*0.00024f).r);
             float d=smoothstep(0.34f,0.62f,billow*0.81f+detail*0.19f+p.fog.w*0.22f)*edge;
+            const float opacity=1-exp(-d*p.fog.z*step*0.11f);
             #endif
-            float opacity=1-exp(-d*p.fog.z*step*0.11f);
             float illumination=clamp(0.34f+0.55f*height+0.19f*p.sun.w-p.wind.w*0.24f,0.12f,1.0f);
             scattered+=transmittance*opacity*float3(illumination*0.94f,illumination*0.97f,illumination);
             transmittance*=1-opacity;
@@ -190,7 +196,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var skyPipeline: MTLRenderPipelineState?
     private var skyDepth: MTLDepthStencilState?
     private var cloudTexture: MTLTexture?
-    private var baseTexture, weatherTexture, samplingTexture: MTLTexture?
+    private var baseTexture, weatherTexture, samplingTexture, detailTexture: MTLTexture?
     private var originalCloudField: CloudField?
     private var weatherTravel=SIMD2<Double>.zero
     private let heroPosition:SIMD2<Double>
@@ -298,6 +304,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
             baseTexture=b
             weatherTexture=w
             samplingTexture=r
+            d.width=64; d.height=64; d.depth=64
+            guard let detail=gpu.makeTexture(descriptor:d) else { throw NSError(domain:"TailfinMetal",code:8) }
+            CloudTextures.detailRGBA().withUnsafeBytes {
+                detail.replace(region:MTLRegionMake3D(0,0,0,64,64,64),mipmapLevel:0,slice:0,
+                    withBytes:$0.baseAddress!,bytesPerRow:64*4,bytesPerImage:64*64*4)
+            }
+            detailTexture=detail
             weather = .goldenCumulus
         }
         let ds = MTLDepthStencilDescriptor()
@@ -424,17 +437,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
                        Float(originalCloudField == nil ? style.windZ : weatherTravel.y),Float(elapsed),Float(style.stormDarkening)),
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
-            cloudCoverage:SIMD4(Float(coverage),0,0,0))
+            cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)))
         pass.depthAttachment.clearDepth = 0
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setRenderPipelineState(skyPipeline)
         encoder.setDepthStencilState(skyDepth)
         encoder.setFragmentTexture(cloudTexture,index:0)
-        if let baseTexture,let weatherTexture,let samplingTexture {
+        if let baseTexture,let weatherTexture,let samplingTexture,let detailTexture {
             encoder.setFragmentTexture(baseTexture,index:1)
             encoder.setFragmentTexture(weatherTexture,index:2)
             encoder.setFragmentTexture(samplingTexture,index:3)
+            encoder.setFragmentTexture(detailTexture,index:4)
         }
         encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)

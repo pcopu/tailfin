@@ -280,3 +280,16 @@ if CommandLine.arguments.contains("--cloud-cache-geometry") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
 }
+
+if CommandLine.arguments.contains("--cloud-moisture") {
+    let moisture=CloudMoisture()
+    let lod=[-1.0,0,5,16,23,30,76,95]
+    let values=Weather.allCases.flatMap { w in
+        (0..<128).map { i in
+            let p=SIMD3(Double(i*127-4000),Double(i*149%16000+500),Double(3100-i*173))
+            let field=SIMD4(Double(i%41)/40,0.45,Double(i%57)/56,0.7)
+            return moisture.density(at:p,footprint:lod[i%8],field:field,weather:w.style)
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(values))
+}

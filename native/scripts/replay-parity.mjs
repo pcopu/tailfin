@@ -252,3 +252,25 @@ for(const [side,layers,spacing] of [[256,56,160],[208,32,1200]]){
   }
 }
 console.log(cascadeExpected.length+' cloud cascade geometry and light values, delta '+close(run('--cloud-cache-geometry'),cascadeExpected,1e-12));
+
+N.prototype.toVar=function(){return new N(this.v.slice());};
+N.prototype.addAssign=function(x){this.v=this.add(x).v;};
+Object.defineProperty(N.prototype,'zxy',{get(){return new N([this.v[2],this.v[0],this.v[1]]);}});
+Object.defineProperty(N.prototype,'yzx',{get(){return new N([this.v[1],this.v[2],this.v[0]]);}});
+const scattering=read('src/atmosphere/cloud-scattering.ts');
+const originalMoisture=new Function('env',`const {node,vector,dtNode,smoothNode,sampleTexture}=env;
+const Fn=f=>(...x)=>f(x),float=node,vec3=vector,dot=dtNode,smoothstep=smoothNode,texture3DLevel=sampleTexture;
+const If=(test,f)=>{if(test.v[0])f();};
+`+strip(scattering.slice(scattering.indexOf('const rotate ='),scattering.indexOf('  const localLight ='))+';return moisture; }')
+  +';return createCloudOptics')({node,vector,dtNode,smoothNode,sampleTexture});
+const lods=[-1,0,5,16,23,30,76,95], expectedMoisture=[];
+for(const id of ids){
+  const s=generated.styles[id], m=originalMoisture({uOvercastMix:node(s[6]),uStormDarkening:node(s[7]),
+    uCloudDensityMult:node(s[4]),detail3DTexture:{bytes:detail,size:64}});
+  for(let i=0;i<128;i++){
+    expectedMoisture.push(m(vector(i*127-4000,i*149%16000+500,3100-i*173),node(lods[i%8]),
+      vector(i%41/40,0.45,i%57/56,0.7)).v[0]);
+  }
+}
+const actualMoisture=JSON.parse(execFileSync('swift',['run','-c','release','--package-path','native','TailfinReplay','--cloud-moisture'],{cwd:root,encoding:'utf8'}));
+console.log(expectedMoisture.length+' cloud moisture/detail values, delta '+close(actualMoisture,expectedMoisture,1e-12));
