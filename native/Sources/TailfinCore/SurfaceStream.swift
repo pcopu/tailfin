@@ -17,6 +17,7 @@ public actor SurfaceStream {
         public let mesh:GroundMesh
         /// Sampled sRGB bytes over the same grid as mesh; rows run north to south.
         public let rgba:[UInt8]
+        public var buildings:[VectorBuildingMesh.Vertex] = []
         public let level:Level
         public let generation:UInt64
     }
@@ -28,7 +29,7 @@ public actor SurfaceStream {
     public enum Issue:Error {case uncovered,stale,invalid,missing(Key)}
     public typealias Source=@Sendable (Key) async throws -> Data?
     let anchor:GeoAnchor,spacing:Double,count:Int,capacity:Int
-    public typealias Overlay=@Sendable (GeoAnchor,GroundMesh,[UInt8]) throws->[UInt8]
+    public typealias Overlay=@Sendable (GeoAnchor,GroundMesh,[UInt8]) throws->([UInt8],[VectorBuildingMesh.Vertex])
     private let source:Source
     private let overlay:Overlay?
     private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
@@ -113,9 +114,9 @@ public actor SurfaceStream {
                   let color=Self.color(coord,zoom:level.color,tiles:image) else {throw Issue.uncovered}
             rgba += [color.x,color.y,color.z,255]
         }}
-        let painted=try overlay?(anchor,mesh,rgba) ?? rgba
+        let (painted,buildings)=try overlay?(anchor,mesh,rgba) ?? (rgba,[])
         guard painted.count==rgba.count else {throw Issue.invalid}
-        return Snapshot(mesh:mesh,rgba:painted,level:level,generation:ticket)
+        return Snapshot(mesh:mesh,rgba:painted,buildings:buildings,level:level,generation:ticket)
     }
     private static let linear=(0...255).map { k -> Double in
         let s=Double(k)/255

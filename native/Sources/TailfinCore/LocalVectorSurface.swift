@@ -13,11 +13,12 @@ public struct LocalVectorSurface: Sendable {
         self.root=root;self.zoom=zoom
     }
 
-    public func paint(anchor:GeoAnchor,mesh:GroundMesh,rgba:[UInt8])throws->[UInt8] {
+    public func paint(anchor:GeoAnchor,mesh:GroundMesh,rgba:[UInt8])throws->([UInt8],[VectorBuildingMesh.Vertex]) {
         let end=mesh.origin+SIMD2(repeating:Double(mesh.count-1)*mesh.spacing)
         guard rgba.count==mesh.count*mesh.count*4 else {throw VectorSurfaceTile.Issue.invalid}
         guard let needed=try? TerrainStream.addresses(anchor:anchor,zoom:zoom,min:mesh.origin,max:end,limit:32),
-              !needed.isEmpty else {return rgba}
+              !needed.isEmpty else {return (rgba,[])}
+        var buildings=[VectorBuildingMesh.Vertex](),roofChecks=0
         var masks=[TerrainStream.Address:[UInt8]]()
         for address in needed {
             try Task.checkCancellation()
@@ -25,20 +26,42 @@ public struct LocalVectorSurface: Sendable {
             let path=folder.appendingPathComponent("\(address.x)-\(address.y).pbf")
             guard folder.resolvingSymlinksInPath().path==folder.path,
                   path.resolvingSymlinksInPath().path==path.path,
-                  FileManager.default.fileExists(atPath:path.path) else {return rgba}
+                  FileManager.default.fileExists(atPath:path.path) else {return (rgba,[])}
             guard let info=try? path.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),info.isRegularFile==true,info.isSymbolicLink != true,
                   let count=info.fileSize,(1..<VectorSurfaceTile.limit).contains(count)
-            else {return rgba}
+            else {return (rgba,[])}
             let data:Data
             do {
                 let handle=try FileHandle(forReadingFrom:path);defer {try? handle.close()}
                 data=try handle.read(upToCount:count+1) ?? Data()
-            } catch {return rgba}
-            guard data.count==count else {return rgba}
+            } catch {return (rgba,[])}
+            guard data.count==count else {return (rgba,[])}
             let latitude=atan(sinh(Double.pi*(1-2*(Double(address.y)+0.5)/Double(1<<zoom))))
             let meters=40_075_016.68557849*cos(latitude)/Double(1<<zoom)
-            guard let mask=try? VectorSurfaceTile.mask(data,meters:meters,size:Self.size) else {return rgba}
+            guard let shapes=try? VectorSurfaceTile.decode(data),
+                  let mask=try? VectorSurfaceTile.mask(shapes:shapes,meters:meters,size:Self.size)
+            else {return (rgba,[])}
             masks[address]=mask
+            let n=1<<zoom
+            guard let center=anchor.tileFraction(world:(mesh.origin+end)/2,zoom:zoom),
+                  let bounds=anchor.worldBounds(tileX:address.x+Int(((center.x-Double(address.x))/Double(n)).rounded())*n,
+                                                tileY:address.y,zoom:zoom) else {return (rgba,[])}
+            for shape in shapes {
+                guard let height=shape.buildingHeight,let base=shape.buildingBase,
+                      shape.points.count==1,let ring=shape.points.first,(3...512).contains(ring.count),
+                      buildings.count+ring.count*9<=60_000,
+                      ring.allSatisfy({(0...1).contains($0.x) && (0...1).contains($0.y)})
+                else {continue}
+                let cost=ring.count*ring.count
+                guard cost<=2_000_000-roofChecks else {continue}
+                roofChecks+=cost
+                let world=ring.map {bounds.min+$0*(bounds.max-bounds.min)}
+                guard world.allSatisfy({mesh.height(at:$0) != nil}),
+                      let ground=mesh.height(at:world.reduce(.zero,+)/Double(world.count)),
+                      let triangles=VectorBuildingMesh.extrude(rings:[world],bottom:base,height:height,ground:ground)
+                else {continue}
+                buildings+=triangles
+            }
         }
         var output=rgba
         let tiles=Double(1<<zoom),size=Self.size
@@ -47,13 +70,13 @@ public struct LocalVectorSurface: Sendable {
             for x in 0..<mesh.count {
                 let point=mesh.origin+SIMD2(Double(x),Double(y))*mesh.spacing
                 guard let p=anchor.tileFraction(world:point,zoom:zoom),p.x.isFinite,p.y.isFinite,(0..<tiles).contains(p.y)
-                else {return rgba}
+                else {return (rgba,[])}
                 let wrapped=p.x.truncatingRemainder(dividingBy:tiles)
                 let xx=wrapped<0 ? wrapped+tiles:wrapped
                 let column=min(Int(xx),Int(tiles)-1),row=Int(p.y)
                 let px=min(size-1,max(0,Int((xx-Double(column))*Double(size))))
                 let py=min(size-1,max(0,Int((p.y-Double(row))*Double(size))))
-                guard let mask=masks[.init(zoom:zoom,x:column,y:row)] else {return rgba}
+                guard let mask=masks[.init(zoom:zoom,x:column,y:row)] else {return (rgba,[])}
                 let i=(py*size+px)*3, j=(y*mesh.count+x)*4
                 // Ground-color preview only. Do not change geometry, true water depth or physics.
                 let water=mask[i]>0,bridge=mask[i+2]>0,road=mask[i+1]>0
@@ -65,6 +88,6 @@ public struct LocalVectorSurface: Sendable {
                 for c in 0..<3 {output[j+c]=UInt8((Int(rgba[j+c])*(100-mix)+color[c]*mix+50)/100)}
             }
         }
-        return output
+        return (output,buildings)
     }
 }

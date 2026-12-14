@@ -42,10 +42,14 @@ public enum VectorSurfaceTile {
             }
         }
     }
-    struct Value { var text="";var active=false }
+    struct Value {
+        var text="";var active=false
+        var number:Double?
+    }
     public struct Shape: Sendable {
         public let points:[[SIMD2<Double>]]
         public let isWater,bridge,oneWay:Bool
+        public let buildingHeight,buildingBase:Double?
         public let roadWidth,roadPower:Double
     }
     static let streets:[String:(Double,Double)]=["motorway":(29,0.95),"trunk":(23,0.88),"primary":(18,0.77),
@@ -57,7 +61,7 @@ public enum VectorSurfaceTile {
             let (f,w)=try r.field()
             if f==3,w==2 {
                 let (name,result)=try layer(r.data())
-                if name=="water" || name=="transportation" {
+                if name=="water" || name=="transportation" || name=="building" {
                     guard seen.insert(name).inserted,shapes.count+result.count<=4096 else {throw Issue.invalid}
                     shapes+=result
                 }
@@ -78,7 +82,7 @@ public enum VectorSurfaceTile {
             case (_,let w):try r.skip(w)
             }
         }
-        guard name=="water" || name=="transportation" else {return (name,[])}
+        guard name=="water" || name=="transportation" || name=="building" else {return (name,[])}
         guard (1...65536).contains(extent) else {throw Issue.invalid}
         return (name,try features.compactMap {try feature($0,name,Double(extent),keys,values)})
     }
@@ -86,8 +90,26 @@ public enum VectorSurfaceTile {
         var r=Reader(bytes:bytes),v=Value()
         while r.offset<r.bytes.count {
             switch try r.field() {
-            case (1,2): v.text=String(decoding:try r.data(),as:UTF8.self);v.active = !v.text.isEmpty
-            case (4...7,0):v.active=try r.varint() != 0
+            case (1,2): v.text=String(decoding:try r.data(),as:UTF8.self);v.active = !v.text.isEmpty;v.number=Double(v.text)
+            case (2,5):
+                // Float and double are both standard MVT Value forms.
+                let width=4
+                guard width<=bytes.count-r.offset else {throw Issue.invalid}
+                var bits:UInt64=0
+                for i in 0..<width {bits |= UInt64(bytes[r.offset+i]) << (8*i)}
+                r.offset+=width
+                let n=Double(Float(bitPattern:UInt32(bits)))
+                v.number=n;v.active=n != 0 && !n.isNaN
+            case (3,1):
+                guard 8<=bytes.count-r.offset else {throw Issue.invalid}
+                var bits:UInt64=0
+                for i in 0..<8 {bits |= UInt64(bytes[r.offset+i]) << (8*i)}
+                r.offset+=8;let n=Double(bitPattern:bits);v.number=n;v.active=n != 0 && !n.isNaN
+            case (4,0):let n=Int64(bitPattern:try r.varint());v.number=Double(n);v.active=n != 0
+            case (5,0),(7,0):let n=try r.varint();v.number=Double(n);v.active=n != 0
+            case (6,0):
+                let u=try r.varint(),n=Int64(u>>1) ^ -Int64(u&1)
+                v.number=Double(n);v.active=n != 0
             case (_,let w):try r.skip(w)
             }
         }
@@ -103,8 +125,8 @@ public enum VectorSurfaceTile {
             case (_,let w):try r.skip(w)
             }
         }
-        let water=name=="water"
-        guard kind==(water ? 3:2) else {return nil}
+        let water=name=="water",building=name=="building",polygon=water || building
+        guard kind==(polygon ? 3:2) else {return nil}
         var t=Reader(bytes:tags),props=[String:Value]()
         while t.offset<t.bytes.count {
             let k=try t.varint(),v=try t.varint()
@@ -112,9 +134,16 @@ public enum VectorSurfaceTile {
             props[keys[Int(k)]]=values[Int(v)]
         }
         let brunnel=props["brunnel"]?.text
-        if brunnel=="tunnel" || props[water ? "intermittent":"indoor"]?.active==true {return nil}
+        if building {
+            if props["hide_3d"]?.active==true {return nil}
+        } else if brunnel=="tunnel" || props[water ? "intermittent":"indoor"]?.active==true {return nil}
+        let height=props["render_height"]?.number
+        let base=props["render_min_height"]?.number ?? 0
+        if building {
+            guard let height,(18...1000).contains(height),base.isFinite,max(0,base)<height else {return nil}
+        }
         let (width,power):(Double,Double)
-        if water {(width,power)=(0,0)}
+        if polygon {(width,power)=(0,0)}
         else if let entry=streets[props["class"]?.text ?? ""] {(width,power)=entry}
         else {return nil}
         var g=Reader(bytes:geometry),paths=[[SIMD2<Double>]](),path=[SIMD2<Double>](),x=0,y=0,closed=false
@@ -126,13 +155,13 @@ public enum VectorSurfaceTile {
             let c=try g.varint(),n=c>>3,op=c&7
             guard (1...65_536).contains(n) else {throw Issue.invalid}
             if op==7 {
-                guard water,n==1,path.count>=3,!closed else {throw Issue.invalid}
+                guard polygon,n==1,path.count>=3,!closed else {throw Issue.invalid}
                 closed=true; continue
             }
             if op==1 {
                 guard n==1 else {throw Issue.invalid}
                 if !path.isEmpty {
-                    guard water ? closed:path.count>=2 else {throw Issue.invalid}
+                    guard polygon ? closed:path.count>=2 else {throw Issue.invalid}
                     paths.append(path);path=[]
                 }
                 closed=false
@@ -143,9 +172,9 @@ public enum VectorSurfaceTile {
                 path.append(SIMD2(Double(x)/extent,Double(y)/extent))
             }
         }
-        guard water ? closed:path.count>=2 else {throw Issue.invalid}
+        guard polygon ? closed:path.count>=2 else {throw Issue.invalid}
         paths.append(path)
-        return Shape(points:paths,isWater:water,bridge:brunnel=="bridge",oneWay:props["oneway"]?.active==true,roadWidth:width,roadPower:power)
+        return Shape(points:paths,isWater:water,bridge:brunnel=="bridge",oneWay:props["oneway"]?.active==true,buildingHeight:building ? height:nil,buildingBase:building ? max(0,base):nil,roadWidth:width,roadPower:power)
     }
 }
 
@@ -159,12 +188,15 @@ extension VectorSurfaceTile {
     }
     public static func mask(_ data:Data,meters:Double,size s:Int=256)throws->[UInt8] {
         guard meters.isFinite,(1...5_000_000).contains(meters),(16...512).contains(s) else {throw Issue.invalid}
-        let shapes=try decode(data),scale=Double(s)
+        return try mask(shapes:decode(data),meters:meters,size:s)
+    }
+    static func mask(shapes:[Shape],meters:Double,size s:Int)throws->[UInt8] {
+        let scale=Double(s)
         var work=0,rgb=[UInt8](repeating:0,count:s*s*3)
         func spend(_ n:Int)throws {
             guard n<=24_000_000-work else {throw Issue.invalid}; work+=n
         }
-        for shape in shapes {
+        for shape in shapes where shape.buildingHeight==nil {
             if shape.isWater {
                 for y in 0..<s {
                     let py=(Double(y)+0.5)/scale

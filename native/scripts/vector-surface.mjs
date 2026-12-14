@@ -57,5 +57,33 @@ try {
   assert.deepEqual(check(),base);
   fs.unlinkSync(shoreline);fs.symlinkSync(input,shoreline);
   assert.deepEqual(check(),base);
-  console.log('Vector surface CLI: water, hole, bridge, excluded tunnel and reject paths passed');
+  const checkBuildings=()=>{
+    const r=spawnSync('swift',['run','--package-path','native','--skip-build','TailfinMetal','--check-vector-building-geometry',world,'10,10'],{encoding:'utf8'});
+    assert.equal(r.status,0,r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  assert.deepEqual(checkBuildings(),{positions:[],normals:[]});
+  fs.unlinkSync(shoreline);
+  // At lat/lon 10,10 the fixture's world grid covers the tile centre.
+  // Survey-free: four vertices around the projected launch position.
+  const n=16,tx=(10+180)/360*n,ty=(1-Math.asinh(Math.tan(10*Math.PI/180))/Math.PI)*n/2;
+  const extent=65536;
+  const x=Math.floor((tx-Math.floor(tx))*extent),y=Math.floor((ty-Math.floor(ty))*extent);
+  const buildings=(features)=>field(3,b(field(1,'building'),num(5,extent),num(15,2),
+    ...features.map(x=>field(2,x)),...['render_height','render_min_height','hide_3d'].map(x=>field(3,x)),
+    ...[num(5,60),num(5,8),num(7,1),num(5,10)].map(x=>field(4,x))));
+  const rect=ring(x,y,5,7);
+  fs.writeFileSync(shoreline,buildings([
+    feature(3,rect,words(0,0,1,1)),
+    feature(3,rect,words(0,0,2,2)),
+    feature(3,rect,words(0,3)),
+    feature(3,words(9,d(x),d(y),26,d(5),d(7),0,d(-7),d(-5),d(7),15),words(0,0))
+  ]));
+  const solid=checkBuildings();
+  assert.equal(solid.positions.length,30*3);
+  assert.equal(solid.normals.length,30*3);
+  assert.deepEqual([...new Set(solid.positions.filter((_,i)=>i%3===1))].sort(),[131,183]);
+  assert.deepEqual(solid.normals.slice(0,6),[0,1,0,0,1,0]);
+  assert.deepEqual(solid.normals.slice(18,21),[0,0,-1]);
+  console.log('Vector surface CLI: water, road, bridge, dry holes, unsupported data, and exact building triangles/ground passed');
 } finally {fs.rmSync(dir,{recursive:true,force:true})}

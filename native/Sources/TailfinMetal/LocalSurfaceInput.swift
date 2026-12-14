@@ -17,6 +17,7 @@ struct LocalSurfaceInput:Sendable {
     let base:SurfaceStream.Level
     let detail:SurfaceStream.Level?
     let diskCache:LocalTileDiskCache?
+    var hasLocalVectors=false
 
     static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false)throws -> Self {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
@@ -58,7 +59,7 @@ struct LocalSurfaceInput:Sendable {
             if let diskCache,let slot {await diskCache.put(slot,data:resolved.data)}
             return resolved.data
         })
-        return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache)
+        return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache,hasLocalVectors:overlay != nil)
     }
 
     static func existingCache(_ folder:URL,parent:URL)throws ->LocalTileDiskCache {
@@ -85,7 +86,7 @@ struct LocalSurfaceInput:Sendable {
 
     func stagingFork()async throws->Self {
         let independent=try await stream.stagingFork()
-        return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache)
+        return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache,hasLocalVectors:hasLocalVectors)
     }
 
     func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {

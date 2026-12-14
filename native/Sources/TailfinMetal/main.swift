@@ -387,6 +387,17 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-world-sur
     }
 }
 
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-vector-building-geometry" {
+    do {
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        guard let location=TerrainStart.parse(CommandLine.arguments[3]) else {throw VectorSurfaceTile.Issue.invalid}
+        let vertices=try await input.initial(location).surface.buildings
+        let positions=vertices.flatMap {[$0.position.x,$0.position.y,$0.position.z]}
+        let normals=vertices.flatMap {[$0.normal.x,$0.normal.y,$0.normal.z]}
+        let output=try JSONEncoder().encode(["positions":positions,"normals":normals])
+        FileHandle.standardOutput.write(output);exit(0)
+    } catch {FileHandle.standardError.write(Data("Building geometry unavailable.\n".utf8));exit(1)}
+}
 if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--check-world-surface" {
     struct Result:Encodable {let status:String;let elevationZoom,imageryZoom,count:Int;let elevation:Double;let rgba:[UInt8]}
     do {
@@ -1174,6 +1185,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
     private var hdr:CloudScenePipeline?
     private var hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,hdrReflectionPSO,hdrHarborPSO:MTLRenderPipelineState?
+    private var vectorBuildingPipelines:(MTLRenderPipelineState,MTLRenderPipelineState)?
     private var harborRenderer:HarborReflectionMetal?
     private var rainRenderer:PrecipitationMetal?
     private let wingSpill:Bool
@@ -1367,6 +1379,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         if let aircraft,aircraft.appliedFinishAccents>0 {rigStatus+="\nLivery: \(aircraft.appliedFinishAccents) named paint accents · local skin unchanged"}
         framebufferOnly=(album==nil)
+        if worldInput?.hasLocalVectors==true {vectorBuildingPipelines=try VectorBuildingsMetal.pipelines(gpu)}
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
         queue = gpu.makeCommandQueue()
@@ -2204,6 +2217,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
                 encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
             }
+            }
+            if visible.terrain,!localOcean,blend==nil,let surface,let vertices=surface.buildingVertices,
+               let (standard,hdr)=vectorBuildingPipelines {
+                encoder.setRenderPipelineState(target.colorAttachments[0].texture?.pixelFormat == .rgba16Float ? hdr:standard)
+                encoder.setDepthStencilState(depth)
+                encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+                encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+                encoder.setVertexBuffer(vertices,offset:0,index:1)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:surface.snapshot.buildings.count)
             }
             if visible.aircraft,(!cockpit || materialOptics), let aircraftBuffer, let aircraftPipeline=modelPipeline {
                 let yaw=Float(flight.yaw), pitch=Float(flight.pitch), bank=Float(flight.bank)

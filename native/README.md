@@ -503,3 +503,7 @@ Use `--preview-vector-surface TILE.pbf WIDTH_METRES NEW.ppm` to inspect admitted
 ### Local mapped surface colors
 
 An opt-in `vectorSurfaceZoom` in the local `--world-surface` configuration projects admitted water, roads and bridge deck masks onto the native terrain surface. Missing or malformed coverage retains the base imagery. See [setup and limitations](SCENERY-SOURCES.md#use-local-vectors-in-the-terrain-renderer).
+
+### Local building geometry
+
+The local vector configuration additionally draws supported mapped building volumes with original height/visibility filters and a shared terrain datum. Apple GPU validation and complex-mesh parity remain pending; see [the admitted subset](SCENERY-SOURCES.md#local-building-geometry).

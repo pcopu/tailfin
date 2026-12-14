@@ -1,0 +1,37 @@
+#if os(macOS)
+import Metal
+
+enum VectorBuildingsMetal {
+    static func pipelines(_ device:MTLDevice)throws->(MTLRenderPipelineState,MTLRenderPipelineState) {
+        let lib=try device.makeLibrary(source:code,options:nil)
+        func make(_ format:MTLPixelFormat)throws->MTLRenderPipelineState {
+            let desc=MTLRenderPipelineDescriptor()
+            desc.vertexFunction=lib.makeFunction(name:"vectorBuilding")
+            desc.fragmentFunction=lib.makeFunction(name:"vectorBuildingColor")
+            desc.depthAttachmentPixelFormat = .depth32Float
+            desc.colorAttachments[0].pixelFormat=format
+            return try device.makeRenderPipelineState(descriptor:desc)
+        }
+        return (try make(.bgra8Unorm),try make(.rgba16Float))
+    }
+    static let code="""
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Camera {float4 eye, fwd, right, up, lens, grid, sun;};
+    struct Building {float4 point, normal;};
+    struct Pixel {float4 clip [[position]];float3 normal; float distance;};
+    vertex Pixel vectorBuilding(uint i [[vertex_id]],constant Camera &camera [[buffer(0)]],
+                 const device Building *vertices [[buffer(1)]]) {
+        Building v=vertices[i];
+        float3 d=v.point.xyz-camera.eye.xyz;
+        return {float4(dot(d,camera.right.xyz)*camera.lens.x,dot(d,camera.up.xyz)*camera.lens.y,.08f,dot(d,camera.fwd.xyz)),v.normal.xyz,length(d)};
+    }
+    fragment half4 vectorBuildingColor(Pixel p [[stage_in]],constant Camera &camera [[buffer(0)]]) {
+        float sun=max(0.f,dot(normalize(p.normal),camera.sun.xyz));
+        float3 rgb=mix(float3(.14f,.17f,.20f),float3(.61f,.55f,.47f),.20f+.62f*sun+.14f*max(0.f,p.normal.y));
+        float fade=min(.86f,1.f-exp(-max(.00001f,camera.lens.z)*p.distance));
+        return half4(half3(mix(rgb,float3(.55f,.65f,.72f),fade)),1);
+    }
+    """
+}
+#endif
