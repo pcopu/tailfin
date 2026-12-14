@@ -20,6 +20,48 @@ if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--i
     }
 }
 
+if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--album-export-original" {
+    do {
+        let a=CommandLine.arguments
+        let folder=URL(fileURLWithPath:a[2],isDirectory:true).standardizedFileURL
+        guard folder.resolvingSymlinksInPath().path==folder.path,
+              (try folder.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true,let id=UUID(uuidString:a[3]) else {throw PhotoCollage.Issue.input}
+        let bytes=try FlightAlbum(directory:folder).image(id)
+        try PhotoCollage.atomicExport(bytes,to:URL(fileURLWithPath:a[4]),extensions:["png"])
+        print(a[4]);exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
+if ["--album-collage-layout","--album-collage"].contains(CommandLine.arguments.dropFirst().first ?? "") {
+    do {
+        let a=CommandLine.arguments,layout=a[1]=="--album-collage-layout"
+        guard a.count==(layout ? 8 : 9),let resolution=Int(a[3]) else {throw PhotoCollage.Issue.input}
+        let folder=URL(fileURLWithPath:a[2],isDirectory:true).standardizedFileURL
+        guard folder.resolvingSymlinksInPath().path==folder.path,
+              (try folder.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else {throw PhotoCollage.Issue.input}
+        let album=try FlightAlbum(directory:folder)
+        let ids=try a[(layout ? 4 : 5)...].map { value in
+            guard let id=UUID(uuidString:value) else {throw PhotoCollage.Issue.input};return id
+        }
+        let sizes=try ids.map { id in
+            let item=try album.photo(id)
+            return SIMD2(item.width,item.height)
+        }
+        let plan=try PhotoCollage(ids:ids,sizes:sizes,resolution:resolution)
+        if layout {
+            struct Report:Encodable {let width,height:Int;let tiles:[PhotoCollage.Tile]}
+            FileHandle.standardOutput.write(try JSONEncoder().encode(Report(width:plan.width,height:plan.height,tiles:plan.tiles)))
+            print("");exit(0)
+        }
+        #if os(macOS)
+        try PhotoCollageMetal.export(plan,album:album,to:URL(fileURLWithPath:a[4]))
+        print(a[4]);exit(0)
+        #else
+        FileHandle.standardError.write(Data("Native JPEG collage encoding requires macOS ImageIO.\n".utf8));exit(1)
+        #endif
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--course-replay" {
     struct Replay:Decodable {
         struct Sample:Decodable {let dt:Double;let position:TimedCourse.Position}
