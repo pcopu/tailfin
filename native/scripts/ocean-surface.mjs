@@ -60,6 +60,41 @@ assert(dem.includes('max(dem.x, float(0)).sub(curvature)'));
 for(const {raw,offset:[x,z],y} of horizon.sample)
   assert(Math.abs(y-(Math.max(0,raw)-(x*x+z*z)/(2*6371000)))<1e-10);
 assert(Math.abs(horizon.areas.reduce((a,b)=>a+b,0)-4*(horizon.radius**2-horizon.inner**2))<.01);
+const reefRules=(
+  s.slice(s.indexOf('  const reefColor ='),s.indexOf('  const pigment ='))+
+  s.slice(s.indexOf('  const contrast ='),s.indexOf('  const coral =')).replace(/  const sandBars =[^;]+;/,'')+
+  s.slice(s.indexOf('  const coastal ='),s.indexOf('  const minerals ='))+
+  s.slice(s.indexOf('  const surfBand ='),s.indexOf('  const foam ='))
+);
+const atmosphere=get('src/atmosphere/atmosphere-system.ts');
+const sunlightSource=atmosphere.match(/THREE.MathUtils.smoothstep\(input.sunElevation, -0.5, 3\) \* currentStyle.sunIntensityScale/)[0];
+const sun=new Function('THREE','input','currentStyle','return '+sunlightSource+';');
+const windSource=atmosphere.match(/getWindStrength: \(\) => ([^\n]+),/)[1];
+const latitudeSource=get('src/world/terrain-world.ts').match(/shaderUniforms.uTropical.value =\s*([^;]+);/)[1];
+const calcWind=new Function('curWindSpeedX','curWindSpeedZ','return Math.max(.25,'+windSource+');');
+const calcTropical=new Function('input','THREE','return '+latitudeSource+';');
+const seaState=s.slice(s.indexOf('  const wind = clamp'),s.indexOf('  const swell ='))+
+  s.slice(s.indexOf('  const gust = smoothstep'),s.indexOf('  const { n, ripples } = waveNormal'));
+const sw=(a,b,x)=>f(smooth(a.v,b.v,x.v));
+const maxN=(...xs)=>f(Math.max(...xs.map(v=>v.v)));
+const minN=(...xs)=>f(Math.min(...xs.map(v=>v.v)));
+const mixN=(a,b,t)=>f(a.v+(b.v-a.v)*t.v);
+const clampN=(v,a,b)=>f(Math.max(a.v,Math.min(b.v,v.v)));
+const reefOracle=new Function('imagery','reference','nearReference','survey','patch','uTropical','foamNoise','lake','uWindStrength',
+  'float','smoothstep','min','max','mix','clamp',
+  stripTypeScriptTypes(seaState+reefRules)+';return {state:state.v,local:local.v,regional:regional.v,reef:reef.v,surrounding:surrounding.v,cloud:cloud.v,shallow:shallow.v,depthTint:depthTint.v,contrast:contrast.v,bathymetry:bathymetry.v,coastal:coastal.v,crest:crest.v};');
+const reefs=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--ocean-reef-source']));
+assert.equal(reefs.length,512);
+for(const {inputs,tropical,wind,state,sun:actualSun,profile} of reefs){
+  const [lat,wx,wz,patch,lake,foam]=inputs.slice(12);
+  assert(Math.abs(tropical-calcTropical({latitude:lat},{MathUtils:{smoothstep:(x,a,b)=>smooth(a,b,x)}}))<1e-13);
+  assert(Math.abs(wind-calcWind(wx,wz))<1e-13);
+  assert(Math.abs(actualSun-sun({MathUtils:{smoothstep:(x,a,b)=>smooth(a,b,x)}},{sunElevation:lat},{sunIntensityScale:patch+.5}))<1e-13);
+  const result=reefOracle(...[0,3,6,9].map(i=>cs(inputs.slice(i,i+3))),
+    f(patch),f(tropical),f(foam),f(lake),f(wind),f,sw,minN,maxN,mixN,clampN);
+  assert(Math.abs(state-result.state)<1e-13);
+  for(const key of Object.keys(profile))assert(Math.abs(profile[key]-result[key])<1e-13,key);
+}
 const folder=mkdtempSync(join(tmpdir(),'tailfin-local-coast-'));
 try {
   const zoom=8;
@@ -76,7 +111,7 @@ try {
     writeFileSync(join(d,`${x}-${y}.rgb`),data);
   }
   const shell='native/.build/debug/TailfinMetal';
-  const result=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
+  const result=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder,'--ocean-tropical','0']));
   assert.equal(result.distantOcean,false);assert.equal(result.covered,129**2);assert.equal(result.land+result.water,result.covered);
   assert(result.water>3000&&result.land>3000);
   assert(result.seaMinimum<.001 && result.seaMaximum>.99);
@@ -89,17 +124,27 @@ try {
   }
   writeFileSync(join(folder,'elevation',String(zoom),`${x}-${y}.rgb`),e);
   writeFileSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`),rgb);
-  const lake=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
+  const lake=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder,'--ocean-tropical','0']));
   assert(lake.inland>3000&&lake.land>4000);
   assert.equal(lake.water,lake.inland);assert.equal(lake.distantOcean,false);
   for(let i=0;i<e.length;i+=3)e.set([127,210,0],i); // exact -46m Terrarium open bed
   writeFileSync(join(folder,'elevation',String(zoom),`${x}-${y}.rgb`),e);
   for(let i=0;i<rgb.length;i+=3)rgb.set([12,48,81],i);
   writeFileSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`),rgb);
-  const open=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
+  const open=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder,'--ocean-tropical','0']));
   assert(open.distantOcean);assert.equal(open.water,open.covered);
+  for(let i=0;i<e.length;i+=3){e.set([128,30,0],i);rgb.set([20,156,183],i);}
+  writeFileSync(join(folder,'elevation',String(zoom),`${x}-${y}.rgb`),e);
+  writeFileSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`),rgb);
+  const tropical=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
+  const temperate=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder,'--ocean-tropical','0']));
+  assert.equal(tropical.tropical,1);assert.equal(temperate.tropical,0);
+  assert.equal(tropical.water,tropical.covered);
+  assert.equal(temperate.water,0);assert.equal(tropical.distantOcean,false);
+  assert.notEqual(spawnSync(shell,['--inspect-ocean-surface',folder,'--ocean-tropical','1.1']).status,0);
+  console.log(`Reef: ${reefs.length} exact pinned latitude/wind/state/reef output cases; positive-height marine shelf differs from temperate override as expected.`);
   console.log(`Offshore apron: ${horizon.vertices} vertices, eight closed rings, 128 pinned curvature results; inland/coastal-edge veto and wholly submerged admission verified.`);
   rmSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`));
-  assert.notEqual(spawnSync(shell,['--inspect-ocean-surface',folder]).status,0);
+  assert.notEqual(spawnSync(shell,['--inspect-ocean-surface',folder,'--ocean-tropical','0']).status,0);
   console.log(`Coast: ${rows.length} pinned spectral/swell/visibility/Fresnel examples, real local tile pipeline synthetic coastal pair ${result.land} land / ${result.water} water; plus ${lake.inland} elevated inland lake samples and ${cases.length} exact source partition cases; missing imagery rejected.`);
 } finally {rmSync(folder,{recursive:true,force:true});}

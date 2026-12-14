@@ -1158,6 +1158,29 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--ocean-reef-source") {
+    struct Row:Encodable {
+        let inputs:[Double],tropical,wind,state,sun:Double
+        let profile:OceanReef.Profile
+    }
+    var rows=[Row]()
+    for i in 0..<512 {
+        func channel(_ shift:Int)->Double {Double((i*shift+shift*13)%997)/996}
+        let imagery=SIMD3(channel(107),channel(151),channel(337))
+        let ref=SIMD3(channel(39),channel(25),channel(441)),near=SIMD3(channel(417),channel(71),channel(313))
+        let survey=SIMD3(channel(269),channel(771),channel(321))
+        let lat=Double(i%169)-84,wx=Double(i%151)-75,wz=Double(i%123)-61
+        let patch=channel(99),lake=channel(101),foam=channel(97)
+        let tropical=OceanReef.tropical(latitude:lat),wind=OceanReef.wind(SIMD2(wx,wz))
+        let profile=OceanReef.profile(imagery:imagery,reference:ref,near:near,survey:survey,patch:patch,tropical:tropical,foamNoise:foam)
+        let values=[imagery.x,imagery.y,imagery.z,ref.x,ref.y,ref.z,near.x,near.y,near.z,survey.x,survey.y,survey.z]
+        rows.append(Row(inputs:values+[lat,wx,wz,patch,lake,foam],tropical:tropical,wind:wind,
+            state:OceanReef.state(wind:wind,patch:patch,lake:lake),
+            sun:OceanReef.sunScale(elevation:lat,styleScale:patch+0.5),profile:profile))
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
 if CommandLine.arguments.contains("--ocean-horizon-plan") {
     struct Sample:Encodable {let raw:Double,offset:[Double],y:Double}
     struct Result:Encodable {
