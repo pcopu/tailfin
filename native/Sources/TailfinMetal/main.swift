@@ -34,6 +34,21 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terr
     }
 }
 
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-terrain-start" {
+    do {
+        guard let point=TerrainStart.parse(CommandLine.arguments[3]) else {throw TerrainStream.Issue.configuration}
+        let scene=try TerrainStreamInput.open(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true),
+                                              geographicStart:point)
+        for tile in try await scene.stream.plan(around:scene.start) {
+            print("tiles/\(tile.zoom)/\(tile.x)-\(tile.y).rgb")
+        }
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-terrain-start" {
     do {
         guard let point=TerrainStart.parse(CommandLine.arguments[3]) else {throw TerrainStream.Issue.configuration}

@@ -72,6 +72,13 @@ try {
   }
   rmSync(join(dateLine,'tiles','0','0-0.rgb'));
   assert.equal(run('--check-terrain-start',dateLine,'0,-179.95').status,1);
+  const plan=run('--plan-terrain-start',dateLine,'0,-179.95');
+  assert.equal(plan.status,0,plan.stderr);
+  assert.equal(plan.stdout,'tiles/0/0-0.rgb\n');
+  writeFileSync(join(dateLine,'stream.json'),JSON.stringify({latitude:0,longitude:179.95,zoom:5,spacing:450}));
+  const seamPlan=run('--plan-terrain-start',dateLine,'0,-179.95');
+  assert.equal(seamPlan.status,0,seamPlan.stderr);
+  assert.deepEqual(seamPlan.stdout.trim().split('\n'),['tiles/5/31-15.rgb','tiles/5/0-15.rgb','tiles/5/31-16.rgb','tiles/5/0-16.rgb']);
   console.log('Antimeridian start matches wrapped Mercator distance; five bad coordinates and missing terrain rejected.');
   console.log('6 named local destinations loaded through fixed/rolling preflight; 5 invalid inputs rejected.');
 } finally {

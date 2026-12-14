@@ -29,14 +29,23 @@ public actor TerrainStream {
         shift=Double(max(1,count/4))*spacing
     }
 
-    public func update(around center:SIMD2<Double>) async throws -> Window {
+    private func footprint(around center:SIMD2<Double>) throws -> (origin:SIMD2<Double>,addresses:[Address]) {
         guard center.x.isFinite,center.y.isFinite else { throw Issue.configuration }
         let c=SIMD2(floor(center.x/shift+0.5),floor(center.y/shift+0.5))*shift
         let radius=Double(count/2)*spacing, origin=c-SIMD2(repeating:radius)
+        return (origin,try Self.addresses(anchor:anchor,zoom:zoom,min:origin,max:c+SIMD2(repeating:radius),limit:capacity))
+    }
+
+    /// Predict the exact bilinear tile reads without opening a tile or modifying the cache.
+    public func plan(around center:SIMD2<Double>) throws -> [Address] {
+        try footprint(around:center).addresses
+    }
+
+    public func update(around center:SIMD2<Double>) async throws -> Window {
+        let (origin,addresses)=try footprint(around:center)
         generation &+= 1
         let request=generation
         if let current,current.mesh.origin==origin { return current }
-        let addresses=try Self.addresses(anchor:anchor,zoom:zoom,min:origin,max:c+SIMD2(repeating:radius),limit:capacity)
         var tiles=[EarthElevation.Key:TerrariumTile]()
         for address in addresses {
             try Task.checkCancellation()
