@@ -775,6 +775,16 @@ if CommandLine.arguments.contains("--photo-album") {
                                 aircraft:.light,weather:.goldenCumulus,daylight:.midday,shot:.formation,orbit:camera.saved)
     let a=try album.save(original:pixel,thumbnail:pixel,frame:frame,captured:Date(timeIntervalSince1970:100))
     let b=try album.save(original:pixel,thumbnail:pixel,frame:frame,captured:Date(timeIntervalSince1970:200))
+    let anchor=GeoAnchor(latitude:46.58,longitude:7.98)!
+    let mesh=GroundMesh(count:3,spacing:125,origin:SIMD2(-125,-125),sample:{_ in 7000})!
+    let selected=try album.photo(a.id)
+    let plan=try FlightAlbum.revisit(selected,anchor:anchor,mesh:mesh)
+    precondition(plan.position==SIMD3(0,7065,0) && plan.aircraft == .light && plan.orbit==camera.saved)
+    do {_=try FlightAlbum.revisit(selected,anchor:anchor,mesh:mesh,aircraft:.heavy);preconditionFailure("wrong aircraft accepted")}
+    catch FlightAlbum.Issue.badFrame {}
+    do {_=try FlightAlbum.revisit(selected,anchor:GeoAnchor(latitude:47,longitude:7)!,mesh:mesh);preconditionFailure("uncovered position accepted")}
+    catch FlightAlbum.Issue.badFrame {}
+
     let pending=dir.appendingPathComponent(".pending-interrupted")
     try FileManager.default.createDirectory(at:pending,withIntermediateDirectories:false)
     let ordered=try FlightAlbum(directory:dir).list()

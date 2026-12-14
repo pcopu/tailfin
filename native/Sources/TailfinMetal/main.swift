@@ -457,7 +457,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return
             }
             if event.keyCode==9,let album {
-                revisitLatest(album)
+                if let photo=(try? album.list())?.first {
+                    _=revisit(photo)
+                } else {photoStatus="\nNo local photo available to revisit"}
                 return
             }
             if event.keyCode==31,let album {
@@ -505,27 +507,19 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if event.modifierFlags.contains(.control) {keys.insert("ControlLeft")} else {keys.remove("ControlLeft")}
     }
 
-    private func revisitLatest(_ album:FlightAlbum) {
-        guard let photo=(try? album.list())?.first,
-              photo.frame.aircraft==profile.rawValue,
-              let anchor=geoAnchor,let mesh,
-              let lat=photo.frame.lat,let lon=photo.frame.lon,
-              let point=anchor.world(latitude:lat,longitude:lon),
-              let ground=mesh.height(at:point),
-              let nextWeather=Weather(rawValue:photo.frame.weather),
-              let nextDaylight=Daylight(rawValue:photo.frame.daylight),
-              let nextCamera=FlightCameraMode(rawValue:photo.frame.shotId)
-        else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return}
+    fileprivate func revisit(_ photo:FlightAlbum.Photo)->Bool {
+        guard let anchor=geoAnchor,let mesh,
+              let plan=try? FlightAlbum.revisit(photo,anchor:anchor,mesh:mesh,aircraft:profile)
+        else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
         resetGeneration+=1
-        let height=max(ground+65,photo.frame.altM)
-        flight=FixedWing(tuning:profile.tuning,position:SIMD3(point.x,height,point.y),
-                         yaw:-photo.frame.headingDeg * .pi/180,altitude:photo.frame.altM)
-        weather=nextWeather;daylight=nextDaylight
-        camera.select(nextCamera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
-        if let orbit=photo.frame.orbit {_=camera.restore(orbit,mode:nextCamera)}
+        flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
+        weather=plan.weather;daylight=plan.daylight
+        camera.select(plan.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
+        if let orbit=plan.orbit {_=camera.restore(orbit,mode:plan.camera)}
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=nil
         keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
-        photoStatus="\nRevisited latest photo location · camera controls restored"
+        photoStatus="\nRevisited photo location · camera controls restored"
+        return true
     }
 
     private func resetFlight() {
@@ -742,16 +736,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=12 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=14 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var destinationRoot:URL?, destinationID:String?
-            var aircraft: AirframeMesh?,album:FlightAlbum?
+            var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?
             var profile: FlightAirframe?
             var originalClouds: Bool?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--revisit-photo" where photoID == nil:
+                    guard let id=UUID(uuidString:args[i+1]) else {throw FlightAlbum.Issue.badRecord}
+                    photoID=id
                 case "--album" where album == nil:
                     album=try FlightAlbum(directory:URL(fileURLWithPath:args[i+1],isDirectory:true))
                 case "--cloud-field" where originalClouds == nil:
@@ -808,8 +805,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:first.mesh,spawn:input.start,yaw:input.yaw,route:input.route,region:input.region)
                 stream=input.stream
             }
+            let chosenPhoto:FlightAlbum.Photo?
+            if let id=photoID {
+                guard let album,let terrain else {throw FlightAlbum.Issue.badFrame}
+                let photo=try album.photo(id)
+                let plan=try FlightAlbum.revisit(photo,anchor:terrain.anchor,mesh:terrain.mesh,aircraft:profile)
+                profile=plan.aircraft
+                chosenPhoto=photo
+            } else {chosenPhoto=nil}
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album)
+            if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)

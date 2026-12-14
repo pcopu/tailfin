@@ -29,6 +29,26 @@ public struct FlightAlbum:Sendable {
         public let frame:Frame
         let version:Int
     }
+    public struct Revisit:Sendable {
+        public let position:SIMD3<Double>
+        public let yaw:Double
+        public let aircraft:FlightAirframe
+        public let weather:Weather
+        public let daylight:Daylight
+        public let camera:FlightCameraMode
+        public let orbit:CameraInput.Saved?
+    }
+    public static func revisit(_ photo:Photo,anchor:GeoAnchor,mesh:GroundMesh,
+                               aircraft preferred:FlightAirframe?=nil)throws -> Revisit {
+        let f=photo.frame
+        guard f.valid,let lat=f.lat,let lon=f.lon,let aircraft=FlightAirframe(rawValue:f.aircraft),
+              preferred==nil || aircraft==preferred,
+              let point=anchor.world(latitude:lat,longitude:lon),let ground=mesh.height(at:point),
+              let weather=Weather(rawValue:f.weather),let daylight=Daylight(rawValue:f.daylight),
+              let camera=FlightCameraMode(rawValue:f.shotId) else {throw Issue.badFrame}
+        return Revisit(position:SIMD3(point.x,max(ground+65,f.altM),point.y),yaw:-f.headingDeg * .pi/180,
+                       aircraft:aircraft,weather:weather,daylight:daylight,camera:camera,orbit:f.orbit)
+    }
     public enum Issue:Error {case badFrame,badImage,badRecord,unsafeFolder}
     public let directory:URL
     public init(directory:URL) throws {
