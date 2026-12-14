@@ -100,6 +100,29 @@ if CommandLine.arguments.contains("--storm-thunder") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--flight-effects-mix") {
+    var values=[Double]()
+    let test:[Double]=[-1,0,0.32,0.68,0.91,1,2]
+    for effects in test {
+        for radio in test {
+            for playing in [false,true] {
+                for paused in [false,true] {
+                    for muted in [false,true] {
+                        values.append(FlightAudioMix.target(effects:effects,playingRadio:playing,radioVolume:radio,paused:paused,muted:muted))
+                    }
+                }
+            }
+        }
+    }
+    var mix=FlightAudioMix()
+    _=mix.update(now:0,playingRadio:false,radioVolume:0,paused:false,muted:false)
+    mix.setEffectsVolume(0)
+    values.append(mix.update(now:0.032,playingRadio:false,radioVolume:0,paused:false,muted:false))
+    mix.setEffectsVolume(1)
+    values.append(mix.update(now:0.16,playingRadio:false,radioVolume:0,paused:false,muted:false))
+    FileHandle.standardOutput.write(try JSONEncoder().encode(values));exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

@@ -685,7 +685,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · Y handling · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · B radio · −/= volume")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · Y handling · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · Shift+U audio mix · B radio · −/= radio volume")
     fileprivate var handling=FlightHandling(),handlingURL:URL?
     private var last: TimeInterval?
     private var elapsed = 0.0
@@ -898,6 +898,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return
             }
             if event.keyCode==32,let flightSound {
+                if event.modifierFlags.contains(.shift) {
+                    let wasPaused=paused;paused=true;keys.removeAll()
+                    defer {paused=wasPaused;last=nil}
+                    if let next=FlightAudioPanel.choose(effects:flightSound.effectsVolume,music:flightSound.radioVolume) {
+                        flightSound.changeEffectsVolume(next.effects)
+                        _=flightSound.changeRadioVolume(next.music)
+                    }
+                    return
+                }
                 do {try flightSound.toggle()} catch {photoStatus="\nAudio unavailable: "+error.localizedDescription}
                 return
             }

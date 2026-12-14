@@ -26,6 +26,7 @@ import TailfinCore
     private var motor=FlightAudio.FlapMotor()
     private let flapAsset:URL?
     private var playing=false
+    private var flightMix=FlightAudioMix()
     private let thunderPlayer=AVAudioPlayerNode()
     private var thunderQueue=FlightThunder.Queue()
     private var thunderRender:Task<Void,Never>?
@@ -170,6 +171,8 @@ import TailfinCore
     }
 
     var radioVolume:Double {radio.volume}
+    var effectsVolume:Double {flightMix.effects}
+    func changeEffectsVolume(_ value:Double) {flightMix.setEffectsVolume(value)}
     func changeRadioVolume(_ volume:Double)->String {
         radio.setVolume(volume)
         radioPlayer?.volume=Float(radio.gain(muted:false))
@@ -230,14 +233,16 @@ import TailfinCore
                 stopFlaps()
                 if let flapAsset,let player=try? AVAudioPlayer(contentsOf:flapAsset),
                    player.duration.isFinite,(0.05...45).contains(player.duration) {
-                    player.volume=Float(level*0.45*radio.duck*(paused ? 0.24 : 1))
+                    player.volume=Float(level*0.45*(flightMix.effects/FlightAudioMix.defaultEffects)*radio.duck*(paused ? 0.24 : 1))
                     if player.prepareToPlay(),player.play() {flapPlayer=player}
                 }
             }
         }
         guard playing,now-lastUpdate>=0.045 else {return}
         lastUpdate=now
-        engine.mainMixerNode.outputVolume=Float((paused ? 0.06 : 0.25)*radio.duck)
+        let gain=flightMix.update(now:now,playingRadio:radio.phase == .playing,radioVolume:radio.volume,paused:paused,muted:false)
+        // Keep the established native default level; upstream nodes and mixer differ.
+        engine.mainMixerNode.outputVolume=Float(gain*(0.25/(FlightAudioMix.master*FlightAudioMix.defaultEffects)))
         for i in fan.indices {
             let f=t.fans[i]
             fan[i].aim(volume:f.level*f.tone,rate:f.hz/40,pan:f.pan)
