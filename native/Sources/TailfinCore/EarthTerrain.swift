@@ -1,0 +1,94 @@
+// Swift port of the geographic projection and Terrarium decode in Felix Yang's MIT Tailfin.
+import Foundation
+
+public struct GeoAnchor: Sendable {
+    public let center: SIMD2<Double>
+    private let origin: SIMD2<Double>
+    private let normalizedPerMeter: Double
+
+    public init?(latitude: Double, longitude: Double, center: SIMD2<Double> = .zero) {
+        guard latitude.isFinite, longitude.isFinite, center.x.isFinite, center.y.isFinite else { return nil }
+        let maxLatitude = 85.05112878
+        let radians = min(maxLatitude, max(-maxLatitude, latitude)) * (.pi / 180)
+        let residue = (longitude + 180).truncatingRemainder(dividingBy: 360)
+        let wrapped = (residue + 360).truncatingRemainder(dividingBy: 360) - 180
+        let lon = wrapped == -180 && longitude > 0 ? 180 : wrapped
+        origin = SIMD2((lon + 180) / 360, (1 - log(tan(radians) + 1 / cos(radians)) / .pi) * 0.5)
+        normalizedPerMeter = 1 / (40_075_016.685_578_49 * cos(radians))
+        self.center = center
+    }
+
+    public func tileFraction(world: SIMD2<Double>, zoom: Int) -> SIMD2<Double>? {
+        guard (0...22).contains(zoom), world.x.isFinite, world.y.isFinite else { return nil }
+        return (origin + (world - center) * normalizedPerMeter) * Double(1 << zoom)
+    }
+
+    public func worldBounds(tileX: Int, tileY: Int, zoom: Int) -> (min: SIMD2<Double>, max: SIMD2<Double>)? {
+        guard (0...22).contains(zoom) else { return nil }
+        let n = 1 << zoom
+        guard (0..<n).contains(tileY), tileX > Int.min, tileX < Int.max else { return nil }
+        let scale = 1 / Double(n)
+        let metres = 1 / normalizedPerMeter
+        return (center + (SIMD2(Double(tileX),Double(tileY))*scale-origin)*metres,
+                center + (SIMD2(Double(tileX+1),Double(tileY+1))*scale-origin)*metres)
+    }
+}
+
+public struct TerrariumTile: Sendable {
+    public static let width = 256
+    private let heights: [Float]
+
+    // Accepts decoded, unpremultiplied RGB values untouched by colour management.
+    public init?(rgb: [UInt8], stride: Int) {
+        guard (stride == 3 || stride == 4), rgb.count == Self.width * Self.width * stride else { return nil }
+        if stride == 4 && Swift.stride(from:3,to:rgb.count,by:4).contains(where:{ rgb[$0] != 255 }) { return nil }
+        heights = Swift.stride(from:0,to:rgb.count,by:stride).map { i in
+            Float(rgb[i]) * 256 + Float(rgb[i+1]) + Float(rgb[i+2]) / 256 - 32768
+        }
+    }
+
+    public subscript(x: Int, y: Int) -> Float {
+        precondition((0..<Self.width).contains(x) && (0..<Self.width).contains(y))
+        return heights[y * Self.width + x]
+    }
+}
+
+public struct EarthElevation: Sendable {
+    public struct Key: Hashable, Sendable {
+        public let x, y: Int
+        public init(x: Int,y: Int) { (self.x,self.y) = (x,y) }
+    }
+    public let zoom: Int
+    private let tiles: [Key:TerrariumTile]
+
+    public init?(zoom: Int, tiles: [Key:TerrariumTile]) {
+        guard (0...22).contains(zoom) else { return nil }
+        let n = 1 << zoom
+        guard tiles.keys.allSatisfy({ (0..<n).contains($0.x) && (0..<n).contains($0.y) }) else { return nil }
+        self.zoom = zoom
+        self.tiles = tiles
+    }
+
+    public func height(world: SIMD2<Double>, anchor: GeoAnchor) -> Double? {
+        guard let t = anchor.tileFraction(world:world,zoom:zoom) else { return nil }
+        let pixels = (1 << zoom) * TerrariumTile.width
+        guard t.x.isFinite, t.y.isFinite else { return nil }
+        let wrappedX = t.x.truncatingRemainder(dividingBy: Double(1 << zoom))
+        let rawX = wrappedX * Double(TerrariumTile.width) - 0.5
+        let rawY = t.y * Double(TerrariumTile.width) - 0.5
+        guard rawY.isFinite, rawY >= 0, rawY <= Double(pixels - 1) else { return nil }
+        let ix = Int(floor(rawX)), iy = Int(floor(rawY))
+        let fx = rawX - Double(ix), fy = rawY - Double(iy)
+        func sample(_ x: Int,_ y: Int) -> Double? {
+            guard (0..<pixels).contains(y) else { return nil }
+            let wrapped = (x % pixels + pixels) % pixels
+            let w = TerrariumTile.width
+            return tiles[Key(x:wrapped/w,y:y/w)].map { Double($0[wrapped%w,y%w]) }
+        }
+        guard let a=sample(ix,iy), let b=sample(fx == 0 ? ix : ix+1,iy),
+              let c=sample(ix,fy == 0 ? iy : iy+1),
+              let d=sample(fx == 0 ? ix : ix+1,fy == 0 ? iy : iy+1) else { return nil }
+        let top=a+(b-a)*fx, bottom=c+(d-c)*fx
+        return top+(bottom-top)*fy
+    }
+}
