@@ -1720,8 +1720,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let travel=SIMD3(weatherTravel.x,0,weatherTravel.y),hero=heroPosition
                 radarDensity={field.sample($0+travel,style:style,coverage:coverage,hero:hero).w}
             } else {radarDensity=nil}
+            let p=SIMD2(flight.position.x,flight.position.z)
+            let terrainKey=mesh.flatMap { m in m.height(at:p).map { _ in
+                "\(resetGeneration):\(surface?.snapshot.generation ?? 0):\(m.origin.x):\(m.origin.y):\(m.spacing):\(m.count)"
+            }}
             displays=pfdDisplay.update(gpu:gpu,dt:dt,cockpit:cockpit,instruments:flight.instruments,
-                position:SIMD2(flight.position.x,flight.position.z),elapsed:elapsed,weather:weather,location:String(resetGeneration),
+                position:p,altitude:flight.position.y,terrainRevision:terrainKey,elapsed:elapsed,weather:weather,location:String(resetGeneration),
                 primary:primary,multi:multi,density:radarDensity) { [mesh,blend] p in
                     // Use the supplied terrain window only, never the synthetic preview or flight-height fallback.
                     blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)

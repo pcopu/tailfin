@@ -1746,3 +1746,21 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--airbus-panes-rgba
     } else {FileHandle.standardOutput.write(Data(first))}
     exit(0)
 }
+
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-vision-rgba" {
+    let mode=CommandLine.arguments[2]
+    let position=SIMD2(2200.0,-4300.0),altitude=3100.0,heading=147.0
+    let f=FlightInstruments(positionY:altitude,groundY:1080,speedMPS:62,climbMPS:0,
+        yaw:-heading*Double.pi/180,pitch:0,roll:0,throttle:0.8,rpm:2000,baseLoad:1,load:1,flaps:0)
+    var vision=CirrusTerrainVision()
+    let chart=vision.update(position:position,altitude:altitude,aglFeet:f.heightFeet,
+        heading:heading,elapsed:0,revision:mode=="none" ? nil : "fixture"){ p in
+        if mode=="empty" {return nil}
+        return 2200+1250*sin(p.x*0.00014)+650*cos(p.y*0.00023)
+    }
+    if mode=="composite" || mode=="plain" {
+        let out=CirrusPFD.render(.init(f,ocean:false),vision:mode=="plain" ? nil : chart)!
+        FileHandle.standardOutput.write(Data(out))
+    } else if let chart {FileHandle.standardOutput.write(Data(chart.rgba()))}
+    exit(0)
+}

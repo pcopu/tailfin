@@ -20,7 +20,7 @@ public enum CirrusPFD {
         "-":[0,0,7,0,0],".":[0,0,0,0,2],"I":[7,2,2,2,7],"A":[2,5,7,5,5],"S":[7,4,7,1,7],
         "T":[7,2,2,2,2],"K":[5,6,4,6,5],"D":[6,5,5,5,6],"F":[7,4,6,4,4],"L":[4,4,4,4,7],"M":[5,7,7,5,5],
         "N":[5,7,7,7,5],"O":[7,5,5,5,7],"P":[7,5,7,4,4],"R":[6,5,6,5,5],"W":[5,5,7,7,5]]
-    public static func render(_ f:Input)->[UInt8]? {
+    public static func render(_ f:Input,vision:CirrusTerrainVision.Image?=nil)->[UInt8]? {
         guard [f.indicated,f.trueSpeed,f.altitude,f.vertical,f.roll,f.pitch,f.heading,f.barometer]
             .allSatisfy({$0.isFinite && abs($0)<1_000_000}) else {return nil}
         typealias RGB=SIMD3<Double>
@@ -64,6 +64,10 @@ public enum CirrusPFD {
                     : gradient(v,0,182,520,0x724c28,0x523418,0x2b190b)
             }
             var ink=hex(shade)
+            if let terrain=vision?.sample(displayX:u,displayY:v) {
+                let w=Double(terrain.w)/255
+                ink=hex(shade*(1-w)+RGB(Double(terrain.x),Double(terrain.y),Double(terrain.z))*w)
+            }
             let tick=Int((v/46).rounded())
             if tick==0,abs(v)<1.3 {ink=0xedf5ff}
             else if (1...4).contains(abs(tick)),abs(v-Double(tick)*46)<1.2,
