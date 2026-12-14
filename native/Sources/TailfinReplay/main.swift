@@ -1158,6 +1158,30 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--precipitation-source") {
+    struct Row:Encodable {
+        let dt,local,rain,fov,height:Double
+        let velocity:SIMD3<Double>;let wind:SIMD2<Double>
+        let clouds,imc,effects,cockpit,jump:Bool
+        let frame:FlightPrecipitation.Frame
+    }
+    var model=FlightPrecipitation(initialRain:0.2),rows=[Row]()
+    for i in 0..<800 {
+        let dt=i%7==1 ? 0 : Double(i%5+1)*0.037,velocity=SIMD3(Double(i%99)-59,-Double(i%23),Double(i%231)-116)
+        let wind=SIMD2(Double(i%19)-8,Double(i%47)-18)
+        let local=Double(i%21)/20,rain=Double(i%113)/112
+        let clouds=i%3 != 0,imc=clouds && i%4==0,effects=i%83>=5,cockpit=i%7 != 2,jump=i%27==0
+        let fov=Float(22+i%88),height=Double(i%2==0 ? 720 : 1440)
+        let frame=model.step(seconds:dt,velocity:velocity,wind:wind,localCloud:local,rain:rain,clouds:clouds,imc:imc,
+            effects:effects,cockpit:cockpit,weatherJump:jump,fov:Double(fov),height:height)
+        rows.append(Row(dt:dt,local:local,rain:rain,fov:Double(fov),height:height,velocity:velocity,wind:wind,clouds:clouds,
+            imc:imc,effects:effects,cockpit:cockpit,jump:jump,frame:frame))
+    }
+    struct Result:Encodable {let rows:[Row];let seeds:[SIMD4<Float>]}
+    let seeds=(0..<FlightPrecipitation.streaks).map(FlightPrecipitation.seeds)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Result(rows:rows,seeds:seeds)));exit(0)
+}
+
 if CommandLine.arguments.contains("--harbor-camera-source") {
     struct CameraRow:Encodable {
         let eye,right,up,forward:SIMD3<Double>
