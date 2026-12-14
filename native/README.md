@@ -184,5 +184,7 @@ The normal adaptive ray loop and raw color/metadata contract are also staged.
 Under controlled optical callbacks, 1,584 Swift values and step counters matched
 upstream within 7.11e-15, and 1,440 phase/light/radiance values matched within
 2.23e-16. The prepared Metal raw kernel pairs with the temporal resolve but
-is not enabled; the full sky attenuation, near-field IMC and air-shaft passes
-remain separate work.
+is not enabled; the full sky attenuation, near-field IMC and post-composite lightning or
+windscreen rain remain separate work. Air shafts, rain-column attenuation and
+the premultiplied composite now have staged Metal implementations; the scalar
+replay matched 1,152 upstream components within 2.23e-16.

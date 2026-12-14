@@ -467,3 +467,30 @@ if CommandLine.arguments.contains("--cloud-light") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
 }
+
+if CommandLine.arguments.contains("--cloud-air") {
+    var out=[Double]()
+    for i in 0..<144 {
+        let n=Double(i),sun=SIMD3(0.48,n/143-0.4,-0.63)
+        let u=CloudAtmosphericPasses.Air(camera:SIMD3(n*17,1800,700),sun:sun,sunColor:SIMD3(1,0.83,0.64),
+            midSky:SIMD3(0.2,0.35,0.68),horizon:SIMD3(0.41,0.57,0.8),cloudBaseColor:SIMD3(0.25,0.31,0.46),
+            cloudTopColor:SIMD3(0.71,0.78,0.91),cloudBase:2400,cloudTop:5800,
+            rainColumn:i%4==0 ? 0 : n/143,aerialExtinction:0.000013,lightning:Double(i%13)/38)
+        let ray=SIMD3(0.38,Double(i%19)/81-0.22,-0.84)
+        let air=CloudAtmosphericPasses.shafts(u,ray:ray,start:Double(i%6)*30,end:210+Double(i*519%41000),
+            phase:Double(i%17)/17,toWeather:{p in p+SIMD3(120,vDistance(p,u.camera),-36)},
+            sunlight:{p in 0.51+cos(p.x*0.004+p.z*0.002)*0.33},
+            water:{p in 0.65+sin(p.x*0.009-p.z*0.0023)*0.28},
+            streak:{p in SIMD2(0.54+sin(p.x*9+p.y*3)*0.41,0.42+cos(p.x*3-p.y*7)*0.24)})
+        let scene=SIMD3(0.25,0.44,0.68)
+        let cloud=SIMD4(-0.01,0.24,0.39,0.61)
+        let composite=CloudAtmosphericPasses.composite(scene:scene,cloud:cloud,
+            sceneDistance:[1.0,2,3,4,5,7,257,295,375,115000][i%10],cloudsEnabled:i%5 != 0)
+        out += [air.x,air.y,air.z,air.w,composite.x,composite.y,composite.z,composite.w]
+    }
+    func vDistance(_ a:SIMD3<Double>,_ b:SIMD3<Double>)->Double {
+        let q=a-b
+        return (q.x*q.x+q.z*q.z)*CloudRayGeometry.curvature
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(out))
+}

@@ -12,7 +12,8 @@ struct TailfinRawUniforms {
     float4 solarColor; // light color RGB, axial aerial extinction
     float4 baseAmbient, topAmbient, groundBounce;
     float4 cacheNear, cacheFar; // center x/z, width in metres, unused
-    float4 history; // phase index
+    float4 history; // phase index, rain column, lightning, IMC strength
+    float4 midSky, horizon;
     float4x4 inverseProjection,cameraWorld;
 };
 
@@ -82,6 +83,55 @@ float4 tailfinLocal(float3 p,float blend,float lod,float jitter,float density,fl
     return broad*exp(float4(optical*(-1.38f),optical*(-0.39f),-vertical,optical*(-0.093f)));
 }
 
+float4 tailfinAirShafts(float3 ray,float start,float end,float phase,constant TailfinRawUniforms &u,
+                         texture3d<float,access::sample> nearField,texture3d<float,access::sample> farField,
+                         texture3d<float,access::sample> nearLight,texture3d<float,access::sample> farLight,
+                         texture2d<float,access::sample> weatherMap) {
+    constexpr sampler linearRepeat(coord::normalized,address::repeat,filter::linear);
+    const float span=end-start,rainColumn=u.history.y;
+    if(span<=240 || (u.sun.y<= -0.07f && rainColumn<=0)) return float4(0,0,0,1);
+    const uint taps=rainColumn>0.01f ? 19 : 7;
+    const float step=span/float(taps),mu=max(0.0f,dot(ray,u.sun.xyz));
+    const float3 amber=u.solarColor.xyz*(pow(mu,7.0f)*1.34f+pow(mu,34.0f)*3.08f+0.19f);
+    const float3 haze=u.midSky.xyz*0.52f+u.horizon.xyz*0.08f;
+    const float3 rainColor=u.baseAmbient.xyz*0.72f+u.topAmbient.xyz*0.22f+float3(0.39f,0.54f,0.88f)*u.history.z;
+    const float depth=u.weather.y-u.weather.x,source=u.weather.x+depth*0.28f;
+    float3 light=float3(0);
+    float trans=1;
+    for(uint i=0;i<taps;++i) {
+        const float distance=start+(float(i)+fract(phase+float(i)*0.75487767f))*step;
+        const float3 d=ray*distance;
+        const float3 p=u.camera.xyz+d+float3(u.weather.z,dot(d.xz,d.xz)*(0.5f/6371000.0f),u.weather.w);
+        const float lift=max(0.0f,u.weather.x-375-p.y),tLight=lift/max(u.sun.y,0.038f);
+        const float3 entry=p+float3(u.sun.x*tLight,lift,u.sun.z*tLight);
+        const float2 e=entry.xz-u.camera.xz-u.weather.zw;
+        const float fade=smoothstep(0.39f,0.49f,max(abs(tailfinCascadeCoord(entry,u.cacheFar,u).x-0.5f),
+                                                       abs(tailfinCascadeCoord(entry,u.cacheFar,u).y-0.5f)));
+        const float blend=smoothstep(11500.0f*11500,18600.0f*18600,dot(e,e));
+        const float4 lt=tailfinLayer(entry,blend,u,nearLight,farLight);
+        const float visibility=mix(dot(lt.rga,float3(0.55f,0.34f,0.11f)),1.0f,fade);
+        const float drop=source-p.y;
+        float rain=0;
+        if(rainColumn>0.01f && drop>0) {
+            const float2 q=p.xz+float2(0.39f,-0.26f)*drop;
+            const float2 delta=q-u.camera.xz-u.weather.zw;
+            const float layer=smoothstep(11500.0f*11500,18600.0f*18600,dot(delta,delta));
+            const float from=tailfinLayer(float3(q.x,source,q.y),layer,u,nearField,farField).a;
+            const float2 shear=float2(dot(q,float2(0.68f,-0.47f)),dot(q,float2(0.56f,0.83f)));
+            const float2 streak=weatherMap.sample(linearRepeat,shear*float2(0.00013f,0.00038f),level(0.0f)).rg;
+            rain=smoothstep(0.27f,0.94f,from)*smoothstep(0.0f,depth*0.14f,drop)
+                *smoothstep(0.16f,0.78f,dot(streak,float2(0.61f,0.39f)))*rainColumn;
+        }
+        const float load=rain*0.000175f;
+        const float air=exp(max(0.0f,p.y)*(-1.0f/4900.0f))*u.solarColor.w*1.13f;
+        const float sigma=air+load,t=exp(-sigma*step),wet=clamp(load/max(1e-8f,sigma),0.0f,1.0f);
+        const float3 scattered=mix(haze,rainColor,float3(wet))+amber*visibility;
+        light+=scattered*trans*(1-t);
+        trans*=t;
+    }
+    return float4(light,trans);
+}
+
 kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[texture(0)]],
                             texture2d<float,access::sample> blueNoise [[texture(1)]],
                             texture3d<float,access::sample> nearField [[texture(2)]],
@@ -91,6 +141,7 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
                             texture3d<float,access::sample> detail [[texture(6)]],
                             texture2d<float,access::write> raw [[texture(7)]],
                             texture2d<float,access::write> meta [[texture(8)]],
+                            texture2d<float,access::sample> weatherMap [[texture(9)]],
                             constant TailfinRawUniforms &u [[buffer(0)]],uint2 i [[thread_position_in_grid]]) {
     if(any(i>=uint2(raw.get_width(),raw.get_height()))) return;
     constexpr sampler nearestClamp(coord::normalized,address::clamp_to_edge,filter::nearest);
@@ -145,6 +196,17 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
     }
     const float alpha=1-trans;
     const float hit=hitWeight>0.002f ? mix(slab,clamp(hitDist/hitWeight,6.0f,115000.0f)*0.001f,smoothstep(0.06f,0.45f,alpha)) : slab;
+    const float airStart=u.camera.y>u.weather.y+160 ? bounds.x : 0;
+    const float airExit=ray.y>0 ? bounds.y : 115000.0f;
+    const float front=mix(min(scene,51000.0f),hit*1000,alpha);
+    const float airEnd=min(airExit,min(scene,min(front,51000.0f)));
+    if(u.optical.x>0 && airEnd>airStart+240 && u.history.w<0.05f) {
+        const float p=blueNoise.sample(nearestRepeat,(float2(i.yx)+0.5f)/64,level(0.0f)).b;
+        const float4 air=tailfinAirShafts(ray,airStart,airEnd,fract(p+u.history.x*0.618034f),u,
+            nearField,farField,nearLight,farLight,weatherMap);
+        accum=accum*air.a+air.rgb;
+        trans*=air.a;
+    }
     raw.write(float4(accum,trans),i);
     meta.write(float4(hit,log2(scene+1),smoothstep(0.003f,0.05f,alpha),1),i);
 }

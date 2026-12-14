@@ -384,3 +384,38 @@ for(let i=0;i<144;i++){
   lightExpected.push(...phase.v,...lit.v,...result.v);
 }
 console.log(lightExpected.length+' cloud phase, optical and radiance values, delta '+close(run('--cloud-light'),lightExpected,1e-12));
+
+N.prototype.max=function(x){return this.zip(x,Math.max);};
+const airOracle=new Function('env',`
+const {node,vector,mixNode,clampNode,smoothNode,unary,dtNode}=env;
+const Fn=f=>(...x)=>f(x),float=node,int=node,vec2=vector,vec3=(...x)=>x.length===1&&node(x[0]).v.length===1?vector(x[0],x[0],x[0]):vector(...x),
+  vec4=vector,exp=unary(Math.exp),abs=unary(Math.abs),clamp=clampNode,pow=(a,b)=>node(a).zip(b,Math.pow),dot=dtNode,
+  max=(a,b)=>node(a).zip(b,Math.max),mix=mixNode,smoothstep=smoothNode,
+  fract=unary(a=>a-Math.floor(a)),length=v=>node(Math.hypot(...v.v)),normalize=v=>v.div(length(v)),
+  textureLevel=(t,p)=>t.sample(p),isBackgroundDepth=d=>d.greaterThanEqual(115000),
+  getViewPosition=(_uv,d)=>d.v[0]===.5?vec3(0,0,-1):vec3(d,0,0);
+const If=(v,body)=>{if(v.v[0])body();};
+const Loop=(span,fn)=>{for(let i=span.start.v[0];i<span.end.v[0];i++)fn({i:node(i)});};
+const createApplyWindscreenRain=()=>x=>x,screenUV=vec2(.5,.5),MAX_CLOUD_DIST=115000,WEATHER_WORLD_SPAN=64000;
+`+strip(noImports(read('src/atmosphere/cloud-shafts.ts')))+'\n'
+   +strip(noImports(read('src/atmosphere/cloud-composite-shader.ts')))+';return {createCloudShafts,buildCloudCompositeNode};')
+  ({node,vector,mixNode,clampNode,smoothNode,unary,dtNode});
+const airExpected=[];
+for(let i=0;i<144;i++){
+  const camera=vector(i*17,1800,700),sun=vector(.48,i/143-.4,-.63),base=vector(.25,.31,.46),top=vector(.71,.78,.91);
+  const u={uCameraPos:camera,uSunDir:sun,uSunColor:vector(1,.83,.64),uMidSkyColor:vector(.2,.35,.68),uHorizonColor:vector(.41,.57,.8),
+    uCloudBaseAmbient:base,uCloudTopAmbient:top,uCloudBase:node(2400),uCloudTop:node(5800),uRainColumn:node(i%4===0?0:i/143),
+    uAerialExtinction:node(.000013),uLightningIntensity:node(i%13/38),
+    weatherTexture:{sample:p=>vector(.54+Math.sin(p.x.v[0]*9+p.y.v[0]*3)*.41,.42+Math.cos(p.x.v[0]*3-p.y.v[0]*7)*.24,0,0)}};
+  const world={toWeather:q=>{const dx=q.x.v[0]-camera.x.v[0],dz=q.z.v[0]-camera.z.v[0];
+      return q.add(vector(120,(dx*dx+dz*dz)*(.5/6371000),-36));},
+    sunlight:p=>node(.51+Math.cos(p.x.v[0]*.004+p.z.v[0]*.002)*.33),
+    cascadeWeight:()=>node(0),sampleField:q=>vector(0,0,0,.65+Math.sin(q.x.v[0]*.009-q.z.v[0]*.0023)*.28)};
+  const air=airOracle.createCloudShafts(u,world)(vector(.38,i%19/81-.22,-.84),node(i%6*30),node(210+i*519%41000),node(i%17/17));
+  const comp=airOracle.buildCloudCompositeNode({u:{...u,uCloudsEnabled:node(i%5!==0?1:0),uLightningIntensity:node(0),
+    uLocalInCloud:node(0),uImcNearStart:node(0),uCamWorld:{mul:p=>p},uCamProjInv:null},
+    lightning:{},windshield:{},resolvedCloudTex:{sample:()=>vector(-.01,.24,.39,.61)},
+    sceneColorNode:vector(.25,.44,.68,1),sceneDepthNode:node([1,2,3,4,5,7,257,295,375,115000][i%10])});
+  airExpected.push(...air.v,...comp.v);
+}
+console.log(airExpected.length+' shaft/rain and premultiplied composite values, delta '+close(run('--cloud-air'),airExpected,1e-12));
