@@ -7,6 +7,7 @@ public actor SurfaceStream {
     public struct Key:Sendable,Hashable {
         public let address:TerrainStream.Address
         public let layer:Layer
+        public init(address:TerrainStream.Address,layer:Layer) {self.address=address;self.layer=layer}
     }
     public struct Level:Sendable,Equatable {
         public let dem,color:Int

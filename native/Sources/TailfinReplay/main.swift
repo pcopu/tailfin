@@ -1844,3 +1844,52 @@ if CommandLine.arguments.contains("--cirrus-com-position-source") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
+
+if CommandLine.arguments.contains("--terrain-source-cascade") {
+    enum Fixture:Error {case failed}
+    actor Attempts {
+        var events=[Double]()
+        func add(_ x:Double) {events.append(x)}
+    }
+    struct Row:Encodable {let origin:String?,issue:String?,calls:[Double]}
+    let keys=[SurfaceStream.Layer.elevation,.imagery]
+    var rows=[Row]()
+    for layer in keys {for zoom in [0,14,15,19] {for spent in [0.0,1799.0,1800,1801,3100] {for variant in 0...5 {
+        let attempts=Attempts()
+        let key=SurfaceStream.Key(address:.init(zoom:zoom,x:0,y:0),layer:layer)
+        let payload=Data(repeating:0x65,count:TerrainSourceCascade.rgbBytes)
+        do {
+            // Deterministic injected time, no sleep or service.
+            let start=100.0
+            let r=try await TerrainSourceCascade.read(key,clock:variant==1 || variant==2 ?
+                ClockOnce.make(start:start,after:start+spent) : {start},
+                primary:{_,budget in
+                    await attempts.add(budget)
+                    if variant==0 {return payload}
+                    if variant==2 {throw Fixture.failed}
+                    if variant==3 {return Data([1])}
+                    if variant==4 {throw CancellationError()}
+                    return nil
+                },alternate:{_,budget in await attempts.add(budget);return payload})
+            rows.append(.init(origin:r?.origin.rawValue,issue:nil,calls:await attempts.events))
+        } catch {
+            rows.append(.init(origin:nil,issue:error is CancellationError ? "cancelled" : "malformed",calls:await attempts.events))
+        }
+    }}}}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
+private final class ClockOnce: @unchecked Sendable {
+    private let lock=NSLock()
+    let start,after:Double
+    private var used=false
+    init(start:Double,after:Double) {self.start=start;self.after=after}
+    func next()->Double {
+        lock.lock();defer {lock.unlock()}
+        if used {return after};used=true;return start
+    }
+    static func make(start:Double,after:Double)->TerrainSourceCascade.Clock {
+        let clock=ClockOnce(start:start,after:after)
+        return {clock.next()}
+    }
+}

@@ -8,6 +8,7 @@ struct LocalSurfaceInput:Sendable {
         let baseDEM,baseColor:Int
         let detailDEM,detailColor:Int?
         let revision:String?
+        let offlineAlternates:Bool?
     }
     let anchor:GeoAnchor
     let stream:SurfaceStream
@@ -31,21 +32,23 @@ struct LocalSurfaceInput:Sendable {
         } else {detail=nil}
         let diskCache:LocalTileDiskCache?
         if let parent {
-            do {diskCache=try cache(for:root,parent:parent,revision:m.revision,create:true)}
+            do {diskCache=try cache(for:root,parent:parent,revision:m.revision,alternates:m.offlineAlternates==true,create:true)}
             catch LocalTileDiskCache.Issue.busy {diskCache=nil}
         } else {diskCache=nil}
         let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,source:{ key in
             let slot=LocalTileDiskCache.Key(layer:key.layer == .elevation ? .dem : .satNative,
                                           z:key.address.zoom,x:key.address.x,y:key.address.y)
             if let diskCache,let slot,let data=await diskCache.get(slot),data.count==256*256*3 {return data}
-            let layer=root.appendingPathComponent(key.layer.rawValue,isDirectory:true)
-            let z=layer.appendingPathComponent(String(key.address.zoom),isDirectory:true)
-            let path=z.appendingPathComponent("\(key.address.x)-\(key.address.y).rgb")
-            guard path.resolvingSymlinksInPath().path==path.path else {throw SurfaceStream.Issue.invalid}
-            guard FileManager.default.fileExists(atPath:path.path) else {return nil}
-            let tile=try read(path,cap:256*256*3)
-            if tile.count==256*256*3,let diskCache,let slot {await diskCache.put(slot,data:tile)}
-            return tile
+            let primary:TerrainSourceCascade.Reader={key,_ in
+                try readTile(key,root:root,alternate:false)
+            }
+            let alternate:TerrainSourceCascade.Reader?
+            if m.offlineAlternates == true {
+                alternate={key,_ in try readTile(key,root:root,alternate:true)}
+            } else {alternate=nil}
+            guard let resolved=try await TerrainSourceCascade.read(key,primary:primary,alternate:alternate) else {return nil}
+            if let diskCache,let slot {await diskCache.put(slot,data:resolved.data)}
+            return resolved.data
         })
         return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache)
     }
@@ -54,14 +57,14 @@ struct LocalSurfaceInput:Sendable {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
         let data=try read(root.appendingPathComponent("surface.json"),cap:16_384)
         let config=try JSONDecoder().decode(Config.self,from:data)
-        return try cache(for:root,parent:parent,revision:config.revision,create:false)
+        return try cache(for:root,parent:parent,revision:config.revision,alternates:config.offlineAlternates==true,create:false)
     }
 
-    private static func cache(for root:URL,parent:URL,revision:String?,create:Bool)throws ->LocalTileDiskCache {
+    private static func cache(for root:URL,parent:URL,revision:String?,alternates:Bool,create:Bool)throws ->LocalTileDiskCache {
         guard let revision,revision.range(of:#"\A[A-Za-z0-9._-]{1,80}\z"#,options:.regularExpression) != nil else {
             throw NSError(domain:"Local world tile caching requires an immutable source revision in surface.json.",code:4)
         }
-        let namespace=LocalDigest.sha256(Data(("surface-rgb-v1\0"+root.path+"\0"+revision).utf8))
+        let namespace=LocalDigest.sha256(Data(("surface-rgb-v1\0"+root.path+"\0"+revision+(alternates ? "\0offline-alternates-v1" : "")).utf8))
         return try LocalTileDiskCache(parent:parent,namespace:namespace,create:create)
     }
 
@@ -79,6 +82,19 @@ struct LocalSurfaceInput:Sendable {
 
     func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {
         try await stream.request(at:origin(position),base:base,detail:checkDetail ? detail : nil)
+    }
+
+    private static func readTile(_ key:SurfaceStream.Key,root:URL,alternate:Bool)throws->Data? {
+        let base=alternate ? root.appendingPathComponent("alternate",isDirectory:true) : root
+        let layer=base.appendingPathComponent(key.layer.rawValue,isDirectory:true)
+        let z=layer.appendingPathComponent(String(key.address.zoom),isDirectory:true)
+        let path=z.appendingPathComponent("\(key.address.x)-\(key.address.y).rgb")
+        guard path.resolvingSymlinksInPath().path==path.path else {throw TerrainSourceCascade.Issue.invalid}
+        guard FileManager.default.fileExists(atPath:path.path) else {return nil}
+        // An unreadable/oversize file is not a valid decoded tile. A malformed returned file
+        // is rejected by the cascade before cache insertion.
+        do {return try read(path,cap:TerrainSourceCascade.rgbBytes)}
+        catch {throw TerrainSourceCascade.Issue.malformed}
     }
 
     private static func read(_ file:URL,cap:Int)throws -> Data {
