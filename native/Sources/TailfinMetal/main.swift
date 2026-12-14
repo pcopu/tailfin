@@ -414,10 +414,10 @@ if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--insp
         struct Entry:Encodable {
             let prop:AirframeOptics.Prop,lamp:AirframeOptics.Lamp
             let emission:SIMD3<Float>,base:Float
-            let propImage,emissiveImage:Bool
+            let propImage,emissiveImage,canopy:Bool
         }
         let entries=model.surfaces.map {s in Entry(prop:s.optics.prop,lamp:s.optics.lamp,emission:s.optics.emission,
-            base:s.optics.baseIntensity,propImage:s.paint != nil,emissiveImage:s.optics.emissionMap != nil)}
+            base:s.optics.baseIntensity,propImage:s.paint != nil,emissiveImage:s.optics.emissionMap != nil,canopy:s.optics.canopy)}
         FileHandle.standardOutput.write(try JSONEncoder().encode(entries));print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -596,10 +596,10 @@ private enum Scene {
     #define CLOUD_ARGS
     #endif
     struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; float4 surface; float4 ocean; float4 waterSun; float4 waterSky; float4 waterHorizon; float4 waterWarm; };
-    struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; };
+    struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; float localY; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct NodePose { float4 x,y,z,t,nx,ny,nz; };
-    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; };
+    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; float localY; float3 viewRay; };
     vertex ModelSurface aircraftVertex(uint id [[vertex_id]], constant Pose &p [[buffer(0)]],
                              device const ModelVertex *vertices [[buffer(1)]],
                              constant ModelPose &m [[buffer(2)]],constant NodePose &node [[buffer(3)]]) {
@@ -612,7 +612,7 @@ private enum Scene {
         float3 normal=m.right.xyz*n.x + m.up.xyz*n.y - m.forward.xyz*n.z;
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
-        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv};
+        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d};
     }
     struct OpticalMaterial {float4 emission,controls;};
     fragment half4 aircraftFragment(ModelSurface s [[stage_in]],constant Pose &p [[buffer(0)]],
@@ -620,6 +620,16 @@ private enum Scene {
                                     texture2d<float> pattern [[texture(0)]],sampler paintSampler [[sampler(0)]],
                                     constant OpticalMaterial &optics [[buffer(2)]],
                                     texture2d<float> glow [[texture(1)]],sampler glowSampler [[sampler(1)]]) {
+        if(optics.controls.w!=0.f) {
+            const float tint=smoothstep(.59f,.79f,s.localY);
+            const float facing=clamp(abs(dot(normalize(s.normal),normalize(s.viewRay))),0.f,1.f);
+            const float grazing=pow(1.f-facing,4.f);
+            const float alpha=mix(optics.controls.x*(1.f+.54f*tint),.86f,grazing);
+            // Linear-sRGB endpoints from the original color nodes; no native environment BRDF yet.
+            const float3 tintRGB=mix(float3(.012983f,.035601f,.057805f),
+                                     float3(.003347f,.016807f,.029557f),tint);
+            return half4(half3(tintRGB),half(alpha));
+        }
         const float4 texel=paint.x>0.5f ? pattern.sample(paintSampler,s.uv) : float4(1);
         float4 color=s.color*texel;
         if(optics.controls.y>1.5f) color=float4(float3(.630757f,.686685f,.745404f)*texel.rgb,texel.a);
@@ -1112,7 +1122,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             guard aircraftBuffer != nil else { throw NSError(domain:"TailfinMetal",code:5) }
             aircraftDraws=try AirframePaintMetal.draws(gpu:gpu,model:aircraft,count:vertices.count)
-            if aircraftDraws.contains(where: {$0.decal || $0.optics.prop != .none}) {
+            if aircraftDraws.contains(where: {$0.decal || $0.optics.prop != .none || $0.optics.canopy}) {
                 decalPipeline=try makeDecalPipeline(colorPixelFormat)
                 let d=MTLDepthStencilDescriptor()
                 d.depthCompareFunction = .greaterEqual
@@ -1792,10 +1802,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
                 encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
                 let encoderTargetIsHDR=target.colorAttachments[0].texture?.pixelFormat == .rgba16Float
-                let indexed=Array(aircraftDraws.enumerated()).filter { !cockpit || $0.element.optics.prop != .none }
-                let opaque=indexed.filter {!$0.element.decal && $0.element.optics.prop == .none}
+                let indexed=Array(aircraftDraws.enumerated()).filter { !cockpit || $0.element.optics.prop != .none || $0.element.optics.canopy }
+                let opaque=indexed.filter {!$0.element.decal && $0.element.optics.prop == .none && !$0.element.optics.canopy}
                 let decals=indexed.filter {$0.element.decal}
-                let props=indexed.filter {$0.element.optics.prop != .none}
+                let props=indexed.filter { !$0.element.decal && ($0.element.optics.prop != .none || $0.element.optics.canopy) }
                 func propDepth(_ entry:(offset:Int,element:AirframePaintMetal.Draw))->Float {
                     let center=entry.element.center
                     let transformed=animated?[entry.offset].point(SIMD3<Double>(center)) ?? SIMD3<Double>(center)
@@ -1811,9 +1821,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 for (index,surface) in ordered {
                     let prop=surface.optics.prop
                     if prop == .blur && surface.options.x<0.5 {continue}
-                    let alpha=materialEffects.map {surface.optics.opacity($0)} ?? 1
+                    let alpha=surface.optics.canopy ? Float(AirframeOptics.canopyLook(inside:cockpit,wetness:style.rainWetness).opacity) : (materialEffects.map {surface.optics.opacity($0)} ?? 1)
                     if alpha<=0.001 {continue}
-                    if surface.decal || prop != .none {
+                    if surface.decal || prop != .none || surface.optics.canopy {
                         let pass=encoderTargetIsHDR ? hdrDecalPipeline : decalPipeline
                         guard let pass,let decalDepth else {throw AirframeMesh.Issue.geometry}
                         encoder.setRenderPipelineState(pass)
@@ -1831,7 +1841,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     encoder.setFragmentBytes(&paint,length:MemoryLayout<SIMD2<Float>>.stride,index:1)
                     let glow=materialEffects.map {surface.optics.intensity($0)} ?? surface.optics.baseIntensity
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
-                        controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,0))
+                        controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,surface.optics.canopy ? 1 : 0))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)

@@ -6,6 +6,7 @@ public struct AirframeMesh: Sendable {
         public var position, normal: SIMD3<Float>
         public var color: SIMD4<Float>
         public var uv:SIMD2<Float> = .zero
+        public var localY:Float = 0
     }
     public struct Paint:Sendable {
         public struct Sampler:Sendable {
@@ -306,13 +307,14 @@ public struct AirframeMesh: Sendable {
                     let alpha=material?.alphaMode ?? "OPAQUE"
                     let prop=optics ? AirframeOptics.prop(node:node.name,material:material?.name) : .none
                     let lamp=optics ? AirframeOptics.lamp(node:node.name,material:material?.name) : .none
+                    let canopy=optics && AirframeOptics.canopy(node:node.name,material:material?.name)
                     let cutoff=alpha=="MASK" ? (material?.alphaCutoff ?? 0.5) : nil
                     let decal=alpha=="BLEND" && ["GitHub_livery","X_livery"].contains(material?.name ?? "")
                     if decal {
                         guard factor[3]==Float(0.94),material?.pbrMetallicRoughness?.baseColorTexture != nil
                         else {throw Issue.geometry}
                     }
-                    guard alpha=="OPAQUE" || alpha=="MASK" || decal || (alpha=="BLEND" && prop != .none),cutoff.map({(0...1).contains($0)}) ?? true
+                    guard alpha=="OPAQUE" || alpha=="MASK" || decal || (alpha=="BLEND" && (prop != .none || canopy)),cutoff.map({(0...1).contains($0)}) ?? true
                     else {throw Issue.geometry}
                     var uv:Slice?,imageIndex:Int?,emissionIndex:Int?
                     if let info=material?.pbrMetallicRoughness?.baseColorTexture {
@@ -341,7 +343,7 @@ public struct AirframeMesh: Sendable {
                         let strength=material?.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1
                         guard glow.count==3,glow.allSatisfy({(0...1).contains($0)}),(0...64).contains(strength) else {throw Issue.geometry}
                         binding=AirframeOptics.Binding(prop:prop,lamp:lamp,emission:SIMD3(glow[0],glow[1],glow[2]),
-                            baseIntensity:strength,emissionMap:emissionIndex)
+                            baseIntensity:strength,emissionMap:emissionIndex,canopy:canopy)
                     }
                     guard surfaces.count<4096 else {throw Issue.limits}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
@@ -353,6 +355,8 @@ public struct AirframeMesh: Sendable {
                         let k = index.map { Int(word($0.start+$0.stride*j,$0.component==5121 ? 1 : ($0.component==5123 ? 2 : 4))) } ?? j
                         guard k<positions.count else { throw Issue.geometry }
                         var p=vector(positions,k), n=vector(normals,k)
+                        let localY=Float(p.y)
+                        guard localY.isFinite else {throw Issue.geometry}
                         for transform in chain.reversed() { p=transform.position(p); n=transform.normal(n) }
                         let length=sqrt(n.x*n.x+n.y*n.y+n.z*n.z)
                         guard length.isFinite, length>0, [p.x,p.y,p.z].allSatisfy({$0.isFinite && abs($0)<100_000})
@@ -378,7 +382,7 @@ public struct AirframeMesh: Sendable {
                                 coordinate[axis]=u
                             }
                         }
-                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate))
+                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate,localY:localY))
                     }
                 }
             }
@@ -453,7 +457,7 @@ public struct AirframeMesh: Sendable {
                 if let id=surfaces[i].material,let lamp=shared[id] {
                     let old=surfaces[i].optics
                     surfaces[i].optics=AirframeOptics.Binding(prop:old.prop,lamp:lamp,emission:old.emission,
-                        baseIntensity:old.baseIntensity,emissionMap:old.emissionMap)
+                        baseIntensity:old.baseIntensity,emissionMap:old.emissionMap,canopy:old.canopy)
                 }
             }
         }

@@ -64,6 +64,15 @@ try {
  assert.notEqual(spawnSync(shell,inspect).status,0);
  fixture(d=>{d.extensionsRequired=[];d.materials.slice(0,2).forEach(m=>m.alphaMode='OPAQUE');});
  assert(JSON.parse(execFileSync(shell,inspect)).every(v=>v.lamp===0&&v.prop===0&&v.emission.every(x=>x===0)));
+ for(const key of ['node','material']){
+   fixture(d=>{
+     d.materials[5].alphaMode='BLEND';
+     if(key==='node'){d.nodes[5].name='Canopy_Glass';d.nodes[6].name='Canopy_Glass';}
+     else d.materials[5].name='Mat_CanopyGlass';
+   });
+   assert.deepEqual(JSON.parse(execFileSync(shell,[...inspect,'--experimental'])).map(v=>v.canopy),
+                    [false,false,false,false,false,true,true]);
+ }
  for(const change of [
    d=>d.materials[5].alphaMode='BLEND',
    d=>delete d.meshes[3].primitives[0].attributes.TEXCOORD_0,

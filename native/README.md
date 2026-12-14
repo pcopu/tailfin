@@ -453,3 +453,7 @@ Supply your own local aircraft GLB (directly or through the local Hangar), enabl
 
 When launched using a supplied `--atlas` catalog, Flight Hub can reopen that same searchable Atlas while keeping the current aircraft, catalog and local-world source. A Chase, Survey or Formation selection must fit the currently admitted terrain snapshot, including the proposed look target even if a target elevation is supplied. Uncovered destinations fail without changing the active flight or contacting a provider. On success the window adopts the destination's original pose, camera and conditions and sets the checked local snapshot as its reset point. Favorites and recent choices use the existing local preference file, with source-compatible recording of a selected destination. Dot compared all six pinned Lofoten aircraft/approach combinations and rejected uncovered starts, targets, and aircraft mismatch; no Apple AppKit interaction was run.
 
+
+### Cirrus canopy
+
+The existing `--airframe-optics experimental --airframe-rig enabled` option also binds the original Cirrus canopy names when present in a supplied GLB. Locally authored fixtures match original wetness, tint, and angle-dependent opacity; the native transparent pass is source wired but untested on Apple. No full environment-lit canopy BRDF, cockpit screens, or model assets are bundled.

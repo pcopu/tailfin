@@ -1634,3 +1634,15 @@ if CommandLine.arguments.contains("--world-surface-streaming") {
     precondition(active?.generation==newest.surface.generation)
     print("Injected paired surfaces: missing imagery falls back to real base, detail replaces only on complete coverage, smooth 0/50/100% handoff, repeated request cached, cancelled generation cannot publish.")
 }
+
+if CommandLine.arguments.contains("--cirrus-canopy-source") {
+    let wetness=[0.0,0.01,0.2,0.6,0.999,1]
+    let heights=[-0.1,0.59,0.60,0.65,0.69,0.78,0.79,1.2]
+    let incidence=[-1.3,-1,-0.8,-0.2,0,0.001,0.3,0.9,1.2]
+    var rows=[[Double]]()
+    for inside in [false,true] {for wet in wetness {for y in heights {for dot in incidence {
+        let look=AirframeOptics.canopyLook(inside:inside,wetness:wet)
+        rows.append([look.opacity,look.roughness,look.environment,look.alpha(localY:y,incidence:dot)])
+    }}}}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}

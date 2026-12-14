@@ -8,7 +8,8 @@ public enum AirframeOptics {
         public let prop:Prop,lamp:Lamp
         public let emission:SIMD3<Float>,baseIntensity:Float
         public let emissionMap:Int?
-        public static let inert=Binding(prop:.none,lamp:.none,emission:.zero,baseIntensity:1,emissionMap:nil)
+        public let canopy:Bool
+        public static let inert=Binding(prop:.none,lamp:.none,emission:.zero,baseIntensity:1,emissionMap:nil,canopy:false)
         public func opacity(_ effects:AirframeControls.Effects)->Float {
             switch prop {case .none:1;case .blade:Float(effects.bladeOpacity);case .blur:Float(effects.blurOpacity)}
         }
@@ -21,6 +22,25 @@ public enum AirframeOptics {
             case .landing:return max(1,supplied ?? 1.8)*Float(effects.landing)
             }
         }
+    }
+    public struct CanopyLook:Sendable {
+        public let opacity,roughness,environment:Double
+        public func alpha(localY:Double,incidence:Double)->Double {
+            let tint=AirframeOptics.smooth(localY,0.59,0.79)
+            return AirframeOptics.mix(opacity*(1+tint*0.54),0.86,pow(1-min(1,abs(incidence)),4))
+        }
+    }
+    private static func smooth(_ x:Double,_ a:Double,_ b:Double)->Double {
+        let t=min(1,max(0,(x-a)/(b-a)))
+        return t*t*(3-2*t)
+    }
+    private static func mix(_ a:Double,_ b:Double,_ t:Double)->Double {a*(1-t)+b*t}
+    public static func canopy(node:String?,material:String?)->Bool {
+        material=="Mat_CanopyGlass" || node=="Canopy_Glass"
+    }
+    public static func canopyLook(inside:Bool,wetness:Double)->CanopyLook {
+        .init(opacity:inside ? 0.055 : 0.39+wetness*0.065,
+              roughness:0.078+wetness*0.085,environment:inside ? 0.21 : 0.82)
     }
     public static func prop(node:String?,material:String?)->Prop {
         if node=="Prop_BlurDisk" || material=="Mat_PropBlur" {return .blur}
