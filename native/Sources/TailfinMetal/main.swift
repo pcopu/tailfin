@@ -1730,8 +1730,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 knownGround:terrainKey != nil,onGround:false,reducedFlashes:reducedFlashes,autopilot:flight.autopilot,
                 selection:flight.selectedAltitude,target:max(flight.selectedAltitude,flight.msaFloor),
                 altMode:Altitude.mode(current:flight.position.y,target:flight.effectiveAltitude,verticalSpeed:flight.velocity.y))
+            let coords=terrainKey != nil ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:p) : nil
             displays=pfdDisplay.update(gpu:gpu,dt:dt,cockpit:cockpit,instruments:instrument,
-                position:p,overlay:overlay,altitude:flight.position.y,terrainRevision:terrainKey,elapsed:elapsed,weather:weather,location:String(resetGeneration),
+                position:p,overlay:overlay,route:flight.route,coordinates:coords,altitude:flight.position.y,terrainRevision:terrainKey,elapsed:elapsed,weather:weather,location:String(resetGeneration),
                 primary:primary,multi:multi,density:radarDensity) { [mesh,blend] p in
                     // Use the supplied terrain window only, never the synthetic preview or flight-height fallback.
                     blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)

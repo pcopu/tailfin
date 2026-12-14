@@ -1802,3 +1802,29 @@ if CommandLine.arguments.contains("--cirrus-overlay-rgba") {
         reducedFlashes:false,autopilot:true,selection:4000,target:4000,altMode:.climb)
     FileHandle.standardOutput.write(Data(CirrusPFD.render(.init(f,ocean:false),display:state)!));exit(0)
 }
+
+if CommandLine.arguments.contains("--cirrus-map-route-source") {
+    struct Row:Encodable {let points:[SIMD2<Double>],active:Int,clipped:[[SIMD2<Double>]]}
+    var rows=[Row]()
+    for i in 0..<48 {
+        let point=SIMD2(Double(i)*928-9500,1800-Double(i)*940)
+        let r=ScenicRoute(waypoints:ScenicRoute.alpine,at:point,yaw:0,startIndex:i%8)!
+        let tour=CirrusMapRoute(route:r,map:.init(position:point,heading:Double(i)*17.3))!
+        let q=tour.fixes.map(\.point)
+        let clipped=q.indices.map { j -> [SIMD2<Double>] in
+            guard let (a,b)=CirrusMapRoute.clip(from:q[j],to:q[(j+1)%q.count]) else {return []}
+            return [a,b]
+        }
+        rows.append(.init(points:q,active:tour.fixes.firstIndex(where:{$0.active})!,clipped:clipped))
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-map-route-rgba" {
+    let active=CommandLine.arguments[2]=="route"
+    let f=FlightInstruments(positionY:2000,groundY:1500,speedMPS:70,climbMPS:0,
+        yaw:0,pitch:0,roll:0,throttle:0.7,rpm:2250,baseLoad:1,load:1,flaps:0)
+    let route=active ? ScenicRoute(waypoints:ScenicRoute.alpine,at:.zero,yaw:0,startIndex:2) : nil
+    let nav=CirrusNavigation.Nav(position:.zero,heading:0,route:route,location:nil)
+    let pixels=CirrusMFD.render(f,map:.init(position:.zero,heading:0),navigation:nav,route:route){_ in nil}!
+    FileHandle.standardOutput.write(Data(pixels));exit(0)
+}

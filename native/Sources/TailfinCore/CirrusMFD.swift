@@ -36,7 +36,7 @@ public enum CirrusMFD {
 
 extension CirrusMFD {
     /// Nil is uncharted; only available supplied terrain becomes map pixels.
-    public static func render(_ f:FlightInstruments,map:Map,radar:CirrusRadar.Image?=nil,elevation:(SIMD2<Double>)->Double?)->[UInt8]? {
+    public static func render(_ f:FlightInstruments,map:Map,radar:CirrusRadar.Image?=nil,navigation:CirrusNavigation.Nav?=nil,route:ScenicRoute?=nil,coordinates:SIMD2<Double>?=nil,elevation:(SIMD2<Double>)->Double?)->[UInt8]? {
         guard [f.rpm,f.throttle,f.altitudeFeet,map.heading,map.position.x,map.position.y]
             .allSatisfy({$0.isFinite && abs($0)<100_000_000}) else {return nil}
         let engine=Engine(rpm:f.rpm,throttle:f.throttle,altFeet:f.altitudeFeet)
@@ -104,8 +104,42 @@ extension CirrusMFD {
                 for k in 0..<3 {data[i+k]=UInt8((Double(data[i+k])*(1-w)+Double(sample[k])*w).rounded())}
             }
         }}
+        if let route=CirrusMapRoute(route:route,map:map) {
+            for (i,a) in route.fixes.enumerated() {
+                let b=route.fixes[(i+1)%route.fixes.count]
+                if let (p,q)=CirrusMapRoute.clip(from:a.point,to:b.point) {
+                    let delta=q-p,steps=max(1,Int(hypot(delta.x,delta.y).rounded(.up)))
+                    for step in 0...steps {
+                        let v=p+delta*(Double(step)/Double(steps))
+                        let x=min(510,max(125,Int(v.x.rounded()))),y=min(302,max(27,Int(v.y.rounded())))
+                        paint(x,y,0xe879f9)
+                    }
+                }
+                let x=Int(a.point.x.rounded()),y=Int(a.point.y.rounded())
+                guard (129...505).contains(x),(31...298).contains(y) else {continue}
+                for j in -4...4 {let edge=4-abs(j);rect(x-edge,y+j,edge*2+1,1,a.active ? 0xf0abfc : 0xe879f9)}
+                if x<479,y>35,y<295 {label(a.label,x+21,y-2,a.active ? 0xf5d0fe : 0xf8fafc)}
+            }
+        }
         label(available ? "TOPO MAP" : "NO MAP",318,12,0xeef5ff)
+        if let nav=navigation {
+            let bearing=Int(floor(nav.bearing+0.5))%360
+            label((nav.isGPS ? "DTK " : "HDG ")+String(format:"%03d",bearing==0 ? 360 : bearing),36,10,0xe879f9)
+            label(nav.distanceNM.map { "DIS "+decimal($0)+" NM" } ?? "DIS - NM",105,10,0x7dd3fc)
+            label("GS "+integer(f.tasKnots)+" KT",188,10,0x28c76f)
+        }
+        label("25 NM",220,174,0xf0f6ff)
         rect(315,174,7,2,0xf8fafc);rect(318,171,1,8,0xf8fafc)
+        if let coordinates,abs(coordinates.x)<=90,abs(coordinates.y)<=180 {
+            rect(131,284,198,14,0x070c14)
+            let lat=String(format:"%.2f",locale:Locale(identifier:"en_US_POSIX"),abs(coordinates.x))
+            let lon=String(format:"%.2f",locale:Locale(identifier:"en_US_POSIX"),abs(coordinates.y))
+            let alt=floor(f.altitudeFeet/100+0.5)*100,vsi=floor(f.verticalFeetPerMinute/50+0.5)*50
+            let altTag=alt>=18_000 ? "FL"+integer(alt/100) : integer(alt)+"FT"
+            let ns=coordinates.x>=0 ? "N" : "S",ew=coordinates.y>=0 ? "E" : "W"
+            let sign=vsi>=0 ? "+" : ""
+            label("POS \(lat)\(ns) \(lon)\(ew) \(altTag) VSI \(sign)\(integer(vsi))",230,289,0x7dd3fc)
+        }
         CirrusNavigation.softkeys(CirrusNavigation.mfdKeys,rect:rect,label:{label($0,$1,$2,$3)})
         return data
     }

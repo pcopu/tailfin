@@ -9,7 +9,7 @@ import TailfinCore
     private var previousTerrain:String?
     private var absorbingRadar=false, radarWeather:Weather?,radarLocation:String?,lastElapsed=0.0
     mutating func update(gpu:MTLDevice,dt:Double,cockpit:Bool,instruments:FlightInstruments,
-                         position:SIMD2<Double>,overlay:CirrusNavigation.Display,altitude:Double,terrainRevision:String?,elapsed:Double,weather:Weather,location:String?,
+                         position:SIMD2<Double>,overlay:CirrusNavigation.Display,route:ScenicRoute?,coordinates:SIMD2<Double>?,altitude:Double,terrainRevision:String?,elapsed:Double,weather:Weather,location:String?,
                          primary:Bool,multi:Bool,density:((SIMD3<Double>)->Double)?,
                          elevation:(SIMD2<Double>)->Double?)->(pfd:MTLTexture?,mfd:MTLTexture?) {
         guard primary || multi else {return (nil,nil)}
@@ -29,8 +29,9 @@ import TailfinCore
             }
         }
         if multi && (refresh.mfd || mfd==nil) {
-            let overlay=radar.step(position:position,elapsed:elapsed,weather:weather,location:location,density:wanted ? density : nil)
-            if let pixels=CirrusMFD.render(instruments,map:.init(position:position,heading:instruments.headingDegrees),radar:overlay,elevation:elevation) {
+            let navigation=overlay.nav
+            let radarImage=radar.step(position:position,elapsed:elapsed,weather:weather,location:location,density:wanted ? density : nil)
+            if let pixels=CirrusMFD.render(instruments,map:.init(position:position,heading:instruments.headingDegrees),radar:radarImage,navigation:navigation,route:route,coordinates:coordinates,elevation:elevation) {
                 mfd=Self.upload(pixels,gpu:gpu) ?? mfd
             }
         }
