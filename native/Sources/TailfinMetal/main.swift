@@ -49,9 +49,11 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-terrain-s
     }
 }
 
-if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-terrain-start" {
+if CommandLine.arguments.count==4 && ["--check-terrain-start","--check-flight-place"].contains(CommandLine.arguments[1]) {
     do {
-        guard let point=TerrainStart.parse(CommandLine.arguments[3]) else {throw TerrainStream.Issue.configuration}
+        let input=CommandLine.arguments[3]
+        let coordinates=CommandLine.arguments[1]=="--check-flight-place" ? FlightPlaceCode.decode(input) : TerrainStart.parse(input)
+        guard let point=coordinates else {throw TerrainStream.Issue.configuration}
         print(try await TerrainStreamCommand.run(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true),
                                                  geographicStart:point))
         exit(0)
@@ -664,6 +666,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     terrain = try OfflineTerrain.load(directory:url)
                 case "--terrain-stream" where terrain == nil && streamDirectory == nil:
                     streamDirectory=url
+                case "--flight-place" where geographicStart == nil:
+                    guard let coordinates=FlightPlaceCode.decode(args[i+1]) else {throw TerrainStream.Issue.configuration}
+                    geographicStart=coordinates
                 case "--start-at" where geographicStart == nil:
                     guard let coordinates=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     geographicStart=coordinates

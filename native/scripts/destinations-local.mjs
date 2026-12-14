@@ -63,6 +63,19 @@ try {
   writeFileSync(join(dateLine,'stream.json'),JSON.stringify({latitude:0,longitude:179.95,zoom:0,spacing:450}));
   const crossing=run('--check-terrain-start',dateLine,'0,-179.95');
   assert.equal(crossing.status,0,crossing.stderr);
+  for(const input of ['tf:version=1;lat=0;lon=-179.95',
+                      'https://example.invalid/?flight=tf%3Aversion%3D1%3Blat%3D0%3Blon%3D-179.95',
+                      '?flight=tf:version=1;lat=0;lon=-179.95 #Tailfin']) {
+    const out=run('--check-flight-place',dateLine,input);
+    assert.equal(out.status,0,out.stderr);
+    assert.equal(out.stdout,crossing.stdout);
+  }
+  for(const input of ['tf:version=1;lat=0;lon=-179.95;shot=6',
+                      'tf:version=1;lat=0;lon=0;lat=1','tf:version=1;landmark=matterhorn',
+                      'tf:version=2;lat=0;lon=0','tf:version=1;lat=86;lon=0',
+                      '?flight=tf:version=1;lat=0;lon=0&flight=tf:version=1;lat=0;lon=0']) {
+    assert.equal(run('--check-flight-place',dateLine,input).status,1,input);
+  }
   const projected=Number(crossing.stdout.match(/start at ([^,]+),/)?.[1]);
   assert(Math.abs(projected-40075016.68557849*0.1/360)<1e-7);
   assert.match(crossing.stdout,/2000.0 m; 1 tiles/);
