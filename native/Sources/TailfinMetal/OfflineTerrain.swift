@@ -8,6 +8,7 @@ struct OfflineTerrain {
         var zoom: Int
         var spacing: Double?
         var tiles: [Tile]
+        var region: String?
         struct Tile: Decodable {
             var x: Int
             var y: Int
@@ -25,13 +26,29 @@ struct OfflineTerrain {
         }
     }
 
-    static func load(directory: URL) throws -> GroundMesh {
+    struct SceneData {
+        let mesh: GroundMesh
+        let spawn: SIMD2<Double>
+        let yaw: Double
+        let route: [ScenicRoute.Waypoint]
+    }
+
+    static func load(directory: URL) throws -> SceneData {
         let raw = try read(directory.appendingPathComponent("terrain.json"), maxBytes: 16_384)
         let c = try JSONDecoder().decode(Config.self,from:raw)
         let spacing = c.spacing ?? 125
         guard (0...22).contains(c.zoom), (1...32).contains(c.tiles.count),
-              (20...1000).contains(spacing), let anchor=GeoAnchor(latitude:c.latitude,longitude:c.longitude)
+              (20...1000).contains(spacing), c.region == nil || c.region == "swiss-alps"
         else { throw InputError.config }
+        let alpine = c.region == "swiss-alps"
+        if alpine && (abs(c.latitude-46.58)>1e-9 || abs(c.longitude-7.98)>1e-9) {
+            throw InputError.config
+        }
+        let referenceCenter = alpine ? SIMD2<Double>(0,-12000) : .zero
+        guard let anchor=GeoAnchor(latitude:c.latitude,longitude:c.longitude,center:referenceCenter) else { throw InputError.config }
+        let meshCenter = alpine ? SIMD2<Double>(0,4000) : .zero
+        let spawn = alpine ? SIMD2<Double>(4200,1800) : .zero
+        let route = alpine ? ScenicRoute.alpine : []
         let n = 1 << c.zoom
         var tiles = [EarthElevation.Key: TerrariumTile]()
         for t in c.tiles {
@@ -43,10 +60,13 @@ struct OfflineTerrain {
             tiles[key] = tile
         }
         guard let earth=EarthElevation(zoom:c.zoom,tiles:tiles),
-              let grid=GroundMesh(count:129,spacing:spacing,origin:SIMD2(repeating:-64*spacing),
+              let grid=GroundMesh(count:129,spacing:spacing,origin:meshCenter+SIMD2(repeating:-64*spacing),
                                   sample:{ earth.height(world:$0,anchor:anchor) })
         else { throw InputError.coverage }
-        return grid
+        guard grid.height(at:spawn) != nil, route.allSatisfy({grid.height(at:$0.point) != nil}) else {
+            throw InputError.coverage
+        }
+        return SceneData(mesh:grid,spawn:spawn,yaw:alpine ? 0.34 : 0,route:route)
     }
 
     private static func read(_ url: URL,maxBytes: Int) throws -> Data {

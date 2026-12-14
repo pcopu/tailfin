@@ -3,7 +3,7 @@ import TailfinCore
 
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terrain" {
     do {
-        let grid = try OfflineTerrain.load(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        let grid = try OfflineTerrain.load(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)).mesh
         print("Validated \(grid.count) × \(grid.count) mesh; center \(grid.height(at:.zero) ?? .nan) m.")
         exit(0)
     } catch {
@@ -133,9 +133,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var flight: FixedWing
     override var acceptsFirstResponder: Bool { true }
 
-    init(gpu: MTLDevice, mesh: GroundMesh? = nil) throws {
+    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil) throws {
+        let mesh = terrain?.mesh
         self.mesh = mesh
-        flight = FixedWing(tuning:Fleet.lightCruise,position: SIMD3(0,5000,0),yaw:0,altitude:5000)
+        let spawn = terrain?.spawn ?? .zero
+        let base = max(5000,(mesh?.height(at:spawn) ?? 0)+220)
+        var start = FixedWing(tuning:Fleet.lightCruise,position:SIMD3(spawn.x,base,spawn.y),
+                              yaw:terrain?.yaw ?? 0,altitude:5000)
+        if let terrain, !terrain.route.isEmpty { start.setRoute(terrain.route) }
+        flight = start
         super.init(frame: .zero, device: gpu)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
@@ -274,7 +280,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         command.commit()
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
         let coverage = outside ? "\nOutside local terrain coverage" : ""
-        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather · T day/night · 1/2 cameras · drag look\(coverage)"
+        let waypoint = flight.route.map { " · next "+$0.current.name } ?? ""
+        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\(waypoint)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather · T day/night · 1/2 cameras · drag look\(coverage)"
     }
 }
 
@@ -285,12 +292,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            let terrain: GroundMesh?
+            let terrain: OfflineTerrain.SceneData?
             if args.isEmpty { terrain = nil }
             else if args.count == 2 && args[0] == "--terrain" {
                 terrain = try OfflineTerrain.load(directory:URL(fileURLWithPath:args[1],isDirectory:true))
             } else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY",code:3) }
-            let view = try FlightView(gpu:gpu,mesh:terrain)
+            let view = try FlightView(gpu:gpu,terrain:terrain)
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)
