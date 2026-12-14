@@ -13,7 +13,9 @@ const shader=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 for(const name of ['hdrLandscape','hdrHarborLandscape','hdrReflectiveLandscape']){
  const f=shader.slice(shader.indexOf('fragment half4 '+name+'('));const head=f.slice(0,f.indexOf('{'));
  assert.match(head,/CLOUD_SURFACE_SHADOW_ARGS/);
- assert.match(f.slice(f.indexOf('{'),f.indexOf('float3 grass=')),/\.38f\+\.62f\*max\([^;]+\)\*(?:CITY_SUN\*)?CLOUD_DIRECT_SUN\(float3\(s\.world\.x,max\(s\.world\.y,0\.f\),s\.world\.z\)\)/);
+ const terms=f.slice(f.indexOf('{'),f.indexOf('float3 grass='));
+ assert.match(terms,/CLOUD_DIRECT_SUN\(float3\(s\.world\.x,max\(s\.world\.y,0\.f\),s\.world\.z\)\)/);
+ assert.match(terms,/\.38f\+\.62f\*max\([^;]+\)/);
 }
 const landscape=shader.slice(shader.indexOf('fragment half4 landscape('));
 assert.doesNotMatch(landscape.slice(0,landscape.indexOf('float3 grass=')),/CLOUD_DIRECT_SUN/);
