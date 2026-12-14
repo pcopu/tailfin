@@ -52,6 +52,54 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--photo-export-n
     exit(0)
 }
 
+if CommandLine.arguments.contains("--storm-thunder") {
+    struct Report:Encodable {
+        let flash:[FlightThunder.Flash]
+        let centers:[[Double]]
+        let peals:[[FlightThunder.Peal]]
+        let noise:[Data]
+        let strikes:[Int]
+        let arrivals:[FlightThunder.Arrival]
+        let render:[Double]
+    }
+    let flash=(0..<2100).map {FlightThunder.flash(Double($0)*0.041)}
+    let centers=(0..<24).map { i -> [Double] in
+        let f=FlightThunder.center(id:i,position:SIMD3(100,4500,-500),forward:SIMD2(sin(Double(i)), -cos(Double(i))),
+                                   imc:i%2==1,base:2500,top:12600)
+        return [f.x,f.y,f.z]
+    }
+    var peals=[[FlightThunder.Peal]]()
+    for i in 0..<12 {
+        let proximity=0.2+Double(i)*0.06
+        let pan=Double(i)/5.0-1.0
+        peals.append(FlightThunder.peals(proximity:proximity,pan:pan,cabin:i%2==0,seed:UInt32(57+i)))
+    }
+    let noise=[false,true].flatMap {
+        let a=FlightThunder.noise(sampleRate:8000,seconds:0.25,brown:$0,seed:171)
+        return [a.left.withUnsafeBytes {Data($0)},a.right.withUnsafeBytes {Data($0)}]
+    }
+    var clock=FlightThunder.Clock(),strike:[Int]=[],queue=FlightThunder.Queue()
+    for n in 0..<4600 {
+        let active=n<2300 || n>=2540
+        if clock.step(elapsed:Double(n)/60,active:active,inside:n>=2540,position:SIMD3(1,5000,1),
+                      velocity:SIMD3(0,0,-100),forward:SIMD2(0,-1),base:2500,top:12500) != nil {strike.append(n)}
+    }
+    let distances=[0.0,180,1200,2400,5000,7e4]
+    let arrivals=distances.map {FlightThunder.Arrival(distance:$0,pan:0.5)}
+    queue.add(FlightThunder.Arrival(distance:343,pan:0))
+    guard queue.step(0).isEmpty,queue.step(0.75).isEmpty,queue.step(0.25).count==1 else {throw FlightHandling.Issue.invalid}
+    queue.add(arrivals[3]);queue.clear()
+    guard queue.step(2).isEmpty else {throw FlightHandling.Issue.invalid}
+    let stereo=ThunderPCM.render(proximity:0.8,pan:-0.55,cabin:false,seed:441,rate:8000)
+    let left=stereo.left.reduce(0){$0+Double($1)*Double($1)},right=stereo.right.reduce(0){$0+Double($1)*Double($1)}
+    guard stereo.left.count==stereo.right.count,(40_000...60_000).contains(stereo.left.count),left.isFinite,right.isFinite,left>0,right>0
+    else {throw FlightHandling.Issue.invalid}
+    let render=[Double(stereo.left.count),left,right]
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Report(flash:flash,centers:centers,peals:peals,
+        noise:noise,strikes:strike,arrivals:arrivals,render:render)))
+    exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

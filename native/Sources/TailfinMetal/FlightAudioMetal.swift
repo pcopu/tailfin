@@ -26,6 +26,11 @@ import TailfinCore
     private var motor=FlightAudio.FlapMotor()
     private let flapAsset:URL?
     private var playing=false
+    private let thunderPlayer=AVAudioPlayerNode()
+    private var thunderQueue=FlightThunder.Queue()
+    private var thunderRender:Task<Void,Never>?
+    private var generation:UInt64=0
+    private var burstSeed:UInt32=191
     private var lastUpdate = -1.0
     enum Issue:Error {case format,asset}
 
@@ -117,14 +122,51 @@ import TailfinCore
         nacelles=(0..<2).map {_ in (0..<4).map {_ in make(noise,filter:true)}}
         wind=make(noise,filter:true);glass=make(rain)
         piston=make(recordedPiston ?? harmonic);cabin=make(recordedCabin ?? noise,filter:true)
+        engine.attach(thunderPlayer)
+        guard let thunderFormat=AVAudioFormat(standardFormatWithSampleRate:24000,channels:2) else {throw Issue.format}
+        engine.connect(thunderPlayer,to:engine.mainMixerNode,format:thunderFormat)
         engine.mainMixerNode.outputVolume=0.25
     }
 
     func toggle()throws {
-        if playing {engine.pause();flapPlayer?.stop();playing=false;return}
+        if playing {clearThunder(stop:true);engine.pause();flapPlayer?.stop();playing=false;return}
         try engine.start()
         for v in fan+nacelles.flatMap({$0})+[wind,piston,cabin,glass] where !v.player.isPlaying {v.player.play()}
         playing=true;lastUpdate = -1
+    }
+
+    func clearThunder(stop:Bool=false) {
+        thunderQueue.clear()
+        generation &+= 1
+        thunderRender?.cancel();thunderRender=nil
+        if stop {thunderPlayer.stop()}
+    }
+    func stormAudio(event:FlightThunder.Arrival?,cabin:Bool,dt:Double,active:Bool) {
+        guard playing && active else {if !active {clearThunder()};return}
+        if let event {thunderQueue.add(event)}
+        guard let arrival=thunderQueue.step(dt).last,thunderRender==nil else {return}
+        let ticket=generation
+        burstSeed=1664525 &* burstSeed &+ 1013904223
+        let seed=burstSeed
+        thunderRender=Task.detached(priority:.utility) { [weak self] in
+            let pcm=ThunderPCM.render(proximity:arrival.proximity,pan:arrival.pan,cabin:cabin,seed:seed)
+            guard !Task.isCancelled else {return}
+            await self?.playThunder(pcm,ticket:ticket)
+        }
+    }
+
+    private func playThunder(_ pcm:FlightThunder.Noise,ticket:UInt64) {
+        guard generation==ticket else {return}
+        thunderRender=nil
+        guard playing,!pcm.left.isEmpty,
+              let format=AVAudioFormat(standardFormatWithSampleRate:24000,channels:2),
+              let buffer=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(pcm.left.count)),
+              let channel=buffer.floatChannelData else {return}
+        buffer.frameLength=AVAudioFrameCount(pcm.left.count)
+        pcm.left.withUnsafeBufferPointer {channel[0].update(from:$0.baseAddress!,count:$0.count)}
+        pcm.right.withUnsafeBufferPointer {channel[1].update(from:$0.baseAddress!,count:$0.count)}
+        thunderPlayer.scheduleBuffer(buffer,at:nil,options:.interrupts)
+        thunderPlayer.play()
     }
 
     var radioVolume:Double {radio.volume}

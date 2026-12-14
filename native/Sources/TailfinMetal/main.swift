@@ -679,6 +679,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let openingFlyby:PreparedFlyby?
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let flightSound:FlightAudioMetal?
+    private var thunder=FlightThunder.Clock()
     private let album:FlightAlbum?
     private var photographRequested=false,photographInFlight=false
     private var photoStatus=""
@@ -990,7 +991,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let anchor=geoAnchor,let mesh,
               let plan=try? FlightAlbum.revisit(photo,anchor:anchor,mesh:mesh,aircraft:profile)
         else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
-        course=nil
+        course=nil;thunder=FlightThunder.Clock();flightSound?.clearThunder(stop:true)
         resetGeneration+=1
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
         weather=plan.weather;daylight=plan.daylight
@@ -1021,6 +1022,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     private func resetFlight() {
         if let flightSound {
+            flightSound.clearThunder(stop:true)
             _=flightSound.selectStation(.off)
             _=flightSound.changeRadioVolume(0.55)
         }
@@ -1029,7 +1031,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         worldTask?.cancel()
         surface=initialSurface;oldSurface=nil;surfaceBlend=nil
         terrainIssue=false;nextStreamRequest=0
-        paused=false;elapsed=0;weatherTravel = .zero
+        paused=false;elapsed=0;weatherTravel = .zero;thunder=FlightThunder.Clock()
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
         survey=SurveyCamera();surveySubject=nil
         keys.removeAll();flybySun=nil;flybyCoverage=nil
@@ -1206,8 +1208,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let ahead=SIMD3<Float>(-sin(Float(flight.yaw)),0,-cos(Float(flight.yaw)))
             let listener=eye-body
             let front=max(0,Double(simd_dot(listener,ahead))/max(1,Double(simd_length(listener))))
-            flightSound.update(FlightAudio.targets(aircraft:profile,mode:camera.mode,ias:d.indicatedKnots,rpm:d.rpm,throttle:d.throttle,
-                bank:d.rollDegrees,inCloud:inCloud,weather:weather,rain:style.rainIntensity,front:front),now:now,paused:paused,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget)
+            let mix=FlightAudio.targets(aircraft:profile,mode:camera.mode,ias:d.indicatedKnots,rpm:d.rpm,throttle:d.throttle,
+                bank:d.rollDegrees,inCloud:inCloud,weather:weather,rain:style.rainIntensity,front:front)
+            let electrical = weather == .thunderstorm || weather == .imcStorm
+            let velocity=flight.velocity
+            let speed=hypot(velocity.x,velocity.z)
+            let direction=speed>1 ? SIMD2(velocity.x/speed,velocity.z/speed) : SIMD2(-0.25,-0.968)
+            let strike=thunder.step(elapsed:elapsed,active:electrical,inside:weather == .imcStorm,
+                position:flight.position,velocity:velocity,forward:direction,
+                base:style.cloudBase,top:style.cloudTop)
+            let arrival=strike.map { center in
+                let offset=SIMD3<Float>(center)-eye
+                let pan=simd_dot(offset,right)/max(1,simd_length(offset))
+                let distance=simd_length(center-flight.position)
+                return FlightThunder.Arrival(distance:distance,pan:Double(pan))
+            }
+            flightSound.stormAudio(event:arrival,cabin:mix.cabin,dt:dt,active:electrical)
+            flightSound.update(mix,now:now,paused:paused,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget)
         }
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)
