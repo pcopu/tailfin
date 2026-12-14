@@ -994,6 +994,52 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-local-terra
         FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
     } catch {FileHandle.standardError.write(Data("Local reframe fixture failed.\n".utf8));exit(1)}
 }
+if [2,3].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-adaptive-hd-atlas" {
+    @Sendable func ring(_ tier:Int,_ center:SIMD2<Double>,_ span:Double,_ level:SurfaceStream.Level,
+                        _ generation:UInt64)->TerrainCascade.Ring? {
+        let n=tier==0 ? 221:tier==1 ? 129:(span<2000 ? 47:71)
+        guard let mesh=GroundMesh(count:n,spacing:span/Double(n-1),origin:center-SIMD2(repeating:span/2),sample:{_ in 90})
+        else {return nil}
+        let snapshot=SurfaceStream.Snapshot(mesh:mesh,rgba:[UInt8](repeating:255,count:n*n*4),
+                                           level:level,generation:generation)
+        return TerrainCascade.Ring(snapshot)
+    }
+    let alt=12_000.0,wide=SurfaceDetail.profile(altitude:alt)
+    let layout=AdaptiveTerrainLayout(latitude:0,profile:wide)!
+    let old=try TerrainCascade(far:ring(0,.zero,220000,layout.levels(0)[0],1)!,
+                               mid:ring(1,.zero,64000,layout.levels(1)[0],1),
+                               detail:ring(2,.zero,28000,layout.levels(2)[0],1))
+    let mover=RollingTerrainCascade(initial:old,adaptive:{i,center,_,span,levels in ring(i,center,span,levels[0],2)},read:{_,_,_ in nil})
+    let macro=RollingTerrainCascade.Movement(position:.zero,forward:.zero,altitude:alt,width:300,latitude:0,survey:.zero)
+    let tele=RollingTerrainCascade.Movement(position:.zero,forward:.zero,altitude:alt,width:800,latitude:0,survey:.zero)
+    guard let first=try await mover.prepare(macro,now:1),let next=try await mover.prepare(macro,now:2),
+          first.rings.detail.map({abs($0.span-920)<0.01})==true,
+          !(await mover.admit(first,at:.zero,completedAt:5)) else {exit(2)}
+    let keys=try RollingAtlasSource.keys(next.rings,adaptive:true)
+    if CommandLine.arguments.count==2 {
+        FileHandle.standardOutput.write(try JSONEncoder().encode([keys[2].filename,keys[2].demFilename]));exit(0)
+    }
+    let source=try RollingAtlasSource(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+    let oldStage=try await RollingAtlasSource.stage(old,adaptive:true) {key in key.tier}
+    let candidate=try? await RollingAtlasSource.stage(next.rings,adaptive:true,reusing:oldStage) {key in
+        guard key.tier==2,try source.read(key).count==TerrainFineAtlas.bytes else {throw RollingAtlasSource.Issue.incomplete}
+        let packed=try TerrainPackedDEM.load(source.root.appendingPathComponent(key.demFilename),tier:key.tier,span:key.span)
+        guard packed.count==1536*1536*4 else {throw RollingAtlasSource.Issue.incomplete}
+        return 42
+    }
+    let heldBefore=(await mover.snapshot()).detail?.surface.generation==1
+    let matched=candidate?.values==[0,1,42] && candidate?.matches(next.rings,adaptive:true)==true
+    var cadence=false
+    if matched,await mover.admit(next,at:.zero,completedAt:5) {
+        let early=try await mover.prepare(tele,now:5.75)
+        let eligible=try await mover.prepare(tele,now:5.77)
+        cadence=early==nil && eligible?.rings.detail.map({abs($0.span-1860)<0.01})==true
+    } else {
+        cadence=(await mover.snapshot()).detail?.surface.generation==1
+    }
+    let rejectedFixed=(try? RollingAtlasSource.keys(next.rings))==nil
+    FileHandle.standardOutput.write(try JSONEncoder().encode([heldBefore,matched,cadence,rejectedFixed]));exit(0)
+}
 if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-packed-dem" {
     let a=CommandLine.arguments
     guard let tier=Int(a[2]),let span=Double(a[3]) else {exit(2)}
@@ -1006,7 +1052,7 @@ if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--plan
     let p=args.count==4 ? TerrainStart.parse(args[3]):nil
     guard args.count==3 || p != nil else {throw TerrainCascade.Issue.invalid}
     let stage=try await LocalTerrainCascade.load(URL(fileURLWithPath:args[2],isDirectory:true),start:p)
-    for key in try RollingAtlasSource.keys(stage.rings) {
+    for key in try RollingAtlasSource.keys(stage.rings,adaptive:true) {
         print(key.filename, "origin",key.origin.x,key.origin.y,"span",key.span)
     }
     exit(0)
@@ -2641,15 +2687,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       let self,self.resetGeneration==token,!Task.isCancelled else {return}
                 let stagedAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
                 if let source=self.rollingAtlasSource {
-                    let staged=try await TerrainBaseAtlasMetal.stage(source,rings:candidate.rings,device:gpu,packedDEM:self.rollingPackedDEM)
-                    guard self.resetGeneration==token,!Task.isCancelled,staged.matches(candidate.rings) else {return}
+                    let staged=try await TerrainBaseAtlasMetal.stage(source,rings:candidate.rings,device:gpu,packedDEM:self.rollingPackedDEM,adaptive:self.adaptiveCascades,previous:self.rollingAtlas)
+                    guard self.resetGeneration==token,!Task.isCancelled,staged.matches(candidate.rings,adaptive:self.adaptiveCascades) else {return}
                     stagedAtlas=staged
                 } else {stagedAtlas=nil}
                 let rings=try basis.convert(candidate.rings)
                 let far=try SurfaceMetal(rings.far.surface,gpu:gpu)
                 let composite=try TerrainCascadeMetal(rings,gpu:gpu)
                 let here=SIMD2(self.flight.position.x,self.flight.position.z)
-                guard await rollingCascade.admit(candidate,at:basis.source(here)),
+                guard await rollingCascade.admit(candidate,at:basis.source(here),
+                    completedAt:stagedAtlas == nil ? nil:ProcessInfo.processInfo.systemUptime),
                       self.resetGeneration==token,!Task.isCancelled else {return}
                 // No await between the complete GPU-buffer tuple assignments.
                 self.terrainCascade=composite;self.surface=far;self.mesh=far.snapshot.mesh;self.samples=far.heights
@@ -3704,11 +3751,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if packedDEM && (rollingAtlasFolder==nil || !clipmap) {throw TerrainBaseAtlas.Issue.layout}
             let atlasSource:RollingAtlasSource?,startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
             if let rollingAtlasFolder {
-                guard terrainBiome,renderingRequested==true,cascadeMotion,!adaptiveCascades,
+                guard terrainBiome,renderingRequested==true,cascadeMotion,
                       baseAtlasFile==nil,midAtlasFile==nil,detailAtlasFile==nil,outerDEMFile==nil,
                       let cascades else {throw TerrainBaseAtlas.Issue.layout}
                 let input=try RollingAtlasSource(rollingAtlasFolder)
-                startingAtlas=try await TerrainBaseAtlasMetal.stage(input,rings:cascades,device:gpu,packedDEM:packedDEM)
+                startingAtlas=try await TerrainBaseAtlasMetal.stage(input,rings:cascades,device:gpu,packedDEM:packedDEM,adaptive:adaptiveCascades)
                 atlasSource=input
             } else {atlasSource=nil;startingAtlas=nil}
             let baseAtlas=try baseAtlasFile.map { file in

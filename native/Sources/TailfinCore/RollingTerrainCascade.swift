@@ -33,6 +33,7 @@ public actor RollingTerrainCascade {
         fileprivate let updatesDetail:Bool
         fileprivate let ticket:UInt64
         fileprivate let plan:Plan
+        fileprivate let touched:[Int]
     }
     public typealias Source=@Sendable (Int,SIMD2<Double>,Double) async throws->TerrainCascade.Ring?
     public typealias AdaptiveSource=@Sendable (Int,SIMD2<Double>,Double,Double,[SurfaceStream.Level]) async throws->TerrainCascade.Ring?
@@ -52,7 +53,7 @@ public actor RollingTerrainCascade {
               view.forward.y.isFinite,view.altitude.isFinite else {throw TerrainCascade.Issue.invalid}
         serial &+= 1
         let ticket=serial,prior=current,plan=Plan(view)
-        var updatedDetail=false,changed=false,rings:[TerrainCascade.Ring?]=[prior.far,prior.mid,prior.detail]
+        var updatedDetail=false,touched=[Int](),rings:[TerrainCascade.Ring?]=[prior.far,prior.mid,prior.detail]
         func ensureCurrent()throws {
             try Task.checkCancellation()
             guard ticket==serial else {throw SurfaceStream.Issue.stale}
@@ -91,17 +92,20 @@ public actor RollingTerrainCascade {
             if index==0 && !candidate.contains(view.position) {return nil}
             if let old,old.surface.generation==candidate.surface.generation,
                old.mesh.origin==candidate.mesh.origin,old.mesh.spacing==candidate.mesh.spacing,old.surface.level==candidate.surface.level {continue}
-            rings[index]=candidate;changed=true;updatedDetail=updatedDetail || index==2
+            rings[index]=candidate;touched.append(index);updatedDetail=updatedDetail || index==2
             if adaptive != nil && layout != nil {break}
         }
         try ensureCurrent()
-        guard changed,let far=rings[0],far.contains(view.position),
+        guard !touched.isEmpty,let far=rings[0],far.contains(view.position),
               let proposed=try? TerrainCascade(far:far,mid:rings[1],detail:rings[2]) else {return nil}
         // Existing fine coverage cannot be silently dropped by a far move.
-        return Candidate(rings:proposed,updatesDetail:updatedDetail,ticket:ticket,plan:plan)
+        return Candidate(rings:proposed,updatesDetail:updatedDetail,ticket:ticket,plan:plan,touched:touched)
     }
-    public func admit(_ candidate:Candidate,at position:SIMD2<Double>)->Bool {
+    public func admit(_ candidate:Candidate,at position:SIMD2<Double>,completedAt:Double?=nil)->Bool {
         guard candidate.ticket==serial,candidate.rings.far.contains(position),!Task.isCancelled else {return false}
+        if let completedAt,completedAt.isFinite {
+            for tier in candidate.touched {attempts[tier]=max(attempts[tier],completedAt)}
+        }
         serial &+= 1;current=candidate.rings;if candidate.updatesDetail {lastProfile=candidate.plan.detail}
         return true
     }

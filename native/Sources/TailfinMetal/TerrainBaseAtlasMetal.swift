@@ -6,11 +6,11 @@ enum TerrainBaseAtlasMetal {
     struct Texture: @unchecked Sendable {let value:MTLTexture;let dem:MTLTexture?}
     struct Device: @unchecked Sendable {let value:MTLDevice}
 
-    static func stage(_ source:RollingAtlasSource,rings:TerrainCascade,device:MTLDevice,packedDEM:Bool=false)async throws
+    static func stage(_ source:RollingAtlasSource,rings:TerrainCascade,device:MTLDevice,packedDEM:Bool=false,adaptive:Bool=false,previous:RollingAtlasSource.Staged<Texture>?=nil)async throws
         ->RollingAtlasSource.Staged<Texture> {
         let gpu=Device(value:device)
         let work=Task.detached(priority:.utility) {
-            try await RollingAtlasSource.stage(rings) { key in
+            try await RollingAtlasSource.stage(rings,adaptive:adaptive,reusing:previous) { key in
                 try Task.checkCancellation()
                 let bytes=try source.read(key)
                 let texture=try upload(bytes,device:gpu.value,fine:key.tier != 0)
