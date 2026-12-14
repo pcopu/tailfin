@@ -26,7 +26,12 @@ public struct LocalVectorSurface: Sendable {
             return (bridge,site)
         }
         let bridge=admittedBridges.flatMap {$0.0.mesh(origin:$0.1)}
-        let buildingBudget=max(0,60_000-bridge.count)
+        let sites=CityLandmark.allCases.compactMap { landmark -> (SIMD2<Double>,Double,[VectorBuildingMesh.Vertex])? in
+            guard let (point,vertices)=landmark.stage(anchor:anchor,mesh:mesh) else {return nil}
+            return (point,landmark.exclusionRadius,vertices)
+        }
+        let landmarkVertices=sites.flatMap {$0.2}
+        let buildingBudget=max(0,60_000-bridge.count-landmarkVertices.count)
         var buildings=[VectorBuildingMesh.Vertex](),roofChecks=0
         var masks=[TerrainStream.Address:([UInt8],[UInt8])]()
         for address in needed {
@@ -68,6 +73,10 @@ public struct LocalVectorSurface: Sendable {
                 guard cost<=1_000_000-roofChecks else {continue}
                 roofChecks+=cost
                 let rings=shape.points.map {$0.map {bounds.min+$0*(bounds.max-bounds.min)}}
+                let points=rings.flatMap {$0}
+                let centre=SIMD2((points.map(\.x).min()!+points.map(\.x).max()!)*0.5,
+                                 (points.map(\.y).min()!+points.map(\.y).max()!)*0.5)
+                if sites.contains(where:{hypot(centre.x-$0.0.x,centre.y-$0.0.y)<$0.1}) {continue}
                 guard let polygons=VectorBuildingMesh.polygons(rings) else {continue}
                 for polygon in polygons {
                     let points=polygon.flatMap {$0}
@@ -105,6 +114,7 @@ public struct LocalVectorSurface: Sendable {
             if roofPlants.count<=buildingBudget-buildings.count {buildings+=roofPlants}
         }
         buildings+=bridge
+        buildings+=landmarkVertices
         var output=rgba
         let tiles=Double(1<<zoom),size=Self.size
         for y in 0..<mesh.count {

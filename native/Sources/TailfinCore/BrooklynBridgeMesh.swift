@@ -67,8 +67,11 @@ struct BridgeArchitecture {
     typealias Point=SIMD3<Double>
     typealias Vertex=VectorBuildingMesh.Vertex
     var vertices=[Vertex]()
-    let cosine,sine:Double
-    init(angle:Double) {cosine=cos(angle);sine=sin(angle)}
+    let cosine,sine,datum:Double
+    let base:SIMD2<Double>
+    init(angle:Double,datum:Double = -1,base:SIMD2<Double> = .zero) {
+        cosine=cos(angle);sine=sin(angle);self.datum=datum;self.base=base
+    }
 
     func translated(_ origin:SIMD2<Double>)->[Vertex] {
         vertices.map {
@@ -88,33 +91,33 @@ struct BridgeArchitecture {
         let m=hypot(hypot(p.x,p.y),p.z)
         return m==0 ? p:p/m
     }
-    mutating func face(_ a:Point,_ b:Point,_ c:Point,_ d:Point?,_ paint:Int,_ level:Double = -1) {
+    mutating func face(_ a:Point,_ b:Point,_ c:Point,_ d:Point?,_ paint:Int,_ level:Double? = nil) {
         let n=SIMD4(SIMD3<Float>(transform(normal(cross(b-a,c-a)))),0)
         func vertex(_ p:Point)->Vertex {
-            Vertex(position:SIMD4(SIMD3<Float>(transform(p)),1),normal:n,material:SIMD4(Float(paint),Float(level),1,0))
+            Vertex(position:SIMD4(SIMD3<Float>(transform(p)),1),normal:n,material:SIMD4(Float(paint),Float(level ?? datum),1,0),site:SIMD4(Float(base.x),Float(base.y),0,0))
         }
         let av=vertex(a),cv=vertex(c)
         vertices += [av,vertex(b),cv]
         if let d {vertices += [av,cv,vertex(d)]}
     }
-    mutating func between(_ bottom:[Point],_ top:[Point],_ paint:Int,level:Double = -1) {
+    mutating func between(_ bottom:[Point],_ top:[Point],_ paint:Int,level:Double? = nil,caps:Bool=true) {
         for i in bottom.indices {
             let j=(i+1)%bottom.count
             face(bottom[i],top[i],top[j],bottom[j],paint,level)
-            if i>0 && j != 0 {
+            if caps && i>0 && j != 0 {
                 face(top[0],top[j],top[i],nil,paint,level)
                 face(bottom[0],bottom[i],bottom[j],nil,paint,level)
             }
         }
     }
-    mutating func beam(_ a:Point,_ b:Point,_ w:Double,_ paint:Int,_ depth:Double?=nil) {
+    mutating func beam(_ a:Point,_ b:Point,_ w:Double,_ paint:Int,_ depth:Double?=nil,level:Double?=nil) {
         let dir=normal(b-a),u=normal(cross(dir,abs(dir.z)>0.95 ? Point(1,0,0):Point(0,0,1))),v=cross(u,dir)
         func ring(_ p:Point)->[Point] {
             [SIMD2(-1.0,-1.0),SIMD2(1,-1),SIMD2(1,1),SIMD2(-1,1)].map {p+w*0.5*$0.x*u+(depth ?? w)*0.5*$0.y*v}
         }
-        between(ring(a),ring(b),paint,level:-1)
+        between(ring(a),ring(b),paint,level:level)
     }
-    mutating func box(_ x:Double,_ z:Double,_ y0:Double,_ y1:Double,_ w:Double,_ d:Double,_ paint:Int,level:Double = -1) {
+    mutating func box(_ x:Double,_ z:Double,_ y0:Double,_ y1:Double,_ w:Double,_ d:Double,_ paint:Int,level:Double? = nil) {
         func ring(_ y:Double)->[Point] {
             [Point(x-w/2,y,z-d/2),Point(x+w/2,y,z-d/2),Point(x+w/2,y,z+d/2),Point(x-w/2,y,z+d/2)]
         }

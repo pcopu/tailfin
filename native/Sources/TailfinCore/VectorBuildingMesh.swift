@@ -2,7 +2,8 @@ import Foundation
 
 public enum VectorBuildingMesh {
     public struct Vertex:Sendable {
-        public let position,normal:SIMD4<Float>
+        public var position:SIMD4<Float>
+        public let normal:SIMD4<Float>
         public var material:SIMD4<Float> = .zero
         public var site:SIMD4<Float> = .zero
     }

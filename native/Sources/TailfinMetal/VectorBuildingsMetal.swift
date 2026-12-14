@@ -35,7 +35,7 @@ enum VectorBuildingsMetal {
             uint paint=uint(p.material.x);
             float3 tagged=float3((paint>>16)&255,(paint>>8)&255,paint&255)/255.f;
             rgb=pow(tagged,float3(2.2f))*(.42f+.58f*sun+.14f*max(0.f,p.normal.y));
-            if(p.material.y < -2.f) rgb+=pow(tagged,float3(2.2f))*3.2f*(1.f-smoothstep(-.126f,.03f,camera.sun.y));
+            if(p.material.y < -1.5f) rgb+=pow(tagged,float3(2.2f))*3.2f*(1.f-smoothstep(-.126f,.03f,camera.sun.y));
         }
         if (p.material.z>=2.f) rgb=city_facade(p.local,normalize(p.normal),p.material,p.site,camera.sun.xyz);
         float fade=min(.86f,1.f-exp(-max(.00001f,camera.lens.z)*p.distance));
