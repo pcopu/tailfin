@@ -4,6 +4,7 @@ import {linkSync,lstatSync,mkdtempSync,realpathSync,rmSync,writeFileSync} from '
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {bounds,pngDimensions,readLocal,sha,upstream} from './bake-local-livery.mjs';
+import {projectCirrus} from './cirrus-projection.mjs';
 const maximum=32*1024*1024;
 export function parseGLB(data) {
   if(data.length<28||data.length>maximum||data.readUInt32LE(0)!==0x46546c67||
@@ -33,7 +34,7 @@ export function encodeGLB(doc,bytes) {
   chunk.writeUInt32LE(bin.length,0);chunk.writeUInt32LE(0x004e4942,4);
   return Buffer.concat([head,json,chunk,bin]);
 }
-export function apply({directory,input,output}) {
+export function apply({directory,input,output,projectWing=false}) {
   const folder=resolve(directory),out=resolve(output),parent=dirname(out);
   if(realpathSync(folder)!==folder||!lstatSync(folder).isDirectory()||realpathSync(parent)!==parent)
     throw Error('Expected local directories, not symlinks.');
@@ -52,8 +53,17 @@ export function apply({directory,input,output}) {
   const {doc,bin}=parseGLB(readLocal(input,maximum));
   doc.images??=[];doc.textures??=[];
   if(!Array.isArray(doc.images)||!Array.isArray(doc.textures))throw Error('Invalid texture table.');
-  const parts=doc.meshes.flatMap(mesh=>mesh.primitives);
   const chunks=[bin];let length=bin.length;
+  function append(bytes,count,type){
+    const pad=Buffer.alloc((-length)&3);chunks.push(pad,bytes);length+=pad.length;
+    const bufferView=doc.bufferViews.push({buffer:0,byteOffset:length,byteLength:bytes.length})-1;
+    length+=bytes.length;
+    if(length>maximum)throw Error('Projected geometry exceeds native GLB budget.');
+    return doc.accessors.push({bufferView,componentType:5126,count,type})-1;
+  }
+  if(projectWing&&manifest.aircraft!=='sr22t')throw Error('Wing projection only applies to Cirrus.');
+  const projection=projectWing?projectCirrus(doc,bin,append):undefined;
+  const parts=doc.meshes.flatMap(mesh=>mesh.primitives);
   const bound=new Set();
   for(const [index,material] of doc.materials.entries()) {
     const name=material.name;
@@ -62,8 +72,8 @@ export function apply({directory,input,output}) {
     if(!used.length)continue;
     if(used.some(primitive=>!Number.isInteger(primitive.attributes?.TEXCOORD_0)||
                            !doc.accessors[primitive.attributes.TEXCOORD_0]))throw Error('Matching surfaces require authored TEXCOORD_0.');
-    if(['GitHub_livery','X_livery'].includes(name)&&material.alphaMode!=='MASK')
-      throw Error('Native wing decals need authored MASK geometry; no opaque sticker fallback.');
+    if(['GitHub_livery','X_livery'].includes(name)&&!['MASK','BLEND'].includes(material.alphaMode))
+      throw Error('Native wing decals need authored MASK or dedicated BLEND geometry; no opaque sticker fallback.');
     const map=maps[name],pad=Buffer.alloc((-length)&3);chunks.push(pad,map);length+=pad.length;
     const bufferView=doc.bufferViews.push({buffer:0,byteOffset:length,byteLength:map.length})-1;
     length+=map.length;
@@ -72,7 +82,7 @@ export function apply({directory,input,output}) {
     const sampler=doc.textures[prev]?.sampler;
     const texture=doc.textures.push({source,...(sampler===undefined?{}:{sampler})})-1;
     material.pbrMetallicRoughness={...material.pbrMetallicRoughness,
-      baseColorFactor:[1,1,1,1],baseColorTexture:{index:texture}};
+      baseColorFactor:[1,1,1,material.alphaMode==='BLEND'?.94:1],baseColorTexture:{index:texture}};
     bound.add(name);
   }
   const required=manifest.aircraft==='sr22t'?['Mat_FuselagePaint']:['Skin','Wing','Fin'];
@@ -86,10 +96,10 @@ export function apply({directory,input,output}) {
     const candidate=join(stage,'plane.glb');writeFileSync(candidate,result,{flag:'wx',mode:0o600});
     linkSync(candidate,out); // no replacement even if a competing process creates the destination
   } finally {rmSync(stage,{recursive:true,force:true});}
-  return {aircraft:manifest.aircraft,bound:[...bound],unbound:Object.keys(spec).filter(name=>!bound.has(name)),bytes:result.length};
+  return {aircraft:manifest.aircraft,bound:[...bound],unbound:Object.keys(spec).filter(name=>!bound.has(name)),bytes:result.length,projection};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const [directory,input,output]=process.argv.slice(2);
-  if(!output||process.argv.length!==5)throw Error('Usage: PAINT_DIRECTORY AIRFRAME.glb NEW_OUTPUT.glb');
-  console.log(JSON.stringify(apply({directory,input,output})));
+  const [directory,input,output,mode]=process.argv.slice(2);
+  if(!output||process.argv.length>6||(mode&&mode!=='--project-cirrus'))throw Error('Usage: PAINT_DIRECTORY AIRFRAME.glb NEW_OUTPUT.glb [--project-cirrus]');
+  console.log(JSON.stringify(apply({directory,input,output,projectWing:mode==='--project-cirrus'})));
 }

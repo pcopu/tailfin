@@ -19,6 +19,7 @@ public struct AirframeMesh: Sendable {
         public let start,count:Int
         public let paint:Int?
         public let cutoff:Float?
+        public let decal:Bool
         let node:Int
     }
     public let vertices:[Vertex]
@@ -279,7 +280,12 @@ public struct AirframeMesh: Sendable {
                     } else {color=SIMD4(factor[0],factor[1],factor[2],factor[3])}
                     let alpha=material?.alphaMode ?? "OPAQUE"
                     let cutoff=alpha=="MASK" ? (material?.alphaCutoff ?? 0.5) : nil
-                    guard alpha=="OPAQUE" || alpha=="MASK",cutoff.map({(0...1).contains($0)}) ?? true
+                    let decal=alpha=="BLEND" && ["GitHub_livery","X_livery"].contains(material?.name ?? "")
+                    if decal {
+                        guard factor[3]==Float(0.94),material?.pbrMetallicRoughness?.baseColorTexture != nil
+                        else {throw Issue.geometry}
+                    }
+                    guard alpha=="OPAQUE" || alpha=="MASK" || decal,cutoff.map({(0...1).contains($0)}) ?? true
                     else {throw Issue.geometry}
                     var uv:Slice?,imageIndex:Int?
                     if let info=material?.pbrMetallicRoughness?.baseColorTexture {
@@ -292,7 +298,7 @@ public struct AirframeMesh: Sendable {
                         uv=slice;imageIndex=try texture(info.index)
                     }
                     guard surfaces.count<4096 else {throw Issue.limits}
-                    surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,node:i))
+                    surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,node:i))
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3

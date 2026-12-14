@@ -415,7 +415,7 @@ private enum Scene {
         const float4 color=s.color*(paint.x>0.5f ? pattern.sample(paintSampler,s.uv) : float4(1));
         if(paint.y>=0 && color.a<paint.y) discard_fragment();
         float light=.3f+.7f*max(0.0f,dot(normalize(s.normal),p.sun.xyz)*p.sun.w);
-        return half4(half3(color.rgb*light),1);
+        return half4(half3(color.rgb*light),paint.y==-2.f ? half(color.a) : half(1));
     }
     struct Surface { float4 position [[position]]; float3 world; };
     float elevation(float2 p) {
@@ -579,6 +579,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdrStatus=""
     private var pipeline: MTLRenderPipelineState?
     private var aircraftPipeline: MTLRenderPipelineState?
+    private var decalPipeline,hdrDecalPipeline:MTLRenderPipelineState?
+    private var decalDepth:MTLDepthStencilState?
     private struct NodePose {
         let x,y,z,t,nx,ny,nz:SIMD4<Float>
         init(_ animated:AirframeAffine?) {
@@ -725,6 +727,19 @@ private final class FlightView: MTKView, MTKViewDelegate {
         descriptor.vertexFunction = lib.makeFunction(name:"skyVertex")
         descriptor.fragmentFunction = lib.makeFunction(name:"skyFragment")
         skyPipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
+        func makeDecalPipeline(_ format:MTLPixelFormat)throws -> MTLRenderPipelineState {
+            let d=MTLRenderPipelineDescriptor()
+            d.vertexFunction=lib.makeFunction(name:"aircraftVertex")
+            d.fragmentFunction=lib.makeFunction(name:"aircraftFragment")
+            d.depthAttachmentPixelFormat=depthStencilPixelFormat
+            let color=d.colorAttachments[0]!
+            color.pixelFormat=format;color.isBlendingEnabled=true
+            color.sourceRGBBlendFactor = .sourceAlpha
+            color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            color.sourceAlphaBlendFactor = .one
+            color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            return try gpu.makeRenderPipelineState(descriptor:d)
+        }
         do {
             let vertices=aircraft?.vertices ?? PreviewAirframe.make(profile)
             descriptor.vertexFunction = lib.makeFunction(name:"aircraftVertex")
@@ -735,6 +750,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             guard aircraftBuffer != nil else { throw NSError(domain:"TailfinMetal",code:5) }
             aircraftDraws=try AirframePaintMetal.draws(gpu:gpu,model:aircraft,count:vertices.count)
+            if aircraftDraws.contains(where: \.decal) {
+                decalPipeline=try makeDecalPipeline(colorPixelFormat)
+                let d=MTLDepthStencilDescriptor()
+                d.depthCompareFunction = .greaterEqual
+                d.isDepthWriteEnabled=false
+                guard let state=gpu.makeDepthStencilState(descriptor:d) else {throw AirframeMesh.Issue.format}
+                decalDepth=state
+            }
         }
         let skyState=MTLDepthStencilDescriptor()
         skyState.depthCompareFunction = .always
@@ -802,6 +825,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 hdrScenePSO=try pso("terrain","hdrLandscape")
                 hdrSkyPSO=try pso("skyVertex","hdrSky")
                 hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
+                if decalPipeline != nil {hdrDecalPipeline=try makeDecalPipeline(.rgba16Float)}
                 hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat)
                 hdrPolicy=LiveHDRPolicy(requested:true,available:true)
                 hdrStatus="\nExperimental HDR"
@@ -1195,7 +1219,20 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setRenderPipelineState(aircraftPipeline)
                 encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
                 encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
-                for (index,surface) in aircraftDraws.enumerated() {
+                let encoderTargetIsHDR=target.colorAttachments[0].texture?.pixelFormat == .rgba16Float
+                let indexed=aircraftDraws.enumerated()
+                let ordered=indexed.filter {!$0.element.decal}+indexed.filter {$0.element.decal}
+                for (index,surface) in ordered {
+                    if surface.decal {
+                        let pass=encoderTargetIsHDR ? hdrDecalPipeline : decalPipeline
+                        guard let pass,let decalDepth else {throw AirframeMesh.Issue.geometry}
+                        encoder.setRenderPipelineState(pass)
+                        encoder.setDepthStencilState(decalDepth)
+                        // Upstream forward-depth polygon offset (-2,-2), sign-reversed here.
+                        encoder.setDepthBias(2,slopeScale:2,clamp:0)
+                        encoder.setFrontFacing(.counterClockwise)
+                        encoder.setCullMode(.back)
+                    }
                     var node=NodePose(animated?[index])
                     encoder.setVertexBytes(&node,length:MemoryLayout<NodePose>.stride,index:3)
                     var paint=surface.options
@@ -1204,6 +1241,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     encoder.setFragmentBytes(&paint,length:MemoryLayout<SIMD2<Float>>.stride,index:1)
                     encoder.drawPrimitives(type:.triangle,vertexStart:surface.start,vertexCount:surface.count)
                 }
+                encoder.setDepthBias(0,slopeScale:0,clamp:0)
+                encoder.setCullMode(.none)
             }
             encoder.endEncoding()
         }

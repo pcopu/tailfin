@@ -979,6 +979,7 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-mater
         let start,count:Int
         let paint:Int?
         let cutoff:Float?
+        let decal:Bool?
     }
     struct Manifest:Encodable {
         let textures:[Texture]
@@ -988,7 +989,7 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-mater
     }
     let report=Manifest(textures:model.paints.map {Texture(bytes:$0.bytes,mime:$0.mime,
                                                           sampling:[$0.sampler.mag,$0.sampler.min,$0.sampler.wrapS,$0.sampler.wrapT])},
-                        surfaces:model.surfaces.map {Surface(start:$0.start,count:$0.count,paint:$0.paint,cutoff:$0.cutoff)},
+                        surfaces:model.surfaces.map {Surface(start:$0.start,count:$0.count,paint:$0.paint,cutoff:$0.cutoff,decal:$0.decal ? true : nil)},
                         uv:model.vertices.map {[$0.uv.x,$0.uv.y]},
                         pilotEye:model.pilotEye.map {[$0.x,$0.y,$0.z]})
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))

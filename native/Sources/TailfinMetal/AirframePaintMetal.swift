@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 @MainActor enum AirframePaintMetal {
     struct Draw {
         let start,count:Int
+        let decal:Bool
         let texture:MTLTexture
         let sampler:MTLSamplerState
         /// texture-present and cutoff (negative means opaque).
@@ -26,7 +27,7 @@ import UniformTypeIdentifiers
         let pixel:[UInt8]=[255,255,255,255]
         pixel.withUnsafeBytes {white.replace(region:MTLRegionMake2D(0,0,1,1),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:4)}
         guard let model else {
-            return [Draw(start:0,count:count,texture:white,sampler:whiteSampler,options:SIMD2(0,-1))]
+            return [Draw(start:0,count:count,decal:false,texture:white,sampler:whiteSampler,options:SIMD2(0,-1))]
         }
 
         let driver=MTKTextureLoader(device:gpu)
@@ -54,8 +55,8 @@ import UniformTypeIdentifiers
         }
         return model.surfaces.map { surface in
             let selected=surface.paint.map {images[$0]}
-            return Draw(start:surface.start,count:surface.count,texture:selected?.0 ?? white,sampler:selected?.1 ?? whiteSampler,
-                        options:SIMD2(selected == nil ? 0 : 1,surface.cutoff ?? -1))
+            return Draw(start:surface.start,count:surface.count,decal:surface.decal,texture:selected?.0 ?? white,sampler:selected?.1 ?? whiteSampler,
+                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1))
         }
     }
 }
