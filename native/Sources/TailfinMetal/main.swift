@@ -142,6 +142,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var skyPipeline: MTLRenderPipelineState?
     private var skyDepth: MTLDepthStencilState?
     private var cloudTexture: MTLTexture?
+    private let cloudVolume = CloudVolume()
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
@@ -198,7 +199,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         skyState.depthCompareFunction = .always
         skyState.isDepthWriteEnabled = false
         skyDepth = gpu.makeDepthStencilState(descriptor:skyState)
-        let size=32
+        let size=cloudVolume.size
         let spec=MTLTextureDescriptor()
         spec.textureType = .type3D
         spec.pixelFormat = .r16Float
@@ -206,7 +207,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         spec.storageMode = .shared
         spec.usage = .shaderRead
         guard let texture=gpu.makeTexture(descriptor:spec) else { throw NSError(domain:"TailfinMetal",code:4) }
-        let noise = CloudNoise.worley(size:size,period:6,seed:42).map(Float16.init)
+        let noise = cloudVolume.values
         noise.withUnsafeBytes {
             texture.replace(region:MTLRegionMake3D(0,0,0,size,size,size),mipmapLevel:0,slice:0,
                             withBytes:$0.baseAddress!,bytesPerRow:size*2,bytesPerImage:size*size*2)
@@ -262,7 +263,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func axis(_ positive: UInt16,_ negative: UInt16) -> Double {
             (keys.contains(positive) ? 1 : 0) - (keys.contains(negative) ? 1 : 0)
         }
-        flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,roll:axis(2,0),
+        let inCloud = cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather)
+        flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axis(2,0),
                           rudder:axis(14,12),throttle:axis(13,1),level:keys.contains(37)),
                     ground:{ [mesh] x,z in mesh?.height(at:SIMD2(x,z)) ?? (mesh == nil ? Scene.height(x,z) : 0) },
                     surroundingPeak:{ [mesh] x,z,yaw in
