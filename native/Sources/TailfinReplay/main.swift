@@ -196,3 +196,34 @@ if CommandLine.arguments.contains("--regions") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
 }
+
+if CommandLine.arguments.contains("--survey-camera") {
+    let p=SIMD3<Double>(100,6000,3000)
+    let point=SIMD2<Double>(600,-5000), d=point-SIMD2(p.x,p.z)
+    let target=SIMD3(point.x,2300-(d.x*d.x+d.y*d.y)/12742000,point.y)
+    let subject=SurveyCamera.Subject(point:point,elevation:2300)
+    var state=SurveyCamera(), input=CameraInput()
+    func dot(_ a:SIMD3<Double>,_ b:SIMD3<Double>)->Double { a.x*b.x+a.y*b.y+a.z*b.z }
+    input.select(.survey)
+    let a=state.pose(position:p,yaw:0,dt:0,aspect:1.6,input:input,subject:subject,wingspan:11.68,elevation:{_ in 0})
+    let line=target-p
+    precondition(abs(dot(a.forward,line)-sqrt(dot(line,line)))<1e-9 && a.eye==p)
+    input.select(.formation)
+    let b=state.pose(position:p,yaw:0,dt:0,aspect:1.6,input:input,subject:subject,wingspan:11.68,elevation:{_ in 0})
+    let height=tan(26*Double.pi/360), width=height*1.6
+    func projection(_ x:SIMD3<Double>) -> SIMD2<Double> {
+        let v=x-b.eye, z=dot(v,b.forward)
+        return SIMD2(dot(v,b.right)/z/width,dot(v,b.up)/z/height)
+    }
+    let plane=projection(p), landmark=projection(target)
+    precondition(abs(plane.x+0.435)<1e-10 && abs(plane.y+0.23)<1e-10)
+    precondition(abs(landmark.x+0.61*plane.x)<1e-10 && abs(landmark.y+0.58*plane.y)<1e-10)
+    input.select(.survey)
+    let c=state.pose(position:p,yaw:0,dt:0,aspect:1.6,input:input,subject:nil,wingspan:11.68,elevation:{_ in 800})
+    precondition(c.eye==p && c.fov==26 && abs(c.forward.y+sin(atan(0.77)))<1e-10)
+    // A directly-below target and a released camera produce finite basis and focus.
+    let nadir=SurveyCamera.Subject(point:SIMD2(p.x,p.z),elevation:1000)
+    let e=state.pose(position:p,yaw:0.3,dt:0,aspect:1.6,input:input,subject:nadir,wingspan:11.68,elevation:{_ in 0})
+    precondition(abs(e.forward.y+1)<1e-10 && e.focus.isFinite)
+    print("Verified survey target, free-view release, nadir and exact two-subject screen placement.")
+}

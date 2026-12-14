@@ -157,6 +157,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var camera = CameraInput()
     private var exterior = ExteriorCamera()
     private var cockpitCamera = CockpitCamera()
+    private var survey = SurveyCamera()
+    private var surveySubject: SurveyCamera.Subject?
     private let hud = NSTextField(labelWithString: "")
     private var flight: FixedWing
     private let profile: FlightAirframe
@@ -244,6 +246,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case 20: camera.select(.wing)
         case 21: camera.select(.airToAir)
         case 23: camera.select(.valley)
+        case 22, 26:
+            camera.select(event.keyCode == 22 ? .survey : .formation)
+            survey=SurveyCamera()
+            surveySubject=flight.route.map { .init(point:$0.current.point) }
         case 33: flight.selectAltitude(flight.selectedAltitude-1000)
         case 30: flight.selectAltitude(flight.selectedAltitude+1000)
         case 35: flight.setAutopilot(!flight.autopilot)
@@ -258,9 +264,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
     override func mouseDragged(with event: NSEvent) {
-        camera.drag(horizontal:event.deltaX,vertical:event.deltaY)
+        camera.drag(horizontal:event.deltaX,vertical:event.deltaY,subjectFOV:surveySubject?.fov ?? 26)
     }
-    override func scrollWheel(with event: NSEvent) { camera.scroll(event.scrollingDeltaY) }
+    override func scrollWheel(with event: NSEvent) { camera.scroll(event.scrollingDeltaY,subjectFOV:surveySubject?.fov ?? 26) }
     override func keyUp(with event: NSEvent) { keys.remove(event.keyCode) }
     override func resignFirstResponder() -> Bool { keys.removeAll(); return super.resignFirstResponder() }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -290,6 +296,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let body=SIMD3<Float>(flight.position)
         let eye, forward, right, up: SIMD3<Float>
         let fov: Float
+        let aspect=Float(drawableSize.width/max(1,drawableSize.height))
         if cockpit {
             let d=flight.instruments
             let pose=cockpitCamera.step(dt:dt,elapsed:elapsed,turbulence:weather.turbulenceScale,
@@ -300,6 +307,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             right=SIMD3<Float>(pose.right)
             up=SIMD3<Float>(pose.up)
             fov=profile.cockpitFOV
+        } else if camera.mode == .survey || camera.mode == .formation {
+            let pose=survey.pose(position:flight.position,yaw:flight.yaw,dt:dt,aspect:Double(aspect),input:camera,
+                subject:surveySubject,wingspan:profile == .heavy ? 73.8 : 11.68,elevation:elevation)
+            eye=SIMD3<Float>(pose.eye)
+            forward=SIMD3<Float>(pose.forward)
+            right=SIMD3<Float>(pose.right)
+            up=SIMD3<Float>(pose.up)
+            fov=Float(pose.fov)
         } else {
             let pose=exterior.pose(input:camera,heavy:profile == .heavy,position:flight.position,yaw:flight.yaw,
                 pitch:flight.pitch,bank:flight.bank,elapsed:elapsed,dt:dt,elevation:elevation)
@@ -309,7 +324,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
             up=simd_cross(right,forward)
             fov=Float(pose.fovDegrees)
         }
-        let aspect=Float(drawableSize.width/max(1,drawableSize.height))
         let projection: Float = 1/tan(fov*Float.pi/360)
         let style = weather.style
         let haze = Float(style.aerialExtinction)
@@ -354,7 +368,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let waypoint = flight.route.map { " · next "+$0.current.name } ?? ""
         let d=flight.instruments
         let warning=d.stallWarning ? " · STALL" : ""
-        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · [/] altitude · M/T weather/daylight · 1–5 camera\(coverage)"
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · [/] altitude · M/T weather/daylight · 1–7 camera\(coverage)"
     }
 }
 
