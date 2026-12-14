@@ -979,3 +979,37 @@ if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--airframe-anima
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(transformed))
 }
+
+if CommandLine.arguments.contains("--live-airframe-control-values") {
+    let cirrus=["Prop_Hub","Prop_BlurDisk","Aileron_L","Aileron_R","Elevator","Rudder","Flap_L","Flap_R","Yoke_L","Yoke_R","Throttle_Lever"]
+    let airbus:[(String,SIMD3<Double>)]=[("JetFlapL1",SIMD3(-2,0.3,0.4)),("JetFlapR1",SIMD3(2,0.3,0.4)),
+        ("JetRollR3",SIMD3(1,0.2,0.7)),("JetPitchL",SIMD3(-1,0.135,0.63)),("JetPitchR",SIMD3(1,0.135,0.63)),
+        ("JetYaw",SIMD3(0,1,0.478))]
+    var state=AirframeControls(),rows=[[Double]]()
+    for i in 0..<240 {
+        let n=Double(i),dt=i%9==0 ? 0 : i%7==0 ? 0.04 : 1.0/60
+        let next=AirframeControls.Input(dt:dt,elapsed:n*0.017,rpm:Double((i*173)%3200),throttle:Double(i%27)/26,
+            flaps:Double(i%7)/6,aileron:sin(n*0.25),elevator:cos(n*0.414),rudder:sin(n*0.52),
+            weather:i%3==0 ? .imcStorm : i%3==1 ? .thunderstorm : .skyClear,camera:i%2==0 ? .cockpit : .wing)
+        let effects=state.step(next)
+        var row=[state.shaft,effects.bladeOpacity,effects.blurOpacity,effects.tail,effects.nav,effects.landing]
+        for name in cirrus {let e=state.cirrus(name,rest:SIMD3(0.06,-0.02,0.14),input:next)!;row += [e.x,e.y,e.z]}
+        for (name,axis) in airbus {let q=state.airbus(name,axis:axis,input:next)!;row += [q.x,q.y,q.z,q.w]}
+        rows.append(row)
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}
+
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--airframe-control-pose" {
+    let model=try AirframeMesh.read(file:URL(fileURLWithPath:CommandLine.arguments[2]))
+    guard let aircraft=FlightAirframe(rawValue:CommandLine.arguments[3]) else {throw AirframeMesh.Issue.geometry}
+    var state=AirframeControls()
+    let u=AirframeControls.Input(dt:0.01,elapsed:0,rpm:2100,throttle:0.8,flaps:1,
+                                aileron:0.4,elevator:0.2,rudder:-0.13,weather:.goldenCumulus,camera:.chase)
+    _=state.step(u)
+    guard let matrices=model.controlledPose(profile:aircraft,input:u,state:state) else {throw AirframeMesh.Issue.geometry}
+    let result=matrices.map {m in
+        [m.x.x,m.x.y,m.x.z,m.y.x,m.y.y,m.y.z,m.z.x,m.z.y,m.z.z,m.origin.x,m.origin.y,m.origin.z]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(result))
+}

@@ -1,6 +1,19 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--inspect-airframe-rig" {
+    do {
+        guard let profile=FlightAirframe(rawValue:CommandLine.arguments[3]) else {throw AirframeMesh.Issue.geometry}
+        let model=try AirframeMesh.read(file:URL(fileURLWithPath:CommandLine.arguments[2]))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(model.rigCoverage(profile)))
+        print("")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--list-airframe-clips" {
     struct ClipInfo:Encodable {let name:String;let duration:Double}
     do {
@@ -351,6 +364,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
     private let animatedAircraft:AirframeMesh?,airframeClip:String?
+    private let controlRigEnabled:Bool
+    private var controlsRig=AirframeControls()
+    private var rigStatus=""
     private let pilotEye:SIMD3<Double>
     private var aircraftBuffer: MTLBuffer?
     private var aircraftDraws=[AirframePaintMetal.Draw]()
@@ -400,9 +416,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false) throws {
         self.terrainStream=terrainStream
-        self.airframeClip=airframeClip;animatedAircraft=airframeClip==nil ? nil : aircraft
+        self.airframeClip=airframeClip
+        animatedAircraft=(airframeClip != nil || controlRig) ? aircraft : nil
+        controlRigEnabled=controlRig
         pilotEye=aircraft?.pilotEye ?? SIMD3(0,1.12,0)
         geoAnchor=terrain?.anchor
         self.album=album
@@ -421,6 +439,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         flight=start;startingFlight=start
         startingWeather=useOriginalClouds ? .goldenCumulus : .skyClear
         super.init(frame: .zero, device: gpu)
+        if controlRig,let aircraft {
+            let coverage=aircraft.rigCoverage(profile)
+            rigStatus="\nControl rig: \(coverage.bound.count) bound, \(coverage.absent.count) missing"
+        }
         framebufferOnly=(album==nil)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
@@ -803,7 +825,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
             cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)))
-        let animated=airframeClip.flatMap {animatedAircraft?.pose(clip:$0,seconds:elapsed)}
+        let animated:[AirframeAffine]?
+        if controlRigEnabled,let animatedAircraft {
+            let u=AirframeControls.Input(dt:dt,elapsed:elapsed,rpm:flight.engine.rpm,throttle:flight.engine.throttle,
+                    flaps:flight.flapsActual,aileron:flight.lateral.aileron,elevator:flight.elevator,
+                    rudder:flight.lateral.rudder,weather:weather,camera:camera.mode)
+            _=controlsRig.step(u)
+            animated=animatedAircraft.controlledPose(profile:profile,input:u,state:controlsRig)
+        } else {animated=airframeClip.flatMap {animatedAircraft?.pose(clip:$0,seconds:elapsed)}}
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?) throws {
@@ -927,7 +956,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } ?? ""
         let d=flight.instruments
         let warning=(d.stallWarning ? " · STALL" : "")+(paused ? " · PAUSED" : "")
-        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)"
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)"
     }
 }
 
@@ -942,14 +971,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=24 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=26 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var destinationRoot:URL?, destinationID:String?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
-            var renderingRequested:Bool?
+            var renderingRequested:Bool?,controlRig=false
             var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
@@ -997,6 +1026,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--start-at" where geographicStart == nil:
                     guard let coordinates=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     geographicStart=coordinates
+                case "--airframe-rig" where !controlRig && args[i+1]=="enabled":
+                    controlRig=true
                 case "--airframe-clip" where airframeClip == nil:
                     airframeClip=args[i+1]
                 case "--airframe" where aircraft == nil:
@@ -1042,8 +1073,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory) : nil
             if let clip=airframeClip,aircraft?.pose(clip:clip,seconds:0)==nil {throw AirframeMesh.Issue.geometry}
+            if controlRig {
+                guard airframeClip==nil,let aircraft else {throw AirframeMesh.Issue.geometry}
+                guard !aircraft.rigCoverage(profile ?? .light).bound.isEmpty else {
+                    throw NSError(domain:"No compatible source aircraft control nodes. Use --inspect-airframe-rig to see missing nodes.",code:9)
+                }
+            }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig)
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             if let radioStation,let sound {view.showRadio(sound.selectStation(radioStation))}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),

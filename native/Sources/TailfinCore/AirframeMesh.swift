@@ -27,6 +27,7 @@ public struct AirframeMesh: Sendable {
     public let clips:[Clip]
     public let pilotEye:SIMD3<Double>?
     let restNodes:[Transform],restWorld:[AirframeAffine?],parents:[Int?],nodeOrder:[Int]
+    let nodeNames:[String?],hinges:[SIMD3<Double>?]
 
     public enum Issue: LocalizedError {
         case format, compression, geometry, limits
@@ -42,7 +43,15 @@ public struct AirframeMesh: Sendable {
 
     fileprivate struct Document: Decodable {
         struct Node: Decodable {
+            struct Hinge:Decodable {
+                let hinge:[Double]?
+                init(from decoder:Decoder) {
+                    struct Fields:Decodable {let hinge:[Double]?}
+                    hinge=(try? Fields(from:decoder))?.hinge
+                }
+            }
             let name:String?
+            let extras:Hinge?
             let mesh: Int?, children: [Int]?, translation: [Double]?, rotation: [Double]?
             let scale: [Double]?, matrix: [Double]?, skin: Int?
         }
@@ -319,7 +328,7 @@ public struct AirframeMesh: Sendable {
         }
         for i in root.nodes { try visit(i,[],[]) }
         guard !out.isEmpty else { throw Issue.geometry }
-        let identity=try Transform(Document.Node(name:nil,mesh:nil,children:nil,translation:nil,rotation:nil,scale:nil,matrix:nil,skin:nil))
+        let identity=try Transform(Document.Node(name:nil,extras:nil,mesh:nil,children:nil,translation:nil,rotation:nil,scale:nil,matrix:nil,skin:nil))
         var parsed=[Clip](),known=Set<String>(),totalKeys=0
         func clip(_ spec:Document.Animation,_ index:Int)throws -> Clip {
             let name=spec.name ?? "Clip "+String(index+1)
@@ -379,5 +388,11 @@ public struct AirframeMesh: Sendable {
         vertices=out;self.paints=paints;self.surfaces=surfaces
         clips=parsed;restNodes=nodeTransforms.map {$0 ?? identity}
         self.restWorld=restWorld;self.parents=parents;nodeOrder=order
+        nodeNames=d.nodes.map { $0.name }
+        hinges=d.nodes.map { node in
+            guard let h=node.extras?.hinge,h.count==3,h.allSatisfy({$0.isFinite && abs($0)<100_000}),
+                  hypot(hypot(h[0],h[1]),h[2])>1e-9 else {return nil}
+            return SIMD3(h[0],h[1],h[2])
+        }
     }
 }

@@ -75,6 +75,10 @@ extension AirframeMesh {
             case .scale: nodes[track.node].scale=point
             }
         }
+        return deformedSurfaces(nodes)
+    }
+
+    func deformedSurfaces(_ nodes:[Transform])->[AirframeAffine]? {
         var world=[AirframeAffine?](repeating:nil,count:nodes.count)
         for i in nodeOrder {
             let parent=parents[i].flatMap {world[$0]} ?? .identity
