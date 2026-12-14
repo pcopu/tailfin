@@ -197,8 +197,8 @@ command is an Apple-only source/texture smoke for staged raw, resolve and
 composite kernels. It verifies an 8×8 clear fixture stays unchanged and that synthetic normal and IMC clouds change the same texture chain. It does not open a window or
 load user scenery. This check is prepared, not run on the Linux development host.
 
-`python3 native/scripts/lint-metal-graph.py` checks vector types for all six
-staged cloud modules with a portable Clang resource shim and verifies the
+`python3 native/scripts/lint-metal-graph.py` checks vector types for all seven
+staged graphics modules with a portable Clang resource shim and verifies the
 Swift/Metal raw and resolve uniform layouts. This is not an Apple shader compile.
 
 The portable quality controller exactly matches 1,536 size fields and 83
@@ -209,6 +209,9 @@ for failure, stale-completion, resize and reset checks.
 
 `CloudRenderGraph` now binds all three stages to the scheduler and reallocates
 raw/resolve targets independently of drawable size. The caller must supply
-linear scene distance and both finished cloud caches. The interactive view
+linear scene distance and both finished cloud caches. `SceneDistanceEncoder`
+converts a stored one-sample reverse-Z depth texture to ray metres and a 115 km
+sky sentinel. The portable `TailfinReplay --scene-distance` checked 1,536
+projected rays and the zero-depth sky case. The interactive view
 continues to use the development renderer while Apple compilation and
 end-to-end graph presentation remain unverified.

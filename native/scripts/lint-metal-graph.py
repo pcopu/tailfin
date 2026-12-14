@@ -10,7 +10,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = root / "Sources/TailfinMetal"
 modules = ["CloudFieldMetal", "CloudCacheMetal", "CloudMoistureMetal", "CloudRawMetal",
-           "CloudTemporalMetal", "CloudCompositeMetal"]
+           "CloudTemporalMetal", "CloudCompositeMetal", "SceneDistanceMetal"]
 metal = "\n".join((source / (s + ".swift")).read_text().split('"""')[1] for s in modules)
 metal = re.sub(r"\s*\[\[[^\]]+\]\]", "", metal)
 metal = re.sub(r"\bkernel\s+", "", metal)
@@ -77,6 +77,9 @@ template<typename T,access A> struct texture2d {
     float4 read(uint2){return {0,0,0,1};}
     void write(float4,uint2){}
 };
+template<typename T,access A> struct depth2d {
+    float sample(sampler,float2,float){return 0.0f;}
+};
 template<typename T,access A> struct texture3d {
     uint get_width(){return 8;} uint get_height(){return 8;} uint get_depth(){return 4;}
     float4 sample(sampler,float3,float){return {0,0,0,1};}
@@ -88,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="tailfin-metal-types-") as temp:
     p = Path(temp) / "stages.cc"
     p.write_text(shim + metal)
     subprocess.run(["clang++","-std=c++17","-Werror","-fsyntax-only",str(p)],check=True)
-print("Portable Clang type-checked all six cloud stages (not Apple MSL).")
+print("Portable Clang type-checked all seven graphics stages (not Apple MSL).")
 
 def names_metal(module, name):
     body = re.search(fr"struct {name}\s*\{{([^}}]+)\}}", (source / (module + ".swift")).read_text()).group(1)

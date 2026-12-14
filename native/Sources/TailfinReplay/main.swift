@@ -591,3 +591,19 @@ if CommandLine.arguments.contains("--cloud-frame-schedule") {
     precondition(!enabled.allocate && !enabled.historyValid)
     print("Frame schedule verified single flight, stale fence, error/reset invalidation, and clear-once/resize.")
 }
+
+if CommandLine.arguments.contains("--scene-distance") {
+    var maximum=0.0
+    for i in 1...1536 {
+        let n=Double(i),z=0.08+n*47.3,lens=SIMD2(0.61+n/1000,1.17+n/1300)
+        let ndc=SIMD2(Double(i*37%113)/56-1,Double(i*47%199)/99-1)
+        let x=z*ndc.x/lens.x,y=z*ndc.y/lens.y
+        let gpuDepth=0.08/z,uv=SIMD2(ndc.x*0.5+0.5,0.5-ndc.y*0.5)
+        let expect=min(SceneDistance.sky,sqrt(x*x+y*y+z*z))
+        let actual=SceneDistance.fromReverseDepth(gpuDepth,uv:uv,lens:lens)
+        maximum=max(maximum,abs(expect-actual))
+    }
+    precondition(maximum<5e-11)
+    precondition(SceneDistance.fromReverseDepth(0,uv:SIMD2(0.3,0.7),lens:SIMD2(1,1))==SceneDistance.sky)
+    print("1536 projected ray distances and zero-depth sky verified; max metre delta \(maximum).")
+}
