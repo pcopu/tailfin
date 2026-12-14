@@ -12,7 +12,9 @@ import TailfinCore
     private let inputs=(0..<3).map {_ in NSTextField(string:"")}
     private let status=NSTextField(wrappingLabelWithString:""),save:NSButton
     private var selection:LocalHangar.Choice?
-    private let wing=NSImageView(frame:.zero)
+    private let wing=NSImageView(frame:.zero),fin=NSImageView(frame:.zero)
+    private let finStatus=NSTextField(labelWithString:"A350 tail texture · preview")
+    private var paintedFinKey:String?
     private var paintedWing:AircraftFinish.Scheme?
     private func t(_ key:String)->String {FlightLanguage.text(key,locale:locale)}
     private var matching:LocalHangar.Choice? {
@@ -31,7 +33,7 @@ import TailfinCore
             toggles[i].title=label;toggles[i].target=self;toggles[i].action=#selector(change)
             inputs[i].delegate=self;inputs[i].setAccessibilityLabel(label)
         }
-        wing.imageScaling = .scaleProportionallyDown
+        wing.imageScaling = .scaleProportionallyDown;fin.imageScaling = .scaleProportionallyDown
         wing.setAccessibilityLabel("A350 wing texture draft preview, not installed")
         reflect()
     }
@@ -56,6 +58,15 @@ import TailfinCore
         if aircraft.profile == .heavy,let scheme=AircraftFinish.Scheme(rawValue:draft.livery),scheme != paintedWing {
             wing.image=AirlinerWingPreview.raster(scheme)
             if wing.image != nil {paintedWing=scheme}
+        }
+        if aircraft.profile == .heavy,let finish=try? draft.finish(aircraft.profile) {
+            let key=finish.livery+"|"+(finish.airline.visible ? finish.airline.text.uppercased():"")
+            if key != paintedFinKey {
+                fin.image=AirlinerWingPreview.fin(finish);paintedFinKey=key
+            }
+            finStatus.stringValue=fin.image == nil ? "Custom tail lettering requires a prepared paint variant." : "A350 tail texture · preview"
+        } else {
+            fin.image=nil;paintedFinKey=nil
         }
         selection=matching
         save.isEnabled = !composing && draft.invalid.isEmpty
@@ -82,9 +93,14 @@ import TailfinCore
         let rows:[NSView]=inputs.indices.map{NSStackView(views:[toggles[$0],inputs[$0]])}
         let preview:[NSView]
         if aircraft.profile == .heavy {
-            wing.widthAnchor.constraint(equalToConstant:320).isActive=true
-            wing.heightAnchor.constraint(equalToConstant:160).isActive=true
-            preview=[NSTextField(labelWithString:"A350 wing texture only · preview"),wing]
+            wing.widthAnchor.constraint(equalToConstant:200).isActive=true
+            wing.heightAnchor.constraint(equalToConstant:100).isActive=true
+            fin.widthAnchor.constraint(equalToConstant:200).isActive=true
+            fin.heightAnchor.constraint(equalToConstant:100).isActive=true
+            let wingPanel=NSStackView(views:[NSTextField(labelWithString:"A350 wing texture · preview"),wing])
+            let finPanel=NSStackView(views:[finStatus,fin])
+            wingPanel.orientation = .vertical;finPanel.orientation = .vertical
+            preview=[NSStackView(views:[wingPanel,finPanel])]
         } else {preview=[]}
         let p=NSStackView(views:[swatch,actions]+rows+preview+[status])
         p.orientation = .vertical;p.alignment = .leading;p.spacing=9

@@ -578,6 +578,13 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-airliner-fin-recipe",
+   let scheme=AircraftFinish.Scheme(rawValue:CommandLine.arguments[2]) {
+    var draft=AircraftFinish.Draft(.factory(.heavy));draft.livery=scheme.rawValue
+    draft.airline = .init(CommandLine.arguments[3] != "-",CommandLine.arguments[3])
+    let tape=(try? draft.finish(.heavy)).flatMap(AirlinerFinPaint.draw)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(tape));exit(0)
+}
 if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-airliner-wing-recipe",
    let scheme=AircraftFinish.Scheme(rawValue:CommandLine.arguments[2]) {
     FileHandle.standardOutput.write(try JSONEncoder().encode(AirlinerWingPaint.draw(scheme)));exit(0)
