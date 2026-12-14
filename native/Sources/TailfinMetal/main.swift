@@ -585,6 +585,26 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-local-terra
         guard basis.rebase(at:SIMD2(30_000,0))==nil,
               let rebase=basis.rebase(at:SIMD2(35_000,12_000)) else {throw TerrainCascade.Issue.invalid}
         let next=try rebase.stage(old)
+        let altitude=4321.0
+        var flight=FixedWing(tuning:Fleet.lightCruise,position:SIMD3(35_000,altitude,12_000),yaw:1.3,altitude:altitude)
+        flight.setRoute([ScenicRoute.Waypoint("FRAME",37_000,15_000)])
+        let velocity=flight.velocity,yaw=flight.yaw
+        flight.shiftOrigin(rebase)
+        guard flight.position==SIMD3(0,altitude,0),flight.velocity==velocity,flight.yaw==yaw,
+              flight.route==nil else {throw TerrainCascade.Issue.invalid}
+        var render=TerrainRenderBasis()
+        render.shift(rebase)
+        guard let second=rebase.anchor.rebase(at:SIMD2(36_000,-4300)) else {throw TerrainCascade.Issue.invalid}
+        render.shift(second)
+        for p in [SIMD2<Double>.zero,SIMD2(33_300,-400),SIMD2(83_000,43_300)] {
+            let q=second.point(rebase.point(p)),inverse=render.source(q)
+            let difference=p-inverse
+            guard hypot(difference.x,difference.y)<1e-7 else {throw TerrainCascade.Issue.invalid}
+        }
+        let combined=try render.convert(old),stepped=try second.stage(next)
+        let difference=combined.far.mesh.origin-stepped.far.mesh.origin
+        guard hypot(difference.x,difference.y)<1e-7,combined.far.surface.rgba==stepped.far.surface.rgba
+        else {throw TerrainCascade.Issue.invalid}
         for (a,b) in zip([old.far,old.mid,old.detail],[next.far,next.mid,next.detail]) {
             guard let a,let b,a.mesh.heights==b.mesh.heights,a.surface.rgba==b.surface.rgba else {throw TerrainCascade.Issue.invalid}
         }
@@ -610,7 +630,13 @@ if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-rolling-cas
         guard before.far.mesh.origin==start.rings.far.mesh.origin else {throw TerrainCascade.Issue.invalid}
         let staged:[Double]
         if let first {
-            guard let newest=try await rolling.prepare(movement),
+            let cancelled=await Task {
+                withUnsafeCurrentTask {$0?.cancel()}
+                return await rolling.admit(first,at:movement.position)
+            }.value
+            let held=await rolling.snapshot()
+            guard !cancelled,held.far.mesh.origin==before.far.mesh.origin,
+                  let newest=try await rolling.prepare(movement),
                   !(await rolling.admit(first,at:movement.position)),
                   await rolling.admit(newest,at:movement.position) else {throw TerrainCascade.Issue.invalid}
             staged=[newest.rings.far.mesh.origin.x,newest.rings.mid?.mesh.origin.x ?? -1,
@@ -867,7 +893,7 @@ private enum Scene {
     #define CLOUD_FRAG_INPUTS
     #define CLOUD_ARGS
     #endif
-    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; float4 surface; float4 ocean; float4 waterSun; float4 waterSky; float4 waterHorizon; float4 waterWarm; };
+    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; float4 surface; float4 ocean; float4 waterSun; float4 waterSky; float4 waterHorizon; float4 waterWarm; float4 cloudOrigin; };
     struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; float localY; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct NodePose { float4 x,y,z,t,nx,ny,nz; };
@@ -1117,6 +1143,7 @@ private enum Scene {
             const float opacity=1-exp(-d*step*p.cloudCoverage.w);
             #else
             float edge=smoothstep(0.0f,0.15f,height)*(1-smoothstep(0.70f,1.0f,height));
+            q.xz+=p.cloudOrigin.xy;
             q.xz-=p.wind.xy*p.wind.z;
             float billow=float(noise.sample(tile,q*0.000077f).r);
             float detail=float(noise.sample(tile,q*0.00024f).r);
@@ -1307,7 +1334,7 @@ private enum Scene {
 @MainActor
 private final class FlightView: MTKView, MTKViewDelegate {
     private struct Uniforms {
-        var eye, forward, right, up, lens, grid, sun, fog, wind, cloudLayers, cloudStyle, cloudCoverage,surface,ocean,waterSun,waterSky,waterHorizon,waterWarm: SIMD4<Float>
+        var eye, forward, right, up, lens, grid, sun, fog, wind, cloudLayers, cloudStyle, cloudCoverage,surface,ocean,waterSun,waterSky,waterHorizon,waterWarm,cloudOrigin: SIMD4<Float>
     }
     private struct AircraftPose {
         var origin, forward, right, up: SIMD4<Float>
@@ -1356,7 +1383,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var cloudTexture: MTLTexture?
     private var baseTexture, weatherTexture, samplingTexture, detailTexture: MTLTexture?
     private var originalCloudField: CloudField?
-    private var weatherTravel=SIMD2<Double>.zero
+    private var weatherDisplacement=SIMD2<Double>.zero,cloudOrigin=SIMD2<Double>.zero
+    private var weatherTravel:SIMD2<Double> {weatherDisplacement+cloudOrigin}
     private let heroPosition:SIMD2<Double>
     private let cloudVolume = CloudVolume()
     private var depth: MTLDepthStencilState?
@@ -1389,7 +1417,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private struct WaterCloudUniform {var camera,layer,wind,nearPlacement,farPlacement,tint,lightColor,lightDir:SIMD4<Float>}
     private let tropicalOverride:Double?
     private var invalidateLayerHistory=false
-    private let geoAnchor:GeoAnchor?
+    private var geoAnchor:GeoAnchor?
+    private let startingAnchor:GeoAnchor?
+    private var renderBasis=TerrainRenderBasis()
     private var courseStart:TimedCourse?,course:TimedCourse?
     private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
     fileprivate func recordShowcase(_ take:ShowcasePreflight.Take,writer:ShowcaseVideoMetal,policy:ShowcaseExportPolicy) {
@@ -1492,7 +1522,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         animatedAircraft=(airframeClip != nil || controlRig) ? aircraft : nil
         controlRigEnabled=controlRig;self.materialOptics=materialOptics
         pilotEye=aircraft?.pilotEye ?? SIMD3(0,1.12,0)
-        geoAnchor=terrain?.anchor
+        geoAnchor=terrain?.anchor;startingAnchor=terrain?.anchor
         self.album=album
         self.flightSound=flightSound
         self.openingFlyby=openingFlyby
@@ -1839,7 +1869,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         camera.select(plan.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
         if let orbit=plan.orbit {_=camera.restore(orbit,mode:plan.camera)}
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=plan.subject
-        keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
+        keys.removeAll();weatherDisplacement = .zero;terrainIssue=false;nextStreamRequest=0
         photoStatus="\nRevisited photo location · camera controls restored"
         return true
     }
@@ -1912,7 +1942,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             oldSurface=nil;surfaceBlend=nil
         }
         openingFlyby=destination;initialMesh=mesh;initialSamples=samples;initialSurface=surface
-        weatherTravel = .zero;nextStreamRequest=0;terrainIssue=false
+        weatherDisplacement = .zero;nextStreamRequest=0;terrainIssue=false
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
         invalidateLayerHistory=true;harborRenderer?.invalidate();keys.removeAll()
         applyFlyby(destination)
@@ -1948,13 +1978,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         flight=startingFlight;weather=startingWeather;daylight = .midday
         resetGeneration+=1;atlasTask?.cancel();mesh=initialMesh;samples=initialSamples
         worldTask?.cancel()
+        renderBasis=TerrainRenderBasis();geoAnchor=startingAnchor;cloudOrigin = .zero
+        invalidateLayerHistory=true
         if let initialTerrainCascade,let rollingCascade {
             terrainCascade=initialTerrainCascade
             Task { await rollingCascade.reset(to:initialTerrainCascade.rings) }
         }
         surface=initialSurface;oldSurface=nil;surfaceBlend=nil
         terrainIssue=false;nextStreamRequest=0
-        paused=false;elapsed=0;flightRate=FlightPlaybackRate.standard;last=nil;weatherTravel = .zero;thunder=FlightThunder.Clock();lightningCell=nil
+        paused=false;elapsed=0;flightRate=FlightPlaybackRate.standard;last=nil;weatherDisplacement = .zero;thunder=FlightThunder.Clock();lightningCell=nil
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
         survey=SurveyCamera();surveySubject=nil
         keys.removeAll();flybySun=nil;flybyCoverage=nil
@@ -1970,20 +2002,46 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func resignFirstResponder() -> Bool { keys.removeAll(); return super.resignFirstResponder() }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
+    /// A frame boundary is the only place where a new world basis becomes visible.
+    private func shiftRollingOrigin() {
+        guard rollingCascade != nil,showcase==nil,worldTask==nil,!photographInFlight,
+              let gpu=device,let current=terrainCascade?.rings,
+              let shift=geoAnchor?.rebase(at:SIMD2(flight.position.x,flight.position.z))
+        else {return}
+        do {
+            let rings=try shift.stage(current)
+            let far=try SurfaceMetal(rings.far.surface,gpu:gpu)
+            let composite=try TerrainCascadeMetal(rings,gpu:gpu)
+            // All fallible allocations happen before the transaction.
+            renderBasis.shift(shift);geoAnchor=shift.anchor
+            flight.shiftOrigin(shift)
+            surveySubject=surveySubject.map { .init(point:shift.point($0.point),elevation:$0.elevation,fov:$0.fov) }
+            cloudOrigin+=shift.origin
+            thunder.shiftOrigin(shift)
+            if let center=lightningCell?.center {lightningCell?.center=shift.translated(center)}
+            terrainCascade=composite;surface=far;mesh=far.snapshot.mesh;samples=far.heights
+            invalidateLayerHistory=true
+        } catch {
+            worldStatus="\nWorld: origin shift unavailable · keeping last complete scene"
+        }
+    }
+
     private func prepareRollingCascade(around point:SIMD2<Double>,direction:SIMD2<Double>,now:Double) {
         guard let rollingCascade,worldTask==nil,now>=nextStreamRequest,let gpu=device else {return}
         nextStreamRequest=now+1.5
         let token=resetGeneration
-        let movement=RollingTerrainCascade.Movement(position:point,forward:direction,altitude:flight.position.y)
+        let basis=renderBasis
+        let movement=RollingTerrainCascade.Movement(position:basis.source(point),forward:direction,altitude:flight.position.y)
         worldTask=Task { [weak self] in
             defer {self?.worldTask=nil}
             do {
                 guard let candidate=try await rollingCascade.prepare(movement),
                       let self,self.resetGeneration==token,!Task.isCancelled else {return}
-                let far=try SurfaceMetal(candidate.rings.far.surface,gpu:gpu)
-                let composite=try TerrainCascadeMetal(candidate.rings,gpu:gpu)
+                let rings=try basis.convert(candidate.rings)
+                let far=try SurfaceMetal(rings.far.surface,gpu:gpu)
+                let composite=try TerrainCascadeMetal(rings,gpu:gpu)
                 let here=SIMD2(self.flight.position.x,self.flight.position.z)
-                guard await rollingCascade.admit(candidate,at:here),
+                guard await rollingCascade.admit(candidate,at:basis.source(here)),
                       self.resetGeneration==token,!Task.isCancelled else {return}
                 // No await between the complete GPU-buffer tuple assignments.
                 self.terrainCascade=composite;self.surface=far;self.mesh=far.snapshot.mesh;self.samples=far.heights
@@ -2061,6 +2119,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let writer=showcaseWriter,!writer.ready {return}
         let captureIndex=showcaseWriter?.next
         guard !hdrPolicy.inFlight,!(hdrPolicy.enabled && hdr?.canEncode==false) else {return}
+        shiftRollingOrigin()
         if invalidateLayerHistory {hdr?.resetHistory();invalidateLayerHistory=false}
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
@@ -2087,11 +2146,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let coverage=visible.clouds ? min(0.98,max(0.06,rawCoverage*style.coverageScale+style.coverageBias)) : 0
         let inCloud: Double
         if let originalCloudField {
-            weatherTravel+=SIMD2(style.windX,style.windZ)*dt
+            weatherDisplacement+=SIMD2(style.windX,style.windZ)*dt
             let sample=flight.position+SIMD3(weatherTravel.x,0,weatherTravel.y)
             inCloud=coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:heroPosition).w : 0
         } else {
-            inCloud=visible.clouds ? cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather) : 0
+            inCloud=visible.clouds ? cloudVolume.density(at:flight.position+SIMD3(cloudOrigin.x,0,cloudOrigin.y),elapsed:elapsed,weather:weather) : 0
         }
         let point=SIMD2(flight.position.x,flight.position.z)
         prepareRollingTerrain(around:point,now:now)
@@ -2291,7 +2350,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             surface:SIMD4(surface == nil ? 0 : 1,Float(blend == nil ? 1 : SurfaceTransition.weight(time)),0,0),
             ocean:SIMD4(layers.terrain ? 1 : 0,layers.ocean ? 1 : 0,Float(OceanReef.wind(SIMD2(style.windX,style.windZ))),Float(style.rainWetness)),
             waterSun:SIMD4(SIMD3<Float>((oceanPalette?.sun ?? .zero)*OceanReef.sunScale(elevation:oceanElevation,styleScale:style.sunIntensityScale)),0),waterSky:SIMD4(SIMD3<Float>(oceanPalette?.mid ?? .zero),0),
-            waterHorizon:SIMD4(SIMD3<Float>(oceanPalette?.horizon ?? .zero),0),waterWarm:SIMD4(SIMD3<Float>(oceanPalette?.warm ?? .zero),Float(tropical)))
+            waterHorizon:SIMD4(SIMD3<Float>(oceanPalette?.horizon ?? .zero),0),waterWarm:SIMD4(SIMD3<Float>(oceanPalette?.warm ?? .zero),Float(tropical)),
+            cloudOrigin:SIMD4(Float(cloudOrigin.x),Float(cloudOrigin.y),0,0))
         let animated:[AirframeAffine]?
         var materialEffects:AirframeControls.Effects?
         if controlRigEnabled,let animatedAircraft {

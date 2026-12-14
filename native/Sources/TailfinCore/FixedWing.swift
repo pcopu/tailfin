@@ -71,6 +71,13 @@ public struct FixedWing: Sendable {
         syncVelocity()
     }
 
+    /// The upstream active actor translates without changing kinematics and
+    /// leaves a scenic tour for heading hold in the new local world.
+    public mutating func shiftOrigin(_ shift:TerrainOriginRebase) {
+        if route != nil {heading=lateral.trackYaw;route=nil}
+        position=shift.translated(position)
+    }
+
     /// A fresh scenic departure starts at the regional minimum safe altitude, not below it.
     public static func departure(tuning:FixedWingTuning, point:SIMD2<Double>, yaw:Double,
                                  altitude:Double, waypoints:[ScenicRoute.Waypoint],

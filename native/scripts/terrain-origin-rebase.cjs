@@ -22,5 +22,5 @@ try{
  for(const [x,y,u,v,h,q] of rows){
   const p=original(x,y);assert(Math.abs(p.x-u)<1e-6);assert(Math.abs(p.z-v)<1e-6);assert(Math.abs(h-q)<1e-7);
  }
- console.log('Pinned >30 km dateline rebase, complete far/mid/detail byte preservation and constant terrain heights at reprojected points');
+ console.log('Pinned >30 km dateline rebase, complete far/mid/detail byte preservation, portable flight state and composed provider-basis invariants');
 }finally {fs.rmSync(root,{recursive:true,force:true});}
