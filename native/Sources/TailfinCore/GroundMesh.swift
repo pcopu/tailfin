@@ -9,7 +9,10 @@ public struct GroundMesh: Sendable {
 
     public init?(count: Int, spacing: Double, origin: SIMD2<Double>,
                  sample: (SIMD2<Double>) -> Double?) {
-        guard (2...257).contains(count), spacing.isFinite, (20...1000).contains(spacing),
+        self.init(count:count,spacing:spacing,origin:origin,minimumSpacing:20,sample:sample)
+    }
+    init?(count:Int,spacing:Double,origin:SIMD2<Double>,minimumSpacing:Double,sample:(SIMD2<Double>)->Double?) {
+        guard (2...257).contains(count), spacing.isFinite, (minimumSpacing...1000).contains(spacing),
               origin.x.isFinite, origin.y.isFinite else { return nil }
         var heights = [Float]()
         heights.reserveCapacity(count * count)

@@ -578,6 +578,51 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-adaptive-terrain-stream"] {
+    do {
+        guard let anchor=GeoAnchor(latitude:78.22,longitude:15.65) else {throw TerrainCascade.Issue.invalid}
+        let rgb=Data(Array(repeating:[UInt8(128),120,0],count:65_536).flatMap {$0})
+        let stream=try SurfaceStream(anchor:anchor,spacing:100,count:33,budget:48,source:{ key in
+            key.address.zoom<=10 ? rgb:nil
+        })
+        let local=SurfaceStream.Level(dem:4,color:4)
+        let farStream=try SurfaceStream(anchor:anchor,spacing:859.375,count:257,source:{_ in rgb})
+        let origin=SIMD2<Double>.zero
+        let loaded=try await farStream.request(at:origin,base:local)
+        guard let far=TerrainCascade.Ring(loaded.surface) else {throw TerrainCascade.Issue.invalid}
+        let starting=try TerrainCascade(far:far,mid:nil,detail:nil)
+        let actor=RollingTerrainCascade(initial:starting,adaptive:{i,center,snap,span,levels in
+            guard i>0 else {return nil}
+            return try await stream.adaptive(at:center,snap:snap,window:span,levels:levels).flatMap {TerrainCascade.Ring($0)}
+        },read:{_,_,_ in nil})
+        let demo=RollingTerrainCascade.Movement(position:origin,forward:SIMD2(1,0),altitude:800,width:520,
+            latitude:78.22,survey:SIMD2(860,0))
+        guard let mid=try await actor.prepare(demo,now:2.0),mid.rings.mid?.span==64_000,
+              mid.rings.mid?.surface.level.color ?? 99 <= 10,
+              await actor.snapshot().mid==nil,
+              await actor.admit(mid,at:origin),
+              let macro=try await actor.prepare(demo,now:2.2),macro.rings.detail?.span==920,
+              macro.rings.detail?.surface.level.color ?? 99 <= 10,
+              await actor.snapshot().detail==nil,await actor.admit(macro,at:origin),
+              let color=macro.rings.detail?.surface.rgba.prefix(4),Array(color)==[128,120,0,255],
+              macro.rings.height(at:SIMD2(832,0))==120 else {throw TerrainCascade.Issue.invalid}
+        let wide=RollingTerrainCascade.Movement(position:origin,forward:SIMD2(1,0),altitude:18_000,
+            latitude:78.22)
+        guard try await actor.prepare(wide,now:2.3)==nil,
+              await actor.snapshot().detail?.span==920,
+              let larger=try await actor.prepare(wide,now:3.2),larger.rings.detail?.span==28_000,
+              await actor.admit(larger,at:origin) else {throw TerrainCascade.Issue.invalid}
+        print("Paired high-latitude offline sources; mid first, macro then wide with actual coarse levels, previous admitted coverage held between cadence gates")
+        exit(0)
+    } catch {FileHandle.standardError.write(Data("Adaptive fixture: \(error)\n".utf8));exit(1)}
+}
+if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-adaptive-terrain-layout" {
+    let args=CommandLine.arguments
+    if let latitude=Double(args[2]),let altitude=Double(args[3]),let width=Double(args[4]),
+       let layout=AdaptiveTerrainLayout(latitude:latitude,profile:SurfaceDetail.profile(altitude:altitude,frameWidth:width)),
+       let bytes=try? JSONEncoder().encode(layout) {FileHandle.standardOutput.write(bytes);exit(0)}
+    exit(1)
+}
 if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-local-terrain-rebase" {
     do {
         let source=try await LocalTerrainCascade.load(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
@@ -1395,6 +1440,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var terrainCascade:TerrainCascadeMetal?
     private var initialTerrainCascade:TerrainCascadeMetal?
     private let rollingCascade:RollingTerrainCascade?
+    private let adaptiveCascades:Bool
     private let terrainClipmap:TerrainClipmapMetal?
     private let nightLights:NightEmissionMetal?
     private let terrainPlaceholder:MTLTexture
@@ -1500,7 +1546,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false) throws {
         self.terrainStream=terrainStream
         self.wingSpill=wingSpill
         self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean;self.distantOcean=distantOcean;self.tropicalOverride=tropicalOverride;self.waterReflections=waterReflections
@@ -1508,7 +1554,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let admittedCascade=try terrainCascade.map {try TerrainCascadeMetal($0,gpu:gpu)}
         self.terrainCascade=admittedCascade
         self.initialTerrainCascade=admittedCascade
-        self.rollingCascade=rollingCascade
+        self.rollingCascade=rollingCascade;self.adaptiveCascades=adaptiveCascades
         self.terrainClipmap=clipmap ? try TerrainClipmapMetal(gpu:gpu) : nil
         self.nightLights=nasaNight ? try NightEmissionMetal(device:gpu) : nil
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
@@ -2026,12 +2072,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
 
-    private func prepareRollingCascade(around point:SIMD2<Double>,direction:SIMD2<Double>,now:Double) {
+    private func prepareRollingCascade(around point:SIMD2<Double>,direction:SIMD2<Double>,now:Double,lens:(SIMD2<Double>,Double)?) {
         guard let rollingCascade,worldTask==nil,now>=nextStreamRequest,let gpu=device else {return}
-        nextStreamRequest=now+1.5
+        nextStreamRequest=now+(adaptiveCascades ? 0.18:1.5)
         let token=resetGeneration
         let basis=renderBasis
-        let movement=RollingTerrainCascade.Movement(position:basis.source(point),forward:direction,altitude:flight.position.y)
+        let movement=RollingTerrainCascade.Movement(position:basis.source(point),forward:direction,altitude:flight.position.y,
+            width:adaptiveCascades ? lens?.1 ?? .infinity:.infinity,
+            latitude:adaptiveCascades ? geoAnchor.flatMap {$0.coordinates(at:$0.center)?.x}:nil,
+            survey:adaptiveCascades ? lens.map {basis.source($0.0)}:nil)
         worldTask=Task { [weak self] in
             defer {self?.worldTask=nil}
             do {
@@ -2190,6 +2239,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let body=SIMD3<Float>(flight.position)
         let eye, forward, right, up: SIMD3<Float>
         let fov: Float
+        var terrainLens:(SIMD2<Double>,Double)?
         let aspect=Float(drawableSize.width/max(1,drawableSize.height))
         if cockpit {
             let d=flight.instruments
@@ -2209,6 +2259,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             right=SIMD3<Float>(pose.right)
             up=SIMD3<Float>(pose.up)
             fov=Float(pose.fov)
+            let focus=pose.eye+pose.forward*pose.focus
+            terrainLens=(SIMD2(focus.x,focus.z),2*pose.focus*tan(pose.fov*Double.pi/360)*max(1,Double(aspect)))
         } else {
             let pose=exterior.pose(input:camera,heavy:profile == .heavy,position:flight.position,yaw:flight.yaw,
                 pitch:flight.pitch,bank:flight.bank,elapsed:elapsed,dt:dt,elevation:elevation)
@@ -2276,7 +2328,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 localCloud:rainLocalCloud,rain:amount,clouds:visible.clouds,imc:visible.imc,effects:layers.weatherEffects,
                 cockpit:cockpit,weatherJump:jump,fov:Double(fov),height:Double(drawableSize.height))
         }
-        prepareRollingCascade(around:point,direction:SIMD2(Double(forward.x),Double(forward.z)),now:now)
+        let horizontal=SIMD2(Double(forward.x),Double(forward.z))
+        let divisor=adaptiveCascades ? max(0.68,hypot(horizontal.x,horizontal.y)):1
+        prepareRollingCascade(around:point,direction:horizontal/divisor,now:now,lens:terrainLens)
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)
         let light=flybySun.map(Daylight.direction(for:)) ?? daylight.direction
@@ -2705,7 +2759,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
-            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,cascadeMotion=false
+            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,cascadeMotion=false,adaptiveCascades=false
             var rollingCascade:RollingTerrainCascade?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?
@@ -2723,6 +2777,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
                 case "--city-shadows" where !cityShadows && args[i+1]=="experimental":cityShadows=true
+                case "--terrain-cascade-tiers" where !adaptiveCascades && args[i+1]=="experimental":adaptiveCascades=true
                 case "--terrain-cascade-motion" where !cascadeMotion && args[i+1]=="experimental":cascadeMotion=true
                 case "--terrain-clipmap" where !clipmap && args[i+1]=="experimental":
                     clipmap=true
@@ -2893,7 +2948,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 }
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
-            if (clipmap || cascadeMotion) && cascadeDirectory==nil {throw TerrainCascade.Issue.invalid}
+            if adaptiveCascades && !cascadeMotion || (clipmap || cascadeMotion) && cascadeDirectory==nil {throw TerrainCascade.Issue.invalid}
             if let cascadeDirectory {
                 guard terrain==nil,worldDirectory==nil,streamDirectory==nil,destinationRoot==nil,hubRoot==nil,
                       destinationID==nil,atlasFile==nil,photoID==nil,!localOcean,!waterReflections,harborFile==nil
@@ -2901,7 +2956,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let stage=try await LocalTerrainCascade.load(cascadeDirectory,start:geographicStart)
                 terrain=OfflineTerrain.SceneData(anchor:stage.anchor,mesh:stage.rings.far.mesh,spawn:stage.origin,yaw:0,route:[],region:nil)
                 worldInitial=stage.rings.far.surface;cascades=stage.rings
-                if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage)}
+                if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage,adaptive:adaptiveCascades)}
             }
             if tileCacheParent != nil && worldDirectory==nil {throw LocalTileDiskCache.Issue.path}
             if let worldDirectory {
@@ -3030,7 +3085,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}

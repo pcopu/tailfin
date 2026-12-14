@@ -45,13 +45,14 @@ public actor SurfaceStream {
         try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,budgetFallbacks:budgetFallbacks,source:source)
     }
     public func cancelPending() {generation &+= 1}
-    private func footprint(_ point:SIMD2<Double>,snap:Double?=nil)throws -> (SIMD2<Double>,SIMD2<Double>) {
+    private func footprint(_ point:SIMD2<Double>,snap:Double?=nil,window:Double?=nil)throws -> (SIMD2<Double>,SIMD2<Double>) {
         guard point.x.isFinite,point.y.isFinite else {throw Issue.invalid}
         let step=snap ?? Double(count/4)*spacing
         guard step.isFinite,step>=1 else {throw Issue.invalid}
         let c=snap==nil ? SIMD2((point.x/step).rounded(),(point.y/step).rounded())*step
             : SIMD2(floor(point.x/step+0.5),floor(point.y/step+0.5))*step
-        let span=Double(count-1)*spacing*0.5
+        let span=(window ?? Double(count-1)*spacing)*0.5
+        guard span.isFinite,(4...110_000).contains(span) || window==nil else {throw Issue.invalid}
         return (c-SIMD2(repeating:span),c+SIMD2(repeating:span))
     }
     private func keys(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level)throws -> [Key] {
@@ -82,7 +83,7 @@ public actor SurfaceStream {
                 if let current,current.mesh.origin==origin,current.level==level {
                     return Result(surface:current,status:detail==level && rank==0 && level != base ? .detail : .base)
                 }
-                let made=try await assemble(origin:origin,end:end,level:level,ticket:ticket)
+                let made=try await assemble(origin:origin,end:end,level:level,ticket:ticket,spacing:spacing,grid:count)
                 try check(ticket)
                 current=made
                 return Result(surface:made,status:detail==level && rank==0 && level != base ? .detail : .base)
@@ -94,11 +95,30 @@ public actor SurfaceStream {
         if let current,current.mesh.height(at:point) != nil {return Result(surface:current,status:.retained)}
         throw Issue.uncovered
     }
+    public func adaptive(at point:SIMD2<Double>,snap:Double,window:Double,levels:[Level])async throws->Snapshot? {
+        let (origin,end)=try footprint(point,snap:snap,window:window)
+        let minimum=Int(ceil(window/1000))+1
+        let grid=max(129,count,minimum+(minimum%2==0 ? 1:0))
+        let sampleSpacing=window/Double(grid-1)
+        generation &+= 1;let ticket=generation
+        for level in levels.prefix(72) {
+            try check(ticket)
+            guard (try? keys(origin:origin,end:end,level:level)) != nil else {continue}
+            if let current,current.mesh.origin==origin,current.mesh.spacing==sampleSpacing,current.level==level {return current}
+            do {
+                let staged=try await assemble(origin:origin,end:end,level:level,ticket:ticket,spacing:sampleSpacing,grid:grid)
+                try check(ticket)
+                current=staged
+                return staged
+            } catch {try check(ticket)}
+        }
+        return nil
+    }
     private func check(_ ticket:UInt64)throws {
         try Task.checkCancellation()
         guard generation==ticket else {throw Issue.stale}
     }
-    private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64)async throws -> Snapshot {
+    private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64,spacing:Double,grid:Int)async throws -> Snapshot {
         var heights=[EarthElevation.Key:TerrariumTile](),image=[TerrainStream.Address:Data]()
         for key in try keys(origin:origin,end:end,level:level) {
             try check(ticket)
@@ -117,10 +137,10 @@ public actor SurfaceStream {
             } else {image[key.address]=bytes}
         }
         guard let sampler=EarthElevation(zoom:level.dem,tiles:heights),
-              let mesh=GroundMesh(count:count,spacing:spacing,origin:origin,sample:{sampler.height(world:$0,anchor:anchor)})
+              let mesh=GroundMesh(count:grid,spacing:spacing,origin:origin,minimumSpacing:3,sample:{sampler.height(world:$0,anchor:anchor)})
         else {throw Issue.uncovered}
-        var rgba=[UInt8]();rgba.reserveCapacity(count*count*4)
-        for y in 0..<count {for x in 0..<count {
+        var rgba=[UInt8]();rgba.reserveCapacity(grid*grid*4)
+        for y in 0..<grid {for x in 0..<grid {
             let p=origin+SIMD2(Double(x),Double(y))*spacing
             guard let coord=anchor.tileFraction(world:p,zoom:level.color),
                   let color=Self.color(coord,zoom:level.color,tiles:image) else {throw Issue.uncovered}

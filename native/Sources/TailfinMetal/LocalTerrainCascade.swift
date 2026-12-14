@@ -7,7 +7,7 @@ enum LocalTerrainCascade {
         let rings:TerrainCascade,anchor:GeoAnchor,origin:SIMD2<Double>
         let loaded:[Bool]
     }
-    static func rolling(_ root:URL,initial:Prepared)throws -> RollingTerrainCascade {
+    static func rolling(_ root:URL,initial:Prepared,adaptive:Bool=false)throws -> RollingTerrainCascade {
         let u=root.standardizedFileURL
         guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
         let inputs:[LocalSurfaceInput?]=try ["far","mid","detail"].enumerated().map { i,name in
@@ -22,7 +22,14 @@ enum LocalTerrainCascade {
             else {throw TerrainCascade.Issue.invalid}
             return source
         }
-        return RollingTerrainCascade(initial:initial.rings,read:{ index,center,snap in
+        let adaptiveRead:RollingTerrainCascade.AdaptiveSource?
+        if adaptive {
+            adaptiveRead={ index,center,snap,window,levels in
+                guard let source=inputs[index] else {return nil}
+                return try await source.stream.adaptive(at:center,snap:snap,window:window,levels:levels).flatMap {TerrainCascade.Ring($0)}
+            }
+        } else {adaptiveRead=nil}
+        return RollingTerrainCascade(initial:initial.rings,adaptive:adaptiveRead,read:{ index,center,snap in
             guard let source=inputs[index] else {return nil}
             do {
                 let staged=try await source.stream.request(at:center,base:source.base,detail:index==2 ? source.detail:nil,snap:snap)
