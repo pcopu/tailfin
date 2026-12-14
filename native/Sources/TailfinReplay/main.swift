@@ -227,3 +227,8 @@ if CommandLine.arguments.contains("--survey-camera") {
     precondition(abs(e.forward.y+1)<1e-10 && e.focus.isFinite)
     print("Verified survey target, free-view release, nadir and exact two-subject screen placement.")
 }
+
+if CommandLine.arguments.contains("--cloud-texture-bytes") {
+    FileHandle.standardOutput.write(Data(CloudTextures.baseRGBA()))
+    FileHandle.standardOutput.write(Data(CloudTextures.weatherRGBA()))
+}

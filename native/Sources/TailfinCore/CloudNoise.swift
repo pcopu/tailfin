@@ -2,7 +2,7 @@
 import Foundation
 
 public enum CloudNoise {
-    private struct Generator {
+    struct Generator {
         var seed: UInt32
         mutating func next() -> Float {
             seed &+= 0x6d2b79f5

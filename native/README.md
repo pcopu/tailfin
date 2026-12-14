@@ -39,7 +39,9 @@ type checking, MSL compilation, and rendering remain separate checks.
   the pinned TypeScript source.
 - 124 weather/daylight preset parameters matched exactly. 41,867 stored Worley
   noise samples matched the upstream Float32 voxel bits exactly before GPU
-  texture conversion. The development pass uses a simplified integrator.
+  texture conversion. The CPU port also generates the complete 96³ RGBA base
+  volume and 256² RGBA weather map with all 3,801,088 bytes matching the
+  original; the development Metal pass does not consume those textures yet.
 - 3,360 lateral readings matched exactly across 480 sequential steps.
 - 3,600 propulsion readings matched exactly across 720 sequential steps.
 - 532 altitude/atmosphere values and 378 altitude modes matched exactly.

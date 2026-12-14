@@ -132,3 +132,20 @@ const geo=['swiss-alps','norwegian-fjords','sf-bay'].map(id=>{
 });
 assert.deepEqual(run('--regions'),geo);
 console.log('21 regional anchor, origin and spawn values match exactly.');
+
+const fullCloudSource=read('src/atmosphere/cloud-noise.ts');
+const cloudOracle=new Function(`
+class Storage { constructor(data) { this.data=data; } }
+const THREE={DataTexture:Storage,Data3DTexture:Storage,MathUtils:{smoothstep(v,a,b) {
+  const t=Math.min(1,Math.max(0,(v-a)/(b-a))); return t*t*(3-2*t);
+}}};
+const NOISE_3D_SIZE=96,DETAIL_3D_SIZE=64,WEATHER_TEX_SIZE=256;
+`+strip(noImports(fullCloudSource))+';return {createCloudNoise3DTexture,createWeatherMapTexture}')();
+const base=cloudOracle.createCloudNoise3DTexture().data;
+const map=cloudOracle.createWeatherMapTexture().bytes;
+const swiftCloud=execFileSync('swift',['run','-c','release','--package-path','native','TailfinReplay','--cloud-texture-bytes'],
+  {cwd:root,maxBuffer:8*1024*1024});
+assert.equal(swiftCloud.length,base.length+map.length);
+assert(swiftCloud.subarray(0,base.length).equals(Buffer.from(base)));
+assert(swiftCloud.subarray(base.length).equals(Buffer.from(map)));
+console.log(base.length+' base-noise bytes and '+map.length+' weather-map bytes match exactly.');
