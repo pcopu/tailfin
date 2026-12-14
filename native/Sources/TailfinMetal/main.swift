@@ -709,10 +709,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var lightningCell:LightningChannel.Cell?
     private let album:FlightAlbum?
     private var photographRequested=false,photographInFlight=false
+    private var shutter=LightningShutter()
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · Y handling · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · Shift+U audio mix · B radio · −/= radio volume")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · Y handling · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · Shift+K flash · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · Shift+U audio mix · B radio · −/= radio volume")
     fileprivate var handling=FlightHandling(),handlingURL:URL?
     private var last: TimeInterval?
     private var elapsed = 0.0
@@ -938,8 +939,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 do {try flightSound.toggle()} catch {photoStatus="\nAudio unavailable: "+error.localizedDescription}
                 return
             }
-            if event.keyCode==40,album != nil,!photographInFlight {
-                photographRequested=true
+            if event.keyCode==40,!event.modifierFlags.contains(.control),album != nil {
+                if event.modifierFlags.contains(.shift) {
+                    switch shutter.toggle(available:flashShutterAvailable) {
+                    case .waiting: photoStatus="\nWaiting for a lightning frame"
+                    case .cancelled: photoStatus="\nLightning shutter disarmed"
+                    case .unavailable: photoStatus="\nLightning shutter needs active storm lightning and full flashes"
+                    }
+                } else if !photographInFlight {photographRequested=true}
                 return
             }
             if event.keyCode==9,let album {
@@ -1055,7 +1062,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let anchor=geoAnchor,let mesh,
               let plan=try? FlightAlbum.revisit(photo,anchor:anchor,mesh:mesh,aircraft:profile)
         else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
-        course=nil;thunder=FlightThunder.Clock();lightningCell=nil;flightSound?.clearThunder(stop:true)
+        course=nil;shutter.cancel();thunder=FlightThunder.Clock();lightningCell=nil;flightSound?.clearThunder(stop:true)
         resetGeneration+=1
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
         weather=plan.weather;daylight=plan.daylight
@@ -1084,7 +1091,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         surveySubject=flyby.subject
     }
 
+    private var flashShutterAvailable:Bool {
+        stormVisual && hdrPolicy.enabled && !reducedFlashes && (weather == .thunderstorm || weather == .imcStorm)
+    }
+
     private func resetFlight() {
+        shutter.cancel()
         if let flightSound {
             flightSound.clearThunder(stop:true)
             _=flightSound.selectStation(.off)
@@ -1390,6 +1402,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.endEncoding()
         }
         var submitted=command
+        var presentedLight=0.0
         var useLegacy=true
         if let hdr,let hdrScenePSO,let hdrSkyPSO,case .experimental(let ticket)=hdrPolicy.begin() {
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
@@ -1407,11 +1420,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 wind:weatherTravel,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
                 portPosition:.zero,starboardPosition:.zero,lightning:transient?.intensity ?? 0,strobe:0,wingLights:0)
             do {
-                guard try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
+                guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:heroPosition,quality:.balanced,flash:transient,renderScene:{ target,palette in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette)
-                }) != nil else {throw CloudRenderGraph.Issue.encoder}
-                useLegacy=false
+                }) else {throw CloudRenderGraph.Issue.encoder}
+                presentedLight=work.presentedLight;useLegacy=false
                 command.addCompletedHandler { [weak self] result in
                     let ok=result.status == .completed
                     Task { @MainActor in
@@ -1435,6 +1448,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
             do {try render(submitted,pass,pipeline,skyPipeline,aircraftPipeline,nil)}
             catch {showcaseWriter?.fail(error);return}
         }
+        let wasArmed=shutter.armed
+        let triggered=shutter.present(intensity:presentedLight,available:flashShutterAvailable,paused:paused,
+                                      cleanCapture:showcase != nil,presented:!useLegacy,
+                                      busy:photographInFlight || photographRequested)
+        if triggered == .capture {photographRequested=true}
+        else if triggered == .busy {photoStatus="\nLightning shutter disarmed: a photo is already being saved"}
+        else if wasArmed && !shutter.armed {photoStatus="\nLightning shutter disarmed"}
         if photographRequested,let album {
             photographRequested=false
             let location=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))

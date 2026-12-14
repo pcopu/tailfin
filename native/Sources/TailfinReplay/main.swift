@@ -199,6 +199,30 @@ if CommandLine.arguments.count>=3 && CommandLine.arguments[1]=="--flight-hub-lan
     print(chosen);exit(0)
 }
 
+if CommandLine.arguments.contains("--lightning-shutter-policy") {
+    let marks=[0.0,0.359999,0.36,0.5,1.0,0.0]
+    var reports=[[[Int]]]()
+    for config in 0..<16 {
+        var shutter=LightningShutter()
+        if config != 1 {_=shutter.toggle(available:config != 2)}
+        if config==3 {_=shutter.toggle(available:true)}
+        var steps=[[Int]]()
+        for (i,light) in marks.enumerated() {
+            let visible = !(config==4 && i>=1)
+            let paused=config==5 && (2...3).contains(i)
+            let clean=config==6 && i==1
+            let shown = !(config==7 && i<4) && !(config==9)
+            let occupied=config==8 && i==2 || config==10
+            if config==11 && i==4 {_=shutter.toggle(available:true)}
+            if config==12 && i==1 {shutter.cancel()}
+            let actual=shutter.present(intensity:light,available:visible,paused:paused,cleanCapture:clean,presented:shown,busy:occupied)
+            steps.append([actual == .capture ? 1 : actual == .busy ? 2 : 0,shutter.armed ? 1 : 0])
+        }
+        reports.append(steps)
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(reports));exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

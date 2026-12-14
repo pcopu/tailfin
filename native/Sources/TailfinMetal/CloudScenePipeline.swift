@@ -14,6 +14,7 @@ import TailfinCore
     enum Issue:Error {case texture}
 
     struct Work {
+        let presentedLight:Double
         fileprivate let rawSerial:UInt64?
         fileprivate let cacheSerial:UInt64?
     }
@@ -86,7 +87,7 @@ import TailfinCore
             try note(.display)
             guard order.complete else {throw CloudRenderGraph.Issue.layout}
             try targets.encodeDisplay(command:command,image:buffer.scene,drawable:drawable)
-            return Work(rawSerial:nil,cacheSerial:nil)
+            return Work(presentedLight:0,rawSerial:nil,cacheSerial:nil)
         }
         let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
@@ -121,7 +122,7 @@ import TailfinCore
             try note(.display)
             guard order.complete else {throw CloudRenderGraph.Issue.layout}
             try targets.encodeDisplay(command:command,image:image,drawable:drawable)
-            return Work(rawSerial:graphTicket,cacheSerial:baked.ticket)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,rawSerial:graphTicket,cacheSerial:baked.ticket)
         } catch {
             if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
             if let graphTicket {clouds.abandon(serial:graphTicket)}
