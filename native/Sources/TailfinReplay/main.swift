@@ -127,3 +127,24 @@ if CommandLine.arguments.contains("--preview-airframes") {
         print("\(profile.rawValue): \(vertices.count/3) preview triangles; half-span \(extent) m")
     }
 }
+
+if CommandLine.arguments.contains("--cockpit") {
+    var input=CameraInput(), rig=CockpitCamera()
+    input.select(.cockpit,cockpitPitchDegrees:-4.5)
+    let origin=SIMD3<Double>(35,5000,-85)
+    func pose(_ dt:Double,_ load:Double = 1,_ throttle:Double = 0.78) -> CockpitCameraPose {
+        rig.step(dt:dt,elapsed:0,turbulence:0,inCloud:0,load:load,throttle:throttle,
+                 position:origin,yaw:0,pitch:0,bank:0,input:input)
+    }
+    let start=pose(0), p = -4.5 * Double.pi/180
+    precondition(abs(start.forward.y-sin(p))<1e-14)
+    precondition(abs(start.eye.y-5000.08)<1e-10)
+    input.drag(horizontal:20,vertical:10)
+    let dt=1.0/60, amount=1-exp(-14*dt), h=1-exp(-10*dt)
+    let moved=pose(dt,2.4,1)
+    precondition(abs(moved.forward.x-sin(0.084*amount)*cos(p-0.036*amount))<1e-14)
+    precondition(abs(moved.forward.y-sin(p-0.036*amount))<1e-14)
+    precondition(abs(moved.eye.y-(5000.08-0.022*h))<1e-10)
+    precondition(abs(moved.eye.z-(origin.z-0.03+(1-0.78)*0.008*h))<1e-12)
+    print("Verified cockpit look sign, dome basis, head inertia and two damping rates.")
+}

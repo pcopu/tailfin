@@ -74,7 +74,7 @@ public struct ExteriorCamera: Sendable {
         return ExteriorCameraPose(eye:camera,target:position+aim,up:up,fovDegrees:fov)
     }
 
-    private static func rotate(_ v: SIMD3<Double>,_ y: Double,_ p: Double,_ r: Double) -> SIMD3<Double> {
+    static func rotate(_ v: SIMD3<Double>,_ y: Double,_ p: Double,_ r: Double) -> SIMD3<Double> {
         // Intrinsic YXZ orientation, applied to a vector from right to left.
         let a=SIMD3(v.x*cos(r)-v.y*sin(r),v.x*sin(r)+v.y*cos(r),v.z)
         let b=SIMD3(a.x,a.y*cos(p)-a.z*sin(p),a.y*sin(p)+a.z*cos(p))

@@ -154,6 +154,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var daylight = Daylight.midday
     private var camera = CameraInput()
     private var exterior = ExteriorCamera()
+    private var cockpitCamera = CockpitCamera()
     private let hud = NSTextField(labelWithString: "")
     private var flight: FixedWing
     private let profile: FlightAirframe
@@ -237,7 +238,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard !event.isARepeat else { return }
         switch event.keyCode {
         case 18: camera.select(.chase)
-        case 19: camera.select(.cockpit,cockpitPitchDegrees:profile.cockpitPitchDegrees); exterior = ExteriorCamera()
+        case 19: camera.select(.cockpit,cockpitPitchDegrees:profile.cockpitPitchDegrees); exterior = ExteriorCamera(); cockpitCamera = CockpitCamera()
         case 20: camera.select(.wing)
         case 21: camera.select(.airToAir)
         case 23: camera.select(.valley)
@@ -287,13 +288,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let eye, forward, right, up: SIMD3<Float>
         let fov: Float
         if cockpit {
-            let y=Float(flight.yaw+camera.cockpitYaw)
-            let pitch=Float(flight.pitch+camera.cockpitPitch), b=Float(flight.bank)
-            forward=SIMD3(-sin(y)*cos(pitch),sin(pitch),-cos(y)*cos(pitch))
-            let r=SIMD3<Float>(cos(y),0,-sin(y)), u=simd_cross(r,forward)
-            right=r*cos(b)-u*sin(b)
-            up=u*cos(b)+r*sin(b)
-            eye=body+up*1.2
+            let d=flight.instruments
+            let pose=cockpitCamera.step(dt:dt,elapsed:elapsed,turbulence:weather.turbulenceScale,
+                inCloud:inCloud,load:d.load,throttle:d.throttle,position:flight.position,yaw:flight.yaw,
+                pitch:flight.pitch,bank:flight.bank,input:camera,pilotEye:SIMD3(0,1.12,0))
+            eye=SIMD3<Float>(pose.eye)
+            forward=SIMD3<Float>(pose.forward)
+            right=SIMD3<Float>(pose.right)
+            up=SIMD3<Float>(pose.up)
             fov=profile.cockpitFOV
         } else {
             let pose=exterior.pose(input:camera,heavy:profile == .heavy,position:flight.position,yaw:flight.yaw,
