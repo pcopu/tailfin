@@ -1,0 +1,161 @@
+import Foundation
+
+/// Static triangle subset of glTF 2 GLB. No external URLs, embedded scripts,
+/// textures, Draco, skinning or animation are interpreted by this reader.
+public struct AirframeMesh: Sendable {
+    public struct Vertex: Sendable {
+        public var position, normal: SIMD3<Float>
+        public var color: SIMD4<Float>
+    }
+    public let vertices: [Vertex]
+
+    public enum Issue: LocalizedError {
+        case format, compression, geometry, limits
+        public var errorDescription: String? {
+            switch self {
+            case .format: "Expected an internal-buffer glTF 2 GLB."
+            case .compression: "This aircraft needs Draco decompression before import."
+            case .geometry: "Unsupported or invalid static aircraft mesh geometry."
+            case .limits: "Aircraft mesh exceeds the native import limits."
+            }
+        }
+    }
+
+    private struct Document: Decodable {
+        struct Node: Decodable {
+            let mesh: Int?, children: [Int]?, translation: [Double]?, rotation: [Double]?
+            let scale: [Double]?, matrix: [Double]?, skin: Int?
+        }
+        struct Scene: Decodable { let nodes: [Int] }
+        struct Buffer: Decodable { let byteLength: Int; let uri: String? }
+        struct View: Decodable { let buffer, byteLength: Int; let byteOffset, byteStride: Int? }
+        struct Access: Decodable {
+            let bufferView: Int?, byteOffset: Int?, componentType: Int, count: Int, type: String
+            let normalized: Bool?, sparse: Ignored?
+        }
+        struct Ignored: Decodable {}
+        struct Primitive: Decodable {
+            let attributes: [String:Int], indices: Int?, material: Int?, mode: Int?
+            let extensions: [String:Ignored]?, targets: [[String:Int]]?
+        }
+        struct Mesh: Decodable { let primitives: [Primitive] }
+        struct Material: Decodable {
+            struct PBR: Decodable { let baseColorFactor: [Float]? }
+            let pbrMetallicRoughness: PBR?
+        }
+        let nodes: [Node], meshes: [Mesh], buffers: [Buffer], bufferViews: [View], accessors: [Access]
+        let scenes: [Scene], scene: Int?, materials: [Material]?, extensionsRequired: [String]?
+    }
+
+    private struct Transform {
+        let translation, scale: SIMD3<Double>
+        let rotation: SIMD4<Double>
+
+        init(_ node: Document.Node) throws {
+            guard node.skin == nil, node.matrix == nil else { throw Issue.geometry }
+            func vector(_ input: [Double]?,_ fallback: SIMD3<Double>) throws -> SIMD3<Double> {
+                guard let input else { return fallback }
+                guard input.count==3 && input.allSatisfy({$0.isFinite}) else { throw Issue.geometry }
+                return SIMD3(input[0],input[1],input[2])
+            }
+            translation=try vector(node.translation,.zero)
+            scale=try vector(node.scale,.one)
+            guard scale.x>0 && scale.y>0 && scale.z>0 else { throw Issue.geometry }
+            let q=node.rotation ?? [0,0,0,1]
+            guard q.count==4 && q.allSatisfy({$0.isFinite}) else { throw Issue.geometry }
+            let length=sqrt(q.reduce(0){$0+$1*$1})
+            guard abs(length-1)<0.001 else { throw Issue.geometry }
+            rotation=SIMD4(q[0],q[1],q[2],q[3])/length
+        }
+
+        private func cross(_ a: SIMD3<Double>,_ b: SIMD3<Double>) -> SIMD3<Double> {
+            SIMD3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)
+        }
+        private func rotate(_ v: SIMD3<Double>) -> SIMD3<Double> {
+            let q=SIMD3(rotation.x,rotation.y,rotation.z)
+            let c=cross(q,v)*2
+            return v+c*rotation.w+cross(q,c)
+        }
+        func position(_ v: SIMD3<Double>) -> SIMD3<Double> { rotate(v*scale)+translation }
+        func normal(_ v: SIMD3<Double>) -> SIMD3<Double> { rotate(v/scale) }
+    }
+
+    public init(data: Data) throws {
+        guard data.count >= 28, data.count <= 32*1024*1024 else { throw Issue.limits }
+        let data=Array(data)
+        func word(_ offset: Int,_ width: Int=4) -> UInt32 {
+            (0..<width).reduce(0) { $0 | (UInt32(data[offset+$1]) << (8*$1)) }
+        }
+        guard word(0)==0x46546C67, word(4)==2, Int(word(8))==data.count else { throw Issue.format }
+        let jsonLength=Int(word(12)), binHeader=20+jsonLength
+        guard word(16)==0x4E4F534A, jsonLength <= 1_500_000,
+              binHeader+8<=data.count, word(binHeader+4)==0x004E4942 else { throw Issue.format }
+        let binLength=Int(word(binHeader)), bin=binHeader+8
+        guard binLength == data.count-bin else { throw Issue.format }
+        let d=try JSONDecoder().decode(Document.self,from:Data(data[20..<binHeader]))
+        if d.extensionsRequired?.contains("KHR_draco_mesh_compression")==true { throw Issue.compression }
+        guard d.extensionsRequired?.isEmpty != false, d.buffers.count==1, d.buffers[0].uri==nil,
+              (0...binLength).contains(d.buffers[0].byteLength), d.nodes.count<=2048 else { throw Issue.format }
+
+        func at<T>(_ array: [T],_ index: Int) throws -> T {
+            guard array.indices.contains(index) else { throw Issue.geometry }
+            return array[index]
+        }
+        struct Slice { let start,stride,count,component: Int }
+        func access(_ i: Int, type: String, dimensions: Int, kinds: [Int]) throws -> Slice {
+            let a=try at(d.accessors,i)
+            guard a.type==type, kinds.contains(a.componentType),
+                  (1...500_000).contains(a.count), a.sparse==nil, a.normalized != true,
+                  let vi=a.bufferView else { throw Issue.geometry }
+            let v=try at(d.bufferViews,vi)
+            let width=(a.componentType==5121 ? 1 : (a.componentType==5123 ? 2 : 4))*dimensions
+            let step=v.byteStride ?? width, offset=a.byteOffset ?? 0, base=v.byteOffset ?? 0
+            guard v.buffer==0, (0...binLength).contains(base), (0...(binLength-base)).contains(v.byteLength),
+                  (0...v.byteLength).contains(offset), step>=width, step<=252,
+                  (a.count-1)*step+width<=v.byteLength-offset else { throw Issue.geometry }
+            return Slice(start:bin+base+offset,stride:step,count:a.count,component:a.componentType)
+        }
+        func vector(_ s: Slice,_ i: Int) -> SIMD3<Double> {
+            let p=s.start+s.stride*i
+            return SIMD3(Double(Float(bitPattern:word(p))),Double(Float(bitPattern:word(p+4))),
+                         Double(Float(bitPattern:word(p+8))))
+        }
+        let root=try at(d.scenes,d.scene ?? 0)
+        var out=[Vertex]()
+        var visited=Set<Int>()
+        func visit(_ i: Int,_ ancestors: [Int],_ transforms: [Transform]) throws {
+            guard ancestors.count<32 && visited.insert(i).inserted else { throw Issue.geometry }
+            let node=try at(d.nodes,i), local=try Transform(node), chain=transforms+[local]
+            if let mesh=node.mesh {
+                let m=try at(d.meshes,mesh)
+                for part in m.primitives {
+                    if part.extensions?["KHR_draco_mesh_compression"] != nil { throw Issue.compression }
+                    guard part.mode ?? 4 == 4, part.targets==nil,
+                          let a=part.attributes["POSITION"], let b=part.attributes["NORMAL"] else { throw Issue.geometry }
+                    let positions=try access(a,type:"VEC3",dimensions:3,kinds:[5126])
+                    let normals=try access(b,type:"VEC3",dimensions:3,kinds:[5126])
+                    let index=try part.indices.map { try access($0,type:"SCALAR",dimensions:1,kinds:[5121,5123,5125]) }
+                    let count=index?.count ?? positions.count
+                    guard positions.count==normals.count, count%3==0, out.count+count<=750_000 else { throw Issue.limits }
+                    let factor=try part.material.map { try at(d.materials ?? [],$0).pbrMetallicRoughness?.baseColorFactor ?? [1,1,1,1] } ?? [1,1,1,1]
+                    guard factor.count==4, factor.allSatisfy({$0.isFinite}) else { throw Issue.geometry }
+                    let color=SIMD4(factor[0],factor[1],factor[2],factor[3])
+                    for j in 0..<count {
+                        let k = index.map { Int(word($0.start+$0.stride*j,$0.component==5121 ? 1 : ($0.component==5123 ? 2 : 4))) } ?? j
+                        guard k<positions.count else { throw Issue.geometry }
+                        var p=vector(positions,k), n=vector(normals,k)
+                        for transform in chain.reversed() { p=transform.position(p); n=transform.normal(n) }
+                        let length=sqrt(n.x*n.x+n.y*n.y+n.z*n.z)
+                        guard length.isFinite, length>0, [p.x,p.y,p.z].allSatisfy({$0.isFinite && abs($0)<100_000})
+                        else { throw Issue.geometry }
+                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:color))
+                    }
+                }
+            }
+            for child in node.children ?? [] { try visit(child,ancestors+[i],chain) }
+        }
+        for i in root.nodes { try visit(i,[],[]) }
+        guard !out.isEmpty else { throw Issue.geometry }
+        vertices=out
+    }
+}

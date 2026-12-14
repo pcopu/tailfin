@@ -85,3 +85,11 @@ its eight waypoints (for example, `spacing: 450`). The loader rejects a partial
 route. The Swiss spawn and geographic offset are from the pinned original.
 The route replay matched nearest-waypoint choice, waypoint advance and
 heading over 120 samples against the original JS calculations.
+
+For an optional static model in chase view, pass `--airframe /path/to/model.glb`.
+Use an uncompressed glTF 2.0 GLB you have permission to use, with inline mesh
+buffers, triangle positions and normals, and node TRS transforms. The importer
+uses base material colors; it does not apply textures, skinning or animations.
+The original two GLBs require Draco decompression in a local converter first.
+The Apple draw is not yet verified; cloud validation used a synthetic GLB and
+confirmed rejects for an invalid index, a cycle and the original Draco form.

@@ -27,6 +27,23 @@ private enum Scene {
     #include <metal_stdlib>
     using namespace metal;
     struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; };
+    struct ModelVertex { float3 position; float3 normal; float4 color; };
+    struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
+    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; };
+    vertex ModelSurface aircraftVertex(uint id [[vertex_id]], constant Pose &p [[buffer(0)]],
+                             device const ModelVertex *vertices [[buffer(1)]],
+                             constant ModelPose &m [[buffer(2)]]) {
+        const ModelVertex v=vertices[id];
+        float3 world=m.origin.xyz + m.right.xyz*v.position.x + m.up.xyz*v.position.y - m.forward.xyz*v.position.z;
+        float3 normal=m.right.xyz*v.normal.x + m.up.xyz*v.normal.y - m.forward.xyz*v.normal.z;
+        float3 d=world-p.eye.xyz;
+        float z=dot(d,p.forward.xyz);
+        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color};
+    }
+    fragment half4 aircraftFragment(ModelSurface s [[stage_in]],constant Pose &p [[buffer(0)]]) {
+        float light=.3f+.7f*max(0.0f,dot(normalize(s.normal),p.sun.xyz)*p.sun.w);
+        return half4(half3(s.color.rgb*light),1);
+    }
     struct Surface { float4 position [[position]]; float3 world; };
     float elevation(float2 p) {
         return 1900 + 710*sin(p.x/1750)*cos(p.y/2400)
@@ -50,7 +67,7 @@ private enum Scene {
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
         float4 position=float4(dot(d,p.right.xyz)*p.lens.x, dot(d,p.up.xyz)*p.lens.y,
-                              (z-10.0f)*1.0002f,z);
+                              0.08f,z);
         return {position,world};
     }
 
@@ -115,7 +132,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private struct Uniforms {
         var eye, forward, right, up, lens, grid, sun, fog, wind: SIMD4<Float>
     }
+    private struct AircraftPose {
+        var origin, forward, right, up: SIMD4<Float>
+    }
     private var pipeline: MTLRenderPipelineState?
+    private var aircraftPipeline: MTLRenderPipelineState?
+    private var aircraftBuffer: MTLBuffer?
+    private var aircraftCount = 0
     private var skyPipeline: MTLRenderPipelineState?
     private var skyDepth: MTLDepthStencilState?
     private var cloudTexture: MTLTexture?
@@ -133,7 +156,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var flight: FixedWing
     override var acceptsFirstResponder: Bool { true }
 
-    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil) throws {
+    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil) throws {
         let mesh = terrain?.mesh
         self.mesh = mesh
         let spawn = terrain?.spawn ?? .zero
@@ -161,6 +184,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
         descriptor.vertexFunction = lib.makeFunction(name:"skyVertex")
         descriptor.fragmentFunction = lib.makeFunction(name:"skyFragment")
         skyPipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
+        if let aircraft {
+            descriptor.vertexFunction = lib.makeFunction(name:"aircraftVertex")
+            descriptor.fragmentFunction = lib.makeFunction(name:"aircraftFragment")
+            aircraftPipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
+            aircraftBuffer = aircraft.vertices.withUnsafeBytes {
+                gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+            }
+            guard aircraftBuffer != nil else { throw NSError(domain:"TailfinMetal",code:5) }
+            aircraftCount=aircraft.vertices.count
+        }
         let skyState=MTLDepthStencilDescriptor()
         skyState.depthCompareFunction = .always
         skyState.isDepthWriteEnabled = false
@@ -180,7 +213,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         cloudTexture=texture
         let ds = MTLDepthStencilDescriptor()
-        ds.depthCompareFunction = .less
+        ds.depthCompareFunction = .greater
         ds.isDepthWriteEnabled = true
         depth = gpu.makeDepthStencilState(descriptor: ds)
         hud.font = .monospacedSystemFont(ofSize: 13, weight:.medium)
@@ -262,6 +295,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
             fog:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.densityMultiplier*style.extinctionSigma),Float(style.coverageBias)),
             wind:SIMD4(Float(style.windX),Float(style.windZ),Float(elapsed),Float(style.stormDarkening)))
+        pass.depthAttachment.clearDepth = 0
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setRenderPipelineState(skyPipeline)
@@ -275,6 +309,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
         encoder.setVertexBuffer(samples,offset:0,index:1)
         encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
+        if !cockpit, let aircraftBuffer, let aircraftPipeline {
+            let yaw=Float(flight.yaw), pitch=Float(flight.pitch), bank=Float(flight.bank)
+            let f=SIMD3<Float>(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
+            let r=SIMD3<Float>(cos(yaw),0,-sin(yaw)), u=simd_cross(r,f)
+            var model=AircraftPose(origin:SIMD4(body,0),forward:SIMD4(f,0),
+                right:SIMD4(r*cos(bank)-u*sin(bank),0),up:SIMD4(u*cos(bank)+r*sin(bank),0))
+            encoder.setRenderPipelineState(aircraftPipeline)
+            encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
+            encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:aircraftCount)
+        }
         encoder.endEncoding()
         command.present(drawable)
         command.commit()
@@ -292,12 +337,28 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            let terrain: OfflineTerrain.SceneData?
-            if args.isEmpty { terrain = nil }
-            else if args.count == 2 && args[0] == "--terrain" {
-                terrain = try OfflineTerrain.load(directory:URL(fileURLWithPath:args[1],isDirectory:true))
-            } else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY",code:3) }
-            let view = try FlightView(gpu:gpu,terrain:terrain)
+            guard args.count%2==0, args.count<=4 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY and/or --airframe GLB",code:3) }
+            var terrain: OfflineTerrain.SceneData?
+            var aircraft: AirframeMesh?
+            for i in stride(from:0,to:args.count,by:2) {
+                let url=URL(fileURLWithPath:args[i+1])
+                switch args[i] {
+                case "--terrain" where terrain == nil:
+                    terrain = try OfflineTerrain.load(directory:url)
+                case "--airframe" where aircraft == nil:
+                    let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+                    guard info.isRegularFile==true, info.isSymbolicLink != true,
+                          let size=info.fileSize, (28...32*1024*1024).contains(size)
+                    else { throw AirframeMesh.Issue.limits }
+                    let f=try FileHandle(forReadingFrom:url)
+                    defer { try? f.close() }
+                    let data=try f.read(upToCount:size+1) ?? Data()
+                    guard data.count==size else { throw AirframeMesh.Issue.format }
+                    aircraft=try AirframeMesh(data:data)
+                default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
+                }
+            }
+            let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft)
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)
