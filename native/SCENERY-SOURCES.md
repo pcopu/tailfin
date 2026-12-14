@@ -115,3 +115,5 @@ The original terraced profiles, spires, lights, twin towers and skybridge are st
 ### Authored skyline recipes
 
 Willis Tower, Empire State Building and Singapore Flyer replay bounded primitive recipes of the pinned MIT upstream landmarks through Swift geometry and the existing native scene. No JavaScript runtime, external asset or data service is used by the app. A reproducible Dot oracle executes the original geometry and checks 28,212 expanded Float32 vertices and metadata exactly. Apple GPU rendering remains unverified.
+
+The same native recipe engine now stages Taj Mahal, Marina Bay Sands, Burj Khalifa and One World Trade Center. All 102,936 expanded positions and datum/paint fields match upstream exactly; three models also have exact normals, and Marina Bay Sands' near-zero normal differences peak at 2.34e-14. No Apple runtime assertion.
