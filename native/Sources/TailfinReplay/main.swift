@@ -607,3 +607,25 @@ if CommandLine.arguments.contains("--scene-distance") {
     precondition(SceneDistance.fromReverseDepth(0,uv:SIMD2(0.3,0.7),lens:SIMD2(1,1))==SceneDistance.sky)
     print("1536 projected ray distances and zero-depth sky verified; max metre delta \(maximum).")
 }
+
+if CommandLine.arguments.contains("--cloud-cache-schedule") {
+    var state=CloudCacheSchedule()
+    let light=SIMD3<Double>(0,0.8,-0.6)
+    func shape(_ coverage:Double=0.61,_ top:Double=7900)->CloudCacheSchedule.Shape {
+        .init(base:2400,top:top,coverage:coverage,overcast:0.2,storm:0.54,clearance:0.3,imc:0,hero:SIMD2(120,0))
+    }
+    let warm=state.begin(focus:.zero,shape:shape(),light:light,sigma:0.02)!
+    precondition(warm.near.field && warm.far.field && warm.near.light && warm.far.light)
+    precondition(!state.finish(serial:warm.serial+8,succeeded:true))
+    precondition(state.finish(serial:warm.serial,succeeded:true))
+    precondition(state.begin(focus:SIMD2(200,15),shape:shape(0.61001,8000),light:light,sigma:0.02)==nil)
+    let move=state.begin(focus:SIMD2(1400,0),shape:shape(),light:light,sigma:0.02)!
+    precondition(move.near.field && move.near.light && !move.far.field && !move.far.light)
+    precondition(state.finish(serial:move.serial,succeeded:true))
+    let dawn=state.begin(focus:SIMD2(1400,0),shape:shape(),light:SIMD3(0,0.81,-0.59),sigma:0.02)!
+    precondition(!dawn.near.field && dawn.near.light && !dawn.far.field && dawn.far.light)
+    precondition(!state.finish(serial:dawn.serial,succeeded:false))
+    let retry=state.begin(focus:SIMD2(1400,0),shape:shape(),light:light,sigma:0.02)!
+    precondition(retry.near.field && retry.far.field)
+    print("Verified cold bake, quantized movement, near-only update, light-only update and full invalidation after GPU failure.")
+}

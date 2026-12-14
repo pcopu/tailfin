@@ -95,23 +95,27 @@ struct CloudCacheBakeMetal {
     }
 
     func encode(fieldInput:Input,cascade:Cascade,noise:MTLTexture,weather:MTLTexture,
-                command:MTLCommandBuffer) throws {
+                command:MTLCommandBuffer,bakeField:Bool=true,bakeLight:Bool=true) throws {
         var input=fieldInput,c=cascade
         guard c.dimensions.x==Float(grid.width),c.dimensions.y==Float(grid.depth),
-              c.placement.z>0,c.dimensions.z>0,let shape=command.makeComputeCommandEncoder()
-        else { throw Error.invalidLayout }
-        shape.setComputePipelineState(fieldPipeline)
-        shape.setTexture(noise,index:0); shape.setTexture(weather,index:1); shape.setTexture(field,index:2)
-        shape.setBytes(&input,length:MemoryLayout<Input>.stride,index:0)
-        shape.setBytes(&c,length:MemoryLayout<Cascade>.stride,index:1)
-        dispatch(shape,fieldPipeline)
-        shape.endEncoding()
-        guard let optical=command.makeComputeCommandEncoder() else { throw Error.unavailable }
-        optical.setComputePipelineState(lightPipeline)
-        optical.setTexture(field,index:0);optical.setTexture(light,index:1)
-        optical.setBytes(&c,length:MemoryLayout<Cascade>.stride,index:0)
-        dispatch(optical,lightPipeline)
-        optical.endEncoding()
+              c.placement.z>0,c.dimensions.z>0,!bakeField || bakeLight else { throw Error.invalidLayout }
+        if bakeField {
+            guard let shape=command.makeComputeCommandEncoder() else {throw Error.unavailable}
+            shape.setComputePipelineState(fieldPipeline)
+            shape.setTexture(noise,index:0);shape.setTexture(weather,index:1);shape.setTexture(field,index:2)
+            shape.setBytes(&input,length:MemoryLayout<Input>.stride,index:0)
+            shape.setBytes(&c,length:MemoryLayout<Cascade>.stride,index:1)
+            dispatch(shape,fieldPipeline)
+            shape.endEncoding()
+        }
+        if bakeLight {
+            guard let optical=command.makeComputeCommandEncoder() else {throw Error.unavailable}
+            optical.setComputePipelineState(lightPipeline)
+            optical.setTexture(field,index:0);optical.setTexture(light,index:1)
+            optical.setBytes(&c,length:MemoryLayout<Cascade>.stride,index:0)
+            dispatch(optical,lightPipeline)
+            optical.endEncoding()
+        }
     }
 
     private func dispatch(_ e:MTLComputeCommandEncoder,_ p:MTLComputePipelineState) {

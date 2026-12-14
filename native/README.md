@@ -215,3 +215,9 @@ sky sentinel. The portable `TailfinReplay --scene-distance` checked 1,536
 projected rays and the zero-depth sky case. The interactive view
 continues to use the development renderer while Apple compilation and
 end-to-end graph presentation remain unverified.
+
+The staged `CloudNativeCaches` owner puts near/far field and lighting bakes
+on the same command buffer before raymarch. The portable cache scheduler
+checks near-only movement, light-only sun updates, and full invalidation after
+failure (`TailfinReplay --cloud-cache-schedule`). Full native cache allocation
+remains off until Apple verification.
