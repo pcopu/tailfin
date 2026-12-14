@@ -106,7 +106,7 @@ enum TerrainBiomeMetal {
         }
         return mix(lit,mix(water,illumination*float3(.69,.795,.81),mist),near);
     }
-    #define TERRAIN_BIOME_ARGS ,constant TerrainBiomeUniform &biomeSky [[buffer(13)]],texture2d<float> baseAtlas [[texture(18)]]
+    #define TERRAIN_BIOME_ARGS ,constant TerrainBiomeUniform &biomeSky [[buffer(13)]],texture2d<float> baseAtlas [[texture(18)]],texture2d<float> atlasMid [[texture(19)]],texture2d<float> atlasDetail [[texture(20)]]
     """
     static let disabled="""
     #define TERRAIN_BIOME_ARGS

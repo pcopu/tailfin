@@ -15,11 +15,11 @@ enum TerrainImageTapsMetal {
         const float luma=dot(c,w),avg=dot((n+s+e+west)*.25f,w);
         return {c,clamp((luma-avg)/(luma+.028f)*.61f,-.16f,.24f),float2(dot(e-west,w),dot(s-n,w))};
     }
-    TerrainImageTaps terrainBaseTaps(float2 uv,texture2d<float> image) {
+    TerrainImageTaps terrainAtlasTaps(float2 uv,float size,texture2d<float> image) {
         constexpr sampler sampleAtlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(16));
         const float3 w=float3(.2126f,.7152f,.0722f);
         const float2 dx=dfdx(uv)*.84f,dy=dfdy(uv)*.84f;
-        const float2 r=clamp(max(abs(dx),abs(dy))*1.15f,1.2f/2048.f,6.f/2048.f);
+        const float2 r=clamp(max(abs(dx),abs(dy))*1.15f,1.2f/size,6.f/size);
         const float2 ox=float2(r.x,0.f),oy=float2(0.f,r.y);
         #define BASE_TAP(q) image.sample(sampleAtlas,q,gradient2d(dx,dy)).rgb
         const float3 c=BASE_TAP(uv),n=BASE_TAP(uv-oy),s=BASE_TAP(uv+oy),e=BASE_TAP(uv+ox),west=BASE_TAP(uv-ox);

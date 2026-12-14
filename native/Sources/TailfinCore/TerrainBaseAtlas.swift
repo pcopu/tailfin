@@ -21,3 +21,20 @@ public enum TerrainBaseAtlas {
         return 1-t*t*(3-2*t)
     }
 }
+
+/// The original mid and detail canvases share 4096 square pixels. Admission is
+/// paired and fixed: different generations must not masquerade as local tiers.
+public enum TerrainFineAtlas {
+    public static let side=4096,levels=13,bytes=4096*4096*4
+    public static func matches(mid:Double,detail:Double,moving:Bool)->Bool {
+        guard !moving,mid.isFinite,detail.isFinite,abs(mid-64_000)<0.01 else {return false}
+        return [9200.0,14000,28000].contains {abs(detail-$0)<0.01}
+    }
+    public static func read(mid:URL,detail:URL)throws->(mid:Data,detail:Data) {
+        let m=mid.standardizedFileURL,d=detail.standardizedFileURL
+        guard m.path != d.path else {throw TerrainBaseAtlas.Issue.layout}
+        let first=try HangarFinishes.read(m,cap:bytes),second=try HangarFinishes.read(d,cap:bytes)
+        guard first.count==bytes,second.count==bytes else {throw TerrainBaseAtlas.Issue.layout}
+        return (first,second)
+    }
+}
