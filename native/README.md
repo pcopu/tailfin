@@ -515,3 +515,5 @@ The offline city mesh now preserves in-tile concave outlines and open courtyards
 Eligible local mapped roofs can draw the original seeded rooftop equipment shapes. The offline fixture compares 120 expanded vertices and their normals to the pinned original geometry routine; material and actual Apple GPU parity remain open.
 
 The local vector scene can now stage the elevated Brooklyn Bridge procedural mesh. All 50,544 expanded vertices match the pinned original geometry maker; live Apple draw is not yet verified.
+
+Local buildings carry original paint tags, footprint seeds, height and site through the native facade shader. The shader implements source window and dusk terms; original shadow/reflection sampling and Apple GPU proof remain open.

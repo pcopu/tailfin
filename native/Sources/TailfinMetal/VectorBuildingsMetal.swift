@@ -17,14 +17,16 @@ enum VectorBuildingsMetal {
     static let code="""
     #include <metal_stdlib>
     using namespace metal;
+    """+VectorFacadeMetal.code+"""
     struct Camera {float4 eye, fwd, right, up, lens, grid, sun;};
-    struct Building {float4 point, normal, material;};
-    struct Pixel {float4 clip [[position]];float3 normal; float distance;float4 material [[flat]];};
+    struct Building {float4 point, normal, material, site;};
+    struct Pixel {float4 clip [[position]];float3 normal; float distance;float4 material [[flat]];float3 local;float2 site [[flat]];};
     vertex Pixel vectorBuilding(uint i [[vertex_id]],constant Camera &camera [[buffer(0)]],
                  const device Building *vertices [[buffer(1)]]) {
         Building v=vertices[i];
         float3 d=v.point.xyz-camera.eye.xyz;
-        return {float4(dot(d,camera.right.xyz)*camera.lens.x,dot(d,camera.up.xyz)*camera.lens.y,.08f,dot(d,camera.fwd.xyz)),v.normal.xyz,length(d),v.material};
+        return {float4(dot(d,camera.right.xyz)*camera.lens.x,dot(d,camera.up.xyz)*camera.lens.y,.08f,dot(d,camera.fwd.xyz)),v.normal.xyz,length(d),v.material,
+                float3(v.point.x-v.site.x,v.point.y-v.material.y,v.point.z-v.site.y),v.site.zw};
     }
     fragment half4 vectorBuildingColor(Pixel p [[stage_in]],constant Camera &camera [[buffer(0)]]) {
         float sun=max(0.f,dot(normalize(p.normal),camera.sun.xyz));
@@ -32,9 +34,10 @@ enum VectorBuildingsMetal {
         if (p.material.z==1) {
             uint paint=uint(p.material.x);
             float3 tagged=float3((paint>>16)&255,(paint>>8)&255,paint&255)/255.f;
-            rgb=pow(tagged,2.2f)*(.42f+.58f*sun+.14f*max(0.f,p.normal.y));
-            if(p.material.y < -2.f) rgb+=pow(tagged,2.2f)*3.2f*(1.f-smoothstep(-.126f,.03f,camera.sun.y));
+            rgb=pow(tagged,float3(2.2f))*(.42f+.58f*sun+.14f*max(0.f,p.normal.y));
+            if(p.material.y < -2.f) rgb+=pow(tagged,float3(2.2f))*3.2f*(1.f-smoothstep(-.126f,.03f,camera.sun.y));
         }
+        if (p.material.z>=2.f) rgb=city_facade(p.local,normalize(p.normal),p.material,p.site,camera.sun.xyz);
         float fade=min(.86f,1.f-exp(-max(.00001f,camera.lens.z)*p.distance));
         return half4(half3(mix(rgb,float3(.55f,.65f,.72f),fade)),1);
     }

@@ -71,8 +71,8 @@ try {
   const extent=65536;
   const x=Math.floor((tx-Math.floor(tx))*extent),y=Math.floor((ty-Math.floor(ty))*extent);
   const buildings=(features)=>field(3,b(field(1,'building'),num(5,extent),num(15,2),
-    ...features.map(x=>field(2,x)),...['render_height','render_min_height','hide_3d'].map(x=>field(3,x)),
-    ...[num(5,60),num(5,8),num(7,1),num(5,10)].map(x=>field(4,x))));
+    ...features.map(x=>field(2,x)),...['render_height','render_min_height','hide_3d','colour'].map(x=>field(3,x)),
+    ...[num(5,60),num(5,8),num(7,1),num(5,10),field(1,"  Blue ")].map(x=>field(4,x))));
   const rect=ring(x,y,5,7);
   fs.writeFileSync(shoreline,buildings([
     feature(3,rect,words(0,0,1,1)),
@@ -137,5 +137,22 @@ try {
     assert(Math.abs(equipment.positions[i+90]-positions[i])<0.0002);
     assert(Math.abs(equipment.normals[i+90]-expectedNormals[i])<0.000002);
   }
+  const source=stripTypeScriptTypes(js.replace(/^import type .*$/m,''),{mode:'strip'}).replaceAll('export ','');
+  const upstreamStyle=new Function(source+';return facadeStyle')();
+  const styles=['beige','white','brown','red','silver','black','blue','green','gray','grey','orange','yellow',
+    '#000000','#ffffff',' #AbCdEf ','  BLUE ','\ufeffgreen\ufeff','#fffff','#-f0000','__proto__','ultraviolet'];
+  const listed=spawnSync('swift',['run','--package-path','native','--skip-build','TailfinMetal','--check-vector-facade-styles',...styles],{encoding:'utf8'});
+  assert.equal(listed.status,0,listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout),styles.map(x=>upstreamStyle(x,0.273)));
+  fs.writeFileSync(shoreline,buildings([b(num(1,1),feature(3,rect,words(0,0,3,4)))]));
+  const packed=spawnSync('swift',['run','--package-path','native','--skip-build','TailfinMetal','--check-vector-building-materials',world,'10,10'],{encoding:'utf8'});
+  assert.equal(packed.status,0,packed.stderr);
+  const attributes=JSON.parse(packed.stdout);
+  assert.equal(attributes.materials.length,150*4);
+  for(let i=0;i<30;i++)assert.deepEqual(attributes.materials.slice(4*i,4*i+4),[upstreamStyle('blue',0.273),123,2,60]);
+  assert.deepEqual(attributes.materials.slice(120,124),[-0x8e9394,123,3,60]);
+  assert.deepEqual(attributes.materials.slice(240,244),[-0xceccc4,123,3,60]);
+  assert(attributes.sites[2]>0 && attributes.sites[3]>0);
+  for(let i=0;i<150;i++)assert.deepEqual(attributes.sites.slice(4*i,4*i+4),attributes.sites.slice(0,4));
   console.log('Vector surface CLI: water, road, bridge, dry holes, unsupported data, and exact building triangles/ground passed');
 } finally {fs.rmSync(dir,{recursive:true,force:true})}

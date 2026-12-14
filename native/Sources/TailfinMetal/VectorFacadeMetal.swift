@@ -1,0 +1,66 @@
+#if os(macOS)
+enum VectorFacadeMetal {
+    // Source-derived local facade and window terms. Terrain photo sampling,
+    // shadow/reflection probes and original aerial perspective are not in this path.
+    static let code="""
+    float city_hash(float2 p) {
+        float2 wrapped=p-floor(p/512.f)*512.f;
+        float3 q=fract(wrapped.xyx*.1031f);
+        q+=dot(q,q.yzx+33.33f);
+        return fract((q.x+q.y)*q.z);
+    }
+    float city_noise(float2 p) {
+        float2 i=floor(p),f=fract(p),u=f*f*f*(f*(f*6.f-15.f)+10.f);
+        return mix(mix(city_hash(i),city_hash(i+float2(1,0)),u.x),
+                   mix(city_hash(i+float2(0,1)),city_hash(i+1.f),u.x),u.y);
+    }
+    float3 city_paint(float rgb) {
+        uint tag=uint(round(rgb));
+        return float3((tag>>16)&255,(tag>>8)&255,tag&255)/255.f;
+    }
+    float3 city_srgb(float3 rgb) {
+        return select(pow((rgb+.055f)/1.055f,float3(2.4f)),rgb/12.92f,rgb<=.04045f);
+    }
+    float3 city_facade(float3 local, float3 normal, float4 m, float2 center, float3 sunDir) {
+        bool tagged=m.x<0.f, equipment=m.z==3.f;
+        float seed=tagged ? city_hash(floor(center)):fract(m.x);
+        float3 paint=city_paint(tagged ? -m.x-1.f:0.f);
+        float3 patina=pow(paint,float3(2.2f))*(city_noise(local.xz*.24f)*.29f+.86f);
+        float height=max(m.w,1.f), roof=max(0.f,normal.y), relative=clamp(local.y/height,0.f,1.f);
+        float glazing=smoothstep(20.f,130.f,height)*(seed*.75f+.24f)*(tagged ? .39f:1.f);
+        float blocks=fract(seed*719.63f);
+        float3 masonry=mix(city_srgb(city_paint(float(0x624637))),city_srgb(city_paint(float(0xe9d5b4))),blocks);
+        float3 concrete=mix(masonry,city_srgb(city_paint(float(0xaaa598))),fract(seed*5.9f));
+        float3 stone=tagged ? mix(concrete,patina,.79f):concrete;
+        float3 glass=mix(city_srgb(city_paint(float(0x101e24))),city_srgb(city_paint(float(0x638297))),fract(seed*2.52f));
+        float2 coord=float2(dot(local.xz,float2(normal.z,-normal.x)),local.y);
+        float cadence=fract(seed*83.51f);
+        float2 rooms=coord/float2(mix(3.5f,6.85f,cadence),mix(3.18f,4.46f,fract(seed*19.83f)))+float2(seed*29.f,0);
+        float facade=city_noise(coord*float2(.13f,.036f)+seed*21.f);
+        float lampGrid=city_hash(floor(rooms));
+        float visibility=1.f-smoothstep(.6f,2.5f,max(fwidth(rooms.x),fwidth(rooms.y)));
+        float2 bevel=abs(fract(rooms)-.5f);
+        float trim=smoothstep(.33f,.47f,max(bevel.x,bevel.y));
+        float apron=smoothstep(.235f,.38f,bevel.y),frame=mix(max(trim,apron),trim,glazing);
+        float light=mix(.77f,mix(mix(.17f,.61f,lampGrid),1.28f,frame),visibility);
+        float rhythm=abs(fract(rooms.y/8.f)-.5f);
+        float transfer=smoothstep(.396f,.482f,rhythm)*smoothstep(52.f,155.f,height)
+                       *(1.f-smoothstep(.9f,3.f,fwidth(rooms.y)))*cadence;
+        float coping=smoothstep(-2.1f,-.48f,local.y-height);
+        float3 albedo=mix(stone,glass,glazing)*light*(facade*.31f+.845f)*(1.f-.52f*transfer)+coping*.098f;
+        float3 membrane=mix(city_srgb(city_paint(float(0x686663))),city_srgb(city_paint(float(0xc1bfb5))),fract(seed*54.9f));
+        float3 top=mix(stone,membrane,.75f)*(city_noise(local.xz*.11f+seed*34.f)*.68f+.66f);
+        float3 face=equipment ? patina*.79f:mix(albedo,top,roof);
+        float bounce=mix(.21f,.96f,relative),direct=max(dot(normal,sunDir),0.f);
+        float3 lit=face*(float3(.56f,.65f,.77f)*bounce*(roof*.36f+.50f)+float3(1.f,.92f,.79f)*direct);
+        if (!equipment) {
+            float dusk=1.f-smoothstep(-.126f,.03f,sunDir.y);
+            float brightness=mix(facade*.19f,smoothstep(.63f,.99f,lampGrid)*.54f+.016f,visibility);
+            float3 lamps=mix(float3(1,.56f,.26f),float3(.71f,.85f,1),blocks)*(brightness*(1.f-roof)*bounce);
+            lit+=lamps*mix(.91f,1.f-frame*.72f,visibility)*dusk;
+        }
+        return lit;
+    }
+    """
+}
+#endif

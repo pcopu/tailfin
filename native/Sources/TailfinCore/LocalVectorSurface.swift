@@ -74,12 +74,28 @@ public struct LocalVectorSurface: Sendable {
                           let triangles=VectorBuildingMesh.extrude(rings:polygon,bottom:base,height:height,
                                                                   ground:ground,maxVertices:buildingBudget-buildings.count)
                     else {continue}
-                    buildings+=triangles
+                    let seed=VectorRoofPlant.seed(featureID:shape.featureID,height:height)
+                    let style=VectorFacade.style(shape.facadeColor,seed:seed)
+                    let site=SIMD4(Float(bounds.min.x),Float(bounds.min.y),Float(point.x-bounds.min.x),Float(point.y-bounds.min.y))
+                    buildings+=triangles.map {
+                        var v=$0
+                        v.material=SIMD4(Float(style),Float(ground),2,Float(height))
+                        v.site=site
+                        return v
+                    }
                     if base==0,height>=46,polygon.count==1,roofCount<42 {
                         let result=VectorRoofPlant.build(ring:polygon[0],center:point,roof:ground+height,
-                            variation:VectorRoofPlant.seed(featureID:shape.featureID,height:height),
+                            variation:seed,
                             maxVertices:buildingBudget-buildings.count-roofPlants.count)
-                        if !result.isEmpty {roofPlants+=result;roofCount+=1}
+                        if !result.isEmpty {
+                            roofPlants+=result.map {
+                                var v=$0
+                                v.material=SIMD4(v.material.x,Float(ground),3,Float(height))
+                                v.site=site
+                                return v
+                            }
+                            roofCount+=1
+                        }
                     }
                 }
             }

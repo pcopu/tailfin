@@ -387,6 +387,11 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-world-sur
     }
 }
 
+if CommandLine.arguments.count>2 && CommandLine.arguments[1]=="--check-vector-facade-styles" {
+    let result=CommandLine.arguments.dropFirst(2).map {VectorFacade.style($0,seed:0.273)}
+    do {FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)}
+    catch {exit(1)}
+}
 if CommandLine.arguments.dropFirst()==["--check-brooklyn-bridge"] {
     let state=BrooklynBridgeMesh.make()
     let data=state.flatMap { v in
@@ -395,14 +400,19 @@ if CommandLine.arguments.dropFirst()==["--check-brooklyn-bridge"] {
     do {FileHandle.standardOutput.write(try JSONEncoder().encode(data));exit(0)}
     catch {exit(1)}
 }
-if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-vector-building-geometry" {
+if CommandLine.arguments.count==4 && ["--check-vector-building-geometry","--check-vector-building-materials"].contains(CommandLine.arguments[1]) {
     do {
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
         guard let location=TerrainStart.parse(CommandLine.arguments[3]) else {throw VectorSurfaceTile.Issue.invalid}
         let vertices=try await input.initial(location).surface.buildings
         let positions=vertices.flatMap {[$0.position.x,$0.position.y,$0.position.z]}
         let normals=vertices.flatMap {[$0.normal.x,$0.normal.y,$0.normal.z]}
-        let output=try JSONEncoder().encode(["positions":positions,"normals":normals])
+        var result=["positions":positions,"normals":normals]
+        if CommandLine.arguments[1]=="--check-vector-building-materials" {
+            result=["materials":vertices.flatMap {[$0.material.x,$0.material.y,$0.material.z,$0.material.w]},
+                    "sites":vertices.flatMap {[$0.site.x,$0.site.y,$0.site.z,$0.site.w]}]
+        }
+        let output=try JSONEncoder().encode(result)
         FileHandle.standardOutput.write(output);exit(0)
     } catch {FileHandle.standardError.write(Data("Building geometry unavailable.\n".utf8));exit(1)}
 }

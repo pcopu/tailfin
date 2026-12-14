@@ -28,29 +28,29 @@ public enum VectorRoofPlant {
         guard radius.isFinite,radius>=8.5 else {return []}
         let scale=min(radius-1,21),c=cos(angle),s=sin(angle)
         var out=[VectorBuildingMesh.Vertex]();out.reserveCapacity(required)
-        func vertex(_ u:Double,_ v:Double,_ y:Double,_ normal:SIMD4<Float>)->VectorBuildingMesh.Vertex {
+        func vertex(_ u:Double,_ v:Double,_ y:Double,_ normal:SIMD4<Float>,_ paint:Float)->VectorBuildingMesh.Vertex {
             let p=center+SIMD2(u*c-v*s,u*s+v*c)*scale
-            return .init(position:SIMD4(Float(p.x),Float(y),Float(p.y),1),normal:normal)
+            return .init(position:SIMD4(Float(p.x),Float(y),Float(p.y),1),normal:normal,material:SIMD4(paint,0,0,0))
         }
-        func unit(_ u:Double,_ v:Double,_ w:Double,_ d:Double,_ rise:Double) {
+        func unit(_ u:Double,_ v:Double,_ w:Double,_ d:Double,_ rise:Double,_ paint:Float) {
             let corners=[Point(u-w,v-d),Point(u+w,v-d),Point(u+w,v+d),Point(u-w,v+d)]
             func quad(_ a:VectorBuildingMesh.Vertex,_ b:VectorBuildingMesh.Vertex,
                       _ c:VectorBuildingMesh.Vertex,_ d:VectorBuildingMesh.Vertex) {
                 out += [a,b,c,a,c,d]
             }
-            let t=corners.map {vertex($0.x,$0.y,roof+rise,SIMD4(0,1,0,0))}
+            let t=corners.map {vertex($0.x,$0.y,roof+rise,SIMD4(0,1,0,0),paint)}
             quad(t[3],t[2],t[1],t[0])
             for i in 0..<4 {
                 let a=corners[i],b=corners[(i+1)%4],turn=angle+Double(i-1)*Double.pi/2
                 let n=SIMD4(Float(cos(turn)),0,Float(sin(turn)),0)
-                quad(vertex(a.x,a.y,roof-0.24,n),vertex(a.x,a.y,roof+rise,n),
-                     vertex(b.x,b.y,roof+rise,n),vertex(b.x,b.y,roof-0.24,n))
+                quad(vertex(a.x,a.y,roof-0.24,n,paint),vertex(a.x,a.y,roof+rise,n,paint),
+                     vertex(b.x,b.y,roof+rise,n,paint),vertex(b.x,b.y,roof-0.24,n,paint))
             }
         }
-        unit(-0.07,0,0.28+variation*0.25,0.26,2.4+variation*2.4)
+        unit(-0.07,0,0.28+variation*0.25,0.26,2.4+variation*2.4,-Float(0x8e9394))
         if variation>0.32 {
             let sign=variation>0.7 ? 1.0 : -1.0
-            for u in [-0.39,0.04,0.47] {unit(u,0.52*sign,0.168,0.118,1.55)}
+            for u in [-0.39,0.04,0.47] {unit(u,0.52*sign,0.168,0.118,1.55,-Float(0xceccc4))}
         }
         return out
     }

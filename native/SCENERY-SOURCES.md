@@ -75,3 +75,7 @@ The native city mesh also adds the original seeded rooftop equipment outlines on
 ### Elevated Brooklyn Bridge landmark
 
 With the optional local vector shelf, a complete terrain window around Brooklyn Bridge now stages its pinned procedural decks, masonry towers, stays, suspension cables and beacons. It uses the original coordinates, angle and sea-level datum, with no model download. Ground-vector markings beneath the elevated deck are suppressed without removing water underneath or roads beyond the deck. Geometry, normals, paint tags and datum matched the original executed geometry maker at all 50,544 expanded vertices. Native paint and beacon shading are still an approximation, and Apple draw validation remains open. This does not yet cover Tower Bridge, Golden Gate or Sydney Harbour Bridge.
+
+### Facade and window materials
+
+Mapped building footprints now keep the original `colour` tag encoding, or the original stable feature seed for unknown and absent tags. The native city shader uses the source facade coordinate, window width/height cadence, glazing, antialiasing visibility, patina, dusk and lamp terms, plus the original separate rooftop equipment tints. It still approximates aerial lighting and does not sample photo-projected roofs, street reflections, cloud/city shadow textures, or lightning. Dot fixtures execute the original tag oracle for 21 values and verify the mapped color, per-vertex building height/datum/site, and both equipment material tags in the actual local terrain packet. There is no Apple GPU or image-parity result.

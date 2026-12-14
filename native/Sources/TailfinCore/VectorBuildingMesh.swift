@@ -4,6 +4,7 @@ public enum VectorBuildingMesh {
     public struct Vertex:Sendable {
         public let position,normal:SIMD4<Float>
         public var material:SIMD4<Float> = .zero
+        public var site:SIMD4<Float> = .zero
     }
     public typealias Point=SIMD2<Double>
     private struct Edge {let a,b:Point}
