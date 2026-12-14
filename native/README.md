@@ -517,3 +517,5 @@ Eligible local mapped roofs can draw the original seeded rooftop equipment shape
 The local vector scene can now stage the elevated Brooklyn Bridge procedural mesh. All 50,544 expanded vertices match the pinned original geometry maker; live Apple draw is not yet verified.
 
 Local buildings carry original paint tags, footprint seeds, height and site through the native facade shader. The shader implements source window and dusk terms; original shadow/reflection sampling and Apple GPU proof remain open.
+
+The optional local vector terrain now stages the source-authored Tower Bridge and Sydney Harbour Bridge meshes. Each geometry and its own coverage/placement passes independently against the pinned source and a synthetic terrain window.

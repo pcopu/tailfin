@@ -392,8 +392,11 @@ if CommandLine.arguments.count>2 && CommandLine.arguments[1]=="--check-vector-fa
     do {FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)}
     catch {exit(1)}
 }
-if CommandLine.arguments.dropFirst()==["--check-brooklyn-bridge"] {
-    let state=BrooklynBridgeMesh.make()
+if CommandLine.arguments.dropFirst()==["--check-brooklyn-bridge"] ||
+    (CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-bridge-landmark") {
+    guard let bridge=BridgeLandmark(rawValue:CommandLine.arguments.count==2 ? "brooklyn":CommandLine.arguments[2])
+    else {exit(1)}
+    let state=bridge.mesh()
     let data=state.flatMap { v in
         [v.position.x,v.position.y,v.position.z,v.normal.x,v.normal.y,v.normal.z,v.material.x,v.material.y]
     }

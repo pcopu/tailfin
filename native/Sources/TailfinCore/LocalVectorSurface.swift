@@ -18,12 +18,15 @@ public struct LocalVectorSurface: Sendable {
         guard rgba.count==mesh.count*mesh.count*4 else {throw VectorSurfaceTile.Issue.invalid}
         guard let needed=try? TerrainStream.addresses(anchor:anchor,zoom:zoom,min:mesh.origin,max:end,limit:32),
               !needed.isEmpty else {return (rgba,[])}
-        let bridgeSite:SIMD2<Double>?
-        if let site=anchor.world(latitude:BrooklynBridgeMesh.location.x,longitude:BrooklynBridgeMesh.location.y),
-           mesh.height(at:site-SIMD2(repeating:600)) != nil,mesh.height(at:site+SIMD2(repeating:600)) != nil {bridgeSite=site}
-        else {bridgeSite=nil}
-        let bridge=bridgeSite.map {BrooklynBridgeMesh.make(origin:$0)} ?? []
-        let buildingBudget=60_000-bridge.count
+        let admittedBridges=BridgeLandmark.allCases.compactMap { bridge -> (BridgeLandmark,SIMD2<Double>)? in
+            let placement=bridge.placement
+            guard let site=anchor.world(latitude:placement.coordinates.x,longitude:placement.coordinates.y),
+                  mesh.height(at:site-SIMD2(repeating:placement.padding)) != nil,
+                  mesh.height(at:site+SIMD2(repeating:placement.padding)) != nil else {return nil}
+            return (bridge,site)
+        }
+        let bridge=admittedBridges.flatMap {$0.0.mesh(origin:$0.1)}
+        let buildingBudget=max(0,60_000-bridge.count)
         var buildings=[VectorBuildingMesh.Vertex](),roofChecks=0
         var masks=[TerrainStream.Address:([UInt8],[UInt8])]()
         for address in needed {
@@ -118,7 +121,7 @@ public struct LocalVectorSurface: Sendable {
                 guard let (mask,distance)=masks[.init(zoom:zoom,x:column,y:row)] else {return (rgba,[])}
                 let i=(py*size+px)*3, j=(y*mesh.count+x)*4
                 // Ground-color preview only. Do not change geometry, true water depth or physics.
-                let underBridge=bridgeSite.map {BrooklynBridgeMesh.coversDeck(point-$0)} ?? false
+                let underBridge=admittedBridges.contains { $0.0.coversDeck(point-$0.1) }
                 let water=mask[i]>0,bridge=mask[i+2]>0 && !underBridge,road=mask[i+1]>0 && !underBridge
                 let color:[Int],mix:Int
                 if bridge {color=[113,108,101];mix=57}
