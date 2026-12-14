@@ -578,6 +578,26 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-local-terrain-rebase" {
+    do {
+        let source=try await LocalTerrainCascade.load(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        let old=source.rings,basis=source.anchor
+        guard basis.rebase(at:SIMD2(30_000,0))==nil,
+              let rebase=basis.rebase(at:SIMD2(35_000,12_000)) else {throw TerrainCascade.Issue.invalid}
+        let next=try rebase.stage(old)
+        for (a,b) in zip([old.far,old.mid,old.detail],[next.far,next.mid,next.detail]) {
+            guard let a,let b,a.mesh.heights==b.mesh.heights,a.surface.rgba==b.surface.rgba else {throw TerrainCascade.Issue.invalid}
+        }
+        let probes:[SIMD2<Double>]=[.zero,SIMD2(35_000,12_000),SIMD2(-9000,5500),SIMD2(23000,-18000)]
+        let result=try probes.map { p -> [Double] in
+            let new=rebase.point(p)
+            guard let h=old.height(at:p),let q=next.height(at:new),
+                  abs(h-q)<1e-7,hypot(rebase.previous(new).x-p.x,rebase.previous(new).y-p.y)<1e-7 else {throw TerrainCascade.Issue.invalid}
+            return [p.x,p.y,new.x,new.y,h,q]
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+    } catch {FileHandle.standardError.write(Data("Local reframe fixture failed.\n".utf8));exit(1)}
+}
 if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-rolling-cascade" {
     do {
         let args=CommandLine.arguments

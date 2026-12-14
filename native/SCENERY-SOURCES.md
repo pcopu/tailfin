@@ -137,3 +137,7 @@ Use `--city-reflections experimental` with local vector terrain, experimental oc
 ### Experimental rolling terrain cascade
 
 Add `--terrain-cascade-motion experimental` to the local three-ring terrain mode. The original distance thresholds, forward biases and snap spacing choose replacement complete paired DEM and imagery windows from the supplied shelves. The old scene survives missing, stale, or incompatible candidates; Metal uploads far/mid/detail before the visible buffer tuple is replaced. Dot fixtures cross 30 km and verify exact original focus/snap math, three actual paired windows, stale candidate rejection and missing-data retention. Fixed supplied grid resolutions remain in use; this is not yet an origin rebase, continuous fine-tier fade, dynamic provider cascade, or verified Apple GPU result.
+
+### Source-checked local terrain origin preparation
+
+The >30 km Mercator origin preparation can re-express an admitted three-ring terrain window without resampling DEM or imagery. The offline dateline fixture matches the original executed reprojection and checks every color and height array, scale, coordinates and sample heights. This is portable staging only: the native live scene keeps its activation-independent anchor until the aircraft, camera, cloud and other presentation state can be rebased transactionally together.

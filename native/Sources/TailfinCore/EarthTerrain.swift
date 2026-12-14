@@ -18,6 +18,22 @@ public struct GeoAnchor: Sendable {
         self.center = center
     }
 
+    /// Prepare the local-Mercator affine basis. Deliberately refuses polar
+    /// extrapolation; the supplied raster does not supply those regions.
+    public func rebase(at point:SIMD2<Double>)->TerrainOriginRebase? {
+        let offset=point-center
+        guard hypot(offset.x,offset.y)>30_000,
+              let coordinates=coordinates(at:point),abs(coordinates.x)<=85,
+              let oldOrigin=coordinatesAtCenter,abs(oldOrigin.x)<=85,
+              let target=GeoAnchor(latitude:coordinates.x,longitude:coordinates.y)
+        else {return nil}
+        let scale=normalizedPerMeter/target.normalizedPerMeter
+        guard scale.isFinite,scale>0 else {return nil}
+        return TerrainOriginRebase(anchor:target,origin:point,latLon:coordinates,scale:scale)
+    }
+
+    private var coordinatesAtCenter:SIMD2<Double>? {coordinates(at:center)}
+
     /// Place a WGS84 point on the shortest wrapped side of this terrain anchor.
     /// Local Terrarium packs cannot synthesize elevation outside Mercator.
     public func world(latitude:Double,longitude:Double)->SIMD2<Double>? {

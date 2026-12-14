@@ -23,6 +23,17 @@ public struct GroundMesh: Sendable {
         (self.count,self.spacing,self.origin,self.heights) = (count,spacing,origin,heights)
     }
 
+    /// Preserve authored cells bit-for-bit when only their horizontal basis moves.
+    func rebased(origin:SIMD2<Double>,scale:Double)->GroundMesh? {
+        let next=spacing*scale
+        guard origin.x.isFinite,origin.y.isFinite,next.isFinite,next>0 else {return nil}
+        return GroundMesh(count:count,spacing:next,origin:origin,heights:heights)
+    }
+
+    private init(count:Int,spacing:Double,origin:SIMD2<Double>,heights:[Float]) {
+        (self.count,self.spacing,self.origin,self.heights)=(count,spacing,origin,heights)
+    }
+
     private static func finiteFloat(_ value: Double) -> Float? {
         let v = Float(value)
         return v.isFinite ? v : nil
