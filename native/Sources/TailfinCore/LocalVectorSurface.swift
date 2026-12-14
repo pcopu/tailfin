@@ -31,7 +31,9 @@ public struct LocalVectorSurface: Sendable {
             return (point,landmark.exclusionRadius,vertices)
         }
         let landmarkVertices=sites.flatMap {$0.2}
-        let buildingBudget=max(0,60_000-bridge.count-landmarkVertices.count)
+        // The source keeps authored landmarks independent from the streamed city budget.
+        guard bridge.count+landmarkVertices.count<=180_000 else {return (rgba,[])}
+        let buildingBudget=60_000
         var buildings=[VectorBuildingMesh.Vertex](),roofChecks=0
         var masks=[TerrainStream.Address:([UInt8],[UInt8])]()
         for address in needed {

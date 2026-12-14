@@ -107,3 +107,7 @@ Locally admitted terrain now stages the original Taipei 101 tiers and Two IFC pr
 ### Shanghai World Financial Center and Jin Mao Tower
 
 The original tapered profile and crown opening of Shanghai World Financial Center and stepped Jin Mao Tower appear in the complete local terrain path. Independent pinned oracles matched all 14,784 expanded Float32 vertex positions and normals, material tags and datum fields. Swift and macOS-target syntax checks passed on the Dot; not Apple GPU verified.
+
+### Petronas Towers
+
+The original terraced profiles, spires, lights, twin towers and skybridge are staged in complete local terrain. The pinned source matched all 69,936 expanded vertex positions and normals, mapped datum metadata and material tags exactly. Authored landmarks are capped separately so large verified meshes no longer exhaust the surrounding mapped-building allowance. Apple GPU rendering remains unverified.
