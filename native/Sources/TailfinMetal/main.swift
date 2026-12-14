@@ -188,15 +188,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
         descriptor.vertexFunction = lib.makeFunction(name:"skyVertex")
         descriptor.fragmentFunction = lib.makeFunction(name:"skyFragment")
         skyPipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
-        if let aircraft {
+        do {
+            let vertices=aircraft?.vertices ?? PreviewAirframe.make(profile)
             descriptor.vertexFunction = lib.makeFunction(name:"aircraftVertex")
             descriptor.fragmentFunction = lib.makeFunction(name:"aircraftFragment")
             aircraftPipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
-            aircraftBuffer = aircraft.vertices.withUnsafeBytes {
+            aircraftBuffer = vertices.withUnsafeBytes {
                 gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
             }
             guard aircraftBuffer != nil else { throw NSError(domain:"TailfinMetal",code:5) }
-            aircraftCount=aircraft.vertices.count
+            aircraftCount=vertices.count
         }
         let skyState=MTLDepthStencilDescriptor()
         skyState.depthCompareFunction = .always

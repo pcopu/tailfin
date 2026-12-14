@@ -18,7 +18,8 @@ The developing Metal view uses an original procedural landscape and adjustable
 haze and a developmental 16-step volumetric cloud pass. It is not Tailfin's streamed Earth or its full browser cloud pipeline. The default is the upstream light-cruise tuning. Launch with `--aircraft heavy`
 for the original heavy-cruise dynamics, exterior camera scaling, cabin window
 and cockpit framing. `--aircraft light` explicitly selects the default.
-These flags select the flight profile, not a bundled aircraft asset. The app has not yet
+These flags select the flight profile and a simple original preview silhouette.
+The app does not bundle the original aircraft models. The app has not yet
 been compiled against the Apple SDK or exercised on an Apple GPU.
 
 ## Verified in the cloud
@@ -95,7 +96,7 @@ route. The Swiss spawn and geographic offset are from the pinned original.
 The route replay matched nearest-waypoint choice, waypoint advance and
 heading over 120 samples against the original JS calculations.
 
-For an optional static model in chase view, pass `--airframe /path/to/model.glb`.
+To replace the original preview silhouette with a local static model, pass `--airframe /path/to/model.glb`.
 Use an uncompressed glTF 2.0 GLB you have permission to use, with inline mesh
 buffers, triangle positions and normals, and node TRS transforms. The importer
 uses base material colors; it does not apply textures, skinning or animations.

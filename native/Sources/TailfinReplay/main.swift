@@ -112,3 +112,18 @@ if CommandLine.arguments.contains("--fleet") {
         && trajectories[1][2 ... 3] == [-13,66])
     FileHandle.standardOutput.write(try JSONEncoder().encode(trajectories))
 }
+
+if CommandLine.arguments.contains("--preview-airframes") {
+    for profile in FlightAirframe.allCases {
+        let vertices = PreviewAirframe.make(profile)
+        precondition(vertices.count == 420)
+        precondition(vertices.allSatisfy { v in
+            let n=v.normal
+            return v.position.x.isFinite && v.position.y.isFinite && v.position.z.isFinite
+                && abs(n.x*n.x+n.y*n.y+n.z*n.z-1)<1e-5
+        })
+        let extent=vertices.map { abs($0.position.x) }.max() ?? 0
+        precondition(abs(extent-(profile == .heavy ? 36.4 : 5.85))<1e-5)
+        print("\(profile.rawValue): \(vertices.count/3) preview triangles; half-span \(extent) m")
+    }
+}
