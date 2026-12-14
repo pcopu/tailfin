@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CityLandmark:String,CaseIterable,Sendable {
-    case eiffel,needle,taipei,ifc,finance,jinMao,petronas,cnTower,skytree,khufu,khafre,menkaure,giA,giB,giC,giiiA,giiiB,giiiC
+    case eiffel,needle,taipei,ifc,finance,jinMao,petronas,willis,empire,flyer,cnTower,skytree,khufu,khafre,menkaure,giA,giB,giC,giiiA,giiiB,giiiC
 
     private var parameters:(Double,Double,Double,Double,Double,Double) {
         switch self {
@@ -11,6 +11,9 @@ public enum CityLandmark:String,CaseIterable,Sendable {
         case .finance: return (31.236578,121.503041,46,0,0,0)
         case .jinMao: return (31.237252,121.501397,43,0,0,0)
         case .petronas: return (3.157919,101.711791,67,0,0,0)
+        case .willis: return (41.878886,-87.635898,54,0,0,0)
+        case .empire: return (40.748421,-73.985671,49,0,0,0)
+        case .flyer: return (1.289409,103.863126,78,0,0,0)
         case .needle: return (47.620504,-122.349308,33,0,0,0)
         case .cnTower: return (43.642589,-79.387086,35,0,0,0)
         case .skytree: return (35.710045,139.810719,39,0,0,0)
@@ -27,10 +30,12 @@ public enum CityLandmark:String,CaseIterable,Sendable {
     }
     public var coordinates:SIMD2<Double> {SIMD2(parameters.0,parameters.1)}
     public var exclusionRadius:Double {parameters.2}
-    private var boundsPadding:Double {self == .eiffel || self == .petronas ? 128:self == .finance || self == .jinMao || self == .taipei || self == .ifc || self == .needle || self == .cnTower || self == .skytree ? 66:parameters.3*0.56+8}
+    private var boundsPadding:Double {self == .eiffel || self == .petronas || self == .willis || self == .empire || self == .flyer ? 128:self == .finance || self == .jinMao || self == .taipei || self == .ifc || self == .needle || self == .cnTower || self == .skytree ? 66:parameters.3*0.56+8}
+    private static let recipeIDs:Set<Self>=[.willis,.empire,.flyer]
     private typealias Point=SIMD3<Double>
 
     public func localMesh()->[VectorBuildingMesh.Vertex] {
+        if Self.recipeIDs.contains(self) {return AuthoredLandmarkRecipe.mesh(rawValue)}
         if self == .petronas {return PetronasMesh.make()}
         if self == .finance || self == .jinMao {return ShanghaiPair.make(self)}
         if self == .taipei || self == .ifc {return AsianSkyline.make(self)}
@@ -63,6 +68,7 @@ public enum CityLandmark:String,CaseIterable,Sendable {
               mesh.height(at:point-SIMD2(repeating:boundsPadding)) != nil,
               mesh.height(at:point+SIMD2(repeating:boundsPadding)) != nil else {return nil}
         var vertices=localMesh()
+        guard !vertices.isEmpty else {return nil}
         for i in vertices.indices {
             let v=vertices[i],site=point+SIMD2(Double(v.site.x),Double(v.site.y))
             guard let elevation=mesh.height(at:site) else {return nil}

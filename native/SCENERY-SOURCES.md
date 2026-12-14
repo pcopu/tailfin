@@ -111,3 +111,7 @@ The original tapered profile and crown opening of Shanghai World Financial Cente
 ### Petronas Towers
 
 The original terraced profiles, spires, lights, twin towers and skybridge are staged in complete local terrain. The pinned source matched all 69,936 expanded vertex positions and normals, mapped datum metadata and material tags exactly. Authored landmarks are capped separately so large verified meshes no longer exhaust the surrounding mapped-building allowance. Apple GPU rendering remains unverified.
+
+### Authored skyline recipes
+
+Willis Tower, Empire State Building and Singapore Flyer replay bounded primitive recipes of the pinned MIT upstream landmarks through Swift geometry and the existing native scene. No JavaScript runtime, external asset or data service is used by the app. A reproducible Dot oracle executes the original geometry and checks 28,212 expanded Float32 vertices and metadata exactly. Apple GPU rendering remains unverified.
