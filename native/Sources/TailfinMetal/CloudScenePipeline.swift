@@ -1,0 +1,115 @@
+#if os(macOS)
+import Metal
+import TailfinCore
+
+/// Native scene/depth/cache/temporal/display composition, staged as a whole
+/// without enabling the unverified producer in FlightView.
+@MainActor final class CloudScenePipeline {
+    private let targets:CloudSceneTargets,caches:CloudNativeCaches
+    private let depth:SceneDistanceEncoder,clouds:CloudRenderGraph
+    private let base,weather,rank,detail:MTLTexture
+    private var history=CloudHistory()
+    private var previousWind:SIMD2<Double>?
+    enum Issue:Error {case texture}
+
+    struct Work {
+        fileprivate let rawSerial:UInt64?
+        fileprivate let cacheSerial:UInt64?
+    }
+
+    init(gpu:MTLDevice,drawableFormat:MTLPixelFormat)throws {
+        targets=try CloudSceneTargets(gpu:gpu,drawableFormat:drawableFormat)
+        caches=try CloudNativeCaches(gpu:gpu)
+        depth=try SceneDistanceEncoder(gpu:gpu)
+        clouds=try CloudRenderGraph(gpu:gpu)
+        func two(_ size:Int,_ data:[UInt8])throws->MTLTexture {
+            let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:size,height:size,mipmapped:false)
+            d.storageMode = .shared;d.usage = .shaderRead
+            guard let t=gpu.makeTexture(descriptor:d) else {throw Issue.texture}
+            data.withUnsafeBytes {
+                t.replace(region:MTLRegionMake2D(0,0,size,size),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:size*4)
+            }
+            return t
+        }
+        func volume(_ size:Int,_ data:[UInt8])throws->MTLTexture {
+            let d=MTLTextureDescriptor()
+            d.textureType = .type3D;d.pixelFormat = .rgba8Unorm;d.storageMode = .shared;d.usage = .shaderRead
+            d.width=size;d.height=size;d.depth=size
+            guard let t=gpu.makeTexture(descriptor:d) else {throw Issue.texture}
+            data.withUnsafeBytes {
+                t.replace(region:MTLRegionMake3D(0,0,0,size,size,size),mipmapLevel:0,slice:0,
+                    withBytes:$0.baseAddress!,bytesPerRow:size*4,bytesPerImage:size*size*4)
+            }
+            return t
+        }
+        self.base=try volume(CloudTextures.baseSize,CloudTextures.baseRGBA())
+        self.weather=try two(CloudTextures.weatherSize,CloudTextures.weatherRGBA())
+        self.detail=try volume(CloudTextures.detailSize,CloudTextures.detailRGBA())
+        self.rank=try two(CloudSampling.side,CloudSampling.rankRGBA())
+    }
+
+    func resetHistory() {
+        history.reset();clouds.resetHistory();previousWind=nil
+    }
+
+    /// The caller supplies a native scene pass that uses rgba16Float and
+    /// depth32Float, writes reverse depth, and does NOT composite clouds itself.
+    /// No partial command may be committed if encoding throws.
+    func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
+                conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,
+                renderScene:(MTLRenderPassDescriptor,SkyLighting)throws->Void)throws -> Work? {
+        guard !clouds.isEncoding else {return nil}
+        let buffer=try targets.match(width:drawable.width,height:drawable.height,pixelBudget:quality.budget.pixels)
+        let c=conditions,s=c.weather.style
+        let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
+                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:c.daylight.anglesDegrees.x)
+        let light=env.palette
+        let sky=MTLClearColor(red:light.horizon.x,green:light.horizon.y,blue:light.horizon.z,alpha:1)
+        try renderScene(buffer.pass(clear:sky),light)
+        if !env.enabled {
+            // Do not bake disabled clouds. Reset queues so prior history is
+            // invalid on re-enable; present the source scene unchanged.
+            resetHistory()
+            try targets.encodeDisplay(command:command,image:buffer.scene,drawable:drawable)
+            return Work(rawSerial:nil,cacheSerial:nil)
+        }
+        let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
+            overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
+        let focus=SIMD2(camera.eye.x,camera.eye.z)+c.wind
+        guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:c.daylight.direction,
+                                          sigma:env.density*env.sigma,noise:base,weather:weather)
+        else {return nil}
+        var graphTicket:UInt64?
+        do {
+            try depth.encode(command:command,depth:buffer.depth,distance:buffer.distance,lens:SIMD2<Float>(camera.lens),near:Float(camera.near))
+            let wind=c.wind-(previousWind ?? c.wind)
+            history.advect(x:wind.x,z:wind.y)
+            let snapshot=history.begin(position:camera.eye,rotation:camera.rotation,viewProjection:camera.viewProjection)
+            previousWind=c.wind
+            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:c,caches:baked)
+            let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
+                farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base)
+            graphTicket=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,
+                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve)
+            guard let graphTicket else {
+                if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
+                resetHistory()
+                return nil
+            }
+            try targets.encodeDisplay(command:command,image:buffer.composed,drawable:drawable)
+            return Work(rawSerial:graphTicket,cacheSerial:baked.ticket)
+        } catch {
+            if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
+            if let graphTicket {clouds.abandon(serial:graphTicket)}
+            resetHistory()
+            throw error
+        }
+    }
+
+    func abandon(_ work:Work) {
+        if let ticket=work.cacheSerial {caches.abandon(ticket:ticket)}
+        if let ticket=work.rawSerial {clouds.abandon(serial:ticket)}
+        resetHistory()
+    }
+}
+#endif

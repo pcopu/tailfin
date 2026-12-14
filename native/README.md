@@ -221,3 +221,11 @@ on the same command buffer before raymarch. The portable cache scheduler
 checks near-only movement, light-only sun updates, and full invalidation after
 failure (`TailfinReplay --cloud-cache-schedule`). Full native cache allocation
 remains off until Apple verification.
+
+`CloudScenePipeline` now connects the staged HDR scene, linear depth, both
+baked caches, temporal passes and display in a bounded Metal command buffer.
+Its scene producer is passed explicitly; the interactive view does not call
+it yet. Run `TailfinReplay --cloud-camera-matrix` for the 576 camera basis and
+reverse-Z round trips. The palette and atmosphere input replay adds 4,992
+linear-sRGB values and 2,856 control values compared with upstream. Both
+offscreen Apple gates remain required before the native graph is enabled.

@@ -24,6 +24,7 @@ import TailfinCore
     private var schedule=CloudFrameSchedule()
     private var targets:Targets?
     private var tracking:UInt64?
+    var isEncoding:Bool {tracking != nil}
     private(set) var completedOutput:MTLTexture?
 
     init(gpu:MTLDevice, storage:MTLStorageMode = .private) throws {

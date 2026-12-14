@@ -629,3 +629,54 @@ if CommandLine.arguments.contains("--cloud-cache-schedule") {
     precondition(retry.near.field && retry.far.field)
     print("Verified cold bake, quantized movement, near-only update, light-only update and full invalidation after GPU failure.")
 }
+
+if CommandLine.arguments.contains("--sky-lighting") {
+    var rows=[Double]()
+    for i in 0..<192 {
+        let n=Double(i)
+        let palette=SkyLighting(elevation:n*0.48-13,altitude:Double(i*1241%15300)-200,
+                                overcast:Double(i%23)/22,storm:Double(i%19)/18,sunScale:0.45+n/190,hemiScale:0.52+n/230)
+        for c in [palette.sun,palette.zenith,palette.mid,palette.horizon,palette.warm,palette.cloudTop,palette.cloudBase,palette.ground] {
+            rows += [c.x,c.y,c.z]
+        }
+        rows += [palette.sunIntensity,palette.hemiIntensity]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}
+
+if CommandLine.arguments.contains("--cloud-camera-matrix") {
+    var maxProjection=0.0,maxReconstruction=0.0
+    for i in 0..<576 {
+        let n=Double(i),yaw=n*0.008-1.5,pitch=n*0.002-0.48
+        let forward=SIMD3(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
+        let right=SIMD3(cos(yaw),0,-sin(yaw))
+        let up=SIMD3(sin(yaw)*sin(pitch),cos(pitch),cos(yaw)*sin(pitch))
+        let camera=NativeCloudCamera(eye:SIMD3(n*43,4800+n*11,n*(-68)),right:right,up:up,forward:forward,
+                                     lens:SIMD2(0.71+n/1700,1.57+n/1900))
+        let x=Double(i*433%1743)-740,y=Double(i*373%1879)-530,z=230+n*25.43
+        let world=camera.world.map(SIMD4(x,y,-z,1))
+        let clip=camera.viewProjection.map(world)
+        let expect=SIMD4(x*camera.lens.x,y*camera.lens.y,camera.near,z)
+        let err=clip-expect
+        maxProjection=max(maxProjection,abs(err.x),abs(err.y),abs(err.z),abs(err.w))
+        let back=camera.inverseProjection.map(clip)
+        maxReconstruction=max(maxReconstruction,abs(back.x-x),abs(back.y-y),abs(back.z+z),abs(back.w-1))
+        let q=camera.rotation
+        precondition(abs(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1)<1e-12)
+    }
+    precondition(maxProjection<2e-11 && maxReconstruction<2e-11)
+    print("576 camera bases and reverse-Z projection round trips: max delta \(max(maxProjection,maxReconstruction)).")
+}
+
+if CommandLine.arguments.contains("--flight-atmosphere") {
+    var out=[Double]()
+    for w in Weather.allCases {
+        for i in 0..<34 {
+            let e=FlightAtmosphere(weather:w,cloudsVisible:i%5 != 0,weatherEffects:i%7 != 0,cockpit:i%3==0,
+                rawCoverage:Double(i%13)/12,altitude:Double(i*923%19500)-10,sunElevation:Double(i)-10)
+            out += [e.enabled ? 1 : 0,e.exposure,e.coverage,e.heroClearance,e.sunVisibility,e.skyCover,e.imc,e.nearStart,e.rain,
+                    e.density,e.sigma,e.horizonDip,e.palette.sunIntensity,e.palette.hemiIntensity]
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(out))
+}

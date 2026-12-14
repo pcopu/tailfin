@@ -501,3 +501,43 @@ const nativeQuality=run('--cloud-quality');
 assert.deepEqual(nativeQuality.sizes,allSizes);
 assert.deepEqual(nativeQuality.states,qualityExpected);
 console.log(allSizes.length+' cloud size fields and '+qualityExpected.length+' automatic/manual quality publications match exactly.');
+
+const primaryPalette=new Function(`
+const DEG2RAD=Math.PI/180,EARTH_RADIUS_M=6371000;
+const linear=c=>c<.04045 ? c*.0773993808 : Math.pow(c*.9478672986+.0521327014,2.4);
+class Color {
+  constructor(raw){const n=Number.parseInt(raw?.slice(1)??'ffffff',16);this.v=[n>>16,n>>8,n].map(x=>linear((x&255)/255));}
+  copy(other){this.v=other.v.slice();return this;}
+  lerp(other,t){this.v=this.v.map((x,i)=>x+(other.v[i]-x)*t);return this;}
+  multiplyScalar(s){this.v=this.v.map(x=>x*s);return this;}
+}
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const THREE={Color,MathUtils:{clamp,lerp:(a,b,t)=>(1-t)*a+t*b,smoothstep:(x,a,b)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);}}};
+`+strip(skySource.slice(skySource.indexOf('export interface SkyPalette'),skySource.indexOf('export function createSkyRadianceEval')))
+  +';return {createSkyPalette,updateSkyPalette};')();
+const palettes=[];
+for(let i=0;i<192;i++){
+  const p=primaryPalette.createSkyPalette();
+  primaryPalette.updateSkyPalette(p,i*.48-13,i*1241%15300-200,i%23/22,i%19/18,.45+i/190,.52+i/230);
+  for(const key of ['sunColor','zenithColor','midSkyColor','horizonColor','horizonWarmColor','cloudTopAmbient','cloudBaseAmbient','groundBounceColor']) {
+    palettes.push(...p[key].v);
+  }
+  palettes.push(p.sunLightIntensity,p.hemiIntensity);
+}
+console.log(palettes.length+' linear-sRGB day/night and weather palette values, delta '+close(run('--sky-lighting'),palettes,1e-12));
+
+const atmosphereExpected=[];
+const scalarStep=(x,a,b)=>smoothNode(a,b,node(x)).v[0];
+for(const id of ids){
+  const s=generated.styles[id];
+  for(let i=0;i<34;i++){
+    const h=Math.max(0,i*923%19500-10),coverage=i%13/12,isLive=i%5!==0&&id!=='sky-clear'&&coverage>.005;
+    const exposure=scalarStep(h,s[1]-1800,s[1]+300),occlusion=1-.95*exposure,cover=s[6]*occlusion;
+    const palette=primaryPalette.createSkyPalette();
+    primaryPalette.updateSkyPalette(palette,i-10,h,cover,s[7]*occlusion,s[16]+(1.03-s[16])*exposure,s[17]+(1-s[17])*exposure);
+    atmosphereExpected.push(isLive?1:0,exposure,isLive?Math.min(.98,Math.max(.06,coverage*s[3]+s[2])):0,
+      s[15]*(1-scalarStep(coverage,.62,.89)),s[8]+(1-s[8])*exposure,cover,isLive?s[18]:0,i%3===0?3.4:14.8,
+      isLive&&i%7!==0?s[11]:0,isLive?s[4]:0,s[5],Math.sqrt(2*h/6371000),palette.sunLightIntensity,palette.hemiIntensity);
+  }
+}
+console.log(atmosphereExpected.length+' native flight atmosphere inputs, delta '+close(run('--flight-atmosphere'),atmosphereExpected,1e-12));
