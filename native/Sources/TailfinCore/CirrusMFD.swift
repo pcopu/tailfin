@@ -36,7 +36,7 @@ public enum CirrusMFD {
 
 extension CirrusMFD {
     /// Nil is uncharted; only available supplied terrain becomes map pixels.
-    public static func render(_ f:FlightInstruments,map:Map,elevation:(SIMD2<Double>)->Double?)->[UInt8]? {
+    public static func render(_ f:FlightInstruments,map:Map,radar:CirrusRadar.Image?=nil,elevation:(SIMD2<Double>)->Double?)->[UInt8]? {
         guard [f.rpm,f.throttle,f.altitudeFeet,map.heading,map.position.x,map.position.y]
             .allSatisfy({$0.isFinite && abs($0)<100_000_000}) else {return nil}
         let engine=Engine(rpm:f.rpm,throttle:f.throttle,altFeet:f.altitudeFeet)
@@ -93,11 +93,16 @@ extension CirrusMFD {
         for y in 27..<303 {for x in 125..<511 {
             let d=SIMD2(Double(x),Double(y))-Map.center
             if abs(hypot(d.x,d.y)-102.5)<0.55 {paint(x,y,0x8c9bb5);continue}
-            if let h=elevation(map.world(pixel:SIMD2(Double(x),Double(y)))),h.isFinite {
+            let point=map.world(pixel:SIMD2(Double(x),Double(y)))
+            if let h=elevation(point),h.isFinite {
                 available=true
                 let n=Int(min(115,max(0,h*0.022)))
                 paint(x,y,h<0 ? 0x0d3057 : ((34+n)<<16)|((75+n)<<8)|(39+n))
             } else {paint(x,y,0x071d3a)}
+            if let sample=radar?.at(world:point) {
+                let i=(y*width+x)*4,w=Double(sample.w)/255
+                for k in 0..<3 {data[i+k]=UInt8((Double(data[i+k])*(1-w)+Double(sample[k])*w).rounded())}
+            }
         }}
         label(available ? "TOPO MAP" : "NO MAP",318,12,0xeef5ff)
         rect(315,174,7,2,0xf8fafc);rect(318,171,1,8,0xf8fafc)

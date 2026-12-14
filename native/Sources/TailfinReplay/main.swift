@@ -1695,3 +1695,20 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-mfd-rgba" 
     }) else {exit(2)}
     FileHandle.standardOutput.write(Data(rgba));exit(0)
 }
+
+if CommandLine.arguments.contains("--cirrus-radar-source") {
+    var r=CirrusRadar(),rows=[Data?]()
+    for i in 0..<84 {
+        let weather:Weather=i>=60 ? .skyClear : i>=23 ? .thunderstorm : .overcastRain
+        let elapsed=i<49 ? Double(i)*0.07 : Double(i-49)*0.08
+        let center=SIMD2(Double(i)*56,Double(i)*(-15))
+        let sample: (SIMD3<Double>)->Double = { p in
+            let x=sin(p.x*0.00019+p.y*0.00043), z=cos(p.z*0.00027)
+            return 0.62+0.54*x*z
+        }
+        let result=r.step(position:center,elapsed:elapsed,weather:weather,location:i<40 ? "a" : "b",
+            density:i==35 ? nil : sample)
+        rows.append(result.map {Data($0.pixels)})
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}

@@ -4,20 +4,30 @@ import TailfinCore
 
 /// Each refresh uploads to an immutable generation, so queued GPU work never reads overwritten bytes.
 @MainActor struct CirrusPFDMetal {
-    private var schedule=CirrusAvionics()
+    private var schedule=CirrusAvionics(),radar=CirrusRadar()
     private var pfd:MTLTexture?,mfd:MTLTexture?
+    private var absorbingRadar=false, radarWeather:Weather?,radarLocation:String?,lastElapsed=0.0
     mutating func update(gpu:MTLDevice,dt:Double,cockpit:Bool,instruments:FlightInstruments,
-                         position:SIMD2<Double>,primary:Bool,multi:Bool,
+                         position:SIMD2<Double>,elapsed:Double,weather:Weather,location:String?,
+                         primary:Bool,multi:Bool,density:((SIMD3<Double>)->Double)?,
                          elevation:(SIMD2<Double>)->Double?)->(pfd:MTLTexture?,mfd:MTLTexture?) {
         guard primary || multi else {return (nil,nil)}
+        let wanted=cockpit && density != nil && weather.style.rainIntensity>0
+        if wanted != absorbingRadar || radarWeather != weather || radarLocation != location || elapsed<lastElapsed {
+            schedule.invalidateMap()
+            absorbingRadar=wanted;radarWeather=weather;radarLocation=location
+        }
+        lastElapsed=elapsed
         let refresh=schedule.update(dt:dt,cockpit:cockpit,roll:instruments.rollDegrees,
             pitch:instruments.pitchDegrees,station:nil,radio:nil)
         if primary && (refresh.pfd || pfd==nil),let pixels=CirrusPFD.render(.init(instruments,ocean:false)) {
             pfd=Self.upload(pixels,gpu:gpu) ?? pfd
         }
-        if multi && (refresh.mfd || mfd==nil),
-           let pixels=CirrusMFD.render(instruments,map:.init(position:position,heading:instruments.headingDegrees),elevation:elevation) {
-            mfd=Self.upload(pixels,gpu:gpu) ?? mfd
+        if multi && (refresh.mfd || mfd==nil) {
+            let overlay=radar.step(position:position,elapsed:elapsed,weather:weather,location:location,density:wanted ? density : nil)
+            if let pixels=CirrusMFD.render(instruments,map:.init(position:position,heading:instruments.headingDegrees),radar:overlay,elevation:elevation) {
+                mfd=Self.upload(pixels,gpu:gpu) ?? mfd
+            }
         }
         return (pfd,mfd)
     }
