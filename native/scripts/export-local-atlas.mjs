@@ -26,13 +26,16 @@ export function loadUpstream(locale,root=own) {
   const search=runtime.createLandmarkSearch(p=>({name:places[p.id]??p.name,aliases:aliases(p)}));
   const filters=[...Object.keys(runtime.CONTINENTS),...runtime.OCEANS,...[...new Set(runtime.GLOBAL_LANDMARKS.map(p=>p.category))].sort()];
   const destinations=runtime.GLOBAL_LANDMARKS.map(p=>{
-    const launch=runtime.overflight(p,7),conditions=runtime.atlasConditions(launch);
+    const plan=lens=>{
+      const launch=runtime.overflight(p,lens),conditions=runtime.atlasConditions(launch);
+      return {lat:launch.lat,lon:launch.lon,altM:launch.recommendedAltM,headingDeg:launch.headingDeg,
+        weather:conditions.weather,cloudCoverage:conditions.cloudCoverage,sunElevation:conditions.sunElevation,sunAzimuth:conditions.sunAzimuth,
+        target:launch.target};
+    };
     return {...p,continent:runtime.continentOf(p),label:places[p.id]??p.name,localizedRegion:region(p.region),
       countryEN:runtime.countryName(p.region),countryZH:runtime.countryName(p.region,true),
       localizedAliases:aliases(p),featuredRank:runtime.previewRank(p.id),
-      launch:{lat:launch.lat,lon:launch.lon,altM:launch.recommendedAltM,headingDeg:launch.headingDeg,
-        weather:conditions.weather,cloudCoverage:conditions.cloudCoverage,sunElevation:conditions.sunElevation,sunAzimuth:conditions.sunAzimuth,
-        target:launch.target}};
+      launch:plan(7),direct:plan(undefined)};
   });
   return {runtime,search,catalog:{schema:1,source,locale,filters:filters.map(id=>({id,label:messages.filters[id]??id})),destinations}};
 }

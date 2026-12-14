@@ -4,6 +4,10 @@ import Foundation
 
 public struct LocalAtlas:Sendable {
     public struct Filter:Decodable,Encodable,Sendable {public let id,label:String}
+    public enum Mode:String,CaseIterable,Sendable {
+        case chase,survey,formation
+        var shot:Int { self == .chase ? 1 : self == .survey ? 6 : 7 }
+    }
     public struct Destination:Decodable,Encodable,Sendable {
         public let id,name,region,category,label,localizedRegion,countryEN,countryZH:String
         public let icao,continent,ocean:String?
@@ -11,18 +15,23 @@ public struct LocalAtlas:Sendable {
         public let lat,lon,headingDeg,recommendedAltM:Double
         public let featuredRank:Int
         public let launch:Launch
+        public let direct:Launch?
+        public func frame(_ profile:FlightAirframe,mode:Mode)throws -> FlightPlaceCode.Frame {
+            guard let selected=mode == .formation ? launch : direct else {throw Issue.invalid}
+            return selected.frame(profile,mode:mode)
+        }
     }
     public struct Launch:Decodable,Encodable,Sendable {
         public struct Target:Decodable,Encodable,Sendable {public let x,z,fov:Double;public let elevation:Double?}
         public let lat,lon,altM,headingDeg,cloudCoverage,sunElevation,sunAzimuth:Double
         public let weather:String
         public let target:Target
-        public func frame(_ profile:FlightAirframe)->FlightPlaceCode.Frame {
+        public func frame(_ profile:FlightAirframe,mode:Mode = .formation)->FlightPlaceCode.Frame {
             FlightPlaceCode.Frame(lat:lat,lon:lon,altM:altM,headingDeg:headingDeg,
-                aircraft:profile == .light ? "sr22t" : "a350-1000",shotId:7,weather:weather,
+                aircraft:profile == .light ? "sr22t" : "a350-1000",shotId:mode.shot,weather:weather,
                 cloudCoverage:cloudCoverage,sunElevation:sunElevation,sunAzimuth:sunAzimuth,
                 view:.init(yaw:0.315,pitch:0.525,zoom:1,
-                    target:.init(x:target.x,z:target.z,fov:target.fov,elevation:target.elevation)))
+                    target:mode == .chase ? nil : .init(x:target.x,z:target.z,fov:target.fov,elevation:target.elevation)))
         }
         var valid:Bool {
             (-85...85).contains(lat) && (-180...180).contains(lon)
@@ -66,7 +75,7 @@ public struct LocalAtlas:Sendable {
               m.destinations.allSatisfy({ item in
                   item.id.range(of:#"\A[a-z0-9-]{1,100}\z"#,options:.regularExpression) != nil &&
                   !item.label.isEmpty && item.label.utf8.count<=240 && item.aliases.count<=40 && item.localizedAliases.count<=12
-                    && (-90...90).contains(item.lat) && (-180...180).contains(item.lon) && item.launch.valid
+                    && (-90...90).contains(item.lat) && (-180...180).contains(item.lon) && item.launch.valid && (item.direct?.valid ?? true)
                     && (0...1000).contains(item.featuredRank)
               }) else {throw Issue.invalid}
         locale=m.locale;destinations=m.destinations;filters=m.filters

@@ -17,6 +17,7 @@ import AppKit
 @MainActor final class AtlasPicker:NSObject,NSSearchFieldDelegate {
     private let atlas:LocalAtlas,stateFile:URL?
     private var state:AtlasPreferences
+    private let mode=NSPopUpButton(frame:.zero,pullsDown:false)
     private let collection=NSPopUpButton(frame:.zero,pullsDown:false)
     private let save=NSButton(title:"Save place",target:nil,action:nil)
     private let query=NSSearchField(frame:.zero),filter=NSPopUpButton(frame:.zero,pullsDown:false)
@@ -29,6 +30,9 @@ import AppKit
         query.placeholderString="Search places, aliases, ICAO or country"
         query.delegate=self
         query.sendsSearchStringImmediately=true
+        mode.addItems(withTitles:["Fly here · Chase","Survey · Frame landmark","Formation · Follow aircraft"])
+        mode.selectItem(at:2)
+        mode.menu?.autoenablesItems=false
         filter.addItem(withTitle:"All regions and landscapes")
         filter.addItems(withTitles:atlas.filters.map(\.label))
         filter.target=self;filter.action=#selector(refresh)
@@ -61,6 +65,10 @@ import AppKit
     }
     @objc private func selectionChanged() {
         save.isEnabled=selection != nil
+        let canDirect=selection?.direct != nil
+        mode.item(at:0)?.isEnabled=canDirect
+        mode.item(at:1)?.isEnabled=canDirect
+        if !canDirect && mode.indexOfSelectedItem<2 {mode.selectItem(at:2)}
         save.title=selection.map {state.saved.contains($0.id)} == true ? "Remove from saved" : "Save place"
     }
     @objc private func toggleSave() {
@@ -74,25 +82,26 @@ import AppKit
     private var selection:LocalAtlas.Destination? {
         matches.indices.contains(results.indexOfSelectedItem) ? matches[results.indexOfSelectedItem] : nil
     }
-    static func choose(_ atlas:LocalAtlas,state:AtlasPreferences,stateFile:URL?)->LocalAtlas.Destination? {
+    static func choose(_ atlas:LocalAtlas,state:AtlasPreferences,stateFile:URL?)->(LocalAtlas.Destination,LocalAtlas.Mode)? {
         let alert=NSAlert()
         alert.messageText="Tailfin Offline Atlas"
         alert.informativeText="Browse the local catalog. The selected location will only open if the supplied terrain covers it."
         let select=alert.addButton(withTitle:"Check terrain and fly")
         alert.addButton(withTitle:"Cancel")
         let picker=AtlasPicker(atlas,button:select,state:state,stateFile:stateFile)
-        let stack=NSStackView(views:[picker.collection,picker.query,picker.filter,picker.results,picker.save,picker.notice])
+        let stack=NSStackView(views:[picker.collection,picker.query,picker.filter,picker.results,picker.mode,picker.save,picker.notice])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing=8
-        stack.frame=NSRect(x:0,y:0,width:420,height:170)
+        stack.frame=NSRect(x:0,y:0,width:420,height:200)
         picker.query.widthAnchor.constraint(equalToConstant:380).isActive=true
         picker.results.widthAnchor.constraint(equalToConstant:380).isActive=true
         alert.accessoryView=stack
         alert.window.initialFirstResponder=picker.query
         NSApp.activate(ignoringOtherApps:true)
         guard alert.runModal() == .alertFirstButtonReturn else {return nil}
-        return picker.selection
+        guard let selection=picker.selection else {return nil}
+        return (selection,LocalAtlas.Mode.allCases[picker.mode.indexOfSelectedItem])
     }
 }
 #endif

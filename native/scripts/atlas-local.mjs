@@ -8,6 +8,7 @@ import {loadUpstream,locales} from './export-local-atlas.mjs';
 
 const repo=fileURLToPath(new URL('../..',import.meta.url));
 const root=mkdtempSync(join(tmpdir(),'tailfin-atlas-check-'));
+execFileSync("swift",["build","--package-path","native"],{cwd:repo,stdio:"inherit"});
 const bin=join(execFileSync('swift',['build','--package-path','native','--show-bin-path'],{cwd:repo,encoding:'utf8'}).trim(),'TailfinMetal');
 const run=(...args)=>spawnSync(bin,args,{cwd:repo,encoding:'utf8',maxBuffer:5*1024*1024});
 function result(...args) {const out=run(...args);assert.equal(out.status,0,out.stderr);return JSON.parse(out.stdout);}
@@ -49,6 +50,14 @@ try {
     for(const [i,want] of [p.launch.target.x,p.launch.target.elevation,p.launch.target.z].entries()){
       assert(Math.abs(flight.subjectPosition[i]-want)<1e-7);
     }
+  }
+  for(const [mode,shot] of [['chase',1],['survey',6]]){
+    const flight=result('--atlas-check',file,terrain,p.id,'light',mode);
+    assert.equal(flight.frame.shotId,shot);
+    assert.equal(flight.frame.headingDeg,p.direct.headingDeg);
+    assert.equal(flight.frame.lat,p.direct.lat);
+    assert.equal(flight.frame.sunElevation,p.direct.sunElevation);
+    assert.equal(flight.frame.view.target?.fov,mode==='survey'?p.direct.target.fov:undefined);
   }
   console.log(`322 pinned destinations × 13 locales, ${assertions} exact ranking/filter lists; Lofoten launch and terrain refusal verified, no generated catalog stored.`);
 } finally {rmSync(root,{recursive:true,force:true});}

@@ -29,12 +29,14 @@ if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--atlas-search" 
     }
 }
 
-if CommandLine.arguments.count==6 && CommandLine.arguments[1]=="--atlas-check" {
+if [6,7].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--atlas-check" {
     do {
         let a=try LocalAtlas(file:URL(fileURLWithPath:CommandLine.arguments[2]))
         guard let place=a.destinations.first(where:{$0.id==CommandLine.arguments[4]}),
               let profile=FlightAirframe(rawValue:CommandLine.arguments[5]) else {throw LocalAtlas.Issue.invalid}
-        let frame=place.launch.frame(profile)
+        let rawMode=CommandLine.arguments.count==7 ? CommandLine.arguments[6] : "formation"
+        guard let mode=LocalAtlas.Mode(rawValue:rawMode) else {throw LocalAtlas.Issue.invalid}
+        let frame=try place.frame(profile,mode:mode)
         let prepared=try await AtlasDeck.preflight(frame,terrain:URL(fileURLWithPath:CommandLine.arguments[3],isDirectory:true))
         FileHandle.standardOutput.write(try JSONEncoder().encode(prepared.report(frame)))
         print("")
@@ -1028,10 +1030,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=32 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=34 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
-            var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?
+            var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
@@ -1066,6 +1068,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                         throw NSError(domain:"TailfinMetal: --aircraft accepts light or heavy",code:3)
                     }
                     profile=parsed
+                case "--atlas-mode" where atlasMode == nil:
+                    guard let parsed=LocalAtlas.Mode(rawValue:args[i+1]) else {throw LocalAtlas.Issue.invalid}
+                    atlasMode=parsed
                 case "--atlas-state" where atlasState == nil:
                     atlasState=url
                 case "--atlas" where atlasFile == nil:
@@ -1106,12 +1111,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 let atlas=try LocalAtlas(file:atlasFile)
                 let preferences=try atlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
                 let place:LocalAtlas.Destination
+                let approach:LocalAtlas.Mode
                 if let id=atlasPlace {
                     guard let value=atlas.destinations.first(where:{$0.id==id}) else {throw LocalAtlas.Issue.invalid}
-                    place=value
+                    place=value;approach=atlasMode ?? .formation
                 } else {
+                    guard atlasMode==nil else {throw LocalAtlas.Issue.invalid}
                     guard let value=AtlasPicker.choose(atlas,state:preferences,stateFile:atlasState) else {NSApp.terminate(nil);return}
-                    place=value
+                    (place,approach)=value
                 }
                 if let atlasState {
                     // The source remembers a choice when Fly is tapped, not on terrain success.
@@ -1119,9 +1126,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     updated.remember(place.id)
                     try updated.write(atlasState)
                 }
-                let frame=place.launch.frame(profile ?? .light)
+                let frame=try place.frame(profile ?? .light,mode:approach)
                 framed=frame;geographicStart=SIMD2(frame.lat,frame.lon)
-            } else if atlasPlace != nil || atlasState != nil {throw LocalAtlas.Issue.invalid}
+            } else if atlasPlace != nil || atlasState != nil || atlasMode != nil {throw LocalAtlas.Issue.invalid}
             if let hubRoot {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,
                       geographicStart==nil,photoID==nil else {throw LocalDestinations.Issue.layout}
