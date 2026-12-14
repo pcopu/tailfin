@@ -4,7 +4,7 @@ import TailfinCore
 
 /// Read-only taps of scene and resolved clouds. Writes its own image only.
 @MainActor final class WindshieldMetal {
-    struct Frame {var wetness,impact,time,strength,speed,localCloud:Float;var right,up,forward:SIMD4<Float>}
+    struct Frame {var wetness,impact,time,strength,speed,localCloud,strobe:Float;var right,up,forward:SIMD4<Float>}
     private struct Uniforms {
         var eyeRight,eyeUp,eyeForward,lens,bodyRight,bodyUp,bodyForward,water,conditions,sun,sunColor,base,top:SIMD4<Float>
     }
@@ -42,7 +42,7 @@ import TailfinCore
               let e=command.makeComputeCommandEncoder() else {throw CloudRenderGraph.Issue.encoder}
         func vector(_ x:SIMD3<Double>)->SIMD4<Float> {SIMD4(SIMD3<Float>(x),0)}
         var u=Uniforms(eyeRight:vector(camera.right),eyeUp:vector(camera.up),eyeForward:vector(camera.forward),
-            lens:SIMD4(Float(camera.lens.x),Float(camera.lens.y),0,0),
+            lens:SIMD4(Float(camera.lens.x),Float(camera.lens.y),frame.strobe,0),
             bodyRight:frame.right,bodyUp:frame.up,bodyForward:frame.forward,
             water:SIMD4(frame.wetness,frame.impact,frame.time,frame.strength),
             conditions:SIMD4(frame.speed,frame.localCloud,Float(sky.sunVisibility),Float(elapsed)),
@@ -161,7 +161,7 @@ import TailfinCore
             const float fresnel=pow(1.f-clamp(bead.z,0.f,1.f),3.f);
             const float rim=1.f-smoothstep(.58f,1.f,dr)*mix(.35f,.64f,clamp(bead.y*.5f+.5f,0.f,1.f));
             const float3 drop=mix(base,refr,.74f)*.74f*rim+u.sunColor.rgb*spec+wet*(fresnel*.48f+lower)
-              +mix(wet,u.top.rgb,.24f)*glint;
+              +mix(wet,u.top.rgb,.24f)*glint+float3(.85f,.93f,1.f)*(u.lens.z*u.conditions.y*.068f*(fresnel+.018f));
             result=mix(result,drop,clamp(cov*mask,0.f,1.f));
         }
         return result;

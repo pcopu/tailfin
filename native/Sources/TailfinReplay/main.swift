@@ -1158,6 +1158,29 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--wing-light-source") {
+    struct Row:Encodable {
+        let aircraft:String?,position:SIMD3<Double>,rotation:SIMD4<Double>,elapsed:Double,light:WingLighting
+    }
+    let phases=[-1.36,-1.35,-0.09,-0.01,0,0.02,0.0449,0.04501,0.06,0.0899,0.09001,1.3499,1.35,2.701]
+    var rows=[Row]()
+    for i in 0..<120 {
+        let yaw=Double(i)*0.16,pitch=Double(i%17)*0.11-0.8,roll=Double(i%23)*0.13-1.4
+        let f=SIMD3(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
+        let r=SIMD3(cos(yaw),0,-sin(yaw)),u=SIMD3(r.y*f.z-r.z*f.y,r.z*f.x-r.x*f.z,r.x*f.y-r.y*f.x)
+        let right=r*cos(roll)-u*sin(roll),up=u*cos(roll)+r*sin(roll)
+        let position=SIMD3(Double(i)*9.2,Double(i)*120,Double(i)*(-37.1))
+        let rotation=NativeCloudCamera(eye:position,right:right,up:up,forward:f,lens:SIMD2(1,1)).rotation
+        for aircraft in ([nil,.light,.heavy] as [FlightAirframe?]) {
+            for elapsed in phases {
+                let light=WingLighting.sample(aircraft:aircraft,position:position,right:right,up:up,forward:f,elapsed:elapsed)
+                rows.append(Row(aircraft:aircraft.map(HangarFinishes.id),position:position,rotation:rotation,elapsed:elapsed,light:light))
+            }
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
 if CommandLine.arguments.contains("--windshield-source") {
     struct Row:Encodable {
         let ray,normal,scene,base,ambient,refracted,display:SIMD3<Double>

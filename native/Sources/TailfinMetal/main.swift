@@ -877,6 +877,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,hdrReflectionPSO,hdrHarborPSO:MTLRenderPipelineState?
     private var harborRenderer:HarborReflectionMetal?
     private var rainRenderer:PrecipitationMetal?
+    private let wingSpill:Bool
     private var vaporRenderer:VaporMetal?
     private var precipitation=FlightPrecipitation()
     private var rainWeather:Weather?,rainLocalCloud=0.0
@@ -991,8 +992,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false) throws {
         self.terrainStream=terrainStream
+        self.wingSpill=wingSpill
         self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean;self.distantOcean=distantOcean;self.tropicalOverride=tropicalOverride;self.waterReflections=waterReflections
         surfaceInput=worldInput
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
@@ -1597,6 +1599,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
             flightSound.stormAudio(event:arrival,cabin:mix.cabin,dt:dt,active:electrical)
             flightSound.update(mix,now:now,paused:paused,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget)
         }
+        let wing:WingLighting
+        if wingSpill {
+        let aircraftYaw=flight.yaw,aircraftPitch=flight.pitch,aircraftBank=flight.bank
+        let aircraftForward=SIMD3(-sin(aircraftYaw)*cos(aircraftPitch),sin(aircraftPitch),-cos(aircraftYaw)*cos(aircraftPitch))
+        let unbankedRight=SIMD3(cos(aircraftYaw),0,-sin(aircraftYaw)),unbankedUp=simd_cross(unbankedRight,aircraftForward)
+        let aircraftRight=unbankedRight*cos(aircraftBank)-unbankedUp*sin(aircraftBank)
+        let aircraftUp=unbankedUp*cos(aircraftBank)+unbankedRight*sin(aircraftBank)
+        wing=WingLighting.sample(aircraft:profile,position:flight.position,
+            right:aircraftRight,up:aircraftUp,forward:aircraftForward,elapsed:elapsed)
+        } else {wing = .off}
+        let effectivePulse=reducedFlashes ? 0 : wing.pulse
         var rainFrame:FlightPrecipitation.Frame?
         if rainRenderer != nil {
             let jump=rainWeather != weather
@@ -1745,7 +1758,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 rainRenderer.encode(encoder,.init(eye:uniform.eye,right:uniform.right,up:uniform.up,forward:uniform.forward,
                     lens:SIMD4(uniform.lens.x,uniform.lens.y,Float(frame.pixelAngle),Float(frame.minDistance)),
                     scroll:SIMD4(SIMD3<Float>(frame.scroll),0),apparent:SIMD4(SIMD3<Float>(frame.apparent),0),
-                    color:SIMD4(SIMD3<Float>(light),Float(frame.exteriorRain))))
+                    color:SIMD4(SIMD3<Float>(light),Float(frame.exteriorRain)),
+                    port:SIMD4(SIMD3<Float>(wing.port),Float(effectivePulse)),
+                    starboard:SIMD4(SIMD3<Float>(wing.starboard),Float(rainLocalCloud))))
             }
             if let palette,let vaporRenderer,let frame=rainFrame,frame.vapor {
                 let env=FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,weatherEffects:layers.weatherEffects,
@@ -1756,7 +1771,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     velocity:SIMD4(SIMD3<Float>(frame.vaporApparent),0),
                     base:SIMD4(SIMD3<Float>(palette.cloudBase),Float(frame.vaporOpacity)),
                     top:SIMD4(SIMD3<Float>(palette.cloudTop),Float(env.imc)),
-                    sun:SIMD4(SIMD3<Float>(palette.sun),Float(env.sunVisibility))))
+                    sun:SIMD4(SIMD3<Float>(palette.sun),Float(env.sunVisibility)),
+                    port:SIMD4(SIMD3<Float>(wing.port),Float(effectivePulse)),
+                    starboard:SIMD4(SIMD3<Float>(wing.starboard),wing.enabled ? 1 : 0),
+                    nearCloud:SIMD4(Float(rainLocalCloud),0,0,0)))
             }
             encoder.endEncoding()
         }
@@ -1777,14 +1795,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let settings=CloudRenderGraph.Conditions(weather:weather,daylight:daylight,solarOverride:flybySun,
                 coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:inCloud,
                 wind:weatherTravel,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
-                portPosition:.zero,starboardPosition:.zero,lightning:transient?.intensity ?? 0,strobe:0,wingLights:0)
+                portPosition:wing.port,starboardPosition:wing.starboard,lightning:transient?.intensity ?? 0,strobe:effectivePulse,wingLights:wing.enabled ? 1 : 0)
             let glass:WindshieldMetal.Frame?=rainFrame.flatMap { frame in
                 guard frame.windshield > 0.01,frame.wetness > 0.005 else {return nil}
                 let yaw=Float(flight.yaw),pitch=Float(flight.pitch),bank=Float(flight.bank)
                 let f=SIMD3<Float>(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
                 let r=SIMD3<Float>(cos(yaw),0,-sin(yaw)),up=simd_cross(r,f)
                 return WindshieldMetal.Frame(wetness:Float(frame.wetness),impact:Float(frame.impact),time:Float(frame.flowTime),
-                    strength:Float(frame.windshield),speed:Float(frame.velocityScale),localCloud:Float(rainLocalCloud),
+                    strength:Float(frame.windshield),speed:Float(frame.velocityScale),localCloud:Float(rainLocalCloud),strobe:Float(effectivePulse),
                     right:SIMD4(r*cos(bank)-up*sin(bank),0),up:SIMD4(up*cos(bank)+r*sin(bank),0),forward:SIMD4(f,0))
             }
             do {
@@ -1900,7 +1918,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 try await openShowcase(args,gpu:gpu)
                 return
             }
-            guard args.count%2==0, args.count<=48 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=50 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
@@ -1911,7 +1929,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var landmarkInput:String?,landmark:LocalLandmarkFlyby?
-            var renderingRequested:Bool?,controlRig=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,exteriorRain=false,reducedFlashes:Bool?
+            var renderingRequested:Bool?,controlRig=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,exteriorRain=false,wingSpill=false,reducedFlashes:Bool?
             var tropicalOverride:Double?,harborFile:URL?
             var courseConfiguration:TimedCourse.Configuration?,handlingURL:URL?
             var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
@@ -1926,6 +1944,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     handlingURL=url
                 case "--timed-course" where courseConfiguration == nil:
                     courseConfiguration=try TimedCourse.Configuration.read(url)
+                case "--wing-light-spill" where !wingSpill && args[i+1]=="experimental":
+                    wingSpill=true
                 case "--storm-precipitation" where !exteriorRain && args[i+1]=="experimental":
                     exteriorRain=true
                 case "--harbor-reflections" where harborFile==nil:
@@ -2131,7 +2151,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
             guard (audioDirectory==nil && radioStation==nil) || enableAudio else {throw FlightAudioMetal.Issue.asset}
-            if exteriorRain && renderingRequested != true {throw NSError(domain:"Experimental rain requires experimental HDR.",code:3)}
+            if (exteriorRain || wingSpill) && renderingRequested != true {throw NSError(domain:"Experimental rain and wing-light spill require experimental HDR.",code:3)}
             let harborScene:LocalHarbor?
             if let harborFile {
                 guard let worldInput,localOcean,renderingRequested==true else {
@@ -2164,7 +2184,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill)
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
                 view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)

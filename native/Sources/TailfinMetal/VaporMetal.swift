@@ -4,7 +4,7 @@ import TailfinCore
 
 @MainActor final class VaporMetal {
     private let pipeline:MTLRenderPipelineState,depth:MTLDepthStencilState,particles:MTLBuffer
-    struct Uniforms {var eye,right,up,forward,lens,scroll,velocity,base,top,sun:SIMD4<Float>}
+    struct Uniforms {var eye,right,up,forward,lens,scroll,velocity,base,top,sun,port,starboard,nearCloud:SIMD4<Float>}
     init(gpu:MTLDevice)throws {
         let seeds=(0..<FlightPrecipitation.shreds).map(FlightPrecipitation.shred)
         guard let particles=seeds.withUnsafeBytes({gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)})
@@ -36,9 +36,9 @@ import TailfinCore
     private static let source="""
     #include <metal_stdlib>
     using namespace metal;
-    struct Vapor {float4 eye,right,up,forward,lens,scroll,velocity,base,top,sun;};
+    struct Vapor {float4 eye,right,up,forward,lens,scroll,velocity,base,top,sun,port,starboard,nearCloud;};
     struct Seed {float4 seed,style;};
-    struct Wisp {float4 clip [[position]];float2 uv;float dist;float4 seed;};
+    struct Wisp {float4 clip [[position]];float2 uv;float dist;float4 seed;float3 world;};
     uint rot(uint x,uint bits) {return (x<<bits)|(x>>(32u-bits));}
     uint vaporHash(int3 p) {
         constexpr uint seed=0xdeadbeefu+12u+13u;
@@ -73,7 +73,7 @@ import TailfinCore
         const float2 p=uv[v]-.5f;
         const float width=mix(2.4f,7.4f,seed.style.x),len=mix(8.5f,21.f,seed.style.x)*clamp(speed/85.f,.7f,1.45f);
         const float3 delta=rel+side*(p.x*width)+vel*(p.y*len);
-        return {float4(dot(delta,u.right.xyz)*u.lens.x,dot(delta,u.up.xyz)*u.lens.y,.08f,dot(delta,u.forward.xyz)),uv[v],length(rel),seed.seed};
+        return {float4(dot(delta,u.right.xyz)*u.lens.x,dot(delta,u.up.xyz)*u.lens.y,.08f,dot(delta,u.forward.xyz)),uv[v],length(rel),seed.seed,u.eye.xyz+delta};
     }
     fragment half4 vaporFragment(Wisp i [[stage_in]],constant Vapor &u [[buffer(0)]]) {
         const float2 p=(i.uv-.5f)*2.f;
@@ -87,7 +87,15 @@ import TailfinCore
         if(alpha<.008f) discard_fragment();
         const float3 storm=mix(float3(.014f,.024f,.042f),float3(.095f,.132f,.175f),clamp(a*.68f+i.seed.w*.32f,0.f,1.f));
         const float3 day=mix(u.base.xyz*.75f,u.top.xyz*1.08f,a)+u.sun.xyz*(u.sun.w*.18f);
-        return half4(half3(mix(day,storm,u.top.w*.82f)),half(alpha));
+        float3 color=mix(day,storm,u.top.w*.82f);
+        if(u.starboard.w>.5f) {
+            const float3 p=i.world-u.port.xyz,s=i.world-u.starboard.xyz;
+            const float dp=dot(p,p),ds=dot(s,s);
+            const float glow=(exp(-.018f*dp)+exp(-.018f*ds))*u.port.w*2.6f;
+            const float3 nav=float3(1.f,.16f,.12f)*(exp(-.18f*dp)*.28f)+float3(.12f,1.f,.38f)*(exp(-.18f*ds)*.28f);
+            color+=nav*u.nearCloud.x+float3(.88f,.95f,1.f)*glow;
+        }
+        return half4(half3(color),half(alpha));
     }
     """
 }

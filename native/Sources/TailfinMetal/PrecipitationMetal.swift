@@ -6,7 +6,7 @@ import TailfinCore
     private let pipeline:MTLRenderPipelineState,depth:MTLDepthStencilState
     private let seeds:MTLBuffer
     struct Uniforms {
-        var eye,right,up,forward,lens,scroll,apparent,color:SIMD4<Float>
+        var eye,right,up,forward,lens,scroll,apparent,color,port,starboard:SIMD4<Float>
     }
     init(gpu:MTLDevice)throws {
         // Upload the audited Float32 words so compiler contraction cannot move a
@@ -43,8 +43,8 @@ import TailfinCore
     private static let source="""
     #include <metal_stdlib>
     using namespace metal;
-    struct Rain {float4 eye,right,up,forward,lens,scroll,apparent,color;};
-    struct Drop {float4 clip [[position]];float2 uv;float dist,widthRatio;};
+    struct Rain {float4 eye,right,up,forward,lens,scroll,apparent,color,port,starboard;};
+    struct Drop {float4 clip [[position]];float2 uv;float dist,widthRatio;float3 world;};
     vertex Drop exteriorRainVertex(uint v [[vertex_id]],uint instance [[instance_id]],constant Rain &u [[buffer(0)]],
                                   device const float4 *seeds [[buffer(1)]]) {
         constexpr float2 corners[6]={float2(0,0),float2(1,0),float2(1,1),float2(0,0),float2(1,1),float2(0,1)};
@@ -60,7 +60,7 @@ import TailfinCore
         const float2 uv=corners[v],p=uv-.5f;
         const float3 delta=relative+side*(p.x*width)+vel*(p.y*streakLen);
         return {float4(dot(delta,u.right.xyz)*u.lens.x,dot(delta,u.up.xyz)*u.lens.y,.08f,dot(delta,u.forward.xyz)),
-                uv,dist,.01f/width};
+                uv,dist,.01f/width,u.eye.xyz+delta};
     }
     fragment half4 exteriorRainFragment(Drop d [[stage_in]],constant Rain &u [[buffer(0)]]) {
         const float axial=pow(smoothstep(0.f,.92f,d.uv.y),1.6f)*(1.f-smoothstep(.92f,1.f,d.uv.y));
@@ -69,7 +69,13 @@ import TailfinCore
         const float farFade=1.f-smoothstep(14.f,22.f,d.dist);
         const float alpha=clamp(axial*radial*nearFade*farFade*pow(d.widthRatio,.65f)*u.color.w*.88f,0.f,.55f);
         if(alpha<.003f) discard_fragment();
-        return half4(half3(u.color.xyz),half(alpha));
+        float3 lit=u.color.xyz;
+        if(u.port.w>0.f) {
+            const float3 p=d.world-u.port.xyz,s=d.world-u.starboard.xyz;
+            const float pulse=(exp(-.022f*dot(p,p))+exp(-.022f*dot(s,s)))*u.port.w*1.8f;
+            lit+=float3(.84f,.92f,1.f)*pulse+float3(.75f,.85f,1.f)*(u.port.w*u.starboard.w*.28f);
+        }
+        return half4(half3(lit),half(alpha));
     }
     """
 }
