@@ -48,6 +48,7 @@ public struct LocalVectorSurface: Sendable {
             guard let center=anchor.tileFraction(world:(mesh.origin+end)/2,zoom:zoom),
                   let bounds=anchor.worldBounds(tileX:address.x+Int(((center.x-Double(address.x))/Double(n)).rounded())*n,
                                                 tileY:address.y,zoom:zoom) else {return (rgba,[])}
+            var roofPlants=[VectorBuildingMesh.Vertex](),roofCount=0
             for shape in shapes {
                 guard let height=shape.buildingHeight,let base=shape.buildingBase else {continue}
                 let count=shape.points.reduce(0) {$0+$1.count}
@@ -61,14 +62,22 @@ public struct LocalVectorSurface: Sendable {
                 guard let polygons=VectorBuildingMesh.polygons(rings) else {continue}
                 for polygon in polygons {
                     let points=polygon.flatMap {$0}
+                    let point=points.reduce(.zero,+)/Double(points.count)
                     guard points.allSatisfy({mesh.height(at:$0) != nil}),
-                          let ground=mesh.height(at:points.reduce(.zero,+)/Double(points.count)),
+                          let ground=mesh.height(at:point),
                           let triangles=VectorBuildingMesh.extrude(rings:polygon,bottom:base,height:height,
                                                                   ground:ground,maxVertices:60_000-buildings.count)
                     else {continue}
                     buildings+=triangles
+                    if base==0,height>=46,polygon.count==1,roofCount<42 {
+                        let result=VectorRoofPlant.build(ring:polygon[0],center:point,roof:ground+height,
+                            variation:VectorRoofPlant.seed(featureID:shape.featureID,height:height),
+                            maxVertices:60_000-buildings.count-roofPlants.count)
+                        if !result.isEmpty {roofPlants+=result;roofCount+=1}
+                    }
                 }
             }
+            if roofPlants.count<=60_000-buildings.count {buildings+=roofPlants}
         }
         var output=rgba
         let tiles=Double(1<<zoom),size=Self.size

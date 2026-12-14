@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawnSync,execFileSync} from 'node:child_process';
+import {stripTypeScriptTypes} from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -120,6 +121,21 @@ try {
   ]){
     fs.writeFileSync(shoreline,buildings([feature(3,polygon(rejected),words(0,0))]));
     assert.deepEqual(checkBuildings(),{positions:[],normals:[]});
+  }
+  fs.writeFileSync(shoreline,buildings([b(num(1,1),feature(3,rect,words(0,0)))]));
+  const equipment=checkBuildings();
+  assert.equal(equipment.positions.length,(30+120)*3);
+  const flat=[0,6,3,12].flatMap(i=>[solid.positions[i],solid.positions[i+2]]);
+  const center=[0,1].map(parity=>flat.filter((_,i)=>i%2===parity).reduce((a,b)=>a+b)/4);
+  const js=execFileSync('git',['show','522c6550e0181cd64bef41434d4a724f6037a105:src/world/city/roof-detail.ts'],{encoding:'utf8'});
+  const original=new Function(stripTypeScriptTypes(js.replace(/^import type .*$/m,''),{mode:'strip'}).replaceAll('export ','' )+';return addRoofPlant')();
+  const positions=[],expectedNormals=[];
+  original({quad(a,b,c,d,n){positions.push(...a,...b,...c,...a,...c,...d);for(let i=0;i<6;i++)expectedNormals.push(...n)}},
+    flat,...center,183,(0x9e3779b1>>>0)/2**32);
+  assert.equal(positions.length,120*3);
+  for(let i=0;i<positions.length;i++){
+    assert(Math.abs(equipment.positions[i+90]-positions[i])<0.0002);
+    assert(Math.abs(equipment.normals[i+90]-expectedNormals[i])<0.000002);
   }
   console.log('Vector surface CLI: water, road, bridge, dry holes, unsupported data, and exact building triangles/ground passed');
 } finally {fs.rmSync(dir,{recursive:true,force:true})}

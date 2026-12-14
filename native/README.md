@@ -511,3 +511,5 @@ The local vector configuration additionally draws supported mapped building volu
 The optional local water tint uses the upstream shore-distance bytes, cross-checked against 60 cases and 850,200 bytes from its original worker. This does not yet replace the waves or reflections.
 
 The offline city mesh now preserves in-tile concave outlines and open courtyards. A terrain source fixture verifies roof area, walls, face winding, normals and invalid-ring rejection.
+
+Eligible local mapped roofs can draw the original seeded rooftop equipment shapes. The offline fixture compares 120 expanded vertices and their normals to the pinned original geometry routine; material and actual Apple GPU parity remain open.

@@ -50,6 +50,7 @@ public enum VectorSurfaceTile {
         public let points:[[SIMD2<Double>]]
         public let isWater,bridge,oneWay:Bool
         public let buildingHeight,buildingBase:Double?
+        public let featureID:UInt32?
         public let roadWidth,roadPower:Double
     }
     static let streets:[String:(Double,Double)]=["motorway":(29,0.95),"trunk":(23,0.88),"primary":(18,0.77),
@@ -116,9 +117,10 @@ public enum VectorSurfaceTile {
         return v
     }
     static func feature(_ bytes:[UInt8],_ name:String,_ extent:Double,_ keys:[String],_ values:[Value]) throws -> Shape? {
-        var r=Reader(bytes:bytes),kind:UInt64=0,tags=[UInt8](),geometry=[UInt8]()
+        var r=Reader(bytes:bytes),kind:UInt64=0,tags=[UInt8](),geometry=[UInt8](),featureID:UInt32?
         while r.offset<r.bytes.count {
             switch try r.field() {
+            case (1,0):featureID=UInt32(truncatingIfNeeded:try r.varint())
             case (2,2):tags+=try r.data()
             case (3,0):kind=try r.varint()
             case (4,2):geometry+=try r.data()
@@ -174,7 +176,7 @@ public enum VectorSurfaceTile {
         }
         guard polygon ? closed:path.count>=2 else {throw Issue.invalid}
         paths.append(path)
-        return Shape(points:paths,isWater:water,bridge:brunnel=="bridge",oneWay:props["oneway"]?.active==true,buildingHeight:building ? height:nil,buildingBase:building ? max(0,base):nil,roadWidth:width,roadPower:power)
+        return Shape(points:paths,isWater:water,bridge:brunnel=="bridge",oneWay:props["oneway"]?.active==true,buildingHeight:building ? height:nil,buildingBase:building ? max(0,base):nil,featureID:featureID,roadWidth:width,roadPower:power)
     }
 }
 
