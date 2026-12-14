@@ -1893,3 +1893,11 @@ private final class ClockOnce: @unchecked Sendable {
         return {clock.next()}
     }
 }
+
+if CommandLine.arguments.contains("--terrain-cascade-weights") {
+    var values=[[Double]]()
+    for opacity in [0.0,0.2,1] {for y in stride(from:-0.08,through:1.08,by:0.02) {for x in stride(from:-0.08,through:1.08,by:0.02) {
+        values.append([x,y,opacity,TerrainCascade.weight(uv:SIMD2(x,y),opacity:opacity)])
+    }}}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(values));exit(0)
+}

@@ -406,6 +406,20 @@ if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--c
     }
 }
 
+if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-terrain-cascades" {
+    struct Report:Encodable {let loaded:[Bool];let center:SIMD3<Double>?;let height:Double?;let offEdge:Double?;let spans:[Double?]}
+    do {
+        let args=CommandLine.arguments
+        let start=args.count==4 ? TerrainStart.parse(args[3]) : nil
+        if args.count==4 && start==nil {throw TerrainCascade.Issue.invalid}
+        let stage=try await LocalTerrainCascade.load(URL(fileURLWithPath:args[2],isDirectory:true),start:start)
+        let r=stage.rings
+        let report=Report(loaded:stage.loaded,center:r.weights(at:stage.origin),height:r.height(at:stage.origin),
+            offEdge:r.height(at:r.far.mesh.origin-SIMD2(repeating:0.01)),spans:[r.far.span,r.mid?.span,r.detail?.span])
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-live-atlas" {
     do {
         let a=CommandLine.arguments
@@ -622,9 +636,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -684,13 +698,54 @@ private enum Scene {
         const float alpha=optics.controls.y>0.5f ? texel.a*optics.controls.x : paint.y==-2.f ? color.a : 1.f;
         return half4(half3(color.rgb*light+emissive),half(alpha));
     }
+    #ifdef TAILFIN_TERRAIN_CASCADES
+    struct TerrainRings { float4 mid, detail; };
+    float ringWeight(float2 p,float4 bounds) {
+        if (bounds.w < 2.f) return 0.f;
+        const float2 q=abs((p-bounds.xy)*bounds.z-.5f)*2.f;
+        const float edge=mix(max(q.x,q.y),length(q),.5f);
+        return 1.f-smoothstep(.72f,.98f,edge);
+    }
+    float2 ringUV(float2 p,float4 bounds) {
+        return clamp((p-bounds.xy)*bounds.z,.0008f,.9992f);
+    }
+    float ringHeight(float2 p,float4 bounds,device const float* height) {
+        const float2 q=ringUV(p,bounds)*(bounds.w-1.f);
+        const uint n=uint(bounds.w);
+        const uint2 i=uint2(floor(q)); const float2 f=fract(q);
+        const uint k=i.x+i.y*n;
+        return mix(mix(height[k],height[k+1],f.x),mix(height[k+n],height[k+n+1],f.x),f.y);
+    }
+    float3 ringColor(float2 xz,float3 far,constant TerrainRings &r,
+                     texture2d<float> midColor,texture2d<float> detailColor) {
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float m=ringWeight(xz,r.mid),d=ringWeight(xz,r.detail);
+        if (m>0.f) {
+            const float2 uv=(ringUV(xz,r.mid)*(r.mid.w-1.f)+.5f)/r.mid.w;
+            far=mix(far,midColor.sample(linear,uv).rgb,m);
+        }
+        if (d>0.f) {
+            const float2 uv=(ringUV(xz,r.detail)*(r.detail.w-1.f)+.5f)/r.detail.w;
+            far=mix(far,detailColor.sample(linear,uv).rgb,d);
+        }
+        return far;
+    }
+    #define CASCADE_ARGS , constant TerrainRings &rings [[buffer(5)]], texture2d<float> middleColor [[texture(12)]], texture2d<float> fineColor [[texture(13)]]
+    #else
+    #define CASCADE_ARGS
+    #endif
     struct Surface { float4 position [[position]]; float3 world; float3 coastal; };
     float elevation(float2 p) {
         return 1900 + 710*sin(p.x/1750)*cos(p.y/2400)
             +310*cos((p.x+p.y)/880)+145*sin((p.x-p.y)/410);
     }
     vertex Surface terrain(uint v [[vertex_id]], constant Pose &p [[buffer(0)]],
-                           device const float *samples [[buffer(1)]],device const float *previous [[buffer(2)]]) {
+                           device const float *samples [[buffer(1)]],device const float *previous [[buffer(2)]]
+                           #ifdef TAILFIN_TERRAIN_CASCADES
+                           ,device const float *midHeight [[buffer(3)]],device const float *detailHeight [[buffer(4)]],
+                           constant TerrainRings &rings [[buffer(5)]]
+                           #endif
+                           ) {
         const uint tiles=p.grid.w > 0 ? uint(p.grid.w) - 1 : 160;
         constexpr uint2 corner[6] = {uint2(0,0),uint2(1,0),uint2(1,1),
                                       uint2(0,0),uint2(1,1),uint2(0,1)};
@@ -719,6 +774,11 @@ private enum Scene {
             const uint k=ij.y*uint(p.grid.w)+ij.x;
             h = p.surface.x>0.5f ? mix(previous[k],samples[k],p.surface.y) : samples[k];
         }
+        #ifdef TAILFIN_TERRAIN_CASCADES
+        const float m=ringWeight(xz,rings.mid),d=ringWeight(xz,rings.detail);
+        if(m>0.f) h=mix(h,ringHeight(xz,rings.mid,midHeight),m);
+        if(d>0.f) h=mix(h,ringHeight(xz,rings.detail,detailHeight),d);
+        #endif
         float lead=h;
         float coast=smoothstep(-1.f,1.f,h);
         #ifdef TAILFIN_LOCAL_OCEAN
@@ -916,12 +976,15 @@ private enum Scene {
     #endif
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]]) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS) {
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w);
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.0f,2800.0f,s.world.y));
-        const float3 photo=p.surface.x>0.5f && s.coastal.z<.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
+        float3 photo=p.surface.x>0.5f && s.coastal.z<.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
+        #ifdef TAILFIN_TERRAIN_CASCADES
+        photo=ringColor(s.world.xz,photo,rings,middleColor,fineColor);
+        #endif
         #ifdef TAILFIN_LOCAL_OCEAN
         return half4(half3(shadeCoastal(s,p,photo*light,photo,normal.y,current,previous)),1);
         #else
@@ -930,13 +993,16 @@ private enum Scene {
     }
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
                              texture3d<half, access::sample> noise [[texture(0)]],
-                             texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CLOUD_FRAG_INPUTS) {
+                             texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CLOUD_FRAG_INPUTS CASCADE_ARGS) {
         float3 n=normalize(cross(dfdx(s.world),dfdy(s.world)));
         n*= n.y < 0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(n,p.sun.xyz)*p.sun.w);
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),
                          smoothstep(1600.0f,2800.0f,s.world.y));
-        const float3 pairedPhoto=p.surface.x>0.5f && s.coastal.z<.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
+        float3 pairedPhoto=p.surface.x>0.5f && s.coastal.z<.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
+        #ifdef TAILFIN_TERRAIN_CASCADES
+        pairedPhoto=ringColor(s.world.xz,pairedPhoto,rings,middleColor,fineColor);
+        #endif
         if(p.surface.x>0.5f) {
             const float3 rgb=pairedPhoto;
             grass=select(1.055f*pow(rgb,float3(1.0f/2.4f))-0.055f,12.92f*rgb,rgb<=0.0031308f);
@@ -1012,6 +1078,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var samples: MTLBuffer?
     private var surfaceInput:LocalSurfaceInput?
     private var initialSurface:SurfaceMetal?
+    private let terrainCascade:TerrainCascadeMetal?
     private let terrainPlaceholder:MTLTexture
     private var surface:SurfaceMetal?,oldSurface:SurfaceMetal?,surfaceBlend:SurfaceTransition?,surfaceStart=0.0
     private var worldTask:Task<Void,Never>?,worldStatus=""
@@ -1088,11 +1155,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil) throws {
         self.terrainStream=terrainStream
         self.wingSpill=wingSpill
         self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean;self.distantOcean=distantOcean;self.tropicalOverride=tropicalOverride;self.waterReflections=waterReflections
         surfaceInput=worldInput
+        self.terrainCascade=try terrainCascade.map {try TerrainCascadeMetal($0,gpu:gpu)}
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
         initialSurface=world;surface=world
         if world != nil {worldStatus="\nWorld: base tiles · local"}
@@ -1137,7 +1205,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let world {samples=world.heights}
         initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
-        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,reflections:waterReflections,harbor:harborScene != nil),options:nil)
+        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,reflections:waterReflections,harbor:harborScene != nil,cascades:terrainCascade != nil),options:nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"terrain")
         descriptor.fragmentFunction = lib.makeFunction(name:"landscape")
@@ -1677,16 +1745,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
         prepareRollingTerrain(around:point,now:now)
         prepareWorldSurface(around:point,now:now)
         let blend=surfaceBlend,time=now-surfaceStart
-        let localHeight=blend?.height(at:point,elapsed:time) ?? mesh?.height(at:point) ?? 0
-        let elevation: (SIMD2<Double>) -> Double = { [mesh,terrainStream,surfaceInput] p in
-            blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)
+        let localHeight=terrainCascade?.rings.height(at:point) ?? blend?.height(at:point,elapsed:time) ?? mesh?.height(at:point) ?? 0
+        let elevation: (SIMD2<Double>) -> Double = { [mesh,terrainStream,surfaceInput,terrainCascade] p in
+            terrainCascade?.rings.height(at:p) ?? blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)
                 ?? (mesh == nil ? Scene.height(p.x,p.y) : (terrainStream == nil && surfaceInput == nil ? 0 : localHeight))
         }
         let travel=SIMD2(flight.velocity.x,flight.velocity.z)
         // Leave a safety margin for heading changes and never feed a new ground
         // step an unloaded cell. A missing window cannot reset height to zero.
         let nextPoint=point+travel*max(0.1,dt)
-        let waitingForTerrain=(terrainStream != nil || surfaceInput != nil) && mesh?.height(at:nextPoint)==nil
+        let waitingForTerrain=(terrainStream != nil || surfaceInput != nil || terrainCascade != nil) && mesh?.height(at:nextPoint)==nil
         if !waitingForTerrain,showcase==nil {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axes.roll,
                           rudder:axes.rudder, throttle:axes.throttle,responseScale:handling.turnResponse.scale,
@@ -1920,6 +1988,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.setVertexBuffer(oldSurface?.heights ?? samples,offset:0,index:2)
             encoder.setFragmentTexture(surface?.color ?? terrainPlaceholder,index:5)
             encoder.setFragmentTexture(oldSurface?.color ?? surface?.color ?? terrainPlaceholder,index:6)
+            if let terrainCascade {
+                var placement=terrainCascade.placement
+                encoder.setVertexBuffer(terrainCascade.mid?.heights ?? samples,offset:0,index:3)
+                encoder.setVertexBuffer(terrainCascade.detail?.heights ?? samples,offset:0,index:4)
+                encoder.setVertexBytes(&placement,length:MemoryLayout<TerrainCascadeMetal.Placement>.stride,index:5)
+                encoder.setFragmentBytes(&placement,length:MemoryLayout<TerrainCascadeMetal.Placement>.stride,index:5)
+                encoder.setFragmentTexture(terrainCascade.mid?.color ?? terrainPlaceholder,index:12)
+                encoder.setFragmentTexture(terrainCascade.detail?.color ?? terrainPlaceholder,index:13)
+            }
             encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
             if distantOcean,layers.ocean,let surface,surface.admitsOcean,
@@ -2167,6 +2244,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
+            var cascadeDirectory:URL?,cascades:TerrainCascade?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
@@ -2182,6 +2260,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--terrain-cascades-experimental" where cascadeDirectory==nil:
+                    cascadeDirectory=url
                 case "--hangar" where hangarURL == nil:
                     hangarURL=url
                 case "--hangar-state" where hangarState == nil:
@@ -2337,6 +2417,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 }
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
+            if let cascadeDirectory {
+                guard terrain==nil,worldDirectory==nil,streamDirectory==nil,destinationRoot==nil,hubRoot==nil,
+                      destinationID==nil,atlasFile==nil,photoID==nil,!localOcean,!waterReflections,harborFile==nil
+                else {throw TerrainCascade.Issue.invalid}
+                let stage=try await LocalTerrainCascade.load(cascadeDirectory,start:geographicStart)
+                terrain=OfflineTerrain.SceneData(anchor:stage.anchor,mesh:stage.rings.far.mesh,spawn:stage.origin,yaw:0,route:[],region:nil)
+                worldInitial=stage.rings.far.surface;cascades=stage.rings
+            }
             if tileCacheParent != nil && worldDirectory==nil {throw LocalTileDiskCache.Issue.path}
             if let worldDirectory {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
@@ -2349,7 +2437,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:result.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
                 worldInput=input;worldInitial=result.surface
             }
-            if geographicStart != nil && streamDirectory == nil && worldDirectory == nil {throw TerrainStream.Issue.configuration}
+            if geographicStart != nil && streamDirectory == nil && worldDirectory == nil && cascadeDirectory == nil {throw TerrainStream.Issue.configuration}
             if let directory=streamDirectory {
                 streamInput=try TerrainStreamInput.open(directory:directory,geographicStart:geographicStart)
             }
@@ -2436,7 +2524,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL);view.flightHangarState=hangarState}
             if let handlingURL {

@@ -9,6 +9,7 @@ struct LocalSurfaceInput:Sendable {
         let detailDEM,detailColor:Int?
         let revision:String?
         let offlineAlternates:Bool?
+        let cascadeGrid:Int?
     }
     let anchor:GeoAnchor
     let stream:SurfaceStream
@@ -16,7 +17,7 @@ struct LocalSurfaceInput:Sendable {
     let detail:SurfaceStream.Level?
     let diskCache:LocalTileDiskCache?
 
-    static func open(_ folder:URL,cache parent:URL?=nil)throws -> Self {
+    static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false)throws -> Self {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
         let config=root.appendingPathComponent("surface.json")
         let data=try read(config,cap:16_384)
@@ -35,7 +36,7 @@ struct LocalSurfaceInput:Sendable {
             do {diskCache=try cache(for:root,parent:parent,revision:m.revision,alternates:m.offlineAlternates==true,create:true)}
             catch LocalTileDiskCache.Issue.busy {diskCache=nil}
         } else {diskCache=nil}
-        let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,source:{ key in
+        let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,count:allowCascade ? m.cascadeGrid ?? 129 : 129,source:{ key in
             let slot=LocalTileDiskCache.Key(layer:key.layer == .elevation ? .dem : .satNative,
                                           z:key.address.zoom,x:key.address.x,y:key.address.y)
             if let diskCache,let slot,let data=await diskCache.get(slot),data.count==256*256*3 {return data}

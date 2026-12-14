@@ -32,7 +32,7 @@ public actor SurfaceStream {
     private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
     public private(set) var current:Snapshot?
     public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,source:@escaping Source)throws {
-        guard (20...1000).contains(spacing),(9...129).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
+        guard (20...1000).contains(spacing),(9...257).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
         (self.anchor,self.spacing,self.count,self.capacity,self.source)=(anchor,spacing,count,budget,source)
     }
     /// A transaction can stage different coverage without replacing an actor's admitted snapshot.
