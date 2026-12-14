@@ -214,7 +214,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
-    private let mesh: GroundMesh?
+    private var mesh: GroundMesh?
+    private let terrainStream:TerrainStream?
+    private var streamTask:Task<Void,Never>?
+    private var terrainIssue=false
+    private var nextStreamRequest=0.0
     private var keys = Set<UInt16>()
     private var last: TimeInterval?
     private var elapsed = 0.0
@@ -230,7 +234,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let profile: FlightAirframe
     override var acceptsFirstResponder: Bool { true }
 
-    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false) throws {
+    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
+         terrainStream:TerrainStream? = nil) throws {
+        self.terrainStream=terrainStream
         self.profile=profile
         let mesh = terrain?.mesh
         self.mesh = mesh
@@ -372,6 +378,35 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func resignFirstResponder() -> Bool { keys.removeAll(); return super.resignFirstResponder() }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
+    private func prepareRollingTerrain(around p:SIMD2<Double>,now:Double) {
+        guard let terrainStream,let mesh,streamTask==nil,now>=nextStreamRequest else { return }
+        let span=Double(mesh.count-1)*mesh.spacing,center=mesh.origin+SIMD2(repeating:span/2)
+        let d=p-center
+        guard max(abs(d.x),abs(d.y))>=span*0.23 else { return }
+        nextStreamRequest=now+1.5
+        streamTask=Task { [weak self] in
+            defer { self?.streamTask=nil }
+            do {
+                let window=try await terrainStream.update(around:p)
+                guard let self,let gpu=self.device else { return }
+                let here=SIMD2(self.flight.position.x,self.flight.position.z)
+                guard let height=window.mesh.height(at:here),
+                      let previous=self.mesh?.height(at:here),abs(height-previous)<1e-6 else {
+                    self.terrainIssue=true
+                    return
+                }
+                let buffer=window.mesh.heights.withUnsafeBytes {
+                    gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+                }
+                if let buffer {
+                    self.mesh=window.mesh
+                    self.samples=buffer
+                    self.terrainIssue=false
+                } else { self.terrainIssue=true }
+            } catch { self?.terrainIssue=true }
+        }
+    }
+
     func draw(in view: MTKView) {
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
@@ -392,9 +427,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } else {
             inCloud=cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather)
         }
-        let elevation: (SIMD2<Double>) -> Double = { [mesh] p in
-            mesh?.height(at:p) ?? (mesh == nil ? Scene.height(p.x,p.y) : 0)
+        let point=SIMD2(flight.position.x,flight.position.z)
+        prepareRollingTerrain(around:point,now:now)
+        let localHeight=mesh?.height(at:point) ?? 0
+        let elevation: (SIMD2<Double>) -> Double = { [mesh,terrainStream] p in
+            mesh?.height(at:p) ?? (mesh == nil ? Scene.height(p.x,p.y) : (terrainStream == nil ? 0 : localHeight))
         }
+        let travel=SIMD2(flight.velocity.x,flight.velocity.z)
+        // Leave a safety margin for heading changes and never feed a new ground
+        // step an unloaded cell. A missing window cannot reset height to zero.
+        let nextPoint=point+travel*max(0.1,dt)
+        let waitingForTerrain=terrainStream != nil && mesh?.height(at:nextPoint)==nil
+        if !waitingForTerrain {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axis(2,0),
                           rudder:axis(14,12),throttle:axis(13,1),level:keys.contains(37)),
                     ground:{ elevation(SIMD2($0,$1)) },
@@ -402,6 +446,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation,
                             regionalMax:{ mesh?.maximum(near:$0,radius:$1) })
                     })
+        }
         let cockpit = camera.mode == .cockpit
         let body=SIMD3<Float>(flight.position)
         let eye, forward, right, up: SIMD3<Float>
@@ -483,7 +528,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         command.present(drawable)
         command.commit()
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
-        let coverage = outside ? "\nOutside local terrain coverage" : ""
+        let coverage=waitingForTerrain ? "\nFlight paused: no local tiles ahead" :
+            (terrainIssue ? "\nNext terrain window unavailable; keeping last mesh" :
+            (outside ? "\nOutside local terrain coverage" : ""))
         let waypoint = flight.route.map { " · next "+$0.current.name } ?? ""
         let d=flight.instruments
         let warning=d.stallWarning ? " · STALL" : ""
@@ -495,11 +542,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { await openFlightWindow() }
+    }
+
+    private func openFlightWindow() async {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=8 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=10 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
+            var streamInput:TerrainStreamInput?
             var aircraft: AirframeMesh?
             var profile: FlightAirframe?
             var originalClouds: Bool?
@@ -517,8 +569,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                         throw NSError(domain:"TailfinMetal: --aircraft accepts light or heavy",code:3)
                     }
                     profile=parsed
-                case "--terrain" where terrain == nil:
+                case "--terrain" where terrain == nil && streamInput == nil:
                     terrain = try OfflineTerrain.load(directory:url)
+                case "--terrain-stream" where terrain == nil && streamInput == nil:
+                    streamInput=try TerrainStreamInput.open(directory:url)
                 case "--airframe" where aircraft == nil:
                     let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
                     guard info.isRegularFile==true, info.isSymbolicLink != true,
@@ -532,11 +586,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
             }
-            let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,useOriginalClouds:originalClouds ?? false)
+            if let input=streamInput {
+                let first=try await input.stream.update(around:input.start)
+                terrain=OfflineTerrain.SceneData(mesh:first.mesh,spawn:input.start,yaw:input.yaw,route:input.route,region:nil)
+            }
+            let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
+                useOriginalClouds:originalClouds ?? false,terrainStream:streamInput?.stream)
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)
-            win.title = terrain == nil ? "Tailfin Metal · Procedural development scene" : "Tailfin Metal · Local elevation tiles"
+            win.title=streamInput != nil ? "Tailfin Metal · Rolling local terrain" :
+                (terrain == nil ? "Tailfin Metal · Procedural development scene" : "Tailfin Metal · Local elevation tiles")
             win.contentView = view
             win.center()
             win.makeKeyAndOrderFront(nil)

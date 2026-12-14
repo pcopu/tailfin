@@ -156,8 +156,11 @@ tile provider. It plans bilinear sample coverage across the longitude seam,
 keeps a bounded decoded-tile cache, and publishes only complete current meshes.
 Missing or superseded requests preserve the last complete window. Run
 `swift run --package-path native TailfinReplay --terrain-stream` for the
-synthetic coverage, cache, and stale-response checks. This is not yet wired to
-the interactive app and makes no network or tile-provider calls on its own.
+synthetic coverage, cache, and stale-response checks. The optional interactive `--terrain-stream /path/to/scene` uses the same
+provider and promotes a new render mesh only when its shared elevation agrees
+with the active mesh. Flight pauses at the edge if local tiles are missing.
+The existing fixed `--terrain` and procedural options are unchanged. The Mac
+view has not been run, and this mode does not contact a map service.
 
 The file-backed provider reads `stream.json` and `tiles/<zoom>/<x>-<y>.rgb`.
 Use your own Terrarium bytes; there is no automatic download. A manifest such as
