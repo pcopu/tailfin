@@ -13,7 +13,7 @@ enum LocalDestinations {
                 guard input.region==region else {throw Issue.region}
                 let first=try await input.stream.update(around:input.start)
                 guard first.mesh.height(at:input.start) != nil else {throw Issue.layout}
-                return (OfflineTerrain.SceneData(mesh:first.mesh,spawn:input.start,yaw:input.yaw,
+                return (OfflineTerrain.SceneData(anchor:input.anchor,mesh:first.mesh,spawn:input.start,yaw:input.yaw,
                                                  route:input.route,region:region),input.stream)
             }
             let scene=try OfflineTerrain.load(directory:directory)

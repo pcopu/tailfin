@@ -63,6 +63,11 @@ try {
   writeFileSync(join(dateLine,'stream.json'),JSON.stringify({latitude:0,longitude:179.95,zoom:0,spacing:450}));
   const crossing=run('--check-terrain-start',dateLine,'0,-179.95');
   assert.equal(crossing.status,0,crossing.stderr);
+  const exportCode=run('--make-flight-place','0,-179.95000');
+  assert.equal(exportCode.status,0,exportCode.stderr);
+  assert.equal(run('--make-flight-place','0.015625,-0.015625').stdout.trim(),'tf:version=1;lat=0.01563;lon=-0.01563');
+  assert.equal(exportCode.stdout.trim(),'tf:version=1;lat=0;lon=-179.95');
+  assert.equal(run('--check-flight-place',dateLine,exportCode.stdout.trim()).stdout,crossing.stdout);
   for(const input of ['tf:version=1;lat=0;lon=-179.95',
                       'https://example.invalid/?flight=tf%3Aversion%3D1%3Blat%3D0%3Blon%3D-179.95',
                       '?flight=tf:version=1;lat=0;lon=-179.95 #Tailfin']) {

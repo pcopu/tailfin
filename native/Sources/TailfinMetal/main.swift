@@ -34,6 +34,13 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terr
     }
 }
 
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--make-flight-place" {
+    guard let point=TerrainStart.parse(CommandLine.arguments[2]),let code=FlightPlaceCode.encode(point)
+    else {FileHandle.standardError.write(Data("Expected a WGS84 latitude in ±85°, longitude in ±180°.\n".utf8));exit(1)}
+    print(code)
+    exit(0)
+}
+
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-terrain-start" {
     do {
         guard let point=TerrainStart.parse(CommandLine.arguments[3]) else {throw TerrainStream.Issue.configuration}
@@ -273,9 +280,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var nextStreamRequest=0.0
     private var keys = Set<String>()
     private var paused=false, showControls=true
+    private let geoAnchor:GeoAnchor?
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ copy location code (local real-world terrain only)")
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -293,6 +301,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil) throws {
         self.terrainStream=terrainStream
+        geoAnchor=terrain?.anchor
         self.profile=profile
         let mesh = terrain?.mesh
         self.mesh = mesh
@@ -412,6 +421,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
         if !event.isARepeat {
+            // J copies only the current location code; no image or network action.
+            if event.keyCode==38,let anchor=geoAnchor,
+               let point=anchor.coordinates(at:SIMD2(flight.position.x,flight.position.z)),
+               let code=FlightPlaceCode.encode(point) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(code,forType:.string)
+                return
+            }
             if event.keyCode==33 {flight.selectAltitude(flight.selectedAltitude-1000);return}
             if event.keyCode==30 {flight.selectAltitude(flight.selectedAltitude+1000);return}
         }
@@ -698,7 +715,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let input=streamInput {
                 let first=try await input.stream.update(around:input.start)
-                terrain=OfflineTerrain.SceneData(mesh:first.mesh,spawn:input.start,yaw:input.yaw,route:input.route,region:input.region)
+                terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:first.mesh,spawn:input.start,yaw:input.yaw,route:input.route,region:input.region)
                 stream=input.stream
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,

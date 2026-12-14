@@ -8,6 +8,7 @@ struct TerrainStreamInput: Sendable {
         let spacing:Double?
         let region:String?
     }
+    let anchor:GeoAnchor
     let region:FlightRegion?
     let stream:TerrainStream
     let start:SIMD2<Double>
@@ -43,7 +44,7 @@ struct TerrainStreamInput: Sendable {
         let provider=try LocalTerrainTiles(directory:directory)
         let stream=try TerrainStream(anchor:anchor,zoom:c.zoom,spacing:c.spacing ?? 125,capacity:96,
                                      provider:{ address in try provider.read(address) })
-        return TerrainStreamInput(region:region,stream:stream,start:start,yaw:region?.yaw ?? 0,route:geographicStart == nil ? (region?.route ?? []) : [])
+        return TerrainStreamInput(anchor:anchor,region:region,stream:stream,start:start,yaw:region?.yaw ?? 0,route:geographicStart == nil ? (region?.route ?? []) : [])
     }
 }
 
@@ -52,7 +53,11 @@ enum TerrainStreamCommand {
         let scene=try TerrainStreamInput.open(directory:directory,geographicStart:geographicStart)
         let window=try await scene.stream.update(around:scene.start)
         guard let altitude=window.mesh.height(at:scene.start) else { throw TerrainStream.Issue.coverage }
-        if geographicStart != nil {
+        if let geographicStart {
+            guard let inverse=scene.anchor.coordinates(at:scene.start),
+                  abs(inverse.x-geographicStart.x)<1e-8,
+                  abs(sin((inverse.y-geographicStart.y)*Double.pi/360))<1e-8
+            else {throw TerrainStream.Issue.configuration}
             return "Validated local geographic start at \(scene.start.x),\(scene.start.y), \(altitude) m; \(window.addresses.count) tiles."
         }
         let next=try await scene.stream.update(around:scene.start+SIMD2(window.mesh.spacing*37,0))

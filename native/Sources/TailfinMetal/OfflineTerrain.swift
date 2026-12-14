@@ -27,6 +27,7 @@ struct OfflineTerrain {
     }
 
     struct SceneData {
+        let anchor:GeoAnchor
         let mesh: GroundMesh
         let spawn: SIMD2<Double>
         let yaw: Double
@@ -67,7 +68,7 @@ struct OfflineTerrain {
         guard grid.height(at:spawn) != nil, route.allSatisfy({grid.height(at:$0.point) != nil}) else {
             throw InputError.coverage
         }
-        return SceneData(mesh:grid,spawn:spawn,yaw:region?.yaw ?? 0,route:route,region:region)
+        return SceneData(anchor:anchor,mesh:grid,spawn:spawn,yaw:region?.yaw ?? 0,route:route,region:region)
     }
 
     private static func read(_ url: URL,maxBytes: Int) throws -> Data {

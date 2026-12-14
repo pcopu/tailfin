@@ -29,6 +29,15 @@ public struct GeoAnchor: Sendable {
         return center+d/normalizedPerMeter
     }
 
+    public func coordinates(at world:SIMD2<Double>)->SIMD2<Double>? {
+        let p=origin+(world-center)*normalizedPerMeter
+        guard p.x.isFinite,(0...1).contains(p.y) else {return nil}
+        let y=atan(sinh(Double.pi*(1-2*p.y)))*180 / .pi
+        let t=p.x.truncatingRemainder(dividingBy:1)
+        let x=(t<0 ? t+1 : t)*360-180
+        return SIMD2(y,x)
+    }
+
     public func tileFraction(world: SIMD2<Double>, zoom: Int) -> SIMD2<Double>? {
         guard (0...22).contains(zoom), world.x.isFinite, world.y.isFinite else { return nil }
         return (origin + (world - center) * normalizedPerMeter) * Double(1 << zoom)
