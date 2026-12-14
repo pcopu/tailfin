@@ -52,7 +52,7 @@ extension CirrusMFD {
         }
         func label(_ t:String,_ x:Int,_ y:Int,_ rgb:Int,scale:Int=1) {
             let ox=max(0,x-(t.count*4*scale-scale)/2)
-            for(k,d) in t.enumerated() {for (r,b) in (CirrusPFD.digits[d] ?? []).enumerated(){
+            for(k,d) in t.enumerated() {for (r,b) in (AirbusReadout.glyphs[d] ?? []).enumerated(){
                 for j in 0..<3 where b & (4>>j) != 0 {rect(ox+(k*4+j)*scale,y+r*scale,scale,scale,rgb)}
             }}
         }
@@ -106,6 +106,7 @@ extension CirrusMFD {
         }}
         label(available ? "TOPO MAP" : "NO MAP",318,12,0xeef5ff)
         rect(315,174,7,2,0xf8fafc);rect(318,171,1,8,0xf8fafc)
+        CirrusNavigation.softkeys(CirrusNavigation.mfdKeys,rect:rect,label:{label($0,$1,$2,$3)})
         return data
     }
 }

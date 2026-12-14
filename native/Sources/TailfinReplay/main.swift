@@ -1764,3 +1764,41 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-vision-rgb
     } else if let chart {FileHandle.standardOutput.write(Data(chart.rgba()))}
     exit(0)
 }
+
+if CommandLine.arguments.contains("--cirrus-overlay-source") {
+    struct Frame:Encodable {
+        let heading,bearing:Double;let distance:Double?;let label,weather,target:String;let alert:CirrusNavigation.Alert?
+        let vector:SIMD2<Double>;let flash:Bool
+        enum CodingKeys:String,CodingKey {case heading,bearing,distance,label,weather,target,alert,vector,flash}
+        func encode(to e:Encoder)throws {
+            var c=e.container(keyedBy:CodingKeys.self)
+            try c.encode(heading,forKey:.heading);try c.encode(bearing,forKey:.bearing);try c.encode(distance,forKey:.distance)
+            try c.encode(label,forKey:.label);try c.encode(weather,forKey:.weather);try c.encode(target,forKey:.target)
+            try c.encode(alert?.rawValue,forKey:.alert);try c.encode(vector,forKey:.vector);try c.encode(flash,forKey:.flash)
+        }
+    }
+    var rows=[Frame]()
+    for i in 0..<144 {
+        let coords=SIMD2(Double(i)*111.3,Double(i)*89-2000)
+        let route=i%3==0 ? nil : ScenicRoute(waypoints:ScenicRoute.alpine,at:coords,yaw:0,startIndex:i%8)
+        let weather=Weather.allCases[i%Weather.allCases.count]
+        let f=FlightInstruments(positionY:1800,groundY:i%4<2 ? 1700 : 650,speedMPS:i%7<2 ? 24 : 70,climbMPS:0,
+            yaw:-Double(i)*0.05,pitch:0,roll:0,throttle:0.8,rpm:2000,baseLoad:1,load:1,flaps:0)
+        let nav=CirrusNavigation.Nav(position:coords,heading:f.headingDegrees,route:route,location:"LOCAL TEST")
+        let overlay=CirrusNavigation.Display(nav:nav,flight:f,elapsed:Double(i)*0.07,weather:weather,
+               knownGround:i%5 != 0,onGround:i%13==0,reducedFlashes:i%11==0,autopilot:true,selection:4000,target:Double(4000+i*31),altMode:.climb)
+        rows.append(.init(heading:f.headingDegrees,bearing:nav.bearing,distance:nav.distanceNM,label:nav.name,
+            weather:weather.rawValue,target:overlay.target,alert:overlay.alert,
+            vector:CirrusNavigation.point(degrees:nav.bearing-f.headingDegrees,radius:44),flash:overlay.flash))
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
+if CommandLine.arguments.contains("--cirrus-overlay-rgba") {
+    let f=FlightInstruments(positionY:1200,groundY:0,speedMPS:24,climbMPS:0,
+        yaw:0,pitch:0,roll:0,throttle:0.8,rpm:2000,baseLoad:1,load:1,flaps:0)
+    let nav=CirrusNavigation.Nav(position:.zero,heading:f.headingDegrees,route:nil,location:nil)
+    let state=CirrusNavigation.Display(nav:nav,flight:f,elapsed:0,weather:.skyClear,knownGround:false,onGround:false,
+        reducedFlashes:false,autopilot:true,selection:4000,target:4000,altMode:.climb)
+    FileHandle.standardOutput.write(Data(CirrusPFD.render(.init(f,ocean:false),display:state)!));exit(0)
+}

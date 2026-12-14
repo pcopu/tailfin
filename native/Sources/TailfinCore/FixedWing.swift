@@ -46,6 +46,7 @@ public struct FixedWing: Sendable {
     private var groundHeight = 0.0, loadFactor = 1.0
     public private(set) var flapsTarget = 0.0, flapsActual = 0.0, selectedAltitude: Double
     public private(set) var effectiveAltitude: Double, autopilot: Bool
+    public private(set) var msaFloor=0.0
     public private(set) var lateral = LateralControl(), engine: Propulsion
     public var instruments: FlightInstruments {
         FlightInstruments(positionY:position.y,groundY:groundHeight,speedMPS:engine.speedMps,
@@ -152,7 +153,9 @@ public struct FixedWing: Sendable {
 
     private mutating func refreshAltitude(_ peak: (Double, Double, Double) -> Double) {
         let h = peak(position.x, position.z, lateral.trackYaw)
-        effectiveAltitude = max(Altitude.target(selected: selectedAltitude, terrainPeak: h).effective,
+        let target=Altitude.target(selected:selectedAltitude,terrainPeak:h)
+        msaFloor=target.floor
+        effectiveAltitude = max(target.effective,
                                 h.isFinite ? h + 220 : 0)
     }
     private mutating func syncVelocity() {

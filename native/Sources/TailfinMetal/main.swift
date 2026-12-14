@@ -1724,8 +1724,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let terrainKey=mesh.flatMap { m in m.height(at:p).map { _ in
                 "\(resetGeneration):\(surface?.snapshot.generation ?? 0):\(m.origin.x):\(m.origin.y):\(m.spacing):\(m.count)"
             }}
-            displays=pfdDisplay.update(gpu:gpu,dt:dt,cockpit:cockpit,instruments:flight.instruments,
-                position:p,altitude:flight.position.y,terrainRevision:terrainKey,elapsed:elapsed,weather:weather,location:String(resetGeneration),
+            let instrument=flight.instruments
+            let navigation=CirrusNavigation.Nav(position:p,heading:instrument.headingDegrees,route:flight.route,location:nil)
+            let overlay=CirrusNavigation.Display(nav:navigation,flight:instrument,elapsed:elapsed,weather:weather,
+                knownGround:terrainKey != nil,onGround:false,reducedFlashes:reducedFlashes,autopilot:flight.autopilot,
+                selection:flight.selectedAltitude,target:max(flight.selectedAltitude,flight.msaFloor),
+                altMode:Altitude.mode(current:flight.position.y,target:flight.effectiveAltitude,verticalSpeed:flight.velocity.y))
+            displays=pfdDisplay.update(gpu:gpu,dt:dt,cockpit:cockpit,instruments:instrument,
+                position:p,overlay:overlay,altitude:flight.position.y,terrainRevision:terrainKey,elapsed:elapsed,weather:weather,location:String(resetGeneration),
                 primary:primary,multi:multi,density:radarDensity) { [mesh,blend] p in
                     // Use the supplied terrain window only, never the synthetic preview or flight-height fallback.
                     blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)
