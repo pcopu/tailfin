@@ -527,6 +527,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-metal-cloud-cache"] {
+    do { print(try CloudCacheBakeMetal.selfCheck());exit(0) }
+    catch { FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1) }
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.setActivationPolicy(.regular)

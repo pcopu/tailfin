@@ -56,3 +56,162 @@ kernel void tailfinBakeCloudLight(texture3d<float,access::sample> field [[textur
 }
 """
 }
+
+#if os(macOS)
+import Foundation
+import Metal
+import TailfinCore
+
+/// Keeps a native field/light pair and encodes work in a single ordered command buffer.
+/// Not used by either interactive renderer until native compute/readback verification.
+struct CloudCacheBakeMetal {
+    struct Input {
+        var layers, style, coverage: SIMD4<Float>
+    }
+    struct Cascade {
+        var placement, dimensions, light: SIMD4<Float>
+    }
+    let fieldPipeline, lightPipeline:MTLComputePipelineState
+    let field, light:MTLTexture
+    let grid:MTLSize
+    enum Error: Swift.Error { case invalidLayout, unavailable }
+
+    init(device:MTLDevice, side:Int, layers:Int) throws {
+        guard (1...256).contains(side),(1...56).contains(layers) else { throw Error.invalidLayout }
+        let code="#include <metal_stdlib>\nusing namespace metal;\n"+CloudFieldMetal.source+"\n"+CloudCacheMetal.source
+        let lib=try device.makeLibrary(source:code,options:nil)
+        guard let f=lib.makeFunction(name:"tailfinBakeCloudField"),let l=lib.makeFunction(name:"tailfinBakeCloudLight")
+        else { throw Error.unavailable }
+        fieldPipeline=try device.makeComputePipelineState(function:f)
+        lightPipeline=try device.makeComputePipelineState(function:l)
+        let d=MTLTextureDescriptor()
+        d.textureType = .type3D
+        d.pixelFormat = .rgba8Unorm
+        d.width=side; d.height=side; d.depth=layers
+        d.usage=[.shaderRead,.shaderWrite]; d.storageMode = .private
+        guard let field=device.makeTexture(descriptor:d),let light=device.makeTexture(descriptor:d) else { throw Error.unavailable }
+        self.field=field; self.light=light
+        grid=MTLSize(width:side,height:side,depth:layers)
+    }
+
+    func encode(fieldInput:Input,cascade:Cascade,noise:MTLTexture,weather:MTLTexture,
+                command:MTLCommandBuffer) throws {
+        var input=fieldInput,c=cascade
+        guard c.dimensions.x==Float(grid.width),c.dimensions.y==Float(grid.depth),
+              c.placement.z>0,c.dimensions.z>0,let shape=command.makeComputeCommandEncoder()
+        else { throw Error.invalidLayout }
+        shape.setComputePipelineState(fieldPipeline)
+        shape.setTexture(noise,index:0); shape.setTexture(weather,index:1); shape.setTexture(field,index:2)
+        shape.setBytes(&input,length:MemoryLayout<Input>.stride,index:0)
+        shape.setBytes(&c,length:MemoryLayout<Cascade>.stride,index:1)
+        dispatch(shape,fieldPipeline)
+        shape.endEncoding()
+        guard let optical=command.makeComputeCommandEncoder() else { throw Error.unavailable }
+        optical.setComputePipelineState(lightPipeline)
+        optical.setTexture(field,index:0);optical.setTexture(light,index:1)
+        optical.setBytes(&c,length:MemoryLayout<Cascade>.stride,index:0)
+        dispatch(optical,lightPipeline)
+        optical.endEncoding()
+    }
+
+    private func dispatch(_ e:MTLComputeCommandEncoder,_ p:MTLComputePipelineState) {
+        let x=min(grid.width,p.threadExecutionWidth)
+        let group=MTLSize(width:x,height:min(4,max(1,p.maxTotalThreadsPerThreadgroup/x)),depth:1)
+        e.dispatchThreads(grid,threadsPerThreadgroup:group)
+    }
+}
+#endif
+
+#if os(macOS)
+extension CloudCacheBakeMetal {
+    /// A small offscreen compiler/dispatch/readback gate; no windows or user inputs.
+    @MainActor static func selfCheck() throws -> String {
+        guard let device=MTLCreateSystemDefaultDevice(),let queue=device.makeCommandQueue() else { throw Error.unavailable }
+        let side=16,layers=8
+        let bake=try Self(device:device,side:side,layers:layers)
+        let styles: [Weather] = [.goldenCumulus,.overcastRain,.thunderstorm,.imcStorm]
+        let noiseBytes=CloudTextures.baseRGBA(),mapBytes=CloudTextures.weatherRGBA()
+        let cpu=CloudField(base:noiseBytes,weather:mapBytes)
+        let d=MTLTextureDescriptor()
+        d.textureType = .type3D; d.pixelFormat = .rgba8Unorm
+        d.width=96; d.height=96; d.depth=96; d.storageMode = .shared; d.usage = .shaderRead
+        let w=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:256,height:256,mipmapped:false)
+        w.storageMode = .shared; w.usage = .shaderRead
+        let row=256, image=row*side,length=image*layers
+        guard let noise=device.makeTexture(descriptor:d),let weather=device.makeTexture(descriptor:w),
+              let actualField=device.makeBuffer(length:length,options:.storageModeShared),
+              let actualLight=device.makeBuffer(length:length,options:.storageModeShared)
+        else { throw Error.unavailable }
+        noiseBytes.withUnsafeBytes {
+            noise.replace(region:MTLRegionMake3D(0,0,0,96,96,96),mipmapLevel:0,slice:0,
+                withBytes:$0.baseAddress!,bytesPerRow:96*4,bytesPerImage:96*96*4)
+        }
+        mapBytes.withUnsafeBytes {
+            weather.replace(region:MTLRegionMake2D(0,0,256,256),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:256*4)
+        }
+
+        let sun=SIMD3<Double>(0.36,0.84,-0.4)
+        let hero=SIMD2<Double>(900,-500)
+        let layout=CloudCascade.Layout(side:side,layers:layers,spacing:160)
+        var maxField=0,maxLight=0
+        func quantized(_ x:Double)->Int { Int((min(1,max(0,x))*255).rounded(.toNearestOrEven)) }
+        for (mode,weatherStyle) in styles.enumerated() {
+            let style=weatherStyle.style
+            let coverage=[0.22,0.87,0.52,0.95][mode]
+            let grid=CloudCascade(layout:layout,focus:SIMD2(Double(mode*2200),Double(mode*(-1903))),
+                                  cloudBase:style.cloudBase,cloudTop:style.cloudTop)
+            let sigma=style.densityMultiplier*style.extinctionSigma
+            let u=Input(layers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
+                        style:SIMD4(Float(hero.x),Float(hero.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
+                        coverage:SIMD4(Float(coverage),0,0,0))
+            let c=Cascade(placement:SIMD4(Float(grid.center.x),Float(grid.center.y),Float(layout.span),Float(grid.base)),
+                          dimensions:SIMD4(Float(side),Float(layers),Float(grid.height),Float(sigma)),
+                          light:SIMD4(Float(sun.x),Float(sun.y),Float(sun.z),0))
+            guard let command=queue.makeCommandBuffer() else { throw Error.unavailable }
+            try bake.encode(fieldInput:u,cascade:c,noise:noise,weather:weather,command:command)
+            guard let blit=command.makeBlitCommandEncoder() else { throw Error.unavailable }
+            for (src,dst) in [(bake.field,actualField),(bake.light,actualLight)] {
+                blit.copy(from:src,sourceSlice:0,sourceLevel:0,sourceOrigin:.init(x:0,y:0,z:0),
+                    sourceSize:bake.grid,to:dst,destinationOffset:0,destinationBytesPerRow:row,destinationBytesPerImage:image)
+            }
+            blit.endEncoding()
+            command.commit()
+            command.waitUntilCompleted()
+            guard command.status == .completed else { throw command.error ?? Error.unavailable }
+            let field=UnsafeRawBufferPointer(start:actualField.contents(),count:length)
+            let light=UnsafeRawBufferPointer(start:actualLight.contents(),count:length)
+            func axis(_ p:Double,_ n:Int)->(Int,Int,Double) {
+                let t=max(0,min(1,p))*Double(n)-0.5
+                let i=Int(floor(t)); return (min(n-1,max(0,i)),min(n-1,max(0,i+1)),t-Double(i))
+            }
+            func sampleAlpha(_ p:SIMD3<Double>)->Double {
+                let (x,X,tx)=axis(p.x,side),(y,Y,ty)=axis(p.y,side),(z,Z,tz)=axis(p.z,layers)
+                func value(_ x:Int,_ y:Int,_ z:Int)->Double { Double(field[z*image+y*row+x*4+3])/255 }
+                func mix(_ a:Double,_ b:Double,_ t:Double)->Double { a+(b-a)*t }
+                func layer(_ z:Int)->Double {
+                    mix(mix(value(x,y,z),value(X,y,z),tx),mix(value(x,Y,z),value(X,Y,z),tx),ty)
+                }
+                return mix(layer(z),layer(Z),tz)
+            }
+            for z in 0..<layers {
+                for y in 0..<side {
+                    for x in 0..<side {
+                        let uv=grid.voxel(SIMD3(Int32(x),Int32(y),Int32(z)))
+                        let expected=cpu.sample(grid.position(uv),style:style,coverage:coverage,hero:hero)
+                        let expectedLight=grid.transmittance(at:uv,light:sun,sigma:sigma,sample:sampleAlpha)
+                        let offset=z*image+y*row+x*4
+                        for i in 0..<4 {
+                            maxField=max(maxField,abs(quantized(expected[i])-Int(field[offset+i])))
+                            maxLight=max(maxLight,abs(quantized(expectedLight[i])-Int(light[offset+i])))
+                        }
+                    }
+                }
+            }
+        }
+        guard maxField<=2,maxLight<=2 else {
+            throw NSError(domain:"Tailfin cache parity: field \(maxField), light \(maxLight) UNORM codes",code:8)
+        }
+        return "\(device.name): \(side*side*layers*styles.count) field and light cells; max \(maxField)/\(maxLight) UNORM codes."
+    }
+}
+#endif

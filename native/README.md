@@ -84,6 +84,15 @@ full landmark selection and cockpit model behavior, full weather rendering, and 
 native validation remain pending. Provider terms must be reviewed separately; see the upstream
 [third-party ledger](../docs/third-party.md).
 
+On Apple Metal, the following bounded offscreen check compiles and dispatches
+both cloud cache kernels over four 16×16×8 validation grids, reads the results
+back, and compares against the CPU field and optical reference. It has not been
+run from this Linux environment and is not enabled for interactive flight.
+
+```sh
+swift run -c release --package-path native TailfinMetal --check-metal-cloud-cache
+```
+
 ## Local elevation (optional)
 
 Supply Terrarium tiles you have the right to use. The app does not download,

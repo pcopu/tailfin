@@ -5,6 +5,10 @@ public struct CloudCascade: Sendable {
     public struct Layout: Sendable {
         public let side,layers:Int
         public let spacing:Double
+        public init(side:Int,layers:Int,spacing:Double) {
+            precondition(side>0 && layers>0 && spacing.isFinite && spacing>0)
+            (self.side,self.layers,self.spacing)=(side,layers,spacing)
+        }
         public static let near=Layout(side:256,layers:56,spacing:160)
         public static let far=Layout(side:208,layers:32,spacing:1200)
         public var span:Double { Double(side)*spacing }
