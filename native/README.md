@@ -39,3 +39,36 @@ Earth providers and attribution, aircraft models and selection, route navigation
 seven camera modes, full weather rendering, and live native validation remain
 pending. Provider terms must be reviewed separately; see the upstream
 [third-party ledger](../docs/third-party.md).
+
+## Local elevation (optional)
+
+Supply Terrarium tiles you have the right to use. The app does not download,
+publish or retain a cache of these inputs. Convert each 256×256 tile to
+packed, top-to-bottom RGB bytes **without color conversion** so its channels
+still encode elevations. Reference the tiles with this local directory layout:
+
+```text
+terrain.json
+tiles/<x>-<y>.rgb
+```
+
+Example manifest shape (coordinates shown for a synthetic zoom-1 mosaic):
+
+```json
+{"latitude":0,"longitude":0,"zoom":1,"spacing":125,"tiles":[
+  {"x":0,"y":0},{"x":1,"y":0},{"x":0,"y":1},{"x":1,"y":1}
+]}
+```
+
+Choose an anchor and enough tiles at a single zoom to cover the 129×129
+mesh; spacing is in metres. Inputs with incomplete coverage are rejected.
+The resulting mesh drives both rendering and terrain clearance. Outside
+that finite mesh, there is no map coverage and the HUD says so.
+
+```sh
+swift run --package-path native TailfinMetal --check-terrain /path/to/tiles
+swift run --package-path native TailfinMetal --terrain /path/to/tiles
+```
+
+The first command runs without Metal and validated synthetic mosaics and
+incomplete-coverage rejection on the cloud host. The second needs macOS.

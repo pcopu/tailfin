@@ -1,6 +1,17 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terrain" {
+    do {
+        let grid = try OfflineTerrain.load(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        print("Validated \(grid.count) × \(grid.count) mesh; center \(grid.height(at:.zero) ?? .nan) m.")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 #if os(macOS)
 import AppKit
 import MetalKit
@@ -15,20 +26,27 @@ private enum Scene {
     static let shader = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; };
+    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; };
     struct Surface { float4 position [[position]]; float3 world; };
     float elevation(float2 p) {
         return 1900 + 710*sin(p.x/1750)*cos(p.y/2400)
             +310*cos((p.x+p.y)/880)+145*sin((p.x-p.y)/410);
     }
-    vertex Surface terrain(uint v [[vertex_id]], constant Pose &p [[buffer(0)]]) {
-        const uint tiles=160;
+    vertex Surface terrain(uint v [[vertex_id]], constant Pose &p [[buffer(0)]],
+                           device const float *samples [[buffer(1)]]) {
+        const uint tiles=p.grid.w > 0 ? uint(p.grid.w) - 1 : 160;
         constexpr uint2 corner[6] = {uint2(0,0),uint2(1,0),uint2(1,1),
                                       uint2(0,0),uint2(1,1),uint2(0,1)};
         uint cell=v/6;
         float2 xz=(float2(cell%tiles,cell/tiles)+float2(corner[v%6])-80)*320
                   + floor(p.eye.xz/320)*320;
-        float3 world=float3(xz.x,elevation(xz),xz.y);
+        uint2 ij=uint2(cell%tiles,cell/tiles)+corner[v%6];
+        float h=elevation(xz);
+        if (p.grid.w > 0) {
+            xz = p.grid.xy + float2(ij)*p.grid.z;
+            h = samples[ij.y*uint(p.grid.w)+ij.x];
+        }
+        float3 world=float3(xz.x,h,xz.y);
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
         float4 position=float4(dot(d,p.right.xyz)*p.lens.x, dot(d,p.up.xyz)*p.lens.y,
@@ -50,11 +68,13 @@ private enum Scene {
 @MainActor
 private final class FlightView: MTKView, MTKViewDelegate {
     private struct Uniforms {
-        var eye, forward, right, up, lens: SIMD4<Float>
+        var eye, forward, right, up, lens, grid: SIMD4<Float>
     }
     private var pipeline: MTLRenderPipelineState?
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
+    private var samples: MTLBuffer?
+    private let mesh: GroundMesh?
     private var keys = Set<UInt16>()
     private var last: TimeInterval?
     private var elapsed = 0.0
@@ -63,12 +83,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var flight: FixedWing
     override var acceptsFirstResponder: Bool { true }
 
-    init(gpu: MTLDevice) throws {
+    init(gpu: MTLDevice, mesh: GroundMesh? = nil) throws {
+        self.mesh = mesh
         flight = FixedWing(tuning:Fleet.lightCruise,position: SIMD3(0,5000,0),yaw:0,altitude:5000)
         super.init(frame: .zero, device: gpu)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
         queue = gpu.makeCommandQueue()
+        let heights = mesh?.heights ?? [0]
+        samples = heights.withUnsafeBytes {
+            gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+        }
+        guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
         let lib = try gpu.makeLibrary(source: Scene.shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"terrain")
@@ -108,7 +134,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
+        guard let samples, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let dt = min(0.05, max(0, now - (last ?? now)))
@@ -119,10 +145,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,roll:axis(2,0),
                           rudder:axis(14,12),throttle:axis(13,1),level:keys.contains(37)),
-                    ground:Scene.height, surroundingPeak:{x,z,yaw in
+                    ground:{ [mesh] x,z in mesh?.height(at:SIMD2(x,z)) ?? (mesh == nil ? Scene.height(x,z) : 0) },
+                    surroundingPeak:{ [mesh] x,z,yaw in
             (0...8).map { i in
                 let d = Double(i) * 1400
-                return Scene.height(x-sin(yaw)*d,z-cos(yaw)*d)
+                let p=SIMD2(x-sin(yaw)*d,z-cos(yaw)*d)
+                return mesh?.height(at:p) ?? (mesh == nil ? Scene.height(p.x,p.y) : 0)
             }.max() ?? 0
         })
         let y=Float(flight.yaw), pitch=Float(flight.pitch)-0.14, b=Float(flight.bank)
@@ -135,19 +163,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let aspect=Float(drawableSize.width/max(1,drawableSize.height))
         let haze: Float=0.000025+Float(weather.turbulenceScale)*0.00004
         let tint: Float=weather == .imcStorm ? 0.66 : 1
+        let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
-            up:SIMD4(up,0),lens:SIMD4(1.3/max(0.1,aspect),1.3,haze,tint))
+            up:SIMD4(up,0),lens:SIMD4(1.3/max(0.1,aspect),1.3,haze,tint),grid:grid)
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depth)
         encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+        encoder.setVertexBuffer(samples,offset:0,index:1)
         encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
-        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:160*160*6)
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
         encoder.endEncoding()
         command.present(drawable)
         command.commit()
-        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather"
+        let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
+        let coverage = outside ? "\nOutside local terrain coverage" : ""
+        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather\(coverage)"
     }
 }
 
@@ -157,11 +189,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
-            let view = try FlightView(gpu:gpu)
+            let args = Array(CommandLine.arguments.dropFirst())
+            let terrain: GroundMesh?
+            if args.isEmpty { terrain = nil }
+            else if args.count == 2 && args[0] == "--terrain" {
+                terrain = try OfflineTerrain.load(directory:URL(fileURLWithPath:args[1],isDirectory:true))
+            } else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY",code:3) }
+            let view = try FlightView(gpu:gpu,mesh:terrain)
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)
-            win.title = "Tailfin Metal · Offline flight development scene"
+            win.title = terrain == nil ? "Tailfin Metal · Procedural development scene" : "Tailfin Metal · Local elevation tiles"
             win.contentView = view
             win.center()
             win.makeKeyAndOrderFront(nil)
