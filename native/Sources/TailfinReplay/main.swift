@@ -422,3 +422,48 @@ if CommandLine.arguments.contains("--cloud-history") {
     }
     print("Verified wind carry, origin rebase, move/turn invalidation, explicit reset and 4096-frame phase wrap.")
 }
+
+if CommandLine.arguments.contains("--cloud-march") {
+    var rows=[Double](), misses=0, refinements=0
+    for i in 0..<144 {
+        let n=Double(i),depth=200+Double(i*3117%110000),start=Double(i*997%7000),end=3500+Double(i*6577%111000)
+        let u=CloudMarch.Input(start:start,end:end,sceneDistance:depth,pixelAngle:0.00083,sigma:0.83,sky:i%3==0,
+            ranks:SIMD4(Double(i%13)/13,Double(i%17)/17,Double(i%19)/19,Double(i%23)/23))
+        let result=CloudMarch.run(u,field:{x in
+            let v=sin(x*0.007+n*0.2)
+            return SIMD4(i%17==0 ? 0.07 : 0.32+0.31*v,0.33,0.52,0.52)
+        },moisture:{ x,_,_ in
+            let v=sin(x*0.00093+n*0.15)
+            return v>0.2 ? 0.128 : 0.0
+        },lighting:{ x,lod,jitter,density,_ in
+            return SIMD3(0.7+jitter*0.15,0.44+lod/4700,0.3+density*0.65+x/300000)
+        })
+        let c=result.cloud,d=result.metadata
+        rows += [c.x,c.y,c.z,c.w,d.x,d.y,d.z,d.w,Double(result.sampleCount),Double(result.skipped),Double(result.refinements)]
+        misses+=result.skipped;refinements+=result.refinements
+    }
+    precondition(misses>0 && refinements>0)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}
+
+if CommandLine.arguments.contains("--cloud-light") {
+    var rows=[Double]()
+    for i in 0..<144 {
+        let t=Double(i)/143
+        let phase=CloudLight.phase(cosine:t*2-1)
+        let f=SIMD4(0.63,Double(i%17)/16,Double(i%23)/22,0.72)
+        let sun=SIMD3(0.5,t-0.7,-0.4),direct=SIMD3(1.05,0.92,0.76)
+        let broad=SIMD4(0.41,0.62,0.77,0.94)
+        let d=Double(i%43)/980
+        let p=SIMD3(Double(i)*51,5800,Double(i)*(-73))
+        let light=CloudLight.local(position:p,sun:sun,jitter:Double(i%19)/18,density:d,field:f,
+                                   sigma:1.22,baseDensity:0.023,broad:broad,sample:{ q in
+            SIMD4(0.7+sin(q.x*0.014)*0.12,0.53,0.51,0.61+cos(q.y*0.007)*0.27)
+        },moisture:{q,n in n.x*0.02+sin(q.z*0.03)*0.002})
+        let palette=CloudLight.Palette(bottom:SIMD3(0.31,0.35,0.42),top:SIMD3(0.72,0.78,0.85),bounce:SIMD3(0.33,0.39,0.27),
+            storm:Double(i%11)/10,skyCover:0.64,sunHeight:sun.y)
+        let col=CloudLight.radiance(phase:phase,light:light,field:f,directSun:direct,density:d,palette:palette)
+        rows += [phase.x,phase.y,phase.z,light.x,light.y,light.z,light.w,col.x,col.y,col.z]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}

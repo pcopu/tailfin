@@ -1,0 +1,152 @@
+// Staged normal-path raw marcher. Requires CloudMoistureMetal.source.
+// This emits the resolve kernel's radiance/metadata contract and is not
+// dispatched by the current development app.
+enum CloudRawMetal {
+    static let source = """
+struct TailfinRawUniforms {
+    float4 camera; // world position, inverse raw pixel height
+    float4 rawSetup; // raw width/height, subpixel x/y
+    float4 weather; // cloud base/top, wind offset x/z
+    float4 optical; // multiplier, sigma, overcast, storm darkening
+    float4 sun; // light direction, sky cover
+    float4 solarColor; // light color RGB, axial aerial extinction
+    float4 baseAmbient, topAmbient, groundBounce;
+    float4 cacheNear, cacheFar; // center x/z, width in metres, unused
+    float4 history; // phase index
+    float4x4 inverseProjection,cameraWorld;
+};
+
+float3 tailfinRawView(float2 uv,float depth,float4x4 project) {
+    const float4 p=project*float4(uv.x*2-1,1-uv.y*2,depth,1);
+    return p.xyz/p.w;
+}
+float2 tailfinRawBounds(float y,float dy,float bottom,float top) {
+    const float a=(1-dy*dy)*(0.5f/6371000.0f);
+    const float hi=dy*dy+a*4*(top-y),lo=dy*dy+a*4*(bottom-y);
+    const float upper=sqrt(max(hi,0.0f)),lower=sqrt(max(lo,0.0f)),eps=1e-9f;
+    const bool down=dy<0,above=y>top,below=y<bottom;
+    const float enter=above ? (y-top)*2/max(eps,upper-dy) :
+        (below ? (bottom-y)*2/max(eps,lower+dy) : 3.6f);
+    const float exitTop=down ? (upper-dy)/max(eps,2*a) : (top-y)*2/max(eps,upper+dy);
+    const float exitBase=(y-bottom)*2/max(eps,lower-dy);
+    return float2(min(enter,115000.0f),hi>0 && (!above || down) ?
+        min(down && y>=bottom && lo>0 ? exitBase : exitTop,115000.0f) : 0.0f);
+}
+float tailfinHG(float theta,float g) {
+    const float g2=g*g;
+    return (1-g2)/(pow(max(0.045f,1+g2-g*2*theta),1.5f)*(4*3.141592653589793f));
+}
+float3 tailfinPhase(float theta) {
+    return float3((min(tailfinHG(theta,0.83f),4.85f)*0.38f+tailfinHG(theta,0.44f)*0.36f+tailfinHG(theta,-0.33f)*0.26f)*17.7f,
+        mix(0.079577f,tailfinHG(theta,0.3f),0.61f)*5.95f,0.216f);
+}
+float3 tailfinCascadeCoord(float3 p,float4 cache,constant TailfinRawUniforms &u) {
+    const float base=u.weather.x-400,height=u.weather.y-base+280;
+    return float3((p.xz-cache.xy)/cache.z+0.5f,(p.y-base)/height);
+}
+float4 tailfinLayer(float3 p,float mixWeight,constant TailfinRawUniforms &u,
+                    texture3d<float,access::sample> nearTex,texture3d<float,access::sample> farTex) {
+    constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+    float4 result=float4(0);
+    if(mixWeight<1) result=nearTex.sample(s,tailfinCascadeCoord(p,u.cacheNear,u),level(0.0f));
+    if(mixWeight>0) result=mix(result,farTex.sample(s,tailfinCascadeCoord(p,u.cacheFar,u),level(0.0f)),float4(mixWeight));
+    return result;
+}
+float3 tailfinRadiance(float3 phase,float4 light,float4 shape,float3 directSun,float density,constant TailfinRawUniforms &u) {
+    const float tower=u.optical.w*(smoothstep(0.15f,0.83f,shape.b)*(-0.55f)+0.63f);
+    const float height=smoothstep(0.02f,0.92f,shape.g), skyView=light.b*0.85f+0.15f;
+    const float core=smoothstep(0.001f,0.014f,density), above=height*0.47f+skyView*0.53f;
+    const float energy=phase.r*light.r*(core*0.3f+0.91f)+phase.g*light.g*(above*0.48f+0.52f)+phase.b*light.a*above;
+    const float low=1-smoothstep(-0.035f,0.18f,u.sun.y);
+    const float3 tint=mix(float3(0.53f,0.29f,0.13f),float3(1.35f,1.24f,0.96f),float3(shape.b));
+    const float3 scatter=directSun*energy*(1-tower)*mix(float3(1),tint,float3(low));
+    const float3 sky=mix(u.baseAmbient.xyz,u.topAmbient.xyz,float3(height));
+    const float cool=smoothstep(0.02f,0.32f,shape.b),diffuse=u.sun.w*(cool*0.23f+0.047f)*(skyView*(-0.28f)+1);
+    const float3 ambient=sky*(skyView*0.435f+0.113f+diffuse)*(1-tower);
+    const float3 ground=u.groundBounce.xyz*pow(clamp(1-shape.g,0.0f,1.0f),2.0f)*(1-u.optical.w*0.7f)*0.205f;
+    return scatter+ambient+ground;
+}
+float4 tailfinLocal(float3 p,float blend,float lod,float jitter,float density,float4 shape,constant TailfinRawUniforms &u,
+                    texture3d<float,access::sample> nearField,texture3d<float,access::sample> farField,
+                    texture3d<float,access::sample> nearLight,texture3d<float,access::sample> farLight,
+                    texture3d<float,access::sample> detail) {
+    const float4 broad=tailfinLayer(p,blend,u,nearLight,farLight);
+    if(u.sun.y<= -0.069f) return broad;
+    const float start=jitter-0.5f;
+    const float3 close=p+u.sun.xyz*(start*16+26),far=p+u.sun.xyz*(start*70+106);
+    const float4 farShape=tailfinLayer(far,blend,u,nearField,farField),nearShape=mix(shape,farShape,float4(0.245f));
+    const float nearD=tailfinMoisture(close,lod,nearShape,u.optical.z,u.optical.w,u.optical.x,detail);
+    const float optical=(density*6+nearD*62+farShape.a*u.optical.x*112)*u.optical.y;
+    const float4 upper=tailfinLayer(p+float3(0,start*34+64,0),blend,u,nearField,farField);
+    const float vertical=upper.a*u.optical.x*19*u.optical.y;
+    return broad*exp(float4(optical*(-1.38f),optical*(-0.39f),-vertical,optical*(-0.093f)));
+}
+
+kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[texture(0)]],
+                            texture2d<float,access::sample> blueNoise [[texture(1)]],
+                            texture3d<float,access::sample> nearField [[texture(2)]],
+                            texture3d<float,access::sample> farField [[texture(3)]],
+                            texture3d<float,access::sample> nearLight [[texture(4)]],
+                            texture3d<float,access::sample> farLight [[texture(5)]],
+                            texture3d<float,access::sample> detail [[texture(6)]],
+                            texture2d<float,access::write> raw [[texture(7)]],
+                            texture2d<float,access::write> meta [[texture(8)]],
+                            constant TailfinRawUniforms &u [[buffer(0)]],uint2 i [[thread_position_in_grid]]) {
+    if(any(i>=uint2(raw.get_width(),raw.get_height()))) return;
+    constexpr sampler nearestClamp(coord::normalized,address::clamp_to_edge,filter::nearest);
+    constexpr sampler nearestRepeat(coord::normalized,address::repeat,filter::nearest);
+    const float2 uv=(float2(i)+0.5f+u.rawSetup.zw)/u.rawSetup.xy;
+    const float scene=sceneDistance.sample(nearestClamp,uv,level(0.0f)).r;
+    const float3 ray=normalize((u.cameraWorld*float4(normalize(tailfinRawView(uv,0.5f,u.inverseProjection)),0)).xyz);
+    const float2 bounds=min(tailfinRawBounds(u.camera.y,ray.y,max(100.0f,u.weather.x-360),u.weather.y+160),float2(scene));
+    const float span=bounds.y-bounds.x,slab=clamp(bounds.x+span*0.36f,40000.0f,115000.0f)*0.001f;
+    float3 accum=float3(0);
+    float trans=1,hitDist=0,hitWeight=0;
+    if(u.optical.x>0 && span>4 && scene>2.6f) {
+        const float4 ranks=blueNoise.sample(nearestRepeat,(float2(i)+0.5f)/64,level(0.0f))*(255.0f/256.0f)+0.5f/256.0f;
+        const float4 rand=fract(ranks+float4(0.618034f,0.414214f,0.754878f,0.56984f)*u.history.x);
+        const float stride=rand.b*0.088f+0.956f,skipScale=rand.a*0.19f+0.905f;
+        const float3 phase=tailfinPhase(dot(ray,u.sun.xyz));
+        const float3 direct=u.solarColor.xyz*smoothstep(-0.075f,0.055f,u.sun.y);
+        const float pixelAngle=abs((u.inverseProjection*float4(0,1,0,0)).y)*2*u.camera.w;
+        const float coarse=clamp(span/14,380.0f,1500.0f);
+        float t=bounds.x,empty=0;
+        for(uint stepIndex=0;stepIndex<132;++stepIndex) {
+            if(t>=bounds.y || trans<0.012f) break;
+            const float footprint=t*pixelAngle;
+            const float fine=clamp(max(footprint*2.4f,t*0.0054f),17.0f,210.0f)*stride;
+            const float step=min(coarse,fine*min(4.1f,empty*0.8f+1));
+            const float stepLen=min(step,bounds.y-t),distance=t+stepLen*rand.r;
+            const float3 offset=ray*distance;
+            const float3 parcel=u.camera.xyz+offset+float3(u.weather.z,dot(offset.xz,offset.xz)*(0.5f/6371000.0f),u.weather.w);
+            const float blend=smoothstep(11500.0f*11500,18600.0f*18600,dot(offset.xz,offset.xz));
+            const float4 shape=tailfinLayer(parcel,blend,u,nearField,farField);
+            if(shape.r<0.268f) {
+                const float air=1-smoothstep(0.051f,0.268f,shape.r);
+                t+=min(coarse,max(step,air*564+104))*skipScale;
+                empty=2;
+                continue;
+            }
+            const float lod=max(footprint,fine*0.18f),fade=1-smoothstep(76000.0f,114000.0f,distance);
+            const float feather=mix(15.0f,154.0f,smoothstep(250.0f,2450.0f,scene));
+            const float depthFade=scene>=115000 ? 1 : smoothstep(0.0f,feather,scene-distance);
+            const float density=tailfinMoisture(parcel,lod,shape,u.optical.z,u.optical.w,u.optical.x,detail)*fade*depthFade;
+            if(density>0.000047f) {
+                if(stepLen>fine*2 && density>0.065f) { empty=0;continue; }
+                const float path=mix(stepLen,min(stepLen,fine),rand.r);
+                empty=0;
+                const float4 light=tailfinLocal(parcel,blend,lod,rand.g,density,shape,u,nearField,farField,nearLight,farLight,detail);
+                const float3 color=tailfinRadiance(phase,light,shape,direct,density,u);
+                const float next=exp(-density*path*u.optical.y),w=trans*(1-next);
+                accum+=color*w;hitDist+=distance*w;hitWeight+=w;trans*=next;
+            } else { empty+=1; }
+            t+=step;
+        }
+    }
+    const float alpha=1-trans;
+    const float hit=hitWeight>0.002f ? mix(slab,clamp(hitDist/hitWeight,6.0f,115000.0f)*0.001f,smoothstep(0.06f,0.45f,alpha)) : slab;
+    raw.write(float4(accum,trans),i);
+    meta.write(float4(hit,log2(scene+1),smoothstep(0.003f,0.05f,alpha),1),i);
+}
+"""
+}

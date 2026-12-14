@@ -313,3 +313,74 @@ for(let i=0;i<160;i++){
   },curr,meta,prior,node(depth)).v);
 }
 console.log(temporalExpected.length+' resolved cloud RGBA components, delta '+close(run('--temporal-cloud'),temporalExpected,1e-11));
+
+// Reuse the original normal ray loop itself, feeding deterministic field,
+// moisture and lighting callbacks in place of Apple's pending texture passes.
+N.prototype.lessThanEqual=function(x){return this.zip(x,(a,b)=>a<=b);};
+N.prototype.mulAssign=function(x){this.v=this.mul(x).v;};
+const rawCode=rays.slice(rays.indexOf('          const maxCoarseStep ='),rays.indexOf('          // The composite consumes'));
+assert(rawCode.includes('Loop(MARCH_ITERS') && rawCode.includes('emptyRun'));
+const originalMarch=new Function('env',`
+const {node,vector,mixNode,clampNode,smoothNode,unary}=env;
+const float=node,vec3=vector,exp=unary(Math.exp),mix=mixNode,clamp=clampNode,smoothstep=smoothNode,
+  min=(a,b)=>node(a).zip(b,Math.min),max=(a,b)=>node(a).zip(b,Math.max);
+const stop=Symbol('stop'),again=Symbol('continue'),Break=()=>{throw stop;},
+  Continue=()=>{++refinements;throw again;};
+const If=(cond,body)=>{const on=cond.v[0];if(on)body();return {Else:next=>{if(!on)next();}};};
+const Loop=(n,body)=>{for(let i=0;i<n;i++){try{body();}catch(e){if(e===stop)break;if(e!==again)throw e;}}};
+const MARCH_ITERS=132;
+let refinements=0;
+return i=>{
+refinements=0;
+const depth=200+i*3117%110000,start=Math.min(i*997%7000,depth),end=Math.min(3500+i*6577%111000,depth);
+const sceneDist=node(depth),tStart=node(start),tEnd=node(end),marchSpan=node(end-start),pixelAngle=node(.00083);
+const jitter=node(i%13/13),lightJitter=node(i%17/17),strideScale=node(i%19/19*.088+.956),skipScale=node(i%23/23*.19+.905);
+const transmittance=node(1),hitWeightSum=node(0),hitDistSum=node(0),accumLight=vector(0,0,0);
+const isSky=node(i%3===0),roY=node(0),rdWorld=vector(0,0,1),phase=node(0),
+  directSun=vector(0,0,0),nearTint=vector(0,0,0),horizonTint=nearTint,aerosol=node(0);
+const u={uCameraPos:nearTint,uCloudSigma:node(.83),uAerialExtinction:node(0)};
+let samples=0,skips=0;
+const volume={toWeather:p=>p,cascadeWeight:()=>node(0),sampleField:p=>{
+  const field=vector(i%17===0?.07:.32+.31*Math.sin(p.z.v[0]*.007+i*.2),.33,.52,.52);
+  samples++;if(field.r.v[0]<.268)skips++;
+  return field;
+}};
+const moisture=p=>node(Math.sin(p.z.v[0]*.00093+i*.15)>.2?.128:0),lightningScatter=()=>nearTint;
+const localLight=(p,_blend,lod,jitter,density)=>vector(.7+jitter.v[0]*.15,.44+lod.v[0]/4700,.3+density.v[0]*.65+p.z.v[0]/300000);
+const cloudRadiance=(_u,_phase,light)=>light;
+if(end-start>4&&depth>2.6){
+`+strip(rawCode)+`
+}
+const trans=transmittance.v[0],alpha=1-trans,slab=Math.min(115000,Math.max(40000,start+(end-start)*.36))/1000;
+const distance=hitWeightSum.v[0]>.002?slab+(Math.min(115000,Math.max(6,hitDistSum.v[0]/hitWeightSum.v[0]))/1000-slab)
+  *smoothstep(.06,.45,node(alpha)).v[0]:slab;
+return [...accumLight.v,trans,distance,Math.log2(depth+1),smoothstep(.003,.05,node(alpha)).v[0],1,samples,skips,refinements];
+};`)({node,vector,mixNode,clampNode,smoothNode,unary});
+const marchExpected=Array.from({length:144},(_,i)=>originalMarch(i)).flat();
+console.log(marchExpected.length+' adaptive raw cloud values/counters, delta '+close(run('--cloud-march'),marchExpected,1e-10));
+
+const densityGraph=read('src/atmosphere/cloud-density-shader.ts');
+const radianceGraph=strip(densityGraph.slice(densityGraph.indexOf('export const evalHG'),densityGraph.indexOf('// Evaluate in the moving air mass')));
+const localSource=scattering.slice(scattering.indexOf('  const localLight ='));
+const lightingOracle=new Function('env',`
+const {node,vector,mixNode,clampNode,smoothNode,unary}=env;
+const Fn=f=>(...x)=>f(x),float=node,vec3=(...x)=>x.length===1&&node(x[0]).v.length===1?vector(x[0],x[0],x[0]):vector(...x),
+  vec4=vector,exp=unary(Math.exp),pow=(a,b)=>node(a).zip(b,Math.pow),
+  min=(a,b)=>node(a).zip(b,Math.min),max=(a,b)=>node(a).zip(b,Math.max),mix=mixNode,clamp=clampNode,smoothstep=smoothNode;
+const If=(test,f)=>{if(test.v[0])f();};
+`+radianceGraph+strip(`\nfunction createCloudOptics(u,volume) {
+const moisture=(q,_lod,n)=>node(n.x.v[0]*.02+Math.sin(q.z.v[0]*.03)*.002);
+`+localSource)+';return {createCloudOptics,cloudPhase,cloudRadiance};')({node,vector,mixNode,clampNode,smoothNode,unary});
+const lightExpected=[];
+for(let i=0;i<144;i++){
+  const t=i/143,p=vector(i*51,5800,i*(-73)),sun=vector(.5,t-.7,-.4),direct=vector(1.05,.92,.76);
+  const u={uLightDir:sun,uCloudDensityMult:node(.023),uCloudSigma:node(1.22),uStormDarkening:node(i%11/10),uSkyCover:node(.64),
+    uCloudBaseAmbient:vector(.31,.35,.42),uCloudTopAmbient:vector(.72,.78,.85),uGroundBounceColor:vector(.33,.39,.27)};
+  const volume={sampleLight:()=>vector(.41,.62,.77,.94),sampleField:q=>vector(.7+Math.sin(q.x.v[0]*.014)*.12,.53,.51,.61+Math.cos(q.y.v[0]*.007)*.27)};
+  const phase=lightingOracle.cloudPhase(node(t*2-1));
+  const f=vector(.63,i%17/16,i%23/22,.72),d=node(i%43/980);
+  const lit=lightingOracle.createCloudOptics(u,volume).localLight(p,node(0),node(35),node(i%19/18),d,f);
+  const result=lightingOracle.cloudRadiance(u,phase,lit,f,direct,d);
+  lightExpected.push(...phase.v,...lit.v,...result.v);
+}
+console.log(lightExpected.length+' cloud phase, optical and radiance values, delta '+close(run('--cloud-light'),lightExpected,1e-12));
