@@ -85,5 +85,41 @@ try {
   assert.deepEqual([...new Set(solid.positions.filter((_,i)=>i%3===1))].sort(),[131,183]);
   assert.deepEqual(solid.normals.slice(0,6),[0,1,0,0,1,0]);
   assert.deepEqual(solid.normals.slice(18,21),[0,0,-1]);
+  function polygon(rings) {
+    let px=0,py=0;
+    return b(...rings.map(r=>{
+      const [a,c]=r[0],start=words(9,d(x+a-px),d(y+c-py));px=x+a;py=y+c;
+      const lines=r.slice(1).map(([j,k])=>{
+        const segment=words(d(x+j-px),d(y+k-py));px=x+j;py=y+k;return segment;
+      });
+      return b(start,words(8*(r.length-1)+2),...lines,words(15));
+    }));
+  }
+  const outline=[[0,0],[12,0],[12,8],[7,8],[7,15],[0,15]];
+  const courtyard=[[2,2],[2,5],[5,5],[5,2]];
+  const multi=[[15,0],[18,0],[18,3],[15,3]];
+  fs.writeFileSync(shoreline,buildings([feature(3,polygon([outline,courtyard,multi]),words(0,0,1,1))]));
+  const result=checkBuildings(),coords=result.positions,normals=result.normals;
+  const unit=Math.abs(solid.positions[6]-solid.positions[0])/5;
+  let area=0,wall=0,areaHoleWall=0;
+  for(let i=0;i<coords.length;i+=9){
+    const u=[0,1,2].map(j=>coords[i+3+j]-coords[i+j]);
+    const v=[0,1,2].map(j=>coords[i+6+j]-coords[i+j]);
+    const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+    assert(n.reduce((t,value,j)=>t+value*normals[i+j],0)>0,'triangle winding must agree with normal');
+    if(normals[i+1]===1) area+=n[1]/2;
+    else {wall++; if(normals[i]===1&&normals[i+2]===0)areaHoleWall+=n[0]/2;}
+  }
+  assert.equal(wall,2*(6+4+4));
+  assert(Math.abs(area/(unit*unit)-(12*8+7*7-9+9))<1e-3);
+  assert(areaHoleWall>0);
+  for(const rejected of [
+    [[...outline].reverse()],
+    [outline,[[11,3],[11,5],[13,5],[13,3]]],
+    [outline,[[0,2],[0,5],[3,5],[3,2]]],
+  ]){
+    fs.writeFileSync(shoreline,buildings([feature(3,polygon(rejected),words(0,0))]));
+    assert.deepEqual(checkBuildings(),{positions:[],normals:[]});
+  }
   console.log('Vector surface CLI: water, road, bridge, dry holes, unsupported data, and exact building triangles/ground passed');
 } finally {fs.rmSync(dir,{recursive:true,force:true})}

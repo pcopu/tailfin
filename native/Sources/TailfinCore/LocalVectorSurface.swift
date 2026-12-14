@@ -49,20 +49,25 @@ public struct LocalVectorSurface: Sendable {
                   let bounds=anchor.worldBounds(tileX:address.x+Int(((center.x-Double(address.x))/Double(n)).rounded())*n,
                                                 tileY:address.y,zoom:zoom) else {return (rgba,[])}
             for shape in shapes {
-                guard let height=shape.buildingHeight,let base=shape.buildingBase,
-                      shape.points.count==1,let ring=shape.points.first,(3...512).contains(ring.count),
-                      buildings.count+ring.count*9<=60_000,
-                      ring.allSatisfy({(0...1).contains($0.x) && (0...1).contains($0.y)})
+                guard let height=shape.buildingHeight,let base=shape.buildingBase else {continue}
+                let count=shape.points.reduce(0) {$0+$1.count}
+                guard (3...512).contains(count),
+                      shape.points.allSatisfy({$0.allSatisfy({(0...1).contains($0.x) && (0...1).contains($0.y)})})
                 else {continue}
-                let cost=ring.count*ring.count
-                guard cost<=2_000_000-roofChecks else {continue}
+                let cost=count*count
+                guard cost<=1_000_000-roofChecks else {continue}
                 roofChecks+=cost
-                let world=ring.map {bounds.min+$0*(bounds.max-bounds.min)}
-                guard world.allSatisfy({mesh.height(at:$0) != nil}),
-                      let ground=mesh.height(at:world.reduce(.zero,+)/Double(world.count)),
-                      let triangles=VectorBuildingMesh.extrude(rings:[world],bottom:base,height:height,ground:ground)
-                else {continue}
-                buildings+=triangles
+                let rings=shape.points.map {$0.map {bounds.min+$0*(bounds.max-bounds.min)}}
+                guard let polygons=VectorBuildingMesh.polygons(rings) else {continue}
+                for polygon in polygons {
+                    let points=polygon.flatMap {$0}
+                    guard points.allSatisfy({mesh.height(at:$0) != nil}),
+                          let ground=mesh.height(at:points.reduce(.zero,+)/Double(points.count)),
+                          let triangles=VectorBuildingMesh.extrude(rings:polygon,bottom:base,height:height,
+                                                                  ground:ground,maxVertices:60_000-buildings.count)
+                    else {continue}
+                    buildings+=triangles
+                }
             }
         }
         var output=rgba

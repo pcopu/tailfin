@@ -509,3 +509,5 @@ An opt-in `vectorSurfaceZoom` in the local `--world-surface` configuration proje
 The local vector configuration additionally draws supported mapped building volumes with original height/visibility filters and a shared terrain datum. Apple GPU validation and complex-mesh parity remain pending; see [the admitted subset](SCENERY-SOURCES.md#local-building-geometry).
 
 The optional local water tint uses the upstream shore-distance bytes, cross-checked against 60 cases and 850,200 bytes from its original worker. This does not yet replace the waves or reflections.
+
+The offline city mesh now preserves in-tile concave outlines and open courtyards. A terrain source fixture verifies roof area, walls, face winding, normals and invalid-ring rejection.
