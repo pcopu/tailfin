@@ -103,3 +103,7 @@ The complete local terrain path includes the original shaft and decks of CN Towe
 ### Taipei 101 and Two IFC
 
 Locally admitted terrain now stages the original Taipei 101 tiers and Two IFC profile and fins. The executed upstream oracle matched all 15,012 expanded Float32 positions, normals and tags. Synthetic terrain verified exact representable +100 m ground placement and missing-coverage refusal for both landmarks and Tokyo Skytree. Apple GPU rendering remains unverified.
+
+### Shanghai World Financial Center and Jin Mao Tower
+
+The original tapered profile and crown opening of Shanghai World Financial Center and stepped Jin Mao Tower appear in the complete local terrain path. Independent pinned oracles matched all 14,784 expanded Float32 vertex positions and normals, material tags and datum fields. Swift and macOS-target syntax checks passed on the Dot; not Apple GPU verified.
