@@ -49,6 +49,17 @@ for(const [h,slope,r,g,b,sea,evidence,snow,mid,tropical,water,weight,bridge,...o
    (v,a,b)=>f(Math.max(a.v,Math.min(b.v,v.v))));
   expected.forEach((v,i)=>assert(Math.abs(out[i]-v)<1e-13));
 }
+const horizon=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--ocean-horizon-plan']));
+const constants=get('src/world/world-constants.ts');
+assert.equal(horizon.rings,+constants.match(/CLIPMAP_NUM_RINGS = ([0-9]+);/)[1]);
+assert.equal(horizon.bed,+constants.match(/OPEN_OCEAN_BED_Y = (-?[0-9.]+);/)[1]);
+assert.equal(horizon.radius,+constants.match(/oceanRadiusMeters, ([0-9_]+)/)[1].replaceAll('_',''));
+const dem=get('src/world/terrain/terrain-dem-sampler.ts');
+assert(dem.includes('dot(offset, offset).div(2 * 6_371_000)'));
+assert(dem.includes('max(dem.x, float(0)).sub(curvature)'));
+for(const {raw,offset:[x,z],y} of horizon.sample)
+  assert(Math.abs(y-(Math.max(0,raw)-(x*x+z*z)/(2*6371000)))<1e-10);
+assert(Math.abs(horizon.areas.reduce((a,b)=>a+b,0)-4*(horizon.radius**2-horizon.inner**2))<.01);
 const folder=mkdtempSync(join(tmpdir(),'tailfin-local-coast-'));
 try {
   const zoom=8;
@@ -66,7 +77,7 @@ try {
   }
   const shell='native/.build/debug/TailfinMetal';
   const result=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
-  assert.equal(result.covered,129**2);assert.equal(result.land+result.water,result.covered);
+  assert.equal(result.distantOcean,false);assert.equal(result.covered,129**2);assert.equal(result.land+result.water,result.covered);
   assert(result.water>3000&&result.land>3000);
   assert(result.seaMinimum<.001 && result.seaMaximum>.99);
   // Stage a genuinely elevated, flat dark inland lake next to dry flats.
@@ -80,7 +91,14 @@ try {
   writeFileSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`),rgb);
   const lake=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
   assert(lake.inland>3000&&lake.land>4000);
-  assert.equal(lake.water,lake.inland);
+  assert.equal(lake.water,lake.inland);assert.equal(lake.distantOcean,false);
+  for(let i=0;i<e.length;i+=3)e.set([127,210,0],i); // exact -46m Terrarium open bed
+  writeFileSync(join(folder,'elevation',String(zoom),`${x}-${y}.rgb`),e);
+  for(let i=0;i<rgb.length;i+=3)rgb.set([12,48,81],i);
+  writeFileSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`),rgb);
+  const open=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
+  assert(open.distantOcean);assert.equal(open.water,open.covered);
+  console.log(`Offshore apron: ${horizon.vertices} vertices, eight closed rings, 128 pinned curvature results; inland/coastal-edge veto and wholly submerged admission verified.`);
   rmSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`));
   assert.notEqual(spawnSync(shell,['--inspect-ocean-surface',folder]).status,0);
   console.log(`Coast: ${rows.length} pinned spectral/swell/visibility/Fresnel examples, real local tile pipeline synthetic coastal pair ${result.land} land / ${result.water} water; plus ${lake.inland} elevated inland lake samples and ${cases.length} exact source partition cases; missing imagery rejected.`);

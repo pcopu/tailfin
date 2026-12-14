@@ -6,6 +6,7 @@ struct SurfaceMetal {
     let snapshot:SurfaceStream.Snapshot
     let heights:MTLBuffer
     let color:MTLTexture
+    let admitsOcean:Bool
     init(_ snapshot:SurfaceStream.Snapshot,gpu:MTLDevice)throws {
         self.snapshot=snapshot
         let size=snapshot.mesh.count
@@ -19,7 +20,7 @@ struct SurfaceMetal {
         snapshot.rgba.withUnsafeBytes { p in
             t.replace(region:MTLRegionMake2D(0,0,size,size),mipmapLevel:0,withBytes:p.baseAddress!,bytesPerRow:size*4)
         }
-        heights=buffer;color=t
+        heights=buffer;color=t;admitsOcean=OceanHorizon.admits(snapshot.mesh)
     }
 }
 #endif

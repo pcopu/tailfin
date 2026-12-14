@@ -409,3 +409,7 @@ Start the simulator with `--world-surface DIRECTORY --ocean-surface experimental
 
 The experimental local ocean now also infers flat inland lakes from paired elevation and dark blue-green imagery, preserves their own altitude, attenuates waves with the original lake factor, and uses the original sediment pigment and dry-deck protection. No surveyed geometries are invented; the portable partition supports the upstream weight and bridge expressions, while the renderer supplies zero survey confidence until real local survey data is available. A second synthetic paired load identified 6,063 elevated inland-water samples, and 384 partition results matched the pinned original expression sequence. Underlying terrain queries are still unchanged.
 
+
+
+Add `--ocean-horizon experimental` along with `--ocean-surface experimental` for an eight-ring 325 km offshore apron. It is **synthetic visual water, not world coverage**, and creates no flyable terrain beyond the supplied paired local footprint. Every supplied perimeter DEM sample must be below −1 m; coastal land/inland tiles veto the apron. The upstream −46 m sea bed and Earth-curvature formula are used, and the local adaptation shares the entire inner perimeter. Portable checks verified 24,576 vertices covering eight complete rings, 128 pinned curvature results, synthetic fully submerged admission, and coastal/inland vetoes. Formal Apple shader/visual verification is pending. See [the scoped parity ledger](PARITY.md) for the remaining source, rights/data and Apple-runtime gaps.
+

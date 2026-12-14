@@ -1,14 +1,16 @@
-# Native port parity
+# Tailfin parity ledger
 
-| Workflow | Verified on the Dot | Not yet equivalent / remaining gate |
-| --- | --- | --- |
-| Flight, altitude, Swiss tour and input | Both aircraft replays; 32,768 key combinations; eight-waypoint tour; terrain-aware departure | Apple input, flight window, game controller |
-| Fixed and rolling elevation | Three named destinations in both modes, local WGS84 starts, date-line tile planning, missing data rejection | Worldwide provider/cache policy, authorized terrain and aerial imagery, world visual parity |
-| Framed Flyby and photos | Pinned Lofoten import, pose and code re-export; atomic photo/thumbnail metadata fixture, camera and scene revisit | Three-second Apple Flyby acceptance, actual Metal capture/PNG output, original Atlas/Flight Hub, video, social sharing |
-| Clouds and atmosphere | CPU/reference controls, cache and HDR stage inputs, guarded Retina sizing | Opt-in live HDR wiring, ordered/failure-gated frame plan; legacy default unchanged. Metal shader, image and performance verification on Apple GPU |
-| Aircraft | Two flight/control profiles; embedded GLB mesh, affine transforms, baked vertex-color liveries and embedded base-color material plans and opt-in skinless glTF clips and both upstream control-driven rig laws; development geometry | Verified real model/textures/liveries, animated submesh/material parity |
-| Sound and radio | 252 upstream cases / 8,316 numeric controls, 131,406 looped words, 117,920 seeded glazing PCM samples, 10 stations / 11 radio states, 11 flap motor transitions | Apple AV output, full Web Audio mix, original studio programs, Internet station streaming, thunder; no redistributed recordings |
+Reference: Felix Yang’s MIT Tailfin `522c6550e0181cd64bef41434d4a724f6037a105`. This is a work ledger, not a completion claim. Portable parity is scoped to compared inputs/outputs. Swift AppKit syntax checks are not Apple SDK/Metal validation.
 
-The Dot cannot run Apple's Metal/AppKit/AVFoundation paths. All local tile and audio imports require user-supplied inputs. No provider assets, private credentials or network-backed audio are part of the native package.
+| Workflow | Implemented / portable evidence | Remaining source work | Rights/data or Apple proof |
+|---|---|---|---|
+| Flight and camera | Both fixed-wing profiles; camera, control rig, descent/route/sun/weather state; independent source replay including integrated trajectories. | Check full shortcuts, HUD and viewport preferences; compare cockpit instruments and all camera transitions. | Representative on-Mac keyboard and camera acceptance. |
+| Atlas, tours, Flight Hub | Pinned 322-place catalog and locale matching, favorites/recents, local terrain preflight, Flight Hub controls; local disk cache and time-rate paths. | Finish end-to-end unified navigation and catalog/flight transitions. | Local licensed terrain/detail for each tour; Apple chooser and window tests. |
+| Terrain and ocean | Paired local elevation and imagery with asynchronous LOD/cache, terrain transitions; isolated coastal water, inland partition, bounded curved ocean horizon. | Original worldwide terrain cascades, surveyed water/bridge/bank tiles, harbor/reflected clouds, full biome and city/road shaders. | Approved imagery/DEM/vector tiles needed; verify native depth, clipping, coast transitions and frame-time. |
+| Atmosphere | Original cloud field, quality, temporal/sky calculations and optional HDR/lighting passes with pinned probes; scene layer plan shared with audio. | Weather particle and windshield rain rendering, exact native blending and shadow integration. | Apple MSL compile and same-pose pixel/performance acceptance. |
+| Aircraft / paint | Local GLB, native rig bindings/texture draws, original paint bake and profile selection, draft presets/custom marks, Cirrus projection. | Full live 3D paint preview, any unsupported GLB/model extension, cockpit display comparison. | Bring lawfully acquired models, texture/surface files; verify both aircraft on Apple GPU. |
+| Audio | Local optional samples; listener mix, aircraft control, storm schedule, selectable local radio; portable source-law checks. | Exact native soundscape transition mapping and live stream capabilities where permitted. | Cleared audio and source access, AppKit/AV tests; no service contacted. |
+| Sharing, photos, videos | Pinned landmark/framed Flyby, local album/export/collage, source showcase frame plan and opt-in Apple readback/export source. | Full online share handoff and live scene acceptance; compare handling/revisit UI. | Apple GPU/AV runner and compliant paired scene data; no cloud share service assumed. |
+| Accessibility | Native settings use pinned locale strings and original reduced-flash behavior. | Full untranslated chrome and original navigation focus/shortcuts audit. | On-Mac accessibility and input-method acceptance. |
 
-The searchable offline Atlas supports the full 322-destination pinned catalog from a locally exported language pack, with 13 locales and an exact portable search/filter oracle. Terrain remains local and independently validated; this doesn't provide worldwide coverage, geocoding, photos or the full Flight Hub.
+Before claiming a full port, fill the implementable source gaps, pass representative end-to-end Apple workflows for both aircraft, and validate behavior with authorized outside assets separately from bundled synthetic fixtures. Do not count missing data, unavailable providers, a shader syntax pass, or a portable replay as a visual success.

@@ -1158,6 +1158,38 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--ocean-horizon-plan") {
+    struct Sample:Encodable {let raw:Double,offset:[Double],y:Double}
+    struct Result:Encodable {
+        let bed,radius,earth:Double
+        let rings:Int,areas:[Double],inner:Double,vertices:Int
+        let sample:[Sample]
+    }
+    let n=128,inner=28800.0,rings=OceanHorizon.rings
+    var areas=[Double]()
+    for ring in 0..<rings {
+        var a=0.0
+        let begin=ring*n*4*6
+        for j in stride(from:begin,to:begin+n*4*6,by:3) {
+            let p=OceanHorizon.coordinates(vertex:j,cells:n,inner:inner)
+            let q=OceanHorizon.coordinates(vertex:j+1,cells:n,inner:inner)-p
+            let r=OceanHorizon.coordinates(vertex:j+2,cells:n,inner:inner)-p
+            let area=abs(q.x*r.y-q.y*r.x)*0.5
+            precondition(area>0);a+=area
+        }
+        let lo=OceanHorizon.halfExtent(inner:inner,ring:ring),hi=OceanHorizon.halfExtent(inner:inner,ring:ring+1)
+        precondition(abs(a-4*(hi*hi-lo*lo))<a*2e-13)
+        areas.append(a)
+    }
+    let cases=(0..<128).map {i in
+        let offset=SIMD2(Double(i)*123-111900,Double(i)*982-72000),h=Double(i)*1.12-64
+        return Sample(raw:h,offset:[offset.x,offset.y],y:OceanHorizon.projectedHeight(h,offset:offset))
+    }
+    let result=Result(bed:OceanHorizon.bed,radius:OceanHorizon.minimumRadius,earth:OceanHorizon.earthRadius,
+        rings:rings,areas:areas,inner:inner,vertices:n*4*6*rings,sample:cases)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+}
+
 if CommandLine.arguments.contains("--wet-surface-source") {
     var result=[[Double]]()
     for i in 0..<384 {
