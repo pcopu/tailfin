@@ -538,3 +538,56 @@ if CommandLine.arguments.contains("--sky-radiance") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(result))
 }
+
+if CommandLine.arguments.contains("--cloud-quality") {
+    var sizes=[Int](),states=[[Double]]()
+    for level in FlightQuality.allCases {
+        for i in 0..<96 {
+            let size=level.sizes(pixelWidth:i*94%5500,pixelHeight:i*77%7100)
+            sizes += [Int(size.raw.x),Int(size.raw.y),Int(size.resolve.x),Int(size.resolve.y)]
+        }
+    }
+    var c=FlightQuality.Controller()
+    for i in 0..<9700 {
+        if i==4800 { c.select(.balanced) }
+        if i==5100 { c.select(nil) }
+        let ms=i%128==0 ? 240.0 : i<950 ? 51 : i<2400 ? 39 : i<6900 ? 10 : 12
+        if c.observe(ms) { states.append([Double(i),Double(FlightQuality.allCases.firstIndex(of:c.level)!),c.measured!]) }
+    }
+    struct QualityResults:Encodable { let sizes:[Int],states:[[Double]] }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(QualityResults(sizes:sizes,states:states)))
+}
+
+if CommandLine.arguments.contains("--cloud-frame-schedule") {
+    var q=CloudFrameSchedule(),h=CloudHistory()
+    let orientation=SIMD4<Double>(0,0,0,1)
+    func start(_ enabled:Bool=true,_ width:Int=1280)->CloudFrameSchedule.Work? {
+        let frame=h.begin(position:.zero,rotation:orientation,viewProjection:.identity)
+        return q.begin(width:width,height:720,quality:.high,enabled:enabled,history:frame)
+    }
+    let first=start()!
+    precondition(first.allocate && !first.historyValid && first.readSlot != first.writeSlot)
+    precondition(start()==nil)
+    precondition(!q.finish(serial:first.serial+1,succeeded:true))
+    precondition(q.finish(serial:first.serial,succeeded:true))
+    let warm=start()!
+    precondition(warm.historyValid && warm.readSlot==first.writeSlot)
+    precondition(!q.finish(serial:warm.serial,succeeded:false))
+    let afterFailure=start()!
+    precondition(!afterFailure.historyValid && afterFailure.readSlot==warm.readSlot)
+    q.reset()
+    precondition(q.finish(serial:afterFailure.serial,succeeded:true))
+    let afterCut=start()!
+    precondition(!afterCut.historyValid)
+    precondition(q.finish(serial:afterCut.serial,succeeded:true))
+    let clear=start(false)!
+    precondition(clear.kind == .clear && !clear.historyValid)
+    precondition(q.finish(serial:clear.serial,succeeded:true))
+    precondition(start(false)==nil)
+    let resize=start(false,1680)!
+    precondition(resize.kind == .clear && resize.allocate)
+    precondition(q.finish(serial:resize.serial,succeeded:true))
+    let enabled=start(true,1680)!
+    precondition(!enabled.allocate && !enabled.historyValid)
+    print("Frame schedule verified single flight, stale fence, error/reset invalidation, and clear-once/resize.")
+}

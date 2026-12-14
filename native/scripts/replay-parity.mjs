@@ -478,3 +478,26 @@ for(let i=0;i<192;i++){
   skyExpected.push(...sky.v,...aerial.v);
 }
 console.log(skyExpected.length+' sky/cirrus/celestial and aerial perspective values, delta '+close(run('--sky-radiance'),skyExpected,1e-10));
+
+const budgets=new Function(strip(noImports(read('src/engine/core/flight-quality.ts')))
+  +';return {QUALITY_LEVELS,FLIGHT_BUDGETS,createFlightQuality};')();
+const sizeSource=read('src/atmosphere/cloud-raymarch-pass.ts');
+const res=new Function('const CLOUD_RT_SCALE=.74,MAX_CLOUD_RT_LONG_EDGE=1280,MAX_CLOUD_RESOLVE_EDGE=2304;'
+  +strip(sizeSource.slice(sizeSource.indexOf('export function computeCappedCloudRTSize'),sizeSource.indexOf('interface NodeBuilderWithSharedContext')))
+  +';return {computeCappedCloudRTSize,cloudResolveSize};')();
+const allSizes=budgets.QUALITY_LEVELS.flatMap(level=>Array.from({length:96},(_,i)=>{
+  const w=i*94%5500,h=i*77%7100,b=budgets.FLIGHT_BUDGETS[level].clouds;
+  return [...res.computeCappedCloudRTSize(w,h,b),...res.cloudResolveSize(w,h,b.resolve)];
+})).flat();
+const qualityExpected=[];
+let tick=-1;
+const qc=budgets.createFlightQuality(s=>{if(s.measuredMs!==null)qualityExpected.push([tick,budgets.QUALITY_LEVELS.indexOf(s.level),s.measuredMs]);});
+for(tick=0;tick<9700;tick++){
+  if(tick===4800)qc.select('balanced');
+  if(tick===5100)qc.select('auto');
+  qc.observe(tick%128===0?240:tick<950?51:tick<2400?39:tick<6900?10:12);
+}
+const nativeQuality=run('--cloud-quality');
+assert.deepEqual(nativeQuality.sizes,allSizes);
+assert.deepEqual(nativeQuality.states,qualityExpected);
+console.log(allSizes.length+' cloud size fields and '+qualityExpected.length+' automatic/manual quality publications match exactly.');

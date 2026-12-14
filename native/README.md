@@ -200,3 +200,9 @@ load user scenery. This check is prepared, not run on the Linux development host
 `python3 native/scripts/lint-metal-graph.py` checks vector types for all six
 staged cloud modules with a portable Clang resource shim and verifies the
 Swift/Metal raw and resolve uniform layouts. This is not an Apple shader compile.
+
+The portable quality controller exactly matches 1,536 size fields and 83
+upstream automatic/manual budget publications. The staged frame scheduler
+allows only one graph in flight, promotes only completed output to history,
+and clears once after disabling or resizing. Run `TailfinReplay --cloud-frame-schedule`
+for failure, stale-completion, resize and reset checks.
