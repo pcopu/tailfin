@@ -17,6 +17,8 @@ import TailfinCore
         fileprivate let cacheSerial:UInt64?
     }
 
+    var canEncode:Bool { !clouds.isEncoding && !caches.isEncoding }
+
     init(gpu:MTLDevice,drawableFormat:MTLPixelFormat)throws {
         targets=try CloudSceneTargets(gpu:gpu,drawableFormat:drawableFormat)
         caches=try CloudNativeCaches(gpu:gpu)
@@ -58,31 +60,41 @@ import TailfinCore
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting)throws->Void)throws -> Work? {
-        guard !clouds.isEncoding else {return nil}
+        guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
         else {return nil}
         let buffer=try targets.match(width:size.x,height:size.y,pixelBudget:quality.budget.pixels)
         let c=conditions,s=c.weather.style
+        let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
-                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:c.daylight.anglesDegrees.x)
+                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x)
+        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled)
+        func note(_ stage:LiveHDRPolicy.Stage)throws {
+            guard order.append(stage) else {throw CloudRenderGraph.Issue.layout}
+        }
         let light=env.palette
         let sky=MTLClearColor(red:light.horizon.x,green:light.horizon.y,blue:light.horizon.z,alpha:1)
+        try note(.scene)
         try renderScene(buffer.pass(clear:sky),light)
         if !env.enabled {
             // Do not bake disabled clouds. Reset queues so prior history is
             // invalid on re-enable; present the source scene unchanged.
             resetHistory()
+            try note(.display)
+            guard order.complete else {throw CloudRenderGraph.Issue.layout}
             try targets.encodeDisplay(command:command,image:buffer.scene,drawable:drawable)
             return Work(rawSerial:nil,cacheSerial:nil)
         }
         let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
         let focus=SIMD2(camera.eye.x,camera.eye.z)+c.wind
-        guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:c.daylight.direction,
+        try note(.bake)
+        guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:Daylight.direction(for:solar),
                                           sigma:env.density*env.sigma,noise:base,weather:weather)
         else {return nil}
         var graphTicket:UInt64?
         do {
+            try note(.depth)
             try depth.encode(command:command,depth:buffer.depth,distance:buffer.distance,lens:SIMD2<Float>(camera.lens),near:Float(camera.near))
             let wind=c.wind-(previousWind ?? c.wind)
             history.advect(x:wind.x,z:wind.y)
@@ -92,12 +104,14 @@ import TailfinCore
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base)
             graphTicket=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,
-                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve)
+                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve,notify:note)
             guard let graphTicket else {
                 if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
                 resetHistory()
                 return nil
             }
+            try note(.display)
+            guard order.complete else {throw CloudRenderGraph.Issue.layout}
             try targets.encodeDisplay(command:command,image:buffer.composed,drawable:drawable)
             return Work(rawSerial:graphTicket,cacheSerial:baked.ticket)
         } catch {

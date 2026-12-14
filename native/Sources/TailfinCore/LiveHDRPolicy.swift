@@ -1,0 +1,47 @@
+/// Opt-in policy shared by the flight window and portable replay. Encoding
+/// failure never submits the partly written HDR command. GPU failure keeps
+/// subsequent frames on the known renderer until the application is reopened.
+public struct LiveHDRPolicy:Sendable {
+    public enum Choice:Sendable,Equatable {case legacy,hold,experimental(UInt64)}
+    public enum Stage:String,Sendable {
+        case scene,bake,depth,raw,resolve,composite,display
+    }
+    public static func stages(cloudy:Bool)->[Stage] {
+        cloudy ? [.scene,.bake,.depth,.raw,.resolve,.composite,.display] : [.scene,.display]
+    }
+    public struct PassCursor:Sendable {
+        private let required:[Stage]
+        private var next=0
+        public init(cloudy:Bool) {required=LiveHDRPolicy.stages(cloudy:cloudy)}
+        public var complete:Bool {next==required.count}
+        @discardableResult public mutating func append(_ stage:Stage)->Bool {
+            guard !complete,required[next]==stage else {return false}
+            next+=1
+            return true
+        }
+    }
+    public static func wantsExperimental(_ option:String?)->Bool? {
+        switch option {
+        case nil,"legacy": false
+        case "experimental-hdr": true
+        default: nil
+        }
+    }
+    public private(set) var enabled:Bool
+    private var serial:UInt64=0
+    private var pending:UInt64?
+    public init(requested:Bool=false,available:Bool=false) {enabled=requested && available}
+    public var inFlight:Bool {pending != nil}
+    public mutating func begin()->Choice {
+        guard enabled else {return .legacy}
+        guard pending==nil else {return .hold}
+        serial &+= 1
+        pending=serial
+        return .experimental(serial)
+    }
+    public mutating func finish(_ id:UInt64,succeeded:Bool) {
+        guard pending==id else {return}
+        pending=nil
+        if !succeeded {enabled=false}
+    }
+}

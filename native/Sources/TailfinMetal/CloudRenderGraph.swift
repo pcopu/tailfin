@@ -54,7 +54,8 @@ import TailfinCore
     /// already has cleared history. The caller retains fallback presentation.
     /// A successful encoding must be committed or explicitly abandoned.
     func encode(_ command:MTLCommandBuffer,inputs:Inputs,target:MTLTexture,quality:FlightQuality,
-                history:CloudHistory.Step,enabled:Bool,rawUniform:Raw,resolveUniform:Resolve) throws -> UInt64? {
+                history:CloudHistory.Step,enabled:Bool,rawUniform:Raw,resolveUniform:Resolve,
+                notify:(LiveHDRPolicy.Stage)throws->Void = {_ in}) throws -> UInt64? {
         guard target.width==inputs.scene.width,target.height==inputs.scene.height,
               target.width==inputs.distance.width,target.height==inputs.distance.height,
               target !== inputs.scene,target !== inputs.distance else {throw Issue.layout}
@@ -83,17 +84,20 @@ import TailfinCore
                 let prev=history.previous
                 resolve.previousViewProjection=simd_float4x4(columns:(SIMD4<Float>(prev.c0),SIMD4<Float>(prev.c1),
                     SIMD4<Float>(prev.c2),SIMD4<Float>(prev.c3)))
+                try notify(.raw)
                 try stage(command,rawState,[inputs.distance,inputs.ranks,inputs.nearField,inputs.farField,
                     inputs.nearLight,inputs.farLight,inputs.detail,textures.raw,textures.metadata,inputs.weather,inputs.noise],
                     width:textures.raw.width,height:textures.raw.height) {
                         $0.setBytes(&raw,length:MemoryLayout<Raw>.stride,index:0)
                 }
                 let resolved=textures.accum[work.writeSlot]
+                try notify(.resolve)
                 try stage(command,resolveState,[textures.raw,textures.metadata,textures.accum[work.readSlot],inputs.distance,resolved],
                     width:resolved.width,height:resolved.height) {
                         $0.setBytes(&resolve,length:MemoryLayout<Resolve>.stride,index:0)
                 }
             }
+            try notify(.composite)
             var enable:Float=enabled ? 1 : 0
             try stage(command,compositeState,[inputs.scene,inputs.distance,textures.accum[work.writeSlot],target],
                 width:target.width,height:target.height) {

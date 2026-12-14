@@ -274,6 +274,18 @@ private enum Scene {
         float3 sky=mix(float3(.65,.77,.88),float3(.25,.48,.75),smoothstep(0.0f,.8f,ray.y))*p.lens.w;
         return half4(half3(clouds(ray,24000,sky,s.position.xy,p,noise CLOUD_ARGS)),1);
     }
+    fragment half4 hdrSky(SkyVertex s [[stage_in]],constant Pose &p [[buffer(0)]],
+                          constant float4 &horizon [[buffer(1)]],constant float4 &zenith [[buffer(2)]]) {
+        float3 ray=normalize(p.forward.xyz+p.right.xyz*s.ndc.x/p.lens.x+p.up.xyz*s.ndc.y/p.lens.y);
+        return half4(half3(mix(horizon.xyz,zenith.xyz,smoothstep(0.0f,0.8f,ray.y))),1);
+    }
+    fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]]) {
+        float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
+        normal*=normal.y<0 ? -1 : 1;
+        float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w);
+        float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.0f,2800.0f,s.world.y));
+        return half4(half3(grass*light),1);
+    }
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
                              texture3d<half, access::sample> noise [[texture(0)]] CLOUD_FRAG_INPUTS) {
         float3 n=normalize(cross(dfdx(s.world),dfdy(s.world)));
@@ -297,6 +309,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private struct AircraftPose {
         var origin, forward, right, up: SIMD4<Float>
     }
+    private var hdr:CloudScenePipeline?
+    private var hdrScenePSO,hdrSkyPSO,hdrAircraftPSO:MTLRenderPipelineState?
+    private var hdrPolicy=LiveHDRPolicy()
+    private var hdrStatus=""
     private var pipeline: MTLRenderPipelineState?
     private var aircraftPipeline: MTLRenderPipelineState?
     private var aircraftBuffer: MTLBuffer?
@@ -347,7 +363,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false) throws {
         self.terrainStream=terrainStream
         geoAnchor=terrain?.anchor
         self.album=album
@@ -448,6 +464,25 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             detailTexture=detail
             weather = .goldenCumulus
+        }
+        if experimentalHDR {
+            do {
+                func pso(_ vertex:String,_ fragment:String)throws -> MTLRenderPipelineState {
+                    let d=MTLRenderPipelineDescriptor()
+                    guard let v=lib.makeFunction(name:vertex),let f=lib.makeFunction(name:fragment)
+                    else {throw CloudRenderGraph.Issue.pipeline}
+                    d.vertexFunction=v;d.fragmentFunction=f
+                    d.colorAttachments[0].pixelFormat = .rgba16Float
+                    d.depthAttachmentPixelFormat = .depth32Float
+                    return try gpu.makeRenderPipelineState(descriptor:d)
+                }
+                hdrScenePSO=try pso("terrain","hdrLandscape")
+                hdrSkyPSO=try pso("skyVertex","hdrSky")
+                hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
+                hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat)
+                hdrPolicy=LiveHDRPolicy(requested:true,available:true)
+                hdrStatus="\nExperimental HDR"
+            } catch {hdrStatus="\nExperimental HDR unavailable · using legacy renderer"}
         }
         if let openingFlyby {applyFlyby(openingFlyby)}
         let ds = MTLDepthStencilDescriptor()
@@ -637,6 +672,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        guard !hdrPolicy.inFlight,!(hdrPolicy.enabled && hdr?.canEncode==false) else {return}
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -728,39 +764,83 @@ private final class FlightView: MTKView, MTKViewDelegate {
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
             cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)))
-        if photographRequested {pass.colorAttachments[0].storeAction = .store}
-        pass.depthAttachment.clearDepth = 0
-        pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
-        guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
-        encoder.setRenderPipelineState(skyPipeline)
-        encoder.setDepthStencilState(skyDepth)
-        encoder.setFragmentTexture(cloudTexture,index:0)
-        if let baseTexture,let weatherTexture,let samplingTexture,let detailTexture {
-            encoder.setFragmentTexture(baseTexture,index:1)
-            encoder.setFragmentTexture(weatherTexture,index:2)
-            encoder.setFragmentTexture(samplingTexture,index:3)
-            encoder.setFragmentTexture(detailTexture,index:4)
+        func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
+                    _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
+                    _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?) throws {
+            guard let encoder=buffer.makeRenderCommandEncoder(descriptor:target) else {throw CloudRenderGraph.Issue.encoder}
+            encoder.setRenderPipelineState(sky)
+            encoder.setDepthStencilState(skyDepth)
+            if palette==nil {encoder.setFragmentTexture(cloudTexture,index:0)}
+            if palette==nil,let baseTexture,let weatherTexture,let samplingTexture,let detailTexture {
+                encoder.setFragmentTexture(baseTexture,index:1)
+                encoder.setFragmentTexture(weatherTexture,index:2)
+                encoder.setFragmentTexture(samplingTexture,index:3)
+                encoder.setFragmentTexture(detailTexture,index:4)
+            }
+            encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+            if let palette {
+                var horizon=SIMD4(SIMD3<Float>(palette.horizon),1),zenith=SIMD4(SIMD3<Float>(palette.zenith),1)
+                encoder.setFragmentBytes(&horizon,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
+                encoder.setFragmentBytes(&zenith,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
+            }
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+            encoder.setRenderPipelineState(land)
+            encoder.setDepthStencilState(depth)
+            encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+            encoder.setVertexBuffer(samples,offset:0,index:1)
+            encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
+            if !cockpit, let aircraftBuffer, let aircraftPipeline=modelPipeline {
+                let yaw=Float(flight.yaw), pitch=Float(flight.pitch), bank=Float(flight.bank)
+                let f=SIMD3<Float>(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
+                let r=SIMD3<Float>(cos(yaw),0,-sin(yaw)), u=simd_cross(r,f)
+                var model=AircraftPose(origin:SIMD4(body,0),forward:SIMD4(f,0),
+                    right:SIMD4(r*cos(bank)-u*sin(bank),0),up:SIMD4(u*cos(bank)+r*sin(bank),0))
+                encoder.setRenderPipelineState(aircraftPipeline)
+                encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
+                encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:aircraftCount)
+            }
+            encoder.endEncoding()
         }
-        encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
-        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setDepthStencilState(depth)
-        encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
-        encoder.setVertexBuffer(samples,offset:0,index:1)
-        encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
-        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
-        if !cockpit, let aircraftBuffer, let aircraftPipeline {
-            let yaw=Float(flight.yaw), pitch=Float(flight.pitch), bank=Float(flight.bank)
-            let f=SIMD3<Float>(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
-            let r=SIMD3<Float>(cos(yaw),0,-sin(yaw)), u=simd_cross(r,f)
-            var model=AircraftPose(origin:SIMD4(body,0),forward:SIMD4(f,0),
-                right:SIMD4(r*cos(bank)-u*sin(bank),0),up:SIMD4(u*cos(bank)+r*sin(bank),0))
-            encoder.setRenderPipelineState(aircraftPipeline)
-            encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
-            encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:aircraftCount)
+        var submitted=command
+        var useLegacy=true
+        if let hdr,let hdrScenePSO,let hdrSkyPSO,case .experimental(let ticket)=hdrPolicy.begin() {
+            let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
+                                         forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
+            let settings=CloudRenderGraph.Conditions(weather:weather,daylight:daylight,solarOverride:flybySun,
+                coverage:flybyCoverage ?? 0.51,visible:true,cockpit:cockpit,weatherEffects:true,inCloud:inCloud,
+                wind:weatherTravel,flashPosition:.zero,flashAxis:.zero,portPosition:.zero,starboardPosition:.zero,
+                lightning:0,strobe:0,wingLights:0)
+            do {
+                guard try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
+                                     hero:heroPosition,quality:.balanced,renderScene:{ target,palette in
+                    try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette)
+                }) != nil else {throw CloudRenderGraph.Issue.encoder}
+                useLegacy=false
+                command.addCompletedHandler { [weak self] result in
+                    let ok=result.status == .completed
+                    Task { @MainActor in
+                        guard let self else {return}
+                        self.hdrPolicy.finish(ticket,succeeded:ok)
+                        if !ok {self.hdrStatus="\nExperimental HDR failed · using legacy renderer"}
+                    }
+                }
+            } catch {
+                // Never submit a command buffer that may contain a partial HDR frame.
+                hdrPolicy.finish(ticket,succeeded:false)
+                hdrStatus="\nExperimental HDR failed · using legacy renderer"
+                guard let retry=queue.makeCommandBuffer() else {return}
+                submitted=retry
+            }
         }
-        encoder.endEncoding()
+        if useLegacy {
+            if photographRequested {pass.colorAttachments[0].storeAction = .store}
+            pass.depthAttachment.clearDepth = 0
+            pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
+            do {try render(submitted,pass,pipeline,skyPipeline,aircraftPipeline,nil)}
+            catch {return}
+        }
         if photographRequested,let album {
             photographRequested=false
             let location=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))
@@ -770,7 +850,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                         aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved,conditions:conditions)
             photographInFlight=true
             do {
-                try FlightPhotoMetal.enqueue(command:command,texture:drawable.texture,album:album,frame:frame) { [weak self] result in
+                try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
                         self.photographInFlight=false
@@ -784,8 +864,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 photographInFlight=false;photoStatus="\nPhoto unavailable at this drawable size"
             }
         }
-        command.present(drawable)
-        command.commit()
+        submitted.present(drawable)
+        submitted.commit()
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
         let coverage=waitingForTerrain ? "\nFlight paused: no local tiles ahead" :
             (terrainIssue ? "\nNext terrain window unavailable; keeping last mesh" :
@@ -799,7 +879,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } ?? ""
         let d=flight.instruments
         let warning=(d.stallWarning ? " · STALL" : "")+(paused ? " · PAUSED" : "")
-        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)"
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)"
     }
 }
 
@@ -814,17 +894,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=20 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=22 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var destinationRoot:URL?, destinationID:String?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
+            var renderingRequested:Bool?
             var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--renderer" where renderingRequested == nil:
+                    guard let requested=LiveHDRPolicy.wantsExperimental(args[i+1]) else {throw CloudRenderGraph.Issue.layout}
+                    renderingRequested=requested
                 case "--radio" where radioStation == nil:
                     guard let station=CabinRadio.Station(rawValue:args[i+1]) else {throw FlightAudioMetal.Issue.asset}
                     radioStation=station
@@ -910,9 +994,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
             guard (audioDirectory==nil && radioStation==nil) || enableAudio else {throw FlightAudioMetal.Issue.asset}
+            if renderingRequested==true {
+                guard originalClouds != false else {throw CloudRenderGraph.Issue.layout}
+                originalClouds=true
+            }
             let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory) : nil
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false)
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             if let radioStation,let sound {view.showRadio(sound.selectStation(radioStation))}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),

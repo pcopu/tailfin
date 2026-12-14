@@ -40,7 +40,9 @@ import Metal
                                                constant uint &scaled [[buffer(0)]]) {
                 constexpr sampler samplePixels(coord::normalized,address::clamp_to_edge,filter::nearest);
                 constexpr sampler interpolate(coord::normalized,address::clamp_to_edge,filter::linear);
-                return half4((scaled != 0 ? image.sample(interpolate,v.uv) : image.sample(samplePixels,v.uv)).rgb,1);
+                const float3 linear=clamp(float3((scaled != 0 ? image.sample(interpolate,v.uv) : image.sample(samplePixels,v.uv)).rgb),0.0,1.0);
+                const float3 display=select(1.055*pow(linear,float3(1.0/2.4))-0.055,12.92*linear,linear<=0.0031308);
+                return half4(half3(display),1);
             }
             """
         let lib=try gpu.makeLibrary(source:shader,options:nil)

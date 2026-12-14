@@ -6,6 +6,7 @@ extension CloudRenderGraph {
     struct Conditions {
         var weather:Weather
         var daylight:Daylight
+        var solarOverride:SIMD2<Double>? = nil
         var coverage:Double
         var visible:Bool
         var cockpit:Bool
@@ -23,9 +24,10 @@ extension CloudRenderGraph {
             simd_float4x4(columns:(SIMD4<Float>(t.c0),SIMD4<Float>(t.c1),SIMD4<Float>(t.c2),SIMD4<Float>(t.c3)))
         }
         let c=conditions,s=c.weather.style
+        let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
-                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:c.daylight.anglesDegrees.x)
-        let p=env.palette,sun=c.daylight.direction,inv=transform(camera.inverseProjection),world=transform(camera.world)
+                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x)
+        let p=env.palette,sun=Daylight.direction(for:solar),inv=transform(camera.inverseProjection),world=transform(camera.world)
         let raw=Raw(camera:vec(camera.eye),rawSetup:.zero,
             weather:SIMD4(Float(s.cloudBase),Float(s.cloudTop),Float(c.wind.x),Float(c.wind.y)),
             optical:SIMD4(Float(env.density),Float(env.sigma),Float(s.overcastMix),Float(s.stormDarkening)),

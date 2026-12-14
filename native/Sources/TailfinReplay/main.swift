@@ -902,3 +902,32 @@ if CommandLine.arguments.contains("--flap-audio") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
+
+if CommandLine.arguments.contains("--live-hdr-plan") {
+    precondition(LiveHDRPolicy.wantsExperimental(nil)==false)
+    precondition(LiveHDRPolicy.wantsExperimental("legacy")==false)
+    precondition(LiveHDRPolicy.wantsExperimental("experimental-hdr")==true)
+    precondition(LiveHDRPolicy.wantsExperimental("invalid")==nil)
+    var normal=LiveHDRPolicy(requested:false,available:true)
+    var unavailable=LiveHDRPolicy(requested:true,available:false)
+    precondition(normal.begin() == .legacy && unavailable.begin() == .legacy)
+    var work=LiveHDRPolicy(requested:true,available:true)
+    guard case .experimental(let first)=work.begin() else {preconditionFailure()}
+    precondition(work.begin() == .hold && work.inFlight)
+    work.finish(first+1,succeeded:false)
+    precondition(work.inFlight && work.enabled)
+    work.finish(first,succeeded:true)
+    guard case .experimental(let next)=work.begin() else {preconditionFailure()}
+    precondition(next != first)
+    work.finish(next,succeeded:false)
+    precondition(work.begin() == .legacy && !work.inFlight && !work.enabled)
+    let cloudy:[LiveHDRPolicy.Stage]=[.scene,.bake,.depth,.raw,.resolve,.composite,.display]
+    let clear:[LiveHDRPolicy.Stage]=[.scene,.display]
+    for (enabled,stages) in [(true,cloudy),(false,clear)] {
+        var cursor=LiveHDRPolicy.PassCursor(cloudy:enabled)
+        precondition(!cursor.append(.display))
+        for stage in stages {precondition(cursor.append(stage))}
+        precondition(cursor.complete && !cursor.append(.display))
+    }
+    print("HDR: legacy by default, explicit opt-in, unavailable fallback, one frame in flight, stale completion ignored, failure fallback, ordered clear and cloudy passes.")
+}

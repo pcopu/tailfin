@@ -13,6 +13,8 @@ import TailfinCore
     private let near,far:CloudCacheBakeMetal
     private var history=CloudCacheSchedule(),awaiting:UInt64?
 
+    var isEncoding:Bool {awaiting != nil}
+
     init(gpu:MTLDevice) throws {
         near=try CloudCacheBakeMetal(device:gpu,side:CloudCascade.Layout.near.side,layers:CloudCascade.Layout.near.layers)
         far=try CloudCacheBakeMetal(device:gpu,side:CloudCascade.Layout.far.side,layers:CloudCascade.Layout.far.layers)
