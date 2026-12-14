@@ -933,7 +933,7 @@ if CommandLine.arguments.contains("--live-hdr-plan") {
 }
 
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-vertices" {
-    let model=try AirframeMesh(data:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2])))
+    let model=try AirframeMesh.read(file:URL(fileURLWithPath:CommandLine.arguments[2]))
     let vertices=model.vertices.map {
         [$0.position.x,$0.position.y,$0.position.z,$0.normal.x,$0.normal.y,$0.normal.z,
          $0.color.x,$0.color.y,$0.color.z,$0.color.w]
@@ -942,7 +942,7 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-verti
 }
 
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-materials" {
-    let model=try AirframeMesh(data:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2])))
+    let model=try AirframeMesh.read(file:URL(fileURLWithPath:CommandLine.arguments[2]))
     struct Texture:Encodable {
         let bytes:Data
         let mime:String
@@ -963,4 +963,17 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-mater
                         surfaces:model.surfaces.map {Surface(start:$0.start,count:$0.count,paint:$0.paint,cutoff:$0.cutoff)},
                         uv:model.vertices.map {[$0.uv.x,$0.uv.y]})
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
+}
+
+if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--airframe-animation" {
+    let model=try AirframeMesh.read(file:URL(fileURLWithPath:CommandLine.arguments[2]))
+    guard let time=Double(CommandLine.arguments[4]),let pose=model.pose(clip:CommandLine.arguments[3],seconds:time)
+    else {throw AirframeMesh.Issue.geometry}
+    let transformed=model.surfaces.enumerated().map { i,surface in
+        model.vertices[surface.start..<surface.start+surface.count].map { v in
+            let p=pose[i].point(SIMD3<Double>(v.position))
+            return [p.x,p.y,p.z]
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(transformed))
 }

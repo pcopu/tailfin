@@ -1,6 +1,20 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--list-airframe-clips" {
+    struct ClipInfo:Encodable {let name:String;let duration:Double}
+    do {
+        let model=try AirframeMesh.read(file:URL(fileURLWithPath:CommandLine.arguments[2]))
+        let listed=model.clips.map { ClipInfo(name:$0.name,duration:$0.duration) }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(listed))
+        print("")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--album-delete" {
     do {
         guard let id=UUID(uuidString:CommandLine.arguments[3]) else {throw FlightAlbum.Issue.badRecord}
@@ -150,13 +164,18 @@ private enum Scene {
     struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; };
     struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
+    struct NodePose { float4 x,y,z,t,nx,ny,nz; };
     struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; };
     vertex ModelSurface aircraftVertex(uint id [[vertex_id]], constant Pose &p [[buffer(0)]],
                              device const ModelVertex *vertices [[buffer(1)]],
-                             constant ModelPose &m [[buffer(2)]]) {
+                             constant ModelPose &m [[buffer(2)]],constant NodePose &node [[buffer(3)]]) {
         const ModelVertex v=vertices[id];
-        float3 world=m.origin.xyz + m.right.xyz*v.position.x + m.up.xyz*v.position.y - m.forward.xyz*v.position.z;
-        float3 normal=m.right.xyz*v.normal.x + m.up.xyz*v.normal.y - m.forward.xyz*v.normal.z;
+        const float3 part=node.t.w==0.0f ? v.position :
+            node.x.xyz*v.position.x+node.y.xyz*v.position.y+node.z.xyz*v.position.z+node.t.xyz;
+        const float3 n=node.t.w==0.0f ? v.normal :
+            node.nx.xyz*v.normal.x+node.ny.xyz*v.normal.y+node.nz.xyz*v.normal.z;
+        float3 world=m.origin.xyz + m.right.xyz*part.x + m.up.xyz*part.y - m.forward.xyz*part.z;
+        float3 normal=m.right.xyz*n.x + m.up.xyz*n.y - m.forward.xyz*n.z;
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
         return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv};
@@ -319,6 +338,19 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdrStatus=""
     private var pipeline: MTLRenderPipelineState?
     private var aircraftPipeline: MTLRenderPipelineState?
+    private struct NodePose {
+        let x,y,z,t,nx,ny,nz:SIMD4<Float>
+        init(_ animated:AirframeAffine?) {
+            let pose=animated ?? .identity
+            let inv=pose.inverse ?? .identity
+            x=SIMD4(SIMD3<Float>(pose.x),0);y=SIMD4(SIMD3<Float>(pose.y),0)
+            z=SIMD4(SIMD3<Float>(pose.z),0);t=SIMD4(SIMD3<Float>(pose.origin),animated == nil ? 0 : 1)
+            nx=SIMD4(Float(inv.x.x),Float(inv.y.x),Float(inv.z.x),0)
+            ny=SIMD4(Float(inv.x.y),Float(inv.y.y),Float(inv.z.y),0)
+            nz=SIMD4(Float(inv.x.z),Float(inv.y.z),Float(inv.z.z),0)
+        }
+    }
+    private let animatedAircraft:AirframeMesh?,airframeClip:String?
     private var aircraftBuffer: MTLBuffer?
     private var aircraftDraws=[AirframePaintMetal.Draw]()
     private var skyPipeline: MTLRenderPipelineState?
@@ -367,8 +399,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil) throws {
         self.terrainStream=terrainStream
+        self.airframeClip=airframeClip;animatedAircraft=airframeClip==nil ? nil : aircraft
         geoAnchor=terrain?.anchor
         self.album=album
         self.flightSound=flightSound
@@ -768,6 +801,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
             cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)))
+        let animated=airframeClip.flatMap {animatedAircraft?.pose(clip:$0,seconds:elapsed)}
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?) throws {
@@ -803,7 +837,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setRenderPipelineState(aircraftPipeline)
                 encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
                 encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
-                for surface in aircraftDraws {
+                for (index,surface) in aircraftDraws.enumerated() {
+                    var node=NodePose(animated?[index])
+                    encoder.setVertexBytes(&node,length:MemoryLayout<NodePose>.stride,index:3)
                     var paint=surface.options
                     encoder.setFragmentTexture(surface.texture,index:0)
                     encoder.setFragmentSamplerState(surface.sampler,index:0)
@@ -904,11 +940,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=22 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=24 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var destinationRoot:URL?, destinationID:String?
-            var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?
+            var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var renderingRequested:Bool?
@@ -959,16 +995,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--start-at" where geographicStart == nil:
                     guard let coordinates=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     geographicStart=coordinates
+                case "--airframe-clip" where airframeClip == nil:
+                    airframeClip=args[i+1]
                 case "--airframe" where aircraft == nil:
-                    let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
-                    guard info.isRegularFile==true, info.isSymbolicLink != true,
-                          let size=info.fileSize, (28...32*1024*1024).contains(size)
-                    else { throw AirframeMesh.Issue.limits }
-                    let f=try FileHandle(forReadingFrom:url)
-                    defer { try? f.close() }
-                    let data=try f.read(upToCount:size+1) ?? Data()
-                    guard data.count==size else { throw AirframeMesh.Issue.format }
-                    aircraft=try AirframeMesh(data:data)
+                    aircraft=try AirframeMesh.read(file:url)
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
             }
@@ -1009,8 +1039,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 originalClouds=true
             }
             let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory) : nil
+            if let clip=airframeClip,aircraft?.pose(clip:clip,seconds:0)==nil {throw AirframeMesh.Issue.geometry}
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip)
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             if let radioStation,let sound {view.showRadio(sound.selectStation(radioStation))}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),

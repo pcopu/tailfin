@@ -19,10 +19,13 @@ public struct AirframeMesh: Sendable {
         public let start,count:Int
         public let paint:Int?
         public let cutoff:Float?
+        let node:Int
     }
     public let vertices:[Vertex]
     public let paints:[Paint]
     public let surfaces:[Surface]
+    public let clips:[Clip]
+    let restNodes:[Transform],restWorld:[AirframeAffine?],parents:[Int?],nodeOrder:[Int]
 
     public enum Issue: LocalizedError {
         case format, compression, geometry, limits
@@ -36,7 +39,7 @@ public struct AirframeMesh: Sendable {
         }
     }
 
-    private struct Document: Decodable {
+    fileprivate struct Document: Decodable {
         struct Node: Decodable {
             let mesh: Int?, children: [Int]?, translation: [Double]?, rotation: [Double]?
             let scale: [Double]?, matrix: [Double]?, skin: Int?
@@ -68,16 +71,25 @@ public struct AirframeMesh: Sendable {
         struct Sampler:Decodable {let magFilter,minFilter,wrapS,wrapT:Int?}
         let nodes: [Node], meshes: [Mesh], buffers: [Buffer], bufferViews: [View], accessors: [Access]
         let scenes:[Scene],scene:Int?,materials:[Material]?,extensionsRequired:[String]?
+        struct Animation:Decodable {
+            struct Channel:Decodable {
+                struct Target:Decodable {let node:Int?;let path:String}
+                let sampler:Int;let target:Target
+            }
+            struct Track:Decodable {let input,output:Int;let interpolation:String?}
+            let name:String?;let channels:[Channel];let samplers:[Track]
+        }
+        let animations:[Animation]?
         let images:[Image]?,textures:[Texture]?,samplers:[Sampler]?
     }
 
-    private struct Transform {
-        let translation, scale: SIMD3<Double>
-        let rotation: SIMD4<Double>
+    struct Transform:Sendable {
+        var translation, scale: SIMD3<Double>
+        var rotation: SIMD4<Double>
         let basis:[SIMD3<Double>]?
         let flipped:Bool
 
-        init(_ node: Document.Node) throws {
+        fileprivate init(_ node: Document.Node) throws {
             guard node.skin == nil else {throw Issue.geometry}
             if let matrix=node.matrix {
                 guard node.translation==nil,node.rotation==nil,node.scale==nil,matrix.count==16,
@@ -121,12 +133,29 @@ public struct AirframeMesh: Sendable {
             guard let basis else {return rotate(v*scale)+translation}
             return basis[0]*v.x+basis[1]*v.y+basis[2]*v.z+translation
         }
+        var affine:AirframeAffine {
+            let x=SIMD3<Double>(1,0,0),y=SIMD3<Double>(0,1,0),z=SIMD3<Double>(0,0,1)
+            return AirframeAffine(x:basis?[0] ?? rotate(x*scale),y:basis?[1] ?? rotate(y*scale),
+                                 z:basis?[2] ?? rotate(z*scale),origin:translation)
+        }
         func normal(_ v: SIMD3<Double>) -> SIMD3<Double> {
             guard let b=basis else {return rotate(v/scale)}
             let x=cross(b[1],b[2]),y=cross(b[2],b[0]),z=cross(b[0],b[1])
             let det=b[0].x*x.x+b[0].y*x.y+b[0].z*x.z
             return (x*v.x+y*v.y+z*v.z)/det
         }
+    }
+
+    public static func read(file:URL)throws -> AirframeMesh {
+        guard file.isFileURL else {throw Issue.format}
+        let props=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard props.isRegularFile==true,props.isSymbolicLink != true,
+              let size=props.fileSize,(28...32*1024*1024).contains(size) else {throw Issue.limits}
+        let f=try FileHandle(forReadingFrom:file)
+        defer {try? f.close()}
+        let bytes=try f.read(upToCount:size+1) ?? Data()
+        guard bytes.count==size else {throw Issue.format}
+        return try AirframeMesh(data:bytes)
     }
 
     public init(data: Data) throws {
@@ -198,10 +227,15 @@ public struct AirframeMesh: Sendable {
         }
         let root=try at(d.scenes,d.scene ?? 0)
         var out=[Vertex]()
+        var parents=[Int?](repeating:nil,count:d.nodes.count),order=[Int]()
+        var restWorld=[AirframeAffine?](repeating:nil,count:d.nodes.count)
+        var nodeTransforms=[Transform?](repeating:nil,count:d.nodes.count)
         var visited=Set<Int>()
         func visit(_ i: Int,_ ancestors: [Int],_ transforms: [Transform]) throws {
             guard ancestors.count<32 && visited.insert(i).inserted else { throw Issue.geometry }
             let node=try at(d.nodes,i), local=try Transform(node), chain=transforms+[local]
+            parents[i]=ancestors.last;order.append(i);nodeTransforms[i]=local
+            restWorld[i]=local.affine.followed(by:ancestors.last.flatMap {restWorld[$0]} ?? .identity)
             if let mesh=node.mesh {
                 let m=try at(d.meshes,mesh)
                 for part in m.primitives {
@@ -242,7 +276,7 @@ public struct AirframeMesh: Sendable {
                         uv=slice;imageIndex=try texture(info.index)
                     }
                     guard surfaces.count<4096 else {throw Issue.limits}
-                    surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff))
+                    surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,node:i))
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3
@@ -283,6 +317,61 @@ public struct AirframeMesh: Sendable {
         }
         for i in root.nodes { try visit(i,[],[]) }
         guard !out.isEmpty else { throw Issue.geometry }
+        let identity=try Transform(Document.Node(mesh:nil,children:nil,translation:nil,rotation:nil,scale:nil,matrix:nil,skin:nil))
+        var parsed=[Clip](),known=Set<String>(),totalKeys=0
+        func clip(_ spec:Document.Animation,_ index:Int)throws -> Clip {
+            let name=spec.name ?? "Clip "+String(index+1)
+            guard !name.isEmpty,name.utf8.count<=128,(1...128).contains(spec.channels.count) else {throw Issue.limits}
+            var tracks=[Clip.Track](),keys=Set<String>(),length=0.0
+            for channel in spec.channels {
+                guard let node=channel.target.node,visited.contains(node),
+                      let initial=nodeTransforms[node],initial.basis==nil,
+                      let path=Clip.Track.Path(rawValue:channel.target.path),
+                      keys.insert(String(node)+":"+path.rawValue).inserted else {throw Issue.geometry}
+                let sampler=try at(spec.samplers,channel.sampler)
+                let mode=sampler.interpolation ?? "LINEAR"
+                guard mode=="LINEAR" || mode=="STEP" else {throw Issue.geometry}
+                let n=path == .rotation ? 4 : 3
+                let times=try access(sampler.input,type:"SCALAR",dimensions:1,kinds:[5126])
+                let values=try access(sampler.output,type:"VEC"+String(n),dimensions:n,kinds:[5126])
+                guard times.count==values.count,totalKeys+times.count<=65_536,
+                      path != .scale || [initial.scale.x,initial.scale.y,initial.scale.z].allSatisfy({$0>0})
+                else {throw Issue.limits}
+                func scalar(_ slice:Slice,_ row:Int,_ col:Int=0)->Double {
+                    Double(Float(bitPattern:word(slice.start+row*slice.stride+col*4)))
+                }
+                let t=(0..<times.count).map {scalar(times,$0)}
+                guard (0...3600).contains(t[0]),(0...3600).contains(t[t.count-1]),
+                      zip(t,t.dropFirst()).allSatisfy({$0<$1}) else {throw Issue.geometry}
+                var vs=[SIMD4<Double>]()
+                for i in 0..<values.count {
+                    var v=SIMD4(scalar(values,i),scalar(values,i,1),scalar(values,i,2),n==4 ? scalar(values,i,3) : 0)
+                    guard [v.x,v.y,v.z,v.w].allSatisfy({$0.isFinite && abs($0)<100_000}) else {throw Issue.geometry}
+                    if path == .scale {
+                        guard [v.x,v.y,v.z].allSatisfy({$0>1e-6}) else {throw Issue.geometry}
+                    } else if path == .rotation {
+                        let q=v*v, magnitude=sqrt(q.x+q.y+q.z+q.w)
+                        guard abs(magnitude-1)<0.001 else {throw Issue.geometry}
+                        v/=magnitude
+                    }
+                    vs.append(v)
+                }
+                totalKeys+=times.count
+                length=max(length,t[t.count-1])
+                tracks.append(.init(node:node,path:path,step:mode=="STEP",times:t,values:vs))
+            }
+            return Clip(name:name,duration:length,tracks:tracks)
+        }
+        // Invalid/unimplemented optional clips do not prevent static use.
+        if let specs=d.animations,specs.count<=32 {
+            for (i,spec) in specs.enumerated() {
+                let before=totalKeys
+                if let c=try? clip(spec,i),known.insert(c.name).inserted {parsed.append(c)}
+                else {totalKeys=before}
+            }
+        }
         vertices=out;self.paints=paints;self.surfaces=surfaces
+        clips=parsed;restNodes=nodeTransforms.map {$0 ?? identity}
+        self.restWorld=restWorld;self.parents=parents;nodeOrder=order
     }
 }
