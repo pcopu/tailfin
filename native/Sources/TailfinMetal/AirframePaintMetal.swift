@@ -40,7 +40,7 @@ import UniformTypeIdentifiers
                   (1...4096).contains(width),(1...4096).contains(height)
             else {throw AirframeMesh.Issue.format}
             totalPixels+=width*height
-            guard totalPixels<=8_388_608 else {throw AirframeMesh.Issue.limits}
+            guard totalPixels<=25_165_824 else {throw AirframeMesh.Issue.limits}
             let d=MTLSamplerDescriptor(),s=paint.sampler
             d.magFilter=s.mag==9728 ? .nearest : .linear
             d.minFilter=[9728,9984,9986].contains(s.min) ? .nearest : .linear
