@@ -1901,3 +1901,24 @@ if CommandLine.arguments.contains("--terrain-cascade-weights") {
     }}}
     FileHandle.standardOutput.write(try JSONEncoder().encode(values));exit(0)
 }
+
+if CommandLine.arguments.contains("--terrain-clipmap-source") {
+    struct Report:Encodable {let grid,meta,indices:String;let vertexCount,indexCount:Int;let samples:[[[Double]]]}
+    let m=TerrainClipmap()
+    func digest<T>(_ a:[T])->String {a.withUnsafeBytes {LocalDigest.sha256(Data($0))}}
+    var samples=[[[Double]]]()
+    for j in 0..<648 {
+        let i=j*733 % m.grid.count, g=SIMD2<Double>(m.grid[i]),meta=SIMD4<Double>(m.meta[i])
+        let focus=SIMD2(Double(j*739%49_000-24_500)+0.1,Double(j*1031%49_000-24_500)-0.25)
+        let p=TerrainClipmap.position(grid:g,cell:meta.x,morph:meta.y,trim:Int(meta.z),level:Int(meta.w),focus:focus)
+        samples.append([[g.x,g.y],[meta.x,meta.y,meta.z,meta.w],[focus.x,focus.y],[p.x,p.y]])
+    }
+    // Explicit trim, outer skirt and negative snapping witnesses.
+    for level in 0..<8 {for trim in 0...2 {for focus in [SIMD2(-23.1,22.99),SIMD2(11.5,23),SIMD2(-271.5,-542.75)] {
+        let cell=11.5*Double(1<<level),morph=level<7 && trim==0 ? 1.0 : 0
+        let g=SIMD2(107.0,-108),p=TerrainClipmap.position(grid:g,cell:cell,morph:morph,trim:trim,level:level,focus:focus)
+        samples.append([[g.x,g.y],[cell,morph,Double(trim),Double(level)],[focus.x,focus.y],[p.x,p.y]])
+    }}}
+    let result=Report(grid:digest(m.grid),meta:digest(m.meta),indices:digest(m.indices),vertexCount:m.grid.count,indexCount:m.indices.count,samples:samples)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+}

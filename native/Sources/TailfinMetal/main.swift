@@ -636,9 +636,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -734,6 +734,34 @@ private enum Scene {
     #else
     #define CASCADE_ARGS
     #endif
+    #ifdef TAILFIN_TERRAIN_CLIPMAP
+    float2 clipmapWorld(float2 grid,float4 meta,float2 focus) {
+        const float c=meta.x;
+        const float2 ring=floor(focus/(2.f*c))*(2.f*c);
+        const float2 shift=clamp(floor((floor(focus/c)*c-ring)/c+.5f),0.f,1.f);
+        const float horizontal=step(.5f,meta.z)*step(meta.z,1.5f);
+        const float vertical=step(1.5f,meta.z);
+        grid.y+=horizontal*mix(54.f,-54.f,shift.y)+vertical*shift.y;
+        grid.x+=vertical*mix(54.f,-54.f,shift.x);
+        const float e=max(abs(grid.x),abs(grid.y));
+        const float morph=smoothstep(108.f*.72f,108.f,e)*meta.y;
+        const float2 odd=abs(grid-floor(grid*.5f)*2.f);
+        const float skirt=smoothstep(.76f,1.f,e/108.f)*(1.f-meta.y)*step(7.f,meta.w);
+        return ring+(grid-odd*morph)*c*mix(1.f,325000.f/(108.f*11.5f*128.f),skirt);
+    }
+    float clipmapFar(float2 p,constant Pose &pose,device const float* heights) {
+        const uint n=uint(pose.grid.w);
+        const float2 q=clamp((p-pose.grid.xy)/pose.grid.z,0.f,float(n-1));
+        const uint2 i=uint2(min(floor(q),float2(n-2)));
+        const float2 f=q-float2(i);
+        const uint k=i.x+i.y*n;
+        return mix(mix(heights[k],heights[k+1],f.x),mix(heights[k+n],heights[k+n+1],f.x),f.y);
+    }
+    bool outsideClipmapData(float2 p,constant Pose &pose) {
+        const float2 uv=(p-pose.grid.xy)/(pose.grid.z*(pose.grid.w-1.f));
+        return any(uv<0.f) || any(uv>1.f);
+    }
+    #endif
     struct Surface { float4 position [[position]]; float3 world; float3 coastal; };
     float elevation(float2 p) {
         return 1900 + 710*sin(p.x/1750)*cos(p.y/2400)
@@ -744,6 +772,10 @@ private enum Scene {
                            #ifdef TAILFIN_TERRAIN_CASCADES
                            ,device const float *midHeight [[buffer(3)]],device const float *detailHeight [[buffer(4)]],
                            constant TerrainRings &rings [[buffer(5)]]
+                           #endif
+                           #ifdef TAILFIN_TERRAIN_CLIPMAP
+                           ,device const float2 *clipGrid [[buffer(6)]],device const float4 *clipMeta [[buffer(7)]],
+                           constant float4 &clipFocus [[buffer(8)]]
                            #endif
                            ) {
         const uint tiles=p.grid.w > 0 ? uint(p.grid.w) - 1 : 160;
@@ -768,18 +800,27 @@ private enum Scene {
             return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,.08f,dot(d,p.forward.xyz)),world,float3(-46.f,0.f,1.f)};
         }
         #endif
+        #ifdef TAILFIN_TERRAIN_CLIPMAP
+        xz=clipmapWorld(clipGrid[v],clipMeta[v],clipFocus.xy);
+        float h=clipmapFar(xz,p,samples);
+        #else
         float h=elevation(xz);
         if (p.grid.w > 0) {
             xz = p.grid.xy + float2(ij)*p.grid.z;
             const uint k=ij.y*uint(p.grid.w)+ij.x;
             h = p.surface.x>0.5f ? mix(previous[k],samples[k],p.surface.y) : samples[k];
         }
+        #endif
         #ifdef TAILFIN_TERRAIN_CASCADES
         const float m=ringWeight(xz,rings.mid),d=ringWeight(xz,rings.detail);
         if(m>0.f) h=mix(h,ringHeight(xz,rings.mid,midHeight),m);
         if(d>0.f) h=mix(h,ringHeight(xz,rings.detail,detailHeight),d);
         #endif
         float lead=h;
+        #ifdef TAILFIN_TERRAIN_CLIPMAP
+        const float2 offset=xz-p.eye.xz;
+        lead=max(h,0.f)-dot(offset,offset)/(2.f*6371000.f);
+        #endif
         float coast=smoothstep(-1.f,1.f,h);
         #ifdef TAILFIN_LOCAL_OCEAN
         if(p.surface.x>.5f) {
@@ -977,6 +1018,9 @@ private enum Scene {
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
                                 texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS) {
+        #ifdef TAILFIN_TERRAIN_CLIPMAP
+        if(outsideClipmapData(s.world.xz,p)) discard_fragment();
+        #endif
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w);
@@ -994,6 +1038,9 @@ private enum Scene {
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
                              texture3d<half, access::sample> noise [[texture(0)]],
                              texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CLOUD_FRAG_INPUTS CASCADE_ARGS) {
+        #ifdef TAILFIN_TERRAIN_CLIPMAP
+        if(outsideClipmapData(s.world.xz,p)) discard_fragment();
+        #endif
         float3 n=normalize(cross(dfdx(s.world),dfdy(s.world)));
         n*= n.y < 0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(n,p.sun.xyz)*p.sun.w);
@@ -1079,6 +1126,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var surfaceInput:LocalSurfaceInput?
     private var initialSurface:SurfaceMetal?
     private let terrainCascade:TerrainCascadeMetal?
+    private let terrainClipmap:TerrainClipmapMetal?
     private let terrainPlaceholder:MTLTexture
     private var surface:SurfaceMetal?,oldSurface:SurfaceMetal?,surfaceBlend:SurfaceTransition?,surfaceStart=0.0
     private var worldTask:Task<Void,Never>?,worldStatus=""
@@ -1155,12 +1203,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,clipmap:Bool=false) throws {
         self.terrainStream=terrainStream
         self.wingSpill=wingSpill
         self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean;self.distantOcean=distantOcean;self.tropicalOverride=tropicalOverride;self.waterReflections=waterReflections
         surfaceInput=worldInput
         self.terrainCascade=try terrainCascade.map {try TerrainCascadeMetal($0,gpu:gpu)}
+        self.terrainClipmap=clipmap ? try TerrainClipmapMetal(gpu:gpu) : nil
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
         initialSurface=world;surface=world
         if world != nil {worldStatus="\nWorld: base tiles · local"}
@@ -1205,7 +1254,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let world {samples=world.heights}
         initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
-        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,reflections:waterReflections,harbor:harborScene != nil,cascades:terrainCascade != nil),options:nil)
+        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,reflections:waterReflections,harbor:harborScene != nil,cascades:terrainCascade != nil,clipmap:clipmap),options:nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"terrain")
         descriptor.fragmentFunction = lib.makeFunction(name:"landscape")
@@ -1998,7 +2047,19 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentTexture(terrainCascade.detail?.color ?? terrainPlaceholder,index:13)
             }
             encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
+            if let terrainClipmap {
+                let length=max(0.68,hypot(forward.x,forward.z))
+                let planar=SIMD2(forward.x,forward.z)/length
+                let shifted=SIMD2(eye.x,eye.z)+planar*Float(TerrainClipmap.forwardBias)
+                var focus=SIMD4<Float>(shifted.x,shifted.y,0,0)
+                encoder.setVertexBuffer(terrainClipmap.grid,offset:0,index:6)
+                encoder.setVertexBuffer(terrainClipmap.meta,offset:0,index:7)
+                encoder.setVertexBytes(&focus,length:MemoryLayout<SIMD4<Float>>.stride,index:8)
+                encoder.drawIndexedPrimitives(type:.triangle,indexCount:terrainClipmap.count,indexType:.uint32,
+                    indexBuffer:terrainClipmap.indices,indexBufferOffset:0)
+            } else {
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
+            }
             if distantOcean,layers.ocean,let surface,surface.admitsOcean,
                blend==nil || oldSurface?.admitsOcean==true {
                 var apron=uniform;apron.surface.z=1
@@ -2244,7 +2305,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
-            var cascadeDirectory:URL?,cascades:TerrainCascade?
+            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
@@ -2260,6 +2321,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--terrain-clipmap" where !clipmap && args[i+1]=="experimental":
+                    clipmap=true
                 case "--terrain-cascades-experimental" where cascadeDirectory==nil:
                     cascadeDirectory=url
                 case "--hangar" where hangarURL == nil:
@@ -2417,6 +2480,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 }
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
+            if clipmap && cascadeDirectory==nil {throw TerrainCascade.Issue.invalid}
             if let cascadeDirectory {
                 guard terrain==nil,worldDirectory==nil,streamDirectory==nil,destinationRoot==nil,hubRoot==nil,
                       destinationID==nil,atlasFile==nil,photoID==nil,!localOcean,!waterReflections,harborFile==nil
@@ -2524,7 +2588,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,clipmap:clipmap)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL);view.flightHangarState=hangarState}
             if let handlingURL {
