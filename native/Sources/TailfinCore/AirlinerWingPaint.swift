@@ -5,7 +5,8 @@ public enum AirlinerWingPaint {
     public static let width=2048,height=1024
     public struct Command:Encodable,Sendable {
         public let kind:String,ink:UInt32,args:[Double]
-        fileprivate init(_ kind:String,_ ink:UInt32,_ args:[Double]) {self.kind=kind;self.ink=ink;self.args=args}
+        public let text:String?
+        init(_ kind:String,_ ink:UInt32,_ args:[Double],text:String?=nil) {self.kind=kind;self.ink=ink;self.args=args;self.text=text}
     }
 
     public static func draw(_ scheme:AircraftFinish.Scheme)->[Command] {
@@ -45,8 +46,6 @@ public enum AirlinerFinPaint {
     public static func draw(_ finish:AircraftFinish)->[AirlinerWingPaint.Command]? {
         guard let scheme=AircraftFinish.Scheme(rawValue:finish.livery) else {return nil}
         let name=finish.airline.text.uppercased(),visible=finish.airline.visible
-        // Do not preview arbitrary lettering as a stock emblem.
-        guard !visible || name=="TAILFIN" || name=="FELIX YANG" else {return nil}
         let inks:(base:UInt32,shadow:UInt32,stripe:UInt32,trim:UInt32,foil:UInt32)
         switch scheme {
         case .cobalt:inks=(0x16316b,0x101c37,0x156be1,0xff5621,0xffbc57)
@@ -69,7 +68,9 @@ public enum AirlinerFinPaint {
             }
             put("fillRect",[0,10.688,21,0.139],inks.foil)
             put("save");put("translate",[13.7,6.6]);put("transform",[port ? 1:-1,0,-0.448,-1,0,0])
-            if visible {
+            if visible && name != "TAILFIN" && name != "FELIX YANG" {
+                tape.append(.init("lettering",0xf9f8ec,[0,0,6.17,3.95*0.76,1],text:finish.tailLetters))
+            } else if visible {
                 put("save");put("translate",[0,0])
                 if name=="TAILFIN" {
                     put("scale",[6.17/64,3.95/46]);put("translate",[-31,-32])

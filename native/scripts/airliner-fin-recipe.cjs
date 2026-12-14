@@ -43,5 +43,6 @@ for(const livery of ['midnight','glacier','meridian'])for(const text of ['-','TA
  const observed=JSON.parse(execFileSync('native/.build/debug/TailfinMetal',['--check-airliner-fin-recipe',livery,text]));
  assert.deepEqual(observed,ops);count+=observed.length;
 }
-assert.equal(JSON.parse(execFileSync('native/.build/debug/TailfinMetal',['--check-airliner-fin-recipe','midnight','NEW AIRLINE'])),null);
-console.log(count+' exact original tail paint commands and vector badge segments; unimplemented arbitrary lettering fails closed');
+const custom=JSON.parse(execFileSync('native/.build/debug/TailfinMetal',['--check-airliner-fin-recipe','midnight','NEW AIRLINE']));
+assert.deepEqual(custom.filter(x=>x.kind==='lettering').map(x=>x.text),['NA','NA']);
+console.log(count+' exact original tail paint commands and vector badge segments; custom lettering retains the original initials');

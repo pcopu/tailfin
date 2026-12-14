@@ -578,6 +578,23 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==8,CommandLine.arguments[1]=="--check-paint-lettering" {
+    let a=CommandLine.arguments.dropFirst(2).compactMap(Double.init)
+    if a.count==6,let f=PaintLettering.fit(.init(left:a[0],right:a[1],above:a[2],below:a[3],advance:a[4]),
+                                          width:a[5],height:1.166,italic:true) {
+        FileHandle.standardOutput.write(try JSONEncoder().encode(f));exit(0)
+    }
+    exit(1)
+}
+if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-airliner-body-recipe",
+   let scheme=AircraftFinish.Scheme(rawValue:CommandLine.arguments[2]) {
+    var draft=AircraftFinish.Draft(.factory(.heavy));draft.livery=scheme.rawValue
+    draft.airline = .init(CommandLine.arguments[3] != "-",CommandLine.arguments[3])
+    draft.github = .init(false,"");draft.x = .init(false,"")
+    let tape=(try? draft.finish(.heavy)).flatMap(AirlinerBodyPaint.draw)
+    if let tape,tape.contains(where:{$0.kind=="glyph" && $0.text.flatMap(PaintGlyph.polygons)==nil}) {exit(1)}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(tape));exit(0)
+}
 if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-airliner-fin-recipe",
    let scheme=AircraftFinish.Scheme(rawValue:CommandLine.arguments[2]) {
     var draft=AircraftFinish.Draft(.factory(.heavy));draft.livery=scheme.rawValue

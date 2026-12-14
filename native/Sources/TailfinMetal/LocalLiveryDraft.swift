@@ -12,9 +12,11 @@ import TailfinCore
     private let inputs=(0..<3).map {_ in NSTextField(string:"")}
     private let status=NSTextField(wrappingLabelWithString:""),save:NSButton
     private var selection:LocalHangar.Choice?
-    private let wing=NSImageView(frame:.zero),fin=NSImageView(frame:.zero)
+    private let wing=NSImageView(frame:.zero),fin=NSImageView(frame:.zero),body=NSImageView(frame:.zero)
     private let finStatus=NSTextField(labelWithString:"A350 tail texture · preview")
-    private var paintedFinKey:String?
+    private let bodyStatus=NSTextField(labelWithString:"A350 fuselage texture · preview")
+    private var paintedFinKey:String?,paintedBodyKey:String?
+    private var bodyWork:Task<Void,Never>?
     private var paintedWing:AircraftFinish.Scheme?
     private func t(_ key:String)->String {FlightLanguage.text(key,locale:locale)}
     private var matching:LocalHangar.Choice? {
@@ -33,7 +35,7 @@ import TailfinCore
             toggles[i].title=label;toggles[i].target=self;toggles[i].action=#selector(change)
             inputs[i].delegate=self;inputs[i].setAccessibilityLabel(label)
         }
-        wing.imageScaling = .scaleProportionallyDown;fin.imageScaling = .scaleProportionallyDown
+        wing.imageScaling = .scaleProportionallyDown;fin.imageScaling = .scaleProportionallyDown;body.imageScaling = .scaleProportionallyDown
         wing.setAccessibilityLabel("A350 wing texture draft preview, not installed")
         reflect()
     }
@@ -64,9 +66,24 @@ import TailfinCore
             if key != paintedFinKey {
                 fin.image=AirlinerWingPreview.fin(finish);paintedFinKey=key
             }
-            finStatus.stringValue=fin.image == nil ? "Custom tail lettering requires a prepared paint variant." : "A350 tail texture · preview"
+            finStatus.stringValue=fin.image == nil ? "Tail preview unavailable · Arial Bold required" : "A350 tail texture · preview"
+            let bodyKey=finish.livery+"|"+(finish.airline.visible ? finish.airline.text:"")+"|"+String(finish.github.visible || finish.x.visible)
+            if bodyKey != paintedBodyKey {
+                paintedBodyKey=bodyKey;body.image=nil;bodyWork?.cancel()
+                if finish.github.visible || finish.x.visible {
+                    bodyStatus.stringValue="Sponsor markings require a prepared fuselage variant."
+                } else {
+                    bodyStatus.stringValue="Generating A350 fuselage preview…"
+                    bodyWork=Task { [weak self] in
+                        do {try await Task.sleep(nanoseconds:220_000_000)} catch {return}
+                        guard let self,!Task.isCancelled,self.paintedBodyKey==bodyKey else {return}
+                        self.body.image=AirlinerWingPreview.body(finish)
+                        self.bodyStatus.stringValue=self.body.image == nil ? "Fuselage preview unavailable · Arial Bold required":"A350 fuselage texture · preview"
+                    }
+                }
+            }
         } else {
-            fin.image=nil;paintedFinKey=nil
+            fin.image=nil;paintedFinKey=nil;body.image=nil;paintedBodyKey=nil;bodyWork?.cancel()
         }
         selection=matching
         save.isEnabled = !composing && draft.invalid.isEmpty
@@ -100,7 +117,9 @@ import TailfinCore
             let wingPanel=NSStackView(views:[NSTextField(labelWithString:"A350 wing texture · preview"),wing])
             let finPanel=NSStackView(views:[finStatus,fin])
             wingPanel.orientation = .vertical;finPanel.orientation = .vertical
-            preview=[NSStackView(views:[wingPanel,finPanel])]
+            body.widthAnchor.constraint(equalToConstant:400).isActive=true
+            body.heightAnchor.constraint(equalToConstant:100).isActive=true
+            preview=[NSStackView(views:[wingPanel,finPanel]),bodyStatus,body]
         } else {preview=[]}
         let p=NSStackView(views:[swatch,actions]+rows+preview+[status])
         p.orientation = .vertical;p.alignment = .leading;p.spacing=9

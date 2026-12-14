@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CoreGraphics
+import CoreText
 import TailfinCore
 
 @MainActor enum AirlinerWingPreview {
@@ -8,8 +9,31 @@ import TailfinCore
         raster(AirlinerWingPaint.draw(scheme))
     }
     static func fin(_ finish:AircraftFinish)->NSImage? {AirlinerFinPaint.draw(finish).flatMap {raster($0)}}
-    private static func raster(_ ops:[AirlinerWingPaint.Command])->NSImage? {
-        let w=AirlinerWingPaint.width,h=AirlinerWingPaint.height
+    static func body(_ finish:AircraftFinish)->NSImage? {AirlinerBodyPaint.draw(finish).flatMap {raster($0,width:4096)}}
+    private static func lettering(_ text:String,_ v:[CGFloat],_ ink:CGColor,_ context:CGContext)->Bool {
+        if text.isEmpty {return true}
+        let font=CTFontCreateWithName("Arial-BoldMT" as CFString,100,nil)
+        guard CTFontCopyPostScriptName(font) as String == "Arial-BoldMT" else {return false}
+        let attrs:[NSAttributedString.Key:Any]=[NSAttributedString.Key(kCTFontAttributeName as String):font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String):ink]
+        let line=CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:attrs) as CFAttributedString)
+        let advance=CTLineGetTypographicBounds(line,nil,nil,nil)
+        let bounds=CTLineGetBoundsWithOptions(line,[.useGlyphPathBounds])
+        let metrics=PaintLettering.Metrics(left:advance/2-Double(bounds.minX),right:Double(bounds.maxX)-advance/2,
+                                          above:Double(bounds.maxY),below:-Double(bounds.minY),advance:advance)
+        guard let fit=PaintLettering.fit(metrics,width:Double(v[2]),height:Double(v[3]),italic:v[4] != 0) else {return false}
+        context.saveGState();defer {context.restoreGState()}
+        context.translateBy(x:v[0],y:v[1])
+        context.scaleBy(x:CGFloat(fit.sx),y:CGFloat(fit.sy))
+        context.concatenate(CGAffineTransform(a:1,b:0,c:CGFloat(fit.slant),d:1,tx:0,ty:0))
+        // After cancelling the canvas y-down convention, draw CoreText on its baseline.
+        context.translateBy(x:CGFloat(fit.dx-advance/2),y:CGFloat(fit.dy))
+        context.scaleBy(x:1,y:-1)
+        context.textMatrix = .identity;context.textPosition = .zero
+        CTLineDraw(line,context);return true
+    }
+    private static func raster(_ ops:[AirlinerWingPaint.Command],width:Int=2048)->NSImage? {
+        let w=width,h=AirlinerWingPaint.height
         guard let rgb=CGColorSpace(name:CGColorSpace.sRGB),
               let context=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
                                     space:rgb,bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)
@@ -24,6 +48,19 @@ import TailfinCore
             context.setFillColor(color);context.setStrokeColor(color)
             func rect()->CGRect {CGRect(x:v[0],y:v[1],width:v[2],height:v[3])}
             switch op.kind {
+            case "glyph":
+                guard let text=op.text,let contours=PaintGlyph.polygons(text) else {return nil}
+                context.beginPath()
+                for contour in contours {
+                    guard let p=contour.first else {continue}
+                    context.move(to:CGPoint(x:CGFloat(p.x),y:CGFloat(p.y)))
+                    for q in contour.dropFirst() {context.addLine(to:CGPoint(x:CGFloat(q.x),y:CGFloat(q.y)))}
+                    context.closePath()
+                }
+                context.fillPath(using:.evenOdd)
+            case "lettering":guard let t=op.text,lettering(t,v,color,context) else {return nil}
+            case "stroke":context.setLineWidth(v[0]);context.setAlpha(v.count>1 ? v[1]:1)
+                context.strokePath();context.setAlpha(1)
             case "save":context.saveGState()
             case "restore":context.restoreGState()
             case "translate":context.translateBy(x:v[0],y:v[1])
