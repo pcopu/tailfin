@@ -24,12 +24,12 @@ enum TerrainBiomeMetal {
         float3 s=float3((rgb>>16)&255u,(rgb>>8)&255u,rgb&255u)/255.f;
         return select(pow((s+.055f)/1.055f,float3(2.4f)),s/12.92f,s<=.04045f);
     }
-    float3 biomeLand(float3 p,float3 photo,float3 n,float3 eye,float3 up,float3 sun,float tropical,float rain,
+    float3 biomeLand(float3 p,float terrainH,float3 photo,float3 n,float3 eye,float3 up,float3 sun,float tropical,float rain,
                      float shadow,float2 satGrad,constant TerrainBiomeUniform &u) {
         const float3 lumaW=float3(.2126f,.7152f,.0722f);
         float3 raw=clamp(photo*float3(1.07f,1.035f,1.02f),0.f,1.f);
         float3 rgb=mix(raw,float3(dot(raw,lumaW)),mix(.26f,.12f,tropical));
-        const float slope=clamp(n.y,0.f,1.f),h=p.y;
+        const float slope=clamp(n.y,0.f,1.f),h=terrainH;
         const float2 xz=p.xz;
         float dist=length(eye-p),near=1.f-smoothstep(12000.f,42000.f,dist),mid=1.f-smoothstep(22000.f,88000.f,dist);
         float a=tbFbm(xz*.0045f+float2(3.7f,-5.1f)),b=tbNoise(xz*.022f+float2(-8.2f,6.4f)),c=tbNoise(xz*.068f+float2(11.3f,-9.7f));

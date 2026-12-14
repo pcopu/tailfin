@@ -3,10 +3,10 @@ import Metal
 import TailfinCore
 
 enum TerrainBaseAtlasMetal {
-    struct Texture: @unchecked Sendable {let value:MTLTexture}
+    struct Texture: @unchecked Sendable {let value:MTLTexture;let dem:MTLTexture?}
     struct Device: @unchecked Sendable {let value:MTLDevice}
 
-    static func stage(_ source:RollingAtlasSource,rings:TerrainCascade,device:MTLDevice)async throws
+    static func stage(_ source:RollingAtlasSource,rings:TerrainCascade,device:MTLDevice,packedDEM:Bool=false)async throws
         ->RollingAtlasSource.Staged<Texture> {
         let gpu=Device(value:device)
         let work=Task.detached(priority:.utility) {
@@ -15,12 +15,25 @@ enum TerrainBaseAtlasMetal {
                 let bytes=try source.read(key)
                 let texture=try upload(bytes,device:gpu.value,fine:key.tier != 0)
                 try Task.checkCancellation()
-                return Texture(value:texture)
+                let dem=try packedDEM ? uploadDEM(source.root.appendingPathComponent(key.demFilename),key:key,device:gpu.value):nil
+                return Texture(value:texture,dem:dem)
             }
         }
         return try await withTaskCancellationHandler(operation:{try await work.value},onCancel:{work.cancel()})
     }
 
+    private static func uploadDEM(_ file:URL,key:RollingAtlasSource.Key,device:MTLDevice)throws->MTLTexture {
+        let data=try TerrainPackedDEM.load(file,tier:key.tier,span:key.span)
+        let n=TerrainPackedDEM.sizes[key.tier]
+        let descriptor=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba16Float,width:n,height:n,mipmapped:false)
+        descriptor.storageMode = .shared;descriptor.usage = .shaderRead
+        guard let texture=device.makeTexture(descriptor:descriptor) else {throw TerrainBaseAtlas.Issue.layout}
+        data.withUnsafeBytes {
+            texture.replace(region:MTLRegionMake2D(0,0,n,n),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:n*8)
+        }
+        try Task.checkCancellation()
+        return texture
+    }
     static func upload(_ data:Data,device:MTLDevice,fine:Bool=false)throws->MTLTexture {
         let n=fine ? TerrainFineAtlas.side:TerrainBaseAtlas.side
         let levels=fine ? TerrainFineAtlas.levels:TerrainBaseAtlas.levels

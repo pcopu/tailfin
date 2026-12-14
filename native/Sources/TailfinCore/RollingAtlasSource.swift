@@ -14,6 +14,7 @@ public struct RollingAtlasSource:Sendable {
             let doubles=[origin.x,origin.y,span].map{String(($0==0 ? 0:$0).bitPattern,radix:16)}
             return (["far","mid","detail"][tier]+"-"+doubles.joined(separator:"-")+"-\(level.dem)-\(level.color).rgba")
         }
+        public var demFilename:String {String(filename.dropLast(5))+".f32"}
         fileprivate init(tier:Int,ring:TerrainCascade.Ring) {
             self.tier=tier;origin=ring.mesh.origin;span=ring.span
             level=ring.surface.level;generation=ring.surface.generation

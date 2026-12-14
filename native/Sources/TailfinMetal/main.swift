@@ -994,6 +994,13 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-local-terra
         FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
     } catch {FileHandle.standardError.write(Data("Local reframe fixture failed.\n".utf8));exit(1)}
 }
+if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-packed-dem" {
+    let a=CommandLine.arguments
+    guard let tier=Int(a[2]),let span=Double(a[3]) else {exit(2)}
+    let output=try TerrainPackedDEM.load(URL(fileURLWithPath:a[4]),tier:tier,span:span)
+    output.withUnsafeBytes {FileHandle.standardOutput.write(Data($0))}
+    exit(0)
+}
 if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--plan-rolling-atlases" {
     let args=CommandLine.arguments
     let p=args.count==4 ? TerrainStart.parse(args[3]):nil
@@ -1309,9 +1316,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -1458,6 +1465,7 @@ private enum Scene {
                            #ifdef TAILFIN_OUTER_SKIRT
                            ,device const float *outerDem [[buffer(9)]]
                            #endif
+                           PACKED_VT
                            ) {
         const uint tiles=p.grid.w > 0 ? uint(p.grid.w) - 1 : 160;
         constexpr uint2 corner[6] = {uint2(0,0),uint2(1,0),uint2(1,1),
@@ -1500,6 +1508,10 @@ private enum Scene {
         const float m=ringWeight(xz,rings.mid),d=ringWeight(xz,rings.detail);
         if(m>0.f) h=mix(h,ringHeight(xz,rings.mid,midHeight),m);
         if(d>0.f) h=mix(h,ringHeight(xz,rings.detail,detailHeight),d);
+        #endif
+        #ifdef TAILFIN_PACKED_DEM
+        if(p.cloudOrigin.w>.5f) h=packedTerrain(xz,float4(p.grid.xy,1.f/(p.grid.z*(p.grid.w-1.f)),1.f),
+            rings.mid,rings.detail,farDEM,midDEM,detailDEM).x;
         #endif
         float lead=h;
         #ifdef TAILFIN_TERRAIN_CLIPMAP
@@ -1710,12 +1722,20 @@ private enum Scene {
     #define CITY_SUN 1.f
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT) {
         #if defined(TAILFIN_TERRAIN_CLIPMAP) && !defined(TAILFIN_OUTER_SKIRT)
         if(outsideClipmapData(s.world.xz,p)) discard_fragment();
         #endif
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0 ? -1 : 1;
+        float materialHeight=s.world.y;
+        #ifdef TAILFIN_PACKED_DEM
+        const float4 packed=packedTerrain(s.world.xz,float4(p.grid.xy,1.f/(p.grid.z*(p.grid.w-1.f)),1.f),
+            rings.mid,rings.detail,farDEM,midDEM,detailDEM);
+        normal=normalize(float3(packed.y,sqrt(max(1.f-packed.y*packed.y-packed.z*packed.z,.02f)),packed.z));
+        materialHeight=packed.x;
+        #endif
+
         const float shadow=CITY_SUN*CLOUD_DIRECT_SUN(float3(s.world.x,max(s.world.y,0.f),s.world.z))*TERRAIN_DIRECT_SUN(s.world.xz,p.sun.xyz);
         float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w)*shadow;
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.0f,2800.0f,s.world.y));
@@ -1765,7 +1785,7 @@ private enum Scene {
             }
             #endif
             const float2 satSlope=clamp(slopeColor*max(.45f*baseWeight,max(wMid,wDetail)),-.26f,.26f);
-            land=biomeLand(s.world,sharpened,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,p.waterWarm.w,p.ocean.w,shadow,satSlope,biomeSky);
+            land=biomeLand(s.world,materialHeight,sharpened,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,p.waterWarm.w,p.ocean.w,shadow,satSlope,biomeSky);
             const float footprint=max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz)));
             const float2 basin=s.world.xz-biomeSky.thermal.xy;
             const bool covered=all(uv>=.5f/p.grid.w) && all(uv<=1.f-.5f/p.grid.w);
@@ -1836,6 +1856,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let terrainBaseAtlas:MTLTexture?
     private let terrainFineAtlases:(MTLTexture,MTLTexture)?
     private let rollingAtlasSource:RollingAtlasSource?
+    private let rollingPackedDEM:Bool
     private let startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
     private var rollingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
     private let skirtDem:MTLBuffer?
@@ -2006,8 +2027,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil) throws {
-        self.rollingAtlasSource=rollingAtlasSource
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false) throws {
+        self.rollingAtlasSource=rollingAtlasSource;self.rollingPackedDEM=rollingPackedDEM
         self.startingAtlas=startingAtlas;self.rollingAtlas=startingAtlas
         terrainBaseAtlas=try baseAtlas.map {try TerrainBaseAtlasMetal.upload($0,device:gpu)}
         terrainFineAtlases=try fineAtlases.map {
@@ -2080,7 +2101,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,(MTLRenderPipelineState,MTLRenderPipelineState)?) {
             let scene=try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil),options:nil)
+                clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM),options:nil)
             let buildings=worldInput?.hasLocalVectors==true
                 ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:cityShadows,cloudShadows:shadows):nil
             return (scene,buildings)
@@ -2620,7 +2641,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       let self,self.resetGeneration==token,!Task.isCancelled else {return}
                 let stagedAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
                 if let source=self.rollingAtlasSource {
-                    let staged=try await TerrainBaseAtlasMetal.stage(source,rings:candidate.rings,device:gpu)
+                    let staged=try await TerrainBaseAtlasMetal.stage(source,rings:candidate.rings,device:gpu,packedDEM:self.rollingPackedDEM)
                     guard self.resetGeneration==token,!Task.isCancelled,staged.matches(candidate.rings) else {return}
                     stagedAtlas=staged
                 } else {stagedAtlas=nil}
@@ -3060,7 +3081,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
             if let terrainClipmap {
-                if skirtDem != nil, palette != nil {
+                if (skirtDem != nil || rollingPackedDEM), palette != nil {
                     var terrainPose=uniform
                     terrainPose.cloudOrigin.w=1
                     encoder.setVertexBytes(&terrainPose,length:MemoryLayout<Uniforms>.stride,index:0)
@@ -3073,6 +3094,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setVertexBuffer(terrainClipmap.meta,offset:0,index:7)
                 encoder.setVertexBytes(&focus,length:MemoryLayout<SIMD4<Float>>.stride,index:8)
                 if let skirtDem {encoder.setVertexBuffer(skirtDem,offset:0,index:9)}
+                if rollingPackedDEM,let values=rollingAtlas?.values {
+                    for index in values.indices {
+                        encoder.setVertexTexture(values[index].dem,index:21+index)
+                        if palette != nil {encoder.setFragmentTexture(values[index].dem,index:21+index)}
+                    }
+                }
                 encoder.drawIndexedPrimitives(type:.triangle,indexCount:terrainClipmap.count,indexType:.uint32,
                     indexBuffer:terrainClipmap.indices,indexBufferOffset:0)
             } else {
@@ -3335,6 +3362,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
+            var packedDEM=false
             var baseAtlasFile:URL?,outerDEMFile:URL?,midAtlasFile:URL?,detailAtlasFile:URL?,rollingAtlasFolder:URL?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
             var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,cascadeMotion=false,adaptiveCascades=false,cloudSurfaceShadows=false,terrainHorizonShadows=false,terrainBiome=false,hydrothermal=false
@@ -3448,6 +3476,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     terrain = try OfflineTerrain.load(directory:url)
                 case "--world-tile-cache" where tileCacheParent == nil:
                     tileCacheParent=url
+                case "--terrain-packed-dem" where !packedDEM && args[i+1]=="experimental":packedDEM=true
                 case "--terrain-rolling-atlases" where rollingAtlasFolder==nil:
                     rollingAtlasFolder=url
                 case "--terrain-mid-atlas" where midAtlasFile==nil:
@@ -3672,13 +3701,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                                    harborFile != nil || cascades != nil || !localOcean) {
                 throw NSError(domain:"Experimental city reflections require local vector terrain, experimental ocean and HDR, without a custom harbor.",code:3)
             }
+            if packedDEM && (rollingAtlasFolder==nil || !clipmap) {throw TerrainBaseAtlas.Issue.layout}
             let atlasSource:RollingAtlasSource?,startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
             if let rollingAtlasFolder {
                 guard terrainBiome,renderingRequested==true,cascadeMotion,!adaptiveCascades,
                       baseAtlasFile==nil,midAtlasFile==nil,detailAtlasFile==nil,outerDEMFile==nil,
                       let cascades else {throw TerrainBaseAtlas.Issue.layout}
                 let input=try RollingAtlasSource(rollingAtlasFolder)
-                startingAtlas=try await TerrainBaseAtlasMetal.stage(input,rings:cascades,device:gpu)
+                startingAtlas=try await TerrainBaseAtlasMetal.stage(input,rings:cascades,device:gpu,packedDEM:packedDEM)
                 atlasSource=input
             } else {atlasSource=nil;startingAtlas=nil}
             let baseAtlas=try baseAtlasFile.map { file in
@@ -3711,7 +3741,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}
