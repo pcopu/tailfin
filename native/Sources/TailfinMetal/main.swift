@@ -331,7 +331,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · O open folder · V revisit latest\nWith audio enabled: U toggle audio")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · O open folder · V revisit latest\nWith audio enabled: U engine audio · B radio · −/= volume")
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -474,6 +474,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
         if !event.isARepeat {
+            if let flightSound,event.keyCode==11 {
+                photoStatus="\n"+flightSound.nextStation()
+                return
+            }
+            if let flightSound,[27,24].contains(event.keyCode) {
+                photoStatus="\n"+flightSound.changeRadioVolume(flightSound.radioVolume+(event.keyCode==24 ? 0.05 : -0.05))
+                return
+            }
             if event.keyCode==32,let flightSound {
                 do {try flightSound.toggle()} catch {photoStatus="\nAudio unavailable: "+error.localizedDescription}
                 return
@@ -542,6 +550,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if event.modifierFlags.contains(.control) {keys.insert("ControlLeft")} else {keys.remove("ControlLeft")}
     }
 
+    fileprivate func showRadio(_ status:String) {photoStatus="\n"+status}
+
     fileprivate func revisit(_ photo:FlightAlbum.Photo)->Bool {
         guard let anchor=geoAnchor,let mesh,
               let plan=try? FlightAlbum.revisit(photo,anchor:anchor,mesh:mesh,aircraft:profile)
@@ -575,6 +585,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func resetFlight() {
+        if let flightSound {
+            _=flightSound.selectStation(.off)
+            _=flightSound.changeRadioVolume(0.55)
+        }
         flight=startingFlight;weather=startingWeather;daylight = .midday
         resetGeneration+=1;mesh=initialMesh;samples=initialSamples
         terrainIssue=false;nextStreamRequest=0
@@ -800,17 +814,20 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=18 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=20 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var destinationRoot:URL?, destinationID:String?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
-            var enableAudio=false,audioDirectory:URL?
+            var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--radio" where radioStation == nil:
+                    guard let station=CabinRadio.Station(rawValue:args[i+1]) else {throw FlightAudioMetal.Issue.asset}
+                    radioStation=station
                 case "--flight-audio" where !enableAudio && args[i+1]=="enabled":
                     enableAudio=true
                 case "--audio-directory" where audioDirectory == nil:
@@ -892,11 +909,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 profile=plan.aircraft
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
-            guard audioDirectory==nil || enableAudio else {throw FlightAudioMetal.Issue.asset}
+            guard (audioDirectory==nil && radioStation==nil) || enableAudio else {throw FlightAudioMetal.Issue.asset}
             let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory) : nil
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound)
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
+            if let radioStation,let sound {view.showRadio(sound.selectStation(radioStation))}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)

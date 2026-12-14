@@ -19,11 +19,15 @@ import TailfinCore
     private let engine:AVAudioEngine
     private let fan:[Voice],wind:Voice,piston:Voice,cabin:Voice
     private let hasPiston,hasCabin:Bool
+    private let localAssets:URL?
+    private var radio=CabinRadio()
+    private var radioPlayer:AVAudioPlayer?
     private var playing=false
     private var lastUpdate = -1.0
     enum Issue:Error {case format,asset}
 
     init(localAssets:URL?)throws {
+        self.localAssets=localAssets
         guard let format=AVAudioFormat(standardFormatWithSampleRate:48_000,channels:1),
               let harmonic=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2400),
               let noise=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:96_000),
@@ -102,10 +106,52 @@ import TailfinCore
         playing=true;lastUpdate = -1
     }
 
+    var radioVolume:Double {radio.volume}
+    func changeRadioVolume(_ volume:Double)->String {
+        radio.setVolume(volume)
+        radioPlayer?.volume=Float(radio.gain(muted:false))
+        return "Radio volume "+String(Int((radio.volume*100).rounded()))+"%"
+    }
+    func nextStation()->String {
+        _=radio.advance().map(startStation)
+        return stationStatus
+    }
+    func selectStation(_ station:CabinRadio.Station)->String {
+        _=radio.select(station).map(startStation)
+        return stationStatus
+    }
+    private var stationStatus:String {
+        let label=radio.station.metadata.label
+        switch radio.phase {
+        case .off: return label
+        case .error: return label+" · no playable local file"
+        default: return label+" · local audio"
+        }
+    }
+    private func startStation(_ ticket:UInt64) {
+        radioPlayer?.stop();radioPlayer=nil
+        guard radio.station != .off else {return}
+        do {
+            guard let directory=localAssets else {throw Issue.asset}
+            let url=directory.standardizedFileURL.resolvingSymlinksInPath()
+                .appendingPathComponent(radio.station.rawValue+".mp3")
+            let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+            guard info.isRegularFile==true,info.isSymbolicLink != true,let bytes=info.fileSize,(1...20_000_000).contains(bytes)
+            else {throw Issue.asset}
+            let player=try AVAudioPlayer(contentsOf:url)
+            guard player.duration.isFinite,(0.1...1200).contains(player.duration) else {throw Issue.asset}
+            player.numberOfLoops = -1
+            player.volume=0
+            guard player.prepareToPlay(),player.play() else {throw Issue.asset}
+            radio.report(.playing,ticket:ticket)
+            player.volume=Float(radio.gain(muted:false))
+            radioPlayer=player
+        } catch {radio.report(.error,ticket:ticket)}
+    }
     func update(_ t:FlightAudio.Targets,now:Double,paused:Bool) {
         guard playing,now-lastUpdate>=0.045 else {return}
         lastUpdate=now
-        engine.mainMixerNode.outputVolume=paused ? 0.06 : 0.25
+        engine.mainMixerNode.outputVolume=Float((paused ? 0.06 : 0.25)*radio.duck)
         for i in fan.indices {
             let f=t.fans[i]
             fan[i].aim(volume:f.level*f.tone,rate:f.hz/40,pan:f.pan)

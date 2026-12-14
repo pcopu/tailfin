@@ -58,3 +58,29 @@ for(const [i,[length,rate,fade]] of configs.entries()){
   for(let j=0;j<raw.length;j++)assert.equal(raw[j],swiftLoops[i][j]);
 }
 console.log(swiftLoops.flat().length+' looped PCM words match the upstream Float32 output exactly.');
+
+const catalog=new Function(strip('src/config/radio.catalog.ts')+';return {RADIO_STATIONS,getRadioStation};')();
+const resolve=[],volumeLog=[];
+const studio={start:()=>new Promise((yes,no)=>resolve.push([yes,no])),stop(){},dispose(){},volume:v=>volumeLog.push(v)};
+const browserRadio=new Function('getRadioStation','window',strip('src/audio/cabin-radio.ts')+';return createCabinRadio;')
+  (catalog.getRadioStation,{clearTimeout() {}})(()=>false,()=>{},()=>studio);
+const expected=[];
+function state() {
+  const s=browserRadio.getRadioState();
+  expected.push({...s,duck:s.state==='playing'?1-s.volume*.93:1,gain:s.state==='playing'?s.volume:0});
+}
+state();
+browserRadio.setRadioStation('first-light');state();
+browserRadio.setRadioVolume(2);state();
+browserRadio.setRadioStation('salt-air');state();
+resolve[0][0]();await Promise.resolve();state();
+resolve[1][0]();await Promise.resolve();state();
+browserRadio.setRadioVolume(.37);state();
+browserRadio.setRadioStation('salt-air');state();
+browserRadio.setRadioStation('nocturne');resolve[2][1]();await Promise.resolve();state();
+browserRadio.setRadioStation('off');state();
+browserRadio.dispose();state();
+const nativeRadio=JSON.parse(execFileSync('swift',['run','--package-path','native','TailfinReplay','--cabin-radio'],{cwd:root,encoding:'utf8'}));
+assert.deepEqual(nativeRadio.catalog,catalog.RADIO_STATIONS.map(s=>[s.id,s.label,s.callsign,s.freqMhz]));
+assert.deepEqual(nativeRadio.states,expected);
+console.log('All '+nativeRadio.catalog.length+' original radio presets and '+expected.length+' exact state transitions, including stale requests, error, mute duck target and disposal.');

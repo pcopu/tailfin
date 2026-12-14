@@ -841,3 +841,42 @@ if CommandLine.arguments.contains("--flight-audio-loops") {
         }
     FileHandle.standardOutput.write(try JSONEncoder().encode(reports))
 }
+
+if CommandLine.arguments.contains("--cabin-radio") {
+    struct Entry:Encodable {
+        let stationId,state:String
+        let volume,duck,gain:Double
+    }
+    var radio=CabinRadio(),states=[Entry]()
+    func state() {
+        states.append(Entry(stationId:radio.station.rawValue,state:radio.phase.rawValue,volume:radio.volume,
+                            duck:radio.duck,gain:radio.gain(muted:false)))
+    }
+    state()
+    let first=radio.advance()!
+    state()
+    radio.setVolume(2)
+    state()
+    let second=radio.advance()!
+    state()
+    radio.report(.playing,ticket:first)
+    state()
+    radio.report(.playing,ticket:second)
+    state()
+    radio.setVolume(0.37)
+    precondition(radio.gain(muted:true)==0)
+    state()
+    precondition(radio.select(.saltAir)==nil)
+    state()
+    let third=radio.advance()!
+    radio.report(.error,ticket:third)
+    state()
+    _=radio.select(.off)
+    radio.report(.playing,ticket:third)
+    state()
+    radio.dispose()
+    state()
+    let catalog=CabinRadio.Station.allCases.map { [$0.rawValue,$0.metadata.label,$0.metadata.callsign,$0.metadata.frequency] }
+    struct Report:Encodable {public let catalog:[[String]];public let states:[Entry]}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Report(catalog:catalog,states:states)))
+}
