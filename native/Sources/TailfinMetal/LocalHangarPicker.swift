@@ -66,7 +66,7 @@ import TailfinCore
             "Board a locally prepared aircraft. No aircraft assets are downloaded."
         let go=box.addButton(withTitle:FlightLanguage.text(live ? "studio.save" : "hangar.switch",locale:locale))
         box.addButton(withTitle:"Cancel")
-        if liveDraft != nil {box.addButton(withTitle:"Paint Current A350…")}
+        if liveDraft != nil {box.addButton(withTitle:profile == .light ? "Paint Current Cirrus…":"Paint Current A350…")}
         let picker=LocalHangarPicker(planes:planes,profile:profile,button:go,locale:locale)
         let panel=NSStackView(views:[picker.plane,picker.detail,
             NSTextField(labelWithString:FlightLanguage.text("studio.paint",locale:locale)),picker.paint,picker.mark,

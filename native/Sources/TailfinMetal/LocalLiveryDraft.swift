@@ -164,7 +164,7 @@ import TailfinCore
     }
     static func editLive(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,locale:String)->AircraftFinish? {
         let alert=NSAlert()
-        alert.messageText="Paint this A350 for this flight"
+        alert.messageText="Paint this "+(aircraft.profile == .heavy ? "A350":"Cirrus")+" for this flight"
         alert.informativeText="The current palette stays fixed. Sponsor marks require matching original local outlines. No files are changed."
         let apply=alert.addButton(withTitle:"Apply for This Flight")
         alert.addButton(withTitle:FlightLanguage.text("studio.cancel",locale:locale))
@@ -174,7 +174,7 @@ import TailfinCore
         editor.update();alert.accessoryView=editor.panel()
         guard alert.runModal() == .alertFirstButtonReturn else {return nil}
         editor.read()
-        guard !editor.composing,let finish=try? editor.draft.finish(.heavy),finish.livery==start.livery,
+        guard !editor.composing,let finish=try? editor.draft.finish(aircraft.profile),finish.livery==start.livery,
               aircraft.localBadges.has(finish) else {return nil}
         return finish
     }

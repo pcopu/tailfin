@@ -15,16 +15,20 @@ import TailfinCore
         return AirlinerBodyPaint.draw(finish).flatMap {raster($0,width:4096,art:art)}
     }
     static func cirrus(_ finish:AircraftFinish,base:URL,art:LocalSponsorArt)->NSImage? {
-        guard art.has(finish),let (bytes,bound)=try? LocalCirrusBase.read(base),
-              let source=CGImageSourceCreateWithData(bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
-              CGImageSourceGetType(source) as String? == "public.png",CGImageSourceGetCount(source)==1,
+        guard let verified=try? LocalCirrusBase.read(base) else {return nil}
+        return cirrus(finish,verified:verified,art:art)
+    }
+    static func cirrus(_ finish:AircraftFinish,verified:(Data,LocalCirrusBase.Size),art:LocalSponsorArt)->NSImage? {
+        let (bytes,bound)=verified
+        guard art.has(finish),let source=CGImageSourceCreateWithData(bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+              let imageType=CGImageSourceGetType(source),imageType as String == "public.png",CGImageSourceGetCount(source)==1,
               let image=CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCache:false] as CFDictionary),
               image.width==bound.width,image.height==bound.height else {return nil}
         return CirrusPaint.draw(finish).flatMap {raster($0,width:4096,height:4096,art:art,image:image,surface:.cirrus)}
     }
-    static func cirrusWing(_ service:SponsorPaint.Service,finish:AircraftFinish,art:LocalSponsorArt)->NSImage? {
+    static func cirrusWing(_ service:SponsorPaint.Service,finish:AircraftFinish,art:LocalSponsorArt,forUpload:Bool=false)->NSImage? {
         guard let wing=CirrusPaint.wing(service,finish:finish) else {return nil}
-        return raster(wing.commands,width:wing.width,height:wing.height,art:art,surface:.wing,transparent:true)
+        return raster(wing.commands,width:wing.width,height:wing.height,art:art,surface:.wing,transparent:true,flipY:forUpload && wing.flipY)
     }
     private static func textLine(_ text:String,_ ink:CGColor)->CTLine? {
         let font=CTFontCreateWithName("Arial-BoldMT" as CFString,100,nil)
@@ -86,13 +90,13 @@ import TailfinCore
     }
     private static func raster(_ ops:[AirlinerWingPaint.Command],width:Int=2048,height:Int=1024,
                                art:LocalSponsorArt=LocalSponsorArt(),image:CGImage?=nil,
-                               surface:SponsorPaint.Surface = .airliner,transparent:Bool=false)->NSImage? {
+                               surface:SponsorPaint.Surface = .airliner,transparent:Bool=false,flipY:Bool=false)->NSImage? {
         let w=width,h=height
         guard let rgb=CGColorSpace(name:CGColorSpace.sRGB),
               let context=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
                                     space:rgb,bitmapInfo:(transparent ? CGImageAlphaInfo.premultipliedLast:CGImageAlphaInfo.noneSkipLast).rawValue)
         else {return nil}
-        context.translateBy(x:0,y:CGFloat(h));context.scaleBy(x:1,y:-1)
+        if !flipY {context.translateBy(x:0,y:CGFloat(h));context.scaleBy(x:1,y:-1)}
         context.setLineCap(.butt)
         func ink(_ value:UInt32)->CGColor {
             CGColor(srgbRed:CGFloat((value>>16)&255)/255,green:CGFloat((value>>8)&255)/255,blue:CGFloat(value&255)/255,alpha:1)

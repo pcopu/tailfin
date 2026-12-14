@@ -621,6 +621,16 @@ if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-sponsor-art
     }
     exit(1)
 }
+if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-cirrus-generated-paint" {
+    do {
+        let a=CommandLine.arguments
+        let model=try AirframeMesh.read(file:URL(fileURLWithPath:a[2]))
+        let finish=try AircraftFinish.read(URL(fileURLWithPath:a[3]),aircraft:.light)
+        _=try LocalCirrusBase.read(URL(fileURLWithPath:a[4]))
+        let art=LocalSponsorArt(URL(fileURLWithPath:a[5]))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(AirframeLiveFinish.generatedCirrusSlots(model,finish:finish,artwork:art.available)));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
 if [5,6].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-a350-generated-paint" {
     do {
         let a=CommandLine.arguments
@@ -1555,6 +1565,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
     private let animatedAircraft:AirframeMesh?,airframeClip:String?
     private var visiblePaintModel:AirframeMesh?,sessionPaint:AircraftFinish?
+    private var paintRevision=0
     private let controlRigEnabled,materialOptics:Bool
     private struct OpticalMaterial {var emission,controls:SIMD4<Float>}
     private var controlsRig=AirframeControls()
@@ -2067,18 +2078,34 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let cards=try hangar.inventory(state).filter {$0.profile==profile}
         let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
         let nativeDraft:(()->Void)?
-        if profile == .heavy,let card=cards.first,let old=visiblePaintModel,
-           let stamp=old.sealedPaint,let start=try? stamp.forAircraft(.heavy) {
-            var draft=AircraftFinish.Draft(sessionPaint ?? start)
-            draft.github.visible=false;draft.x.visible=false
-            if let available=try? draft.finish(.heavy),(try? AirframeLiveFinish.generatedSlots(old,finish:available)) != nil {
+        let revision=paintRevision
+        if let card=cards.first,let old=visiblePaintModel,let stamp=old.sealedPaint,let start=try? stamp.forAircraft(profile) {
+            var stripped=AircraftFinish.Draft(sessionPaint ?? start)
+            stripped.github.visible=false;stripped.x.visible=false
+            let possible:Bool
+            if let test=try? stripped.finish(profile) {
+                if profile == .heavy {possible=(try? AirframeLiveFinish.generatedSlots(old,finish:test)) != nil}
+                else {
+                    possible=card.cirrusBase.map {FileManager.default.fileExists(atPath:$0.path)} == true &&
+                       (try? AirframeLiveFinish.generatedCirrusSlots(old,finish:test)) != nil
+                }
+            } else {possible=false}
+            if possible {
                 nativeDraft={ [weak self] in
-                    guard let self,let finish=LocalLiveryDraft.editLive(card,self.sessionPaint ?? start,locale:locale) else {return}
+                    guard let self,self.paintRevision==revision,
+                          let finish=LocalLiveryDraft.editLive(card,self.sessionPaint ?? start,locale:locale),
+                          self.paintRevision==revision else {return}
                     do {
-                        let proposed=try AirframePaintMetal.generated(gpu:gpu,model:old,finish:finish,art:card.localBadges,current:self.aircraftDraws)
-                        self.aircraftDraws=proposed;self.sessionPaint=finish
-                        self.photoStatus="\nA350 draft paint applied for this flight"
-                    } catch {self.photoStatus="\nA350 draft not applied · retained the previous paint"}
+                        let proposed:[AirframePaintMetal.Draw]
+                        if self.profile == .heavy {
+                            proposed=try AirframePaintMetal.generated(gpu:gpu,model:old,finish:finish,art:card.localBadges,current:self.aircraftDraws)
+                        } else {
+                            guard let base=card.cirrusBase else {throw AirframeLiveFinish.Issue.material}
+                            proposed=try AirframePaintMetal.generatedCirrus(gpu:gpu,model:old,finish:finish,art:card.localBadges,base:base,current:self.aircraftDraws)
+                        }
+                        self.aircraftDraws=proposed;self.sessionPaint=finish;self.paintRevision+=1
+                        self.photoStatus="\nDraft paint applied for this flight"
+                    } catch {self.photoStatus="\nDraft not applied · retained the previous paint"}
                 }
             } else {nativeDraft=nil}
         } else {nativeDraft=nil}
@@ -2096,7 +2123,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             try saved.save(store)
         }
         // All checks, resource creation and persistence precede the single visible commit.
-        aircraftBuffer=buffer;aircraftDraws=draws;visiblePaintModel=proposed.aircraft;sessionPaint=nil
+        aircraftBuffer=buffer;aircraftDraws=draws;visiblePaintModel=proposed.aircraft;sessionPaint=nil;paintRevision+=1
         photoStatus="\nApplied local paint · "+proposed.choice.label
     }
 

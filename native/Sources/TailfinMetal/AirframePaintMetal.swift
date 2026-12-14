@@ -47,6 +47,45 @@ import UniformTypeIdentifiers
         return result
     }
 
+    static func generatedCirrus(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,art:LocalSponsorArt,
+                                base:URL,current:[Draw])throws->[Draw] {
+        let slots=try AirframeLiveFinish.generatedCirrusSlots(model,finish:finish,artwork:art.available)
+        let verified=try LocalCirrusBase.read(base)
+        guard model.surfaces.count==current.count,
+              let body=AirlinerWingPreview.cirrus(finish,verified:verified,art:art),
+              let left=AirlinerWingPreview.cirrusWing(.github,finish:finish,art:art,forUpload:true),
+              let right=AirlinerWingPreview.cirrusWing(.x,finish:finish,art:art,forUpload:true)
+        else {throw AirframeLiveFinish.Issue.material}
+        let images=["Mat_FuselagePaint":body,"GitHub_livery":left,"X_livery":right]
+        let loader=MTKTextureLoader(device:gpu)
+        var maps=[String:MTLTexture](),result=current
+        for slot in slots {
+            let old=current[slot.surface],key=slot.name+(slot.mipmapped ? ":mip":"")
+            guard old.options.x==1,old.decal==slot.flipY,old.start==model.surfaces[slot.surface].start,
+                  old.count==model.surfaces[slot.surface].count else {throw AirframeLiveFinish.Issue.material}
+            let tex:MTLTexture
+            if let known=maps[key] {tex=known}
+            else {
+                guard let cg=images[slot.name]?.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                      cg.width==slot.width,cg.height==slot.height else {throw AirframeLiveFinish.Issue.material}
+                // Lossless straight-alpha PNG at the same boundary as prepared
+                // maps, with the original CanvasTexture flip already applied.
+                let bytes=NSMutableData()
+                guard let dest=CGImageDestinationCreateWithData(bytes as CFMutableData,UTType.png.identifier as CFString,1,nil)
+                else {throw AirframeLiveFinish.Issue.material}
+                CGImageDestinationAddImage(dest,cg,nil)
+                guard CGImageDestinationFinalize(dest) else {throw AirframeLiveFinish.Issue.material}
+                tex=try loader.newTexture(data:bytes as Data,options:[.SRGB:true,
+                    .origin:MTKTextureLoader.Origin.topLeft.rawValue,.generateMipmaps:slot.mipmapped])
+                guard tex.width==slot.width,tex.height==slot.height else {throw AirframeLiveFinish.Issue.material}
+                maps[key]=tex
+            }
+            result[slot.surface]=Draw(start:old.start,count:old.count,decal:old.decal,texture:tex,sampler:old.sampler,
+                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options)
+        }
+        return result
+    }
+
     static func draws(gpu:MTLDevice,model:AirframeMesh?,count:Int)throws -> [Draw] {
         func address(_ gltf:Int)->MTLSamplerAddressMode {
             switch gltf {case 33071: .clampToEdge;case 33648: .mirrorRepeat;default: .repeat}

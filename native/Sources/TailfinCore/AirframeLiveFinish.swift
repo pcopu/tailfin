@@ -76,3 +76,38 @@ public extension AirframeLiveFinish {
         return slots
     }
 }
+
+public extension AirframeLiveFinish {
+    struct CirrusGeneratedSlot:Encodable,Sendable,Equatable {
+        public let surface:Int,name:String,mipmapped:Bool,flipY:Bool,width:Int,height:Int
+    }
+
+    /// Dedicated projected BLEND decals, never MASK/opaque substitutes.
+    /// Even hidden marks need their transparent replacements to clear prior paint.
+    static func generatedCirrusSlots(_ model:AirframeMesh,finish:AircraftFinish,
+                                     artwork:Set<SponsorPaint.Service>=[])throws->[CirrusGeneratedSlot] {
+        let required:Set<String>=["Mat_FuselagePaint","GitHub_livery","X_livery"]
+        guard finish.paintAirframe == .light,let old=model.sealedPaint,
+              old.source=="522c6550e0181cd64bef41434d4a724f6037a105",old.aircraft=="sr22t",
+              old.bound.count==required.count,Set(old.bound)==required,old.unbound.isEmpty,
+              try old.forAircraft(.light).livery==finish.livery,
+              (!finish.github.visible || artwork.contains(.github)),(!finish.x.visible || artwork.contains(.x)),
+              CirrusPaint.draw(finish) != nil else {throw Issue.material}
+        var names=Set<String>(),slots=[CirrusGeneratedSlot]()
+        for (i,surface) in model.surfaces.enumerated() {
+            guard let name=surface.materialName,required.contains(name) else {continue}
+            let decal=name != "Mat_FuselagePaint",v:SIMD4<Float>=SIMD4(1,1,1,decal ? 0.94:1)
+            guard surface.decal==decal,surface.cutoff==nil,surface.optics.prop == .none,
+                  let index=surface.paint,model.paints.indices.contains(index),
+                  surface.count>0,surface.start>=0,surface.start+surface.count<=model.vertices.count,
+                  model.vertices[surface.start..<(surface.start+surface.count)].allSatisfy({
+                      $0.color==v && $0.uv.x.isFinite && $0.uv.y.isFinite
+                  }) else {throw Issue.material}
+            names.insert(name)
+            slots.append(.init(surface:i,name:name,mipmapped:(9984...9987).contains(model.paints[index].sampler.min),
+                               flipY:decal,width:decal ? 1536:4096,height:decal ? 256:4096))
+        }
+        guard names==required,slots.count<=256 else {throw Issue.material}
+        return slots
+    }
+}
