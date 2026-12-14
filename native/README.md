@@ -13,7 +13,7 @@ On macOS with Xcode and a Metal device, run from the repository root:
 swift run --package-path native TailfinMetal
 ```
 
-A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather.
+A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather; 1/2 select development chase/cockpit poses, drag looks around, and scroll zooms the chase view.
 The developing Metal view uses an original procedural landscape and adjustable
 haze, not Tailfin's streamed Earth or volumetric clouds. It flies the upstream light-cruise tuning. Both upstream
 fixed-wing profiles are available in Swift; there is no aircraft picker yet. The app has not yet
@@ -36,7 +36,7 @@ type checking, MSL compilation, and rendering remain separate checks.
   full upstream trajectory parity.
 
 Earth providers and attribution, aircraft models and selection, route navigation,
-seven camera modes, full weather rendering, and live native validation remain
+remaining camera placements and full camera parity, full weather rendering, and live native validation remain
 pending. Provider terms must be reviewed separately; see the upstream
 [third-party ledger](../docs/third-party.md).
 

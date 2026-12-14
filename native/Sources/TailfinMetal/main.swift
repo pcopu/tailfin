@@ -79,6 +79,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
+    private var camera = CameraInput()
     private let hud = NSTextField(labelWithString: "")
     private var flight: FixedWing
     override var acceptsFirstResponder: Bool { true }
@@ -121,6 +122,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         keys.insert(event.keyCode)
         guard !event.isARepeat else { return }
         switch event.keyCode {
+        case 18: camera.select(.chase)
+        case 19: camera.select(.cockpit,cockpitPitchDegrees:-4.5)
         case 35: flight.setAutopilot(!flight.autopilot)
         case 5: flight.setFlaps(flight.flapsTarget >= 1 ? 0 : flight.flapsTarget + 0.5)
         case 46:
@@ -129,6 +132,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         default: break
         }
     }
+    override func mouseDragged(with event: NSEvent) {
+        camera.drag(horizontal:event.deltaX,vertical:event.deltaY)
+    }
+    override func scrollWheel(with event: NSEvent) { camera.scroll(event.scrollingDeltaY) }
     override func keyUp(with event: NSEvent) { keys.remove(event.keyCode) }
     override func resignFirstResponder() -> Bool { keys.removeAll(); return super.resignFirstResponder() }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -153,19 +160,24 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return mesh?.height(at:p) ?? (mesh == nil ? Scene.height(p.x,p.y) : 0)
             }.max() ?? 0
         })
-        let y=Float(flight.yaw), pitch=Float(flight.pitch)-0.14, b=Float(flight.bank)
+        let cockpit = camera.mode == .cockpit
+        let y=Float(flight.yaw + (cockpit ? camera.cockpitYaw : camera.orbitYaw))
+        let pitch=Float(flight.pitch + (cockpit ? camera.cockpitPitch : -0.14-camera.orbitPitch))
+        let b=Float(flight.bank*(cockpit ? 1 : 0.26))
         let forward=SIMD3<Float>(-sin(y)*cos(pitch),sin(pitch),-cos(y)*cos(pitch))
         let r=SIMD3<Float>(cos(y),0,-sin(y))
         let u=simd_cross(r,forward)
         let right=r*cos(b)-u*sin(b)
         let up=u*cos(b)+r*sin(b)
-        let eye=SIMD3<Float>(Float(flight.position.x),Float(flight.position.y),Float(flight.position.z))
+        let body=SIMD3<Float>(Float(flight.position.x),Float(flight.position.y),Float(flight.position.z))
+        let eye=cockpit ? body+up*1.2 : body-forward*Float(14.2*camera.zoom)-right*5.6+up*3.05
         let aspect=Float(drawableSize.width/max(1,drawableSize.height))
+        let projection: Float = 1/tan((cockpit ? 60 : 46)*Float.pi/360)
         let haze: Float=0.000025+Float(weather.turbulenceScale)*0.00004
         let tint: Float=weather == .imcStorm ? 0.66 : 1
         let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
-            up:SIMD4(up,0),lens:SIMD4(1.3/max(0.1,aspect),1.3,haze,tint),grid:grid)
+            up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid)
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setRenderPipelineState(pipeline)
@@ -179,7 +191,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         command.commit()
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
         let coverage = outside ? "\nOutside local terrain coverage" : ""
-        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather\(coverage)"
+        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather · 1/2 cameras · drag look\(coverage)"
     }
 }
 
