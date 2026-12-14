@@ -3,7 +3,7 @@ import Foundation
 
 public enum AirlinerBodyPaint {
     public static func draw(_ f:AircraftFinish)->[AirlinerWingPaint.Command]? {
-        guard let scheme=AircraftFinish.Scheme(rawValue:f.livery),!f.github.visible,!f.x.visible else {return nil}
+        guard let scheme=AircraftFinish.Scheme(rawValue:f.livery) else {return nil}
         let inks:(base:UInt32,shadow:UInt32,trim:UInt32,foil:UInt32,stripe:UInt32)
         switch scheme {
         case .cobalt:inks=(0x16316b,0x101c37,0xff5621,0xffbc57,0x156be1)
@@ -61,6 +61,12 @@ public enum AirlinerBodyPaint {
             }
             emit("lettering",[at(4.775),0.63,3.45,0.369,0],inks.shadow,text:"A350-1000")
             emit("lettering",[at(57.66),0.397,2.77,0.429,0],ice,text:"N350FX")
+            if f.github.visible && !f.github.text.isEmpty {
+                emit("github",[at(port ? 46.444:53.552),-1.536,6.38,0.966],inks.trim,text:f.github.text)
+            }
+            if f.x.visible && !f.x.text.isEmpty {
+                emit("x",[at(port ? 53.192:46.804),-1.536,5.7,0.966],inks.trim,text:f.x.text)
+            }
             emit("restore");emit("restore")
         }
         return tape

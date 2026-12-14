@@ -21,6 +21,8 @@ struct LocalHangar {
         let choices:[Choice]
         let selected:String?
         let savedFinish:AircraftFinish
+        var localBadges=LocalSponsorArt()
+        enum CodingKeys:String,CodingKey {case id,name,tag,profile,wingspan,cruise,choices,selected,savedFinish}
     }
     struct Board {
         let aircraft:AirframeMesh,choice:Choice
@@ -92,7 +94,8 @@ struct LocalHangar {
             let list=try choices(profile),desired=state.finish(profile)
             return Aircraft(id:id,name:light ? "Cirrus SR22T G7" : "Airbus A350-1000",tag:light ? "N227SR" : "N350FX",
                 profile:profile,wingspan:light ? 11.67 : 64.75,cruise:profile.tuning.propulsion.clean.cruise,
-                choices:list,selected:list.first(where:{$0.finish.matching(desired)})?.id,savedFinish:desired)
+                choices:list,selected:list.first(where:{$0.finish.matching(desired)})?.id,savedFinish:desired,
+                localBadges:LocalSponsorArt(root.appendingPathComponent(id,isDirectory:true)))
         }
     }
     func board(profile:FlightAirframe,id:String,optics:Bool=false)throws -> Board {

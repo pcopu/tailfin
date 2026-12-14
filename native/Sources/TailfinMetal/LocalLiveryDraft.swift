@@ -68,17 +68,17 @@ import TailfinCore
                 fin.image=AirlinerWingPreview.fin(finish);paintedFinKey=key
             }
             finStatus.stringValue=fin.image == nil ? "Tail preview unavailable · Arial Bold required" : "A350 tail texture · preview"
-            let bodyKey=finish.livery+"|"+(finish.airline.visible ? finish.airline.text:"")+"|"+String(finish.github.visible || finish.x.visible)
+            let bodyKey=finish.livery+"|"+(finish.airline.visible ? finish.airline.text:"")+"|"+(finish.github.visible ? finish.github.text:"")+"|"+(finish.x.visible ? finish.x.text:"")
             if bodyKey != paintedBodyKey {
                 paintedBodyKey=bodyKey;body.image=nil;bodyWork?.cancel()
-                if finish.github.visible || finish.x.visible {
-                    bodyStatus.stringValue="Sponsor markings require a prepared fuselage variant."
+                if !aircraft.localBadges.has(finish) {
+                    bodyStatus.stringValue="Add exact local sponsor outline files to preview these marks."
                 } else {
                     bodyStatus.stringValue="Generating A350 fuselage preview…"
                     bodyWork=Task { [weak self] in
                         do {try await Task.sleep(nanoseconds:220_000_000)} catch {return}
                         guard let self,!Task.isCancelled,self.paintedBodyKey==bodyKey else {return}
-                        self.body.image=AirlinerWingPreview.body(finish)
+                        self.body.image=AirlinerWingPreview.body(finish,art:self.aircraft.localBadges)
                         self.bodyStatus.stringValue=self.body.image == nil ? "Fuselage preview unavailable · Arial Bold required":"A350 fuselage texture · preview"
                     }
                 }

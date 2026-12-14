@@ -578,6 +578,23 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-sponsor-layout" {
+    let a=CommandLine.arguments
+    if let service=SponsorPaint.Service(rawValue:a[2]),let surface=SponsorPaint.Surface(rawValue:a[3]),
+       let advance=Double(a[5]),let result=SponsorPaint.layout(service,surface,text:a[4],advance:advance) {
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+    }
+    exit(1)
+}
+if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-sponsor-art" {
+    let a=CommandLine.arguments
+    if let kind=SponsorPaint.Service(rawValue:a[2]),
+       let bytes=try? HangarFinishes.read(URL(fileURLWithPath:a[3]),cap:1024),
+       let segments=SponsorPaint.artwork(bytes,service:kind) {
+        FileHandle.standardOutput.write(try JSONEncoder().encode(segments));exit(0)
+    }
+    exit(1)
+}
 if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-a350-generated-paint" {
     do {
         let a=CommandLine.arguments

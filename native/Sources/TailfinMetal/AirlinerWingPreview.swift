@@ -9,14 +9,20 @@ import TailfinCore
         raster(AirlinerWingPaint.draw(scheme))
     }
     static func fin(_ finish:AircraftFinish)->NSImage? {AirlinerFinPaint.draw(finish).flatMap {raster($0)}}
-    static func body(_ finish:AircraftFinish)->NSImage? {AirlinerBodyPaint.draw(finish).flatMap {raster($0,width:4096)}}
-    private static func lettering(_ text:String,_ v:[CGFloat],_ ink:CGColor,_ context:CGContext)->Bool {
-        if text.isEmpty {return true}
+    static func body(_ finish:AircraftFinish,art:LocalSponsorArt=LocalSponsorArt())->NSImage? {
+        guard art.has(finish) else {return nil}
+        return AirlinerBodyPaint.draw(finish).flatMap {raster($0,width:4096,art:art)}
+    }
+    private static func textLine(_ text:String,_ ink:CGColor)->CTLine? {
         let font=CTFontCreateWithName("Arial-BoldMT" as CFString,100,nil)
-        guard CTFontCopyPostScriptName(font) as String == "Arial-BoldMT" else {return false}
+        guard CTFontCopyPostScriptName(font) as String == "Arial-BoldMT" else {return nil}
         let attrs:[NSAttributedString.Key:Any]=[NSAttributedString.Key(kCTFontAttributeName as String):font,
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String):ink]
-        let line=CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:attrs) as CFAttributedString)
+        return CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:attrs) as CFAttributedString)
+    }
+    private static func lettering(_ text:String,_ v:[CGFloat],_ ink:CGColor,_ context:CGContext)->Bool {
+        if text.isEmpty {return true}
+        guard let line=textLine(text,ink) else {return false}
         let advance=CTLineGetTypographicBounds(line,nil,nil,nil)
         let bounds=CTLineGetBoundsWithOptions(line,[.useGlyphPathBounds])
         let metrics=PaintLettering.Metrics(left:advance/2-Double(bounds.minX),right:Double(bounds.maxX)-advance/2,
@@ -32,7 +38,40 @@ import TailfinCore
         context.textMatrix = .identity;context.textPosition = .zero
         CTLineDraw(line,context);return true
     }
-    private static func raster(_ ops:[AirlinerWingPaint.Command],width:Int=2048)->NSImage? {
+    private static func sponsor(_ service:SponsorPaint.Service,_ surface:SponsorPaint.Surface,_ text:String,_ v:[CGFloat],
+                                _ art:LocalSponsorArt,_ accent:CGColor,_ context:CGContext)->Bool {
+        let ink=surface == .cirrus
+          ? CGColor(srgbRed:245/255,green:248/255,blue:247/255,alpha:1)
+          : CGColor(srgbRed:16/255,green:36/255,blue:62/255,alpha:1)
+        guard let line=textLine(service == .x ? "@"+text:text,ink),
+              let layout=SponsorPaint.layout(service,surface,text:text,advance:CTLineGetTypographicBounds(line,nil,nil,nil)),
+              let outline=service == .github ? art.github:art.x else {return false}
+        let d=CGFloat(layout.diameter),group=CGFloat(layout.group),span=CGFloat(layout.span)
+        context.saveGState();defer {context.restoreGState()}
+        context.translateBy(x:v[0],y:v[1]);context.scaleBy(x:v[2]/6,y:v[3]);context.translateBy(x:-group/2,y:0)
+        context.saveGState()
+        if service == .x {context.translateBy(x:d/2,y:0);context.scaleBy(x:d,y:1)}
+        else {context.scaleBy(x:d/23,y:1/23);context.translateBy(x:-0.5,y:-12)}
+        let path=CGMutablePath()
+        for segment in outline {
+            let a=segment.values.map {CGFloat($0)}
+            switch segment.op {
+            case "M":path.move(to:CGPoint(x:a[0],y:a[1]))
+            case "L":path.addLine(to:CGPoint(x:a[0],y:a[1]))
+            case "C":path.addCurve(to:CGPoint(x:a[4],y:a[5]),control1:CGPoint(x:a[0],y:a[1]),control2:CGPoint(x:a[2],y:a[3]))
+            case "A":path.addRelativeArc(center:CGPoint(x:a[0],y:a[1]),radius:a[2],startAngle:a[3],delta:a[4])
+            case "Z":path.closeSubpath()
+            default:context.restoreGState();return false
+            }
+        }
+        context.setFillColor(ink);context.addPath(path);context.fillPath(using:.evenOdd);context.restoreGState()
+        if layout.showWord {
+            guard lettering("GitHub",[d+1.15,0,1.99,0.74,0],ink,context) else {return false}
+            context.setFillColor(accent);context.fill(CGRect(x:d+2.28,y:-0.42,width:0.056,height:0.84))
+        }
+        return lettering(layout.label,[group-span/2,0,span,0.76,0],ink,context)
+    }
+    private static func raster(_ ops:[AirlinerWingPaint.Command],width:Int=2048,art:LocalSponsorArt=LocalSponsorArt())->NSImage? {
         let w=width,h=AirlinerWingPaint.height
         guard let rgb=CGColorSpace(name:CGColorSpace.sRGB),
               let context=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
@@ -48,6 +87,9 @@ import TailfinCore
             context.setFillColor(color);context.setStrokeColor(color)
             func rect()->CGRect {CGRect(x:v[0],y:v[1],width:v[2],height:v[3])}
             switch op.kind {
+            case "github","x":
+                guard let text=op.text,let service=SponsorPaint.Service(rawValue:op.kind),
+                      sponsor(service,.airliner,text,v,art,color,context) else {return nil}
             case "glyph":
                 guard let text=op.text,let contours=PaintGlyph.polygons(text) else {return nil}
                 context.beginPath()
