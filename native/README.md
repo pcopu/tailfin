@@ -387,3 +387,9 @@ Open **Edit Paint** in the Hangar to select the original aircraft-specific paint
 
 Flight Hub > Flight has the original session-only **Simulation Rate** options (0.25×, 0.5×, 1×, 1.5×, 2×). The native live viewport matches the upstream elapsed-time clamp and pause rule; the flight integrator retains its own bounded timestep. Reset restores 1×; fixed-time showcase export is not rescaled. The Dot checked 110 clock cases against the original live viewport expression and 897 original localized menu strings. The AppKit picker was syntax-checked only.
 
+
+
+### Graphics layers
+
+Flight Hub > Graphics exposes the original shared Aircraft, Volumetric Clouds, Real-Earth Terrain and Weather Effects switches. They start enabled and are session-only. Aircraft/land visibility does not remove flight physics or local terrain streaming. Cloud visibility gates legacy raymarch and HDR work and invalidates cloud history; weather effects gates the HDR rain column and electrical effects separately. Clear-cloud thunderstorms can still encode depth and lightning on the opt-in HDR path; IMC electrical effects require active clouds. Thunder is cleared when disabled; the original IMC rain floor still applies independently inside the audio mixer. No separate ocean control is offered because the native terrain draw does not have a separate endless-ocean layer. Existing renderer and asset defaults are unchanged. Dot replay compares 768 pinned upstream combinations and four pass schedules; no Apple SDK or visual validation performed.
+

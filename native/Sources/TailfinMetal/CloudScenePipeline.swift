@@ -84,10 +84,17 @@ import TailfinCore
             // Do not bake disabled clouds. Reset queues so prior history is
             // invalid on re-enable; present the source scene unchanged.
             resetHistory()
+            var image=buffer.scene
+            if flashActive,let discharge,let flash {
+                try note(.depth)
+                try depth.encode(command:command,depth:buffer.depth,distance:buffer.distance,lens:SIMD2<Float>(camera.lens),near:Float(camera.near))
+                try note(.lightning)
+                image=try discharge.encode(command,image:image,distance:buffer.distance,view:camera,frame:flash)
+            }
             try note(.display)
             guard order.complete else {throw CloudRenderGraph.Issue.layout}
-            try targets.encodeDisplay(command:command,image:buffer.scene,drawable:drawable)
-            return Work(presentedLight:0,rawSerial:nil,cacheSerial:nil)
+            try targets.encodeDisplay(command:command,image:image,drawable:drawable)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,rawSerial:nil,cacheSerial:nil)
         }
         let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)

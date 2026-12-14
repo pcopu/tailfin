@@ -71,13 +71,14 @@ public struct FlightHubSettings {
     public var coverage:Double
     public var hud:Bool
     public var rate:Double
+    public var layers:FlightLayers
     public var effects,music:Double?
 
     public init(flight:FlightHandling,autopilot:Bool,flaps:Double,altitude:Double,camera:FlightCameraMode,
-                weather:Weather,daylight:Daylight,sun:SIMD2<Double>,coverage:Double,hud:Bool,effects:Double?,music:Double?,rate:Double=FlightPlaybackRate.standard) {
+                weather:Weather,daylight:Daylight,sun:SIMD2<Double>,coverage:Double,hud:Bool,effects:Double?,music:Double?,rate:Double=FlightPlaybackRate.standard,layers:FlightLayers = .init()) {
         self.flight=flight;self.autopilot=autopilot;self.flaps=flaps;self.altitude=altitude;self.camera=camera
         self.weather=weather;self.daylight=daylight;self.sun=sun;self.coverage=coverage;self.hud=hud
-        self.effects=effects;self.music=music;self.rate=rate
+        self.effects=effects;self.music=music;self.rate=rate;self.layers=layers
     }
     public mutating func changeDaylight(_ next:Daylight) {
         daylight=next;sun=next.anglesDegrees

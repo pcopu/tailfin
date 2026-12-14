@@ -1156,6 +1156,24 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--flight-layers-source") {
+    struct Row:Encodable {
+        let weather:String,coverage:Double,mask:Int,plan:FlightLayers.Plan
+        let hdr:[String],audioRain:Double
+    }
+    var rows=[Row]()
+    for weather in FlightHubSettings.weather {for coverage in [0.0,0.005,0.005001,0.51] {for mask in 0..<32 {
+        var layers=FlightLayers()
+        layers.aircraft=mask&1 != 0;layers.clouds=mask&2 != 0;layers.terrain=mask&4 != 0;layers.weatherEffects=mask&8 != 0
+        let plan=layers.plan(weather:weather,coverage:coverage,reduceFlashes:mask&16 != 0,rain:0.7)
+        let mix=FlightAudio.targets(aircraft:.light,mode:.cockpit,ias:120,rpm:1400,throttle:0.8,
+            bank:0,inCloud:0,weather:weather,rain:plan.rainInput,front:0)
+        let hdr=LiveHDRPolicy.stages(cloudy:plan.clouds,lightning:plan.electric && mask&16 == 0).map(\.rawValue)
+        rows.append(Row(weather:weather.rawValue,coverage:coverage,mask:mask,plan:plan,hdr:hdr,audioRain:mix.rain))
+    }}}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
 if CommandLine.arguments.contains("--live-hdr-plan") {
     precondition(LiveHDRPolicy.wantsExperimental(nil)==false)
     precondition(LiveHDRPolicy.wantsExperimental("legacy")==false)
@@ -1176,8 +1194,10 @@ if CommandLine.arguments.contains("--live-hdr-plan") {
     precondition(work.begin() == .legacy && !work.inFlight && !work.enabled)
     let cloudy:[LiveHDRPolicy.Stage]=[.scene,.bake,.depth,.raw,.resolve,.composite,.display]
     let clear:[LiveHDRPolicy.Stage]=[.scene,.display]
-    for (enabled,stages) in [(true,cloudy),(false,clear)] {
-        var cursor=LiveHDRPolicy.PassCursor(cloudy:enabled)
+    let lightning:[LiveHDRPolicy.Stage]=[.scene,.depth,.lightning,.display]
+    for (enabled,flash,stages) in [(true,false,cloudy),(false,false,clear),
+        (true,true,Array(cloudy.dropLast())+[.lightning,.display]),(false,true,lightning)] {
+        var cursor=LiveHDRPolicy.PassCursor(cloudy:enabled,lightning:flash)
         precondition(!cursor.append(.display))
         for stage in stages {precondition(cursor.append(stage))}
         precondition(cursor.complete && !cursor.append(.display))

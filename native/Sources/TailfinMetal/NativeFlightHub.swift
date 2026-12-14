@@ -14,6 +14,10 @@ import TailfinCore
     private let daylight=NSPopUpButton(frame:.zero,pullsDown:false),flashes=NSPopUpButton(frame:.zero,pullsDown:false)
     private let autopilot=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let level=NSButton(checkboxWithTitle:"",target:nil,action:nil),hud=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let aircraft=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let clouds=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let terrain=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let weatherFx=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private var labels:[(NSTextField,String)]=[],choices:[(NSPopUpButton,[String])]=[]
     private var toggleLabels:[(NSButton,String)]=[]
     private var readouts:[(NSSlider,NSTextField)]=[]
@@ -157,7 +161,12 @@ import TailfinCore
         tab("conditions",[row("sky.weather",weather),row("sky.time",daylight),row("sky.elevation",elevation),
                            row("sky.direction",azimuth),row("sky.cover",coverage),row("sky.reduce",flashes)])
         if original.effects != nil {tab("audio",[row("radio.effects",effects),row("radio.music",music)])}
-        var renderingControls:[NSView]=[hud,row("graphics.rendering",NSTextField(labelWithString:rendering))]
+        toggle(aircraft,"layers.aircraft",original.layers.aircraft)
+        toggle(clouds,"layers.clouds",original.layers.clouds)
+        toggle(terrain,"layers.terrain",original.layers.terrain)
+        toggle(weatherFx,"layers.weatherFx",original.layers.weatherEffects)
+        var renderingControls:[NSView]=[hud,row("graphics.rendering",NSTextField(labelWithString:rendering)),
+                                        label("graphics.layers"),aircraft,clouds,terrain,weatherFx]
         if tileCache != nil {renderingControls.append(NSButton(title:"Map cache…",target:self,action:#selector(manageCache)))}
         tab("graphics",renderingControls)
         if hasAlbum {tab("album",[label("tabs.album"),label("menu.photograph")])}
@@ -187,6 +196,8 @@ import TailfinCore
         }
         if coverage.doubleValue != original.coverage {next.coverage=min(0.95,max(0.05,(coverage.doubleValue*100).rounded()/100))}
         next.hud=hud.state == .on
+        next.layers.aircraft=aircraft.state == .on;next.layers.clouds=clouds.state == .on
+        next.layers.terrain=terrain.state == .on;next.layers.weatherEffects=weatherFx.state == .on
         if original.effects != nil {next.effects=effects.doubleValue;next.music=music.doubleValue}
         return .apply(next)
     }

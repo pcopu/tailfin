@@ -732,6 +732,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var keys = Set<String>()
     private var paused=false, showControls=true
     private var flightRate=FlightPlaybackRate.standard
+    private var layers=FlightLayers()
+    private var invalidateLayerHistory=false
     private let geoAnchor:GeoAnchor?
     private var courseStart:TimedCourse?,course:TimedCourse?
     private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
@@ -1019,7 +1021,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
                     altitude:flight.selectedAltitude,camera:camera.mode,weather:weather,daylight:daylight,
                     sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
-                    effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate)
+                    effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
                                          rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache)
                 do {
@@ -1030,6 +1032,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     case .apply(let next):
                         if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
                         handling=next.flight;flashOverride=nil;flightRate=next.rate
+                        if layers.clouds != next.layers.clouds {invalidateLayerHistory=true}
+                        if layers.weatherEffects && !next.layers.weatherEffects {
+                            flightSound?.clearThunder(stop:true);shutter.cancel()
+                        }
+                        layers=next.layers
                         flight.setAutopilot(next.autopilot)
                         flight.setFlaps(next.flaps)
                         if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
@@ -1148,7 +1155,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private var flashShutterAvailable:Bool {
-        stormVisual && hdrPolicy.enabled && !reducedFlashes && (weather == .thunderstorm || weather == .imcStorm)
+        stormVisual && hdrPolicy.enabled && layers.plan(weather:weather,coverage:flybyCoverage ?? 0.51,reduceFlashes:reducedFlashes,rain:0).shutter
     }
 
     private func resetFlight() {
@@ -1245,6 +1252,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let writer=showcaseWriter,!writer.ready {return}
         let captureIndex=showcaseWriter?.next
         guard !hdrPolicy.inFlight,!(hdrPolicy.enabled && hdr?.canEncode==false) else {return}
+        if invalidateLayerHistory {hdr?.resetHistory();invalidateLayerHistory=false}
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -1260,14 +1268,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
         last=now
         let axes=FlightKeyboard.axes(keys)
         let style=weather.style
-        let coverage=style.densityMultiplier>0 ? min(0.98,max(0.06,(flybyCoverage ?? 0.51)*style.coverageScale+style.coverageBias)) : 0
+        let rawCoverage=flybyCoverage ?? 0.51
+        let visible=layers.plan(weather:weather,coverage:rawCoverage,reduceFlashes:reducedFlashes,rain:style.rainIntensity)
+        let coverage=visible.clouds ? min(0.98,max(0.06,rawCoverage*style.coverageScale+style.coverageBias)) : 0
         let inCloud: Double
         if let originalCloudField {
             weatherTravel+=SIMD2(style.windX,style.windZ)*dt
             let sample=flight.position+SIMD3(weatherTravel.x,0,weatherTravel.y)
             inCloud=coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:heroPosition).w : 0
         } else {
-            inCloud=cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather)
+            inCloud=visible.clouds ? cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather) : 0
         }
         let point=SIMD2(flight.position.x,flight.position.z)
         prepareRollingTerrain(around:point,now:now)
@@ -1335,8 +1345,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             up=simd_cross(right,forward)
             fov=Float(pose.fovDegrees)
         }
-        let electrical = weather == .thunderstorm || weather == .imcStorm
-        let imc=weather == .imcStorm
+        let electrical=visible.electric
+        let imc=visible.imc
         var strike:SIMD3<Double>?
         if stormVisual || flightSound != nil {
             let velocity=flight.velocity
@@ -1358,7 +1368,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let listener=eye-body
             let front=max(0,Double(simd_dot(listener,ahead))/max(1,Double(simd_length(listener))))
             let mix=FlightAudio.targets(aircraft:profile,mode:camera.mode,ias:d.indicatedKnots,rpm:d.rpm,throttle:d.throttle,
-                bank:d.rollDegrees,inCloud:inCloud,weather:weather,rain:style.rainIntensity,front:front)
+                bank:d.rollDegrees,inCloud:inCloud,weather:weather,rain:visible.rainInput,front:front)
             let arrival=strike.map { center in
                 let offset=SIMD3<Float>(center)-eye
                 let pan=simd_dot(offset,right)/max(1,simd_length(offset))
@@ -1377,7 +1387,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
-            fog:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.densityMultiplier*style.extinctionSigma),Float(style.coverageBias)),
+            fog:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(visible.clouds ? style.densityMultiplier*style.extinctionSigma : 0),Float(style.coverageBias)),
             wind:SIMD4(Float(originalCloudField == nil ? style.windX : weatherTravel.x),
                        Float(originalCloudField == nil ? style.windZ : weatherTravel.y),Float(elapsed),Float(style.stormDarkening)),
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
@@ -1412,6 +1422,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentBytes(&zenith,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
             }
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+            if visible.terrain {
             encoder.setRenderPipelineState(land)
             encoder.setDepthStencilState(depth)
             encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
@@ -1421,7 +1432,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.setFragmentTexture(oldSurface?.color ?? surface?.color ?? terrainPlaceholder,index:6)
             encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
-            if !cockpit, let aircraftBuffer, let aircraftPipeline=modelPipeline {
+            }
+            if visible.aircraft,!cockpit, let aircraftBuffer, let aircraftPipeline=modelPipeline {
                 let yaw=Float(flight.yaw), pitch=Float(flight.pitch), bank=Float(flight.bank)
                 let f=SIMD3<Float>(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
                 let r=SIMD3<Float>(cos(yaw),0,-sin(yaw)), u=simd_cross(r,f)
@@ -1466,13 +1478,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let detailField=originalCloudField,travel=weatherTravel,hero=heroPosition
             let transient:LightningMetal.Frame?=lightningCell.map { cell in
                 LightningMetal.Frame(cell:cell,flash:thunder.state,reduced:reducedFlashes,imc:imc,density:{ p in
-                    guard let detailField else {return 0}
+                    guard visible.clouds,let detailField else {return 0}
                     let sample=p+SIMD3(travel.x,0,travel.y)
                     return detailField.sample(sample,style:style,coverage:coverage,hero:hero).w
                 })
             }
             let settings=CloudRenderGraph.Conditions(weather:weather,daylight:daylight,solarOverride:flybySun,
-                coverage:flybyCoverage ?? 0.51,visible:true,cockpit:cockpit,weatherEffects:true,inCloud:inCloud,
+                coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:inCloud,
                 wind:weatherTravel,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
                 portPosition:.zero,starboardPosition:.zero,lightning:transient?.intensity ?? 0,strobe:0,wingLights:0)
             do {

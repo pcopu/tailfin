@@ -7,7 +7,7 @@ public struct LiveHDRPolicy:Sendable {
         case scene,bake,depth,raw,resolve,composite,lightning,display
     }
     public static func stages(cloudy:Bool,lightning:Bool=false)->[Stage] {
-        cloudy ? [.scene,.bake,.depth,.raw,.resolve,.composite]+(lightning ? [.lightning] : [])+[.display] : [.scene,.display]
+        cloudy ? [.scene,.bake,.depth,.raw,.resolve,.composite]+(lightning ? [.lightning] : [])+[.display] : (lightning ? [.scene,.depth,.lightning,.display] : [.scene,.display])
     }
     public struct PassCursor:Sendable {
         private let required:[Stage]

@@ -9,7 +9,10 @@ public struct FlightAtmosphere:Sendable {
     public init(weather:Weather,cloudsVisible:Bool,weatherEffects:Bool,cockpit:Bool,rawCoverage:Double,
                 altitude:Double,sunElevation:Double) {
         let s=weather.style, h=max(0,altitude)
-        enabled=cloudsVisible && weather != .skyClear && rawCoverage>0.005
+        var layers=FlightLayers()
+        layers.clouds=cloudsVisible;layers.weatherEffects=weatherEffects
+        let plan=layers.plan(weather:weather,coverage:rawCoverage,reduceFlashes:false,rain:s.rainIntensity)
+        enabled=plan.clouds
         density=enabled ? s.densityMultiplier : 0
         sigma=s.extinctionSigma
         nearStart=cockpit ? 3.4 : 14.8
@@ -20,7 +23,7 @@ public struct FlightAtmosphere:Sendable {
         skyCover=s.overcastMix*occlusion
         sunVisibility=s.sunVisibility+(1-s.sunVisibility)*exposure
         imc=enabled ? s.imcCoreStrength : 0
-        rain=enabled && weatherEffects ? s.rainIntensity : 0
+        rain=plan.rainColumn ? s.rainIntensity : 0
         horizonDip=sqrt(2*h/6371000)
         palette=SkyLighting(elevation:sunElevation,altitude:h,overcast:skyCover,storm:s.stormDarkening*occlusion,
                             sunScale:s.sunIntensityScale+(1.03-s.sunIntensityScale)*exposure,
