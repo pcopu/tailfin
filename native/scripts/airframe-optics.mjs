@@ -86,6 +86,9 @@ try {
    fixture(d=>{if(key==='node')d.nodes[5].name='MFD_Nav_Screen';else d.materials[5].name='Mat_CockpitScreenMFD';});
    assert.equal(JSON.parse(execFileSync(shell,[...inspect,'--experimental']))[5].mfd,true);
  }
+ fixture(d=>d.materials[5].name='Readout');
+ assert.deepEqual(JSON.parse(execFileSync(shell,[...inspect,'--experimental'])).map(v=>v.airbusReadout),
+                  [false,false,false,false,false,true,true]);
  for(const change of [
    d=>d.materials[5].alphaMode='BLEND',
    d=>delete d.meshes[3].primitives[0].attributes.TEXCOORD_0,

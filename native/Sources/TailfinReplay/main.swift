@@ -1712,3 +1712,19 @@ if CommandLine.arguments.contains("--cirrus-radar-source") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
+
+if CommandLine.arguments.contains("--airbus-readout-source") {
+    struct Row:Encodable {let values:[String];let refresh:Bool;let gain:Double}
+    var cadence=AirbusReadout(),rows=[Row]()
+    for i in 0..<160 {
+        let time=Double(i<80 ? i : i-80)*0.019
+        let heading=(Double(i)*3.141).truncatingRemainder(dividingBy:360)
+        let v=AirbusReadout.values(heading:heading,ias:Double(i)*2.7,selectedMeters:Double(i)*66.2,verticalFeet:Double(i)*88.8-6500)!
+        rows.append(Row(values:v,refresh:cadence.shouldRefresh(time),gain:AirbusReadout.gain(sun:Double(i%70-40))))
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+if CommandLine.arguments.contains("--airbus-readout-rgba") {
+    let v=AirbusReadout.values(heading:275,ias:214,selectedMeters:10_000,verticalFeet:1100)!
+    FileHandle.standardOutput.write(Data(AirbusReadout.render(values:v,autopilot:true)!));exit(0)
+}
