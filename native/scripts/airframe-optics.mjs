@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {stripTypeScriptTypes as types} from 'node:module';
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const get=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
+const src=p=>types(get(p).replace(/^import [^]*?;\s*$/gm,'')).replaceAll('export ','');
+class Material {constructor(m){Object.assign(this,{name:m.name||'',emissiveIntensity:m.extensions?.KHR_materials_emissive_strength?.emissiveStrength??1,opacity:1});}}
+class Mesh {constructor(n,m){this.name=n;this.material=m;this.rotation={x:0,y:0,z:0,clone(){return {...this}},set(x,y,z){Object.assign(this,{x,y,z});}};}}
+const three={Mesh,MeshStandardMaterial:Material,MathUtils:{clamp:(v,a,b)=>Math.max(a,Math.min(v,b))}};
+const bind=new Function('THREE','isMesh',[
+  'src/config/cirrus-nodes.ts','src/aircraft/navigation-lights.ts','src/aircraft/models/sr22t/animation.ts',
+].map(src).join('\n')+';return bindCirrusControls;')(three,o=>o instanceof Mesh);
+const actualMaterials=[
+ {name:'Mat_PropBlade',alphaMode:'BLEND'},{name:'Mat_PropBlur',alphaMode:'BLEND',pbrMetallicRoughness:{baseColorTexture:{index:0}}},
+ {name:'Mat_NavWhite',emissiveFactor:[.5,.25,.125],extensions:{KHR_materials_emissive_strength:{emissiveStrength:0}}},
+ {name:'Mat_NavGreen',emissiveFactor:[0,.5,0],emissiveTexture:{index:0},extensions:{KHR_materials_emissive_strength:{emissiveStrength:2.5}}},
+ {name:'Mat_LandingBeam',emissiveFactor:[1,.5,0],extensions:{KHR_materials_emissive_strength:{emissiveStrength:.25}}},
+ {name:'Generic',emissiveFactor:[.25,.25,.25]},
+];
+const entries=[['Prop_Hub',0],['Prop_BlurDisk',1],['NavLight_Tail',2],['NavLight_Stbd',3],['LandingLight_L',4],['Panel',5],['LandingLight_R',5]];
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==','base64');
+const root=mkdtempSync(join(tmpdir(),'tailfin-optics-')),file=join(root,'plane.glb');
+function fixture(change=()=>{}){
+ const geometry=Buffer.alloc(96);
+ [0,0,0,1,0,0,0,1,0,0,0,1,0,0,1,0,0,1,0,0,1,0,0,1].forEach((v,i)=>geometry.writeFloatLE(v,i*4));
+ const bin=Buffer.concat([geometry,png,Buffer.alloc((4-png.length%4)%4)]);
+ const d={asset:{version:'2.0'},scene:0,scenes:[{nodes:entries.map((_,i)=>i)}],
+  nodes:entries.map(([name],mesh)=>({name,mesh})),meshes:entries.map(([,material])=>({primitives:[{material,attributes:{POSITION:0,NORMAL:1,TEXCOORD_0:2}}]})),
+  materials:structuredClone(actualMaterials),buffers:[{byteLength:bin.length}],
+  bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:36},
+               {buffer:0,byteOffset:72,byteLength:24},{buffer:0,byteOffset:96,byteLength:png.length}],
+  images:[{bufferView:3,mimeType:'image/png'}],textures:[{source:0}],extensionsRequired:['KHR_materials_emissive_strength'],
+  accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3'},{bufferView:1,componentType:5126,count:3,type:'VEC3'},
+    {bufferView:2,componentType:5126,count:3,type:'VEC2'}]};
+ change(d);
+ let s=JSON.stringify(d);while(s.length%4)s+=' ';
+ const h=Buffer.alloc(20),b=Buffer.alloc(8);
+ h.writeUInt32LE(0x46546c67,0);h.writeUInt32LE(2,4);h.writeUInt32LE(28+s.length+bin.length,8);
+ h.writeUInt32LE(s.length,12);h.writeUInt32LE(0x4e4f534a,16);
+ b.writeUInt32LE(bin.length,0);b.writeUInt32LE(0x004e4942,4);
+ writeFileSync(file,Buffer.concat([h,Buffer.from(s),b,bin]));
+}
+const shell='native/.build/debug/TailfinMetal',inspect=['--inspect-airframe-optics',file];
+try {
+ fixture();
+ const entriesActual=JSON.parse(execFileSync(shell,[...inspect,'--experimental']));
+ assert.deepEqual(entriesActual.map(v=>[v.prop,v.lamp,v.propImage,v.emissiveImage]),[
+   [1,0,false,false],[2,0,true,false],[0,1,false,false],[0,2,false,true],[0,3,false,false],[0,3,false,false],[0,3,false,false]]);
+ const originalMaterials=actualMaterials.map(x=>new Material(x)),meshes=entries.map(([n,id])=>new Mesh(n,originalMaterials[id]));
+ const original=bind({traverse:cb=>meshes.forEach(cb)});
+ const results=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--airframe-optics-effect-values',file]));
+ assert.equal(results.length,96);
+ for(const [i,row] of results.entries()){
+   original({dt:1/60,elapsed:i*.019,rpm:i*167%3100,throttle:.54,flapsActual:(i%7)/6,aileronDeflection:0,elevatorDeflection:0,
+     rudderDeflection:0,weather:['sky-clear','imc-storm','overcast-rain','thunderstorm'][i%4],cameraMode:i%2?'wing':'cockpit'});
+   row.forEach(([a,lamp],j)=>{
+     const m=meshes[j].material;
+     assert(Math.abs(a-m.opacity)<1e-6);assert(Math.abs(lamp-m.emissiveIntensity)<1e-6);
+   });
+ }
+ assert.notEqual(spawnSync(shell,inspect).status,0);
+ fixture(d=>{d.extensionsRequired=[];d.materials.slice(0,2).forEach(m=>m.alphaMode='OPAQUE');});
+ assert(JSON.parse(execFileSync(shell,inspect)).every(v=>v.lamp===0&&v.prop===0&&v.emission.every(x=>x===0)));
+ for(const change of [
+   d=>d.materials[5].alphaMode='BLEND',
+   d=>delete d.meshes[3].primitives[0].attributes.TEXCOORD_0,
+   d=>d.materials[4].emissiveFactor=[-1,0,0],
+   d=>d.materials[4].extensions.KHR_materials_emissive_strength.emissiveStrength=1000,
+   d=>d.images[0].uri='elsewhere.png',
+   d=>d.extensionsRequired.push('UNKNOWN_EXTENSION')
+ ]){
+   fixture(change);assert.notEqual(spawnSync(shell,[...inspect,'--experimental']).status,0);
+ }
+ console.log('Aircraft optics: 96 pinned frames / 1,344 surface opacity/emissive values, both prop surfaces, shared-material lighting and six malformed/unsupported fixture refusals.');
+}finally{rmSync(root,{recursive:true,force:true});}

@@ -20,7 +20,9 @@ public struct AirframeMesh: Sendable {
         public let paint:Int?
         public let cutoff:Float?
         public let decal:Bool
+        public var optics:AirframeOptics.Binding
         let node:Int
+        let material:Int?
     }
     public struct LocalPaint:Decodable,Sendable {
         public struct Finish:Codable,Sendable {
@@ -93,8 +95,11 @@ public struct AirframeMesh: Sendable {
                 let baseColorFactor:[Float]?
                 let baseColorTexture:TextureInfo?
             }
+            struct Emission:Decodable {let emissiveStrength:Float?}
+            struct Extensions:Decodable {let KHR_materials_emissive_strength:Emission?}
             let name:String?
             let pbrMetallicRoughness:PBR?
+            let emissiveFactor:[Float]?,emissiveTexture:PBR.TextureInfo?,extensions:Extensions?
             let alphaMode:String?,alphaCutoff:Float?
         }
         struct Image:Decodable {let uri,mimeType:String?;let bufferView:Int?}
@@ -177,7 +182,7 @@ public struct AirframeMesh: Sendable {
         }
     }
 
-    public static func read(file:URL,finish:AircraftFinish?=nil)throws -> AirframeMesh {
+    public static func read(file:URL,finish:AircraftFinish?=nil,optics:Bool=false)throws -> AirframeMesh {
         guard file.isFileURL else {throw Issue.format}
         let props=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard props.isRegularFile==true,props.isSymbolicLink != true,
@@ -186,10 +191,10 @@ public struct AirframeMesh: Sendable {
         defer {try? f.close()}
         let bytes=try f.read(upToCount:size+1) ?? Data()
         guard bytes.count==size else {throw Issue.format}
-        return try AirframeMesh(data:bytes,finish:finish)
+        return try AirframeMesh(data:bytes,finish:finish,optics:optics)
     }
 
-    public init(data: Data,finish:AircraftFinish?=nil) throws {
+    public init(data: Data,finish:AircraftFinish?=nil,optics:Bool=false) throws {
         guard data.count >= 28, data.count <= 32*1024*1024 else { throw Issue.limits }
         let data=Array(data)
         func word(_ offset: Int,_ width: Int=4) -> UInt32 {
@@ -205,7 +210,8 @@ public struct AirframeMesh: Sendable {
         let d=try JSONDecoder().decode(Document.self,from:header)
         sealedPaint=(try? JSONDecoder().decode(LocalAssetEnvelope.self,from:header))?.extras?.tailfinLocalFinish
         if d.extensionsRequired?.contains("KHR_draco_mesh_compression")==true { throw Issue.compression }
-        guard d.extensionsRequired?.isEmpty != false, d.buffers.count==1, d.buffers[0].uri==nil,
+        let extensionSet=Set(d.extensionsRequired ?? [])
+        guard extensionSet.isSubset(of:optics ? ["KHR_materials_emissive_strength"] : []), d.buffers.count==1, d.buffers[0].uri==nil,
               (0...binLength).contains(d.buffers[0].byteLength), d.nodes.count<=2048 else { throw Issue.format }
 
         func at<T>(_ array: [T],_ index: Int) throws -> T {
@@ -298,15 +304,17 @@ public struct AirframeMesh: Sendable {
                         color=SIMD4(tint,factor[3]);finishAccents+=1
                     } else {color=SIMD4(factor[0],factor[1],factor[2],factor[3])}
                     let alpha=material?.alphaMode ?? "OPAQUE"
+                    let prop=optics ? AirframeOptics.prop(node:node.name,material:material?.name) : .none
+                    let lamp=optics ? AirframeOptics.lamp(node:node.name,material:material?.name) : .none
                     let cutoff=alpha=="MASK" ? (material?.alphaCutoff ?? 0.5) : nil
                     let decal=alpha=="BLEND" && ["GitHub_livery","X_livery"].contains(material?.name ?? "")
                     if decal {
                         guard factor[3]==Float(0.94),material?.pbrMetallicRoughness?.baseColorTexture != nil
                         else {throw Issue.geometry}
                     }
-                    guard alpha=="OPAQUE" || alpha=="MASK" || decal,cutoff.map({(0...1).contains($0)}) ?? true
+                    guard alpha=="OPAQUE" || alpha=="MASK" || decal || (alpha=="BLEND" && prop != .none),cutoff.map({(0...1).contains($0)}) ?? true
                     else {throw Issue.geometry}
-                    var uv:Slice?,imageIndex:Int?
+                    var uv:Slice?,imageIndex:Int?,emissionIndex:Int?
                     if let info=material?.pbrMetallicRoughness?.baseColorTexture {
                         guard (info.texCoord ?? 0)==0,info.extensions?.isEmpty != false,
                               let index=part.attributes["TEXCOORD_0"] else {throw Issue.geometry}
@@ -316,8 +324,28 @@ public struct AirframeMesh: Sendable {
                         guard slice.count==positions.count else {throw Issue.geometry}
                         uv=slice;imageIndex=try texture(info.index)
                     }
+                    var binding=AirframeOptics.Binding.inert
+                    if optics {
+                        if let info=material?.emissiveTexture {
+                            guard (info.texCoord ?? 0)==0,info.extensions?.isEmpty != false,
+                                  let index=part.attributes["TEXCOORD_0"] else {throw Issue.geometry}
+                            if uv==nil {
+                                let t=try at(d.accessors,index)
+                                let s=try access(index,type:"VEC2",dimensions:2,kinds:[5121,5123,5126],normalized:t.componentType != 5126)
+                                guard s.count==positions.count else {throw Issue.geometry}
+                                uv=s
+                            }
+                            emissionIndex=try texture(info.index)
+                        }
+                        let glow=material?.emissiveFactor ?? [0,0,0]
+                        let strength=material?.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1
+                        guard glow.count==3,glow.allSatisfy({(0...1).contains($0)}),(0...64).contains(strength) else {throw Issue.geometry}
+                        binding=AirframeOptics.Binding(prop:prop,lamp:lamp,emission:SIMD3(glow[0],glow[1],glow[2]),
+                            baseIntensity:strength,emissionMap:emissionIndex)
+                    }
                     guard surfaces.count<4096 else {throw Issue.limits}
-                    surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,node:i))
+                    surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
+                                            optics:binding,node:i,material:part.material))
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3
@@ -415,6 +443,20 @@ public struct AirframeMesh: Sendable {
         if anchors.count==1,let point=restWorld[anchors[0]]?.origin,
            [point.x,point.y,point.z].allSatisfy({$0.isFinite && abs($0)<500}) {pilotEye=point}
         else {pilotEye=nil}
+        if optics {
+            var shared=[Int:AirframeOptics.Lamp]()
+            for surface in surfaces {if let material=surface.material {
+                let prior=shared[material] ?? .none
+                if surface.optics.lamp.rawValue>prior.rawValue {shared[material]=surface.optics.lamp}
+            }}
+            for i in surfaces.indices {
+                if let id=surfaces[i].material,let lamp=shared[id] {
+                    let old=surfaces[i].optics
+                    surfaces[i].optics=AirframeOptics.Binding(prop:old.prop,lamp:lamp,emission:old.emission,
+                        baseIntensity:old.baseIntensity,emissionMap:old.emissionMap)
+                }
+            }
+        }
         vertices=out;self.paints=paints;self.surfaces=surfaces;appliedFinishAccents=finishAccents
         clips=parsed;restNodes=nodeTransforms.map {$0 ?? identity}
         self.restWorld=restWorld;self.parents=parents;nodeOrder=order

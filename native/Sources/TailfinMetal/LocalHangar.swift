@@ -95,13 +95,13 @@ struct LocalHangar {
                 choices:list,selected:list.first(where:{$0.finish.matching(desired)})?.id,savedFinish:desired)
         }
     }
-    func board(profile:FlightAirframe,id:String)throws -> Board {
+    func board(profile:FlightAirframe,id:String,optics:Bool=false)throws -> Board {
         guard let choice=try choices(profile).first(where:{$0.id==id}) else {throw Issue.unavailable}
         let image=try HangarFinishes.read(choice.path,cap:32*1024*1024)
         if let bytes=choice.bytes {
             guard image.count==bytes,LocalDigest.sha256(image)==choice.id else {throw Issue.integrity}
         }
-        let parsed=try AirframeMesh(data:image)
+        let parsed=try AirframeMesh(data:image,optics:optics)
         if choice.bytes != nil {
             guard let stamp=parsed.sealedPaint,stamp.source==Self.source,stamp.aircraft==HangarFinishes.id(profile),
                   stamp.bound==choice.bound,stamp.unbound==choice.unbound,

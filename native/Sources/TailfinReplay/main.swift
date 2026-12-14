@@ -1158,6 +1158,19 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--airframe-optics-effect-values" {
+    let model=try AirframeMesh.read(file:URL(fileURLWithPath:CommandLine.arguments[2]),optics:true)
+    var controls=AirframeControls(),samples=[[[Float]]]()
+    for i in 0..<96 {
+        let weather=[Weather.skyClear,.imcStorm,.overcastRain,.thunderstorm][i%4]
+        let controlsInput=AirframeControls.Input(dt:1.0/60,elapsed:Double(i)*0.019,rpm:Double(i*167%3100),
+            throttle:0.54,flaps:Double(i%7)/6,aileron:0,elevator:0,rudder:0,weather:weather,camera:i%2==0 ? .cockpit : .wing)
+        let optics=controls.step(controlsInput)
+        samples.append(model.surfaces.map {s in [s.optics.opacity(optics),s.optics.intensity(optics)]})
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(samples));exit(0)
+}
+
 if CommandLine.arguments.contains("--wing-light-source") {
     struct Row:Encodable {
         let aircraft:String?,position:SIMD3<Double>,rotation:SIMD4<Double>,elapsed:Double,light:WingLighting

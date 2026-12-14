@@ -18,7 +18,7 @@ public struct AirframeControls:Sendable {
     }
     public private(set) var shaft=0.0,blur=0.0
     public init() {}
-    public mutating func step(_ i:Input)->Effects {
+    public mutating func step(_ i:Input,allowFlashes:Bool=true)->Effects {
         let omega=(i.rpm/60)*Double.pi*2
         if omega.isFinite,i.dt.isFinite {
             shaft=(shaft+omega*i.dt).truncatingRemainder(dividingBy:Double.pi*2)
@@ -27,7 +27,7 @@ public struct AirframeControls:Sendable {
         let fade=max(0,min(1,(i.rpm-900)/650)),norm=max(0,min(1,(i.rpm-800)/1750))
         let cockpit=i.camera == .cockpit
         let cycle=i.elapsed.truncatingRemainder(dividingBy:1.35)
-        let strobe=(0..<0.055).contains(cycle) || (0.12..<0.175).contains(cycle)
+        let strobe=allowFlashes && ((0..<0.055).contains(cycle) || (0.12..<0.175).contains(cycle))
         let imc=i.weather == .imcStorm
         return Effects(bladeOpacity:1-fade*(1-(cockpit ? 0.006 : 0.025)),
             blurOpacity:fade*(0.22+norm*((cockpit ? 0.31 : 0.78)-0.22)),

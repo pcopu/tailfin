@@ -10,6 +10,10 @@ import UniformTypeIdentifiers
         let decal:Bool
         let texture:MTLTexture
         let sampler:MTLSamplerState
+        let emissionMap:MTLTexture
+        let emissionSampler:MTLSamplerState
+        let optics:AirframeOptics.Binding
+        let center:SIMD3<Float>
         /// texture-present and cutoff (negative means opaque).
         let options:SIMD2<Float>
     }
@@ -27,7 +31,8 @@ import UniformTypeIdentifiers
         let pixel:[UInt8]=[255,255,255,255]
         pixel.withUnsafeBytes {white.replace(region:MTLRegionMake2D(0,0,1,1),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:4)}
         guard let model else {
-            return [Draw(start:0,count:count,decal:false,texture:white,sampler:whiteSampler,options:SIMD2(0,-1))]
+            return [Draw(start:0,count:count,decal:false,texture:white,sampler:whiteSampler,emissionMap:white,
+                         emissionSampler:whiteSampler,optics:.inert,center:.zero,options:SIMD2(0,-1))]
         }
 
         let driver=MTKTextureLoader(device:gpu)
@@ -55,7 +60,19 @@ import UniformTypeIdentifiers
         }
         return model.surfaces.map { surface in
             let selected=surface.paint.map {images[$0]}
+            let emission=surface.optics.emissionMap.map {images[$0]}
+            var center=SIMD3<Float>.zero
+            if surface.optics.prop != .none && surface.count>0 {
+                var lo=model.vertices[surface.start].position,hi=lo
+                for i in surface.start..<(surface.start+surface.count) {
+                    let p=model.vertices[i].position
+                    lo=SIMD3(min(lo.x,p.x),min(lo.y,p.y),min(lo.z,p.z))
+                    hi=SIMD3(max(hi.x,p.x),max(hi.y,p.y),max(hi.z,p.z))
+                }
+                center=(lo+hi)*0.5
+            }
             return Draw(start:surface.start,count:surface.count,decal:surface.decal,texture:selected?.0 ?? white,sampler:selected?.1 ?? whiteSampler,
+                        emissionMap:emission?.0 ?? white,emissionSampler:emission?.1 ?? whiteSampler,optics:surface.optics,center:center,
                         options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1))
         }
     }

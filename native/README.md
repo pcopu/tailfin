@@ -441,3 +441,9 @@ The optional HDR precipitation path now stages the original 112 cloud-vapor wisp
 
 With experimental HDR, `--wing-light-spill experimental` drives the original Cirrus and Airbus tip locations, navigation light spill, and 1.35-second strobe envelope in cloud shading, rain, vapor, and cockpit glass. Native reduced-flash preference suppresses the pulse, retaining steady navigation light. 5,040 pinned fleet/body transforms and strobe boundary cases passed on the Dot. This does not animate GLB emissive surfaces or claim Apple visual/performance acceptance; normal renderer behavior is unchanged.
 
+
+
+### Experimental aircraft optics
+
+Supply your own local aircraft GLB (directly or through the local Hangar), enable its source rig with `--airframe-rig enabled`, and opt in with `--airframe-optics experimental`. Named Cirrus prop blades and blur disk use the original RPM and cockpit opacity rules, alpha blending without a depth write, and the slower opposite-sense blur motion from the rig. The disk needs an embedded authored texture; it is not replaced with a solid disc. Named navigation, tail and landing lamps use the original material groups and gains, with bounded optional GLB emissive factor/strength/texture inputs. Reduced-flash preference suppresses dynamic pulses; other material responses remain. The scope is source optical controls on the existing native material renderer, not a full Three PBR/canopy/cockpit match. `--inspect-airframe-optics FILE.glb --experimental` prints the admitted material roles. Dot checks matched 1,344 opacity/emissive values from the original rig and verified shared materials, opt-in-only named BLEND, embedded image handling and six rejection paths. Apple GPU compilation, blending and actual source-aircraft appearance remain unverified.
+
