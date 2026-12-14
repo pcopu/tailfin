@@ -1661,3 +1661,13 @@ if CommandLine.arguments.contains("--cirrus-avionics-oracle") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
+
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-pfd-rgba" {
+    let variant=CommandLine.arguments[2]
+    guard ["level","turn","ocean"].contains(variant) else {exit(2)}
+    let flat=variant != "turn"
+    let f=FlightInstruments(positionY:flat ? 2000 : 5678,groundY:0,speedMPS:flat ? 42 : 35,climbMPS:flat ? 0 : 10,
+        yaw:0,pitch:flat ? 0 : 0.2,roll:flat ? 0 : -0.52,throttle:0.8,rpm:2000,baseLoad:1,load:1,flaps:0)
+    guard let rgba=CirrusPFD.render(.init(f,ocean:variant=="ocean")) else {exit(2)}
+    FileHandle.standardOutput.write(Data(rgba));exit(0)
+}

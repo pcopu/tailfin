@@ -76,6 +76,12 @@ try {
  fixture(d=>d.materials[5].name='Mat_CockpitBacklight');
  assert.deepEqual(JSON.parse(execFileSync(shell,[...inspect,'--experimental'])).map(v=>v.backlight),
                   [false,false,false,false,false,true,true]);
+ for(const key of ['node','material']){
+   fixture(d=>{if(key==='node')d.nodes[5].name='MFD_PFD_Screen';else d.materials[5].name='Mat_CockpitScreenPFD';});
+   assert.equal(JSON.parse(execFileSync(shell,[...inspect,'--experimental']))[5].pfd,true);
+   fixture(d=>{d.nodes[5].name='MFD_PFD_Screen';delete d.meshes[5].primitives[0].attributes.TEXCOORD_0;});
+   assert.equal(JSON.parse(execFileSync(shell,[...inspect,'--experimental']))[5].pfd,false);
+ }
  for(const change of [
    d=>d.materials[5].alphaMode='BLEND',
    d=>delete d.meshes[3].primitives[0].attributes.TEXCOORD_0,
