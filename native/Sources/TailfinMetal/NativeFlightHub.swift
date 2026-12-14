@@ -5,7 +5,7 @@ import TailfinCore
 /// The subset of upstream Flight Menu controls backed by the native flight.
 @MainActor final class NativeFlightHub:NSObject {
     enum Result {
-        case cancel,apply(FlightHubSettings),album
+        case cancel,apply(FlightHubSettings),album,atlas
     }
     private let box=NSAlert(),tabs=NSTabView(),language=NSPopUpButton(frame:.zero,pullsDown:false)
     private let trim=NSPopUpButton(frame:.zero,pullsDown:false),flaps=NSPopUpButton(frame:.zero,pullsDown:false)
@@ -27,14 +27,15 @@ import TailfinCore
     private let preferred=Locale.preferredLanguages
     private let original:FlightHubSettings
     private let heavy:Bool
-    private let hasAlbum:Bool
+    private let hasAlbum,hasAtlas:Bool
+    private var atlasButton:NSButton?,albumButton:NSButton?
     private let rendering:String
     private let quality:FlightQuality.Controller?
     private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
 
-    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false) {
-        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean
+    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false) {
+        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
         azimuth=NSSlider(value:draft.sun.y,minValue:0,maxValue:359,target:nil,action:nil)
@@ -101,7 +102,7 @@ import TailfinCore
         language.item(at:0)?.title=t("language.system")
         box.messageText=t("menu.settings")
         box.buttons.first?.title=t("menu.return")
-        if hasAlbum,box.buttons.count>2 {box.buttons[2].title=t("tabs.album")}
+        atlasButton?.title=t("tabs.atlas");albumButton?.title=t("tabs.album")
         for (l,key) in labels {l.stringValue=t(key)}
         for (b,key) in toggleLabels {b.title=t(key)}
         for (p,keys) in choices {
@@ -143,7 +144,8 @@ import TailfinCore
         box.messageText=t("menu.settings")
         box.addButton(withTitle:t("menu.return"))
         box.addButton(withTitle:"Cancel")
-        if hasAlbum {box.addButton(withTitle:t("tabs.album"))}
+        if hasAtlas {atlasButton=box.addButton(withTitle:t("tabs.atlas"))}
+        if hasAlbum {albumButton=box.addButton(withTitle:t("tabs.album"))}
         let mode=FlightHandling.Response.allCases
         choose(trim,mode.map {"response."+$0.rawValue},mode.firstIndex(of:original.flight.turnResponse) ?? 1)
         let flapsValues=[0.0,0.5,1.0]
@@ -192,7 +194,10 @@ import TailfinCore
         outer.orientation = .vertical;outer.alignment = .leading;outer.spacing=10
         outer.frame.size=outer.fittingSize;box.accessoryView=outer;changedLanguage()
         let result=box.runModal()
-        if result == .alertThirdButtonReturn && hasAlbum {return .album}
+        if let atlasButton,let slot=box.buttons.firstIndex(where:{$0 === atlasButton}),
+           result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .atlas}
+        if let albumButton,let slot=box.buttons.firstIndex(where:{$0 === albumButton}),
+           result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .album}
         guard result == .alertFirstButtonReturn,
               let mode=mode[safe:trim.indexOfSelectedItem],let wing=flapsValues[safe:flaps.indexOfSelectedItem],
               let camera=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1),

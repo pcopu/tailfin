@@ -394,6 +394,18 @@ if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--c
     }
 }
 
+if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-live-atlas" {
+    do {
+        let a=CommandLine.arguments
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:a[2],isDirectory:true))
+        guard let start=TerrainStart.parse(a[3]),let frame=FlightPlaceCode.decodeFrame(a[4]),
+              let profile=FlightAirframe(rawValue:a[5]) else {throw LocalAtlas.Issue.invalid}
+        let snapshot=try await input.initial(start).surface
+        let prepared=try LiveAtlasPreflight.prepare(frame,profile:profile,anchor:input.anchor,mesh:snapshot.mesh)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(prepared.report(frame)));print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--inspect-airframe-optics" {
     do {
         let a=CommandLine.arguments
@@ -942,12 +954,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
-    private let surfaceInput:LocalSurfaceInput?,initialSurface:SurfaceMetal?
+    private let surfaceInput:LocalSurfaceInput?
+    private var initialSurface:SurfaceMetal?
     private let terrainPlaceholder:MTLTexture
     private var surface:SurfaceMetal?,oldSurface:SurfaceMetal?,surfaceBlend:SurfaceTransition?,surfaceStart=0.0
     private var worldTask:Task<Void,Never>?,worldStatus=""
     private var mesh: GroundMesh?
-    private let initialMesh:GroundMesh?
+    private var initialMesh:GroundMesh?
     private var initialSamples:MTLBuffer?
     private var resetGeneration=0
     private let terrainStream:TerrainStream?
@@ -983,7 +996,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let opening=try TimedCourse(configuration:configuration,start:.init(lat:position.x,lon:position.y))
         courseStart=opening;course=opening
     }
-    private let openingFlyby:PreparedFlyby?
+    private var openingFlyby:PreparedFlyby?
+    fileprivate var flightAtlas:LocalAtlas?,flightAtlasState:URL?
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let flightSound:FlightAudioMetal?
     private var thunder=FlightThunder.Clock()
@@ -1259,10 +1273,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
                                          rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
-                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean)
+                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil)
                 do {
                     switch menu.run() {
                     case .cancel: break
+                    case .atlas: try openLiveAtlas()
                     case .album:
                         if let album,let path=try LocalPhotoHandoff(album:album).run(){photoStatus="\nSaved "+path.lastPathComponent}
                     case .apply(let next):
@@ -1377,6 +1392,31 @@ private final class FlightView: MTKView, MTKViewDelegate {
         keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
         photoStatus="\nRevisited photo location · camera controls restored"
         return true
+    }
+
+    /// Modal caller owns pause/key restoration. No provider is opened or
+    /// terrain buffer replaced; the existing scene survives a no-coverage choice.
+    private func openLiveAtlas()throws {
+        guard let flightAtlas,let anchor=geoAnchor else {throw LocalAtlas.Issue.terrain}
+        let state=try flightAtlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
+        guard let (place,mode)=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState) else {return}
+        if let file=flightAtlasState {
+            // The original remembers a selected place even if the later scene load fails.
+            var latest=try AtlasPreferences.load(file);latest.remember(place.id);try latest.write(file)
+        }
+        guard let mesh else {throw LocalAtlas.Issue.terrain}
+        let frame=try place.frame(profile,mode:mode)
+        let destination=try LiveAtlasPreflight.prepare(frame,profile:profile,anchor:anchor,mesh:mesh)
+        course=nil;courseStart=nil;shutter.cancel();precipitation.resetMotion()
+        rainWeather=nil;rainLocalCloud=0;thunder=FlightThunder.Clock();lightningCell=nil
+        flightSound?.clearThunder(stop:true)
+        worldTask?.cancel();streamTask?.cancel();resetGeneration+=1
+        openingFlyby=destination;initialMesh=mesh;initialSamples=samples;initialSurface=surface
+        weatherTravel = .zero;nextStreamRequest=0;terrainIssue=false
+        exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
+        invalidateLayerHistory=true;harborRenderer?.invalidate()
+        applyFlyby(destination)
+        photoStatus="\n"+place.label+" · "+mode.rawValue+" · local terrain"
     }
 
     private func geographicSubject()->FlightAlbum.Conditions.Subject? {
@@ -1973,6 +2013,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
+            var launchAtlas:LocalAtlas?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var airframeURL:URL?,finishURL:URL?
             var hangarURL:URL?,hangarState:URL?,hangarChoice:LocalHangar.Choice?
@@ -2104,6 +2145,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 guard streamDirectory != nil || worldDirectory != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       geographicStart==nil,photoID==nil else {throw LocalAtlas.Issue.invalid}
                 let atlas=try LocalAtlas(file:atlasFile)
+                launchAtlas=atlas
                 let preferences=try atlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
                 let place:LocalAtlas.Destination
                 let approach:LocalAtlas.Mode
@@ -2240,6 +2282,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics)
+            view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
                 view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)
