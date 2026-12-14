@@ -14,3 +14,8 @@ controls, avionics, and native flight validation are still pending.
 Native data providers must be integrated individually, retain visible
 attribution and usage limits, and not treat the upstream asset ledger as
 a redistribution license. See [upstream data and service credits](../docs/third-party.md).
+
+The lateral controller now covers bank capture and leveling, opposite-roll
+recovery, pedals, gusts, and autopilot bank commands. The same replay command
+with `-- --lateral` records 480 consecutive states. All 3,360 reported values
+matched the upstream TypeScript controller on the cloud host in this run.
