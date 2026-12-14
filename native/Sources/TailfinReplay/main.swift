@@ -123,6 +123,37 @@ if CommandLine.arguments.contains("--flight-effects-mix") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values));exit(0)
 }
 
+if CommandLine.arguments.contains("--lightning-channel") {
+    struct Results:Encodable {
+        let paths:[[[Double]]]
+        let center,axis:[Double]
+        let quads:[[[Float]]]
+    }
+    var runs=[Results]()
+    for id in [0,1,2,7] {
+        let imc=id%2==1
+        let camera=SIMD3<Double>(230,5300,-140)
+        let cell=LightningChannel.build(id:id,aircraft:SIMD3(230,5200,-110),forward:SIMD2(0,-1),
+                                        imc:imc,base:2500,top:14600)
+        let rows=cell.paths.map {path in path.map {p in [p.position.x,p.position.y,p.position.z,p.energy,p.progress,Double(p.depth)]}}
+        let ages=[-0.044,0.0,0.152]
+        let quads=ages.map {age in
+            LightningChannel.project(cell,age:age,width:1283,height:779,camera:camera,imc:imc,
+                clip:{ p in
+                    let d=p-camera
+                    return SIMD3(d.x/max(1,-d.z)*0.87,d.y/max(1,-d.z)*1.43,-d.z>0 ? 0.4 : 2)
+                },sample:{ p in 0.22+abs(sin(p.x*0.002))*0.16 })
+        }.map {$0.map {v in [v.corner.x,v.corner.y,v.corner.z,v.profile.x,v.profile.y,v.profile.z,v.profile.w]}}
+        runs.append(Results(paths:rows,center:[cell.center.x,cell.center.y,cell.center.z],
+                            axis:[cell.axis.x,cell.axis.y,cell.axis.z],quads:quads))
+    }
+    var gate=LiveHDRPolicy.PassCursor(cloudy:true,lightning:true)
+    for stage in LiveHDRPolicy.stages(cloudy:true).dropLast() {guard gate.append(stage) else {throw FlightHandling.Issue.invalid}}
+    guard !gate.append(.display),gate.append(.lightning),gate.append(.display),gate.complete,
+          LightningChannel.size(width:7680,height:4320)==SIMD2(2560,1440) else {throw FlightHandling.Issue.invalid}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(runs));exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

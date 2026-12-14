@@ -7,6 +7,7 @@ import TailfinCore
 @MainActor final class CloudScenePipeline {
     private let targets:CloudSceneTargets,caches:CloudNativeCaches
     private let depth:SceneDistanceEncoder,clouds:CloudRenderGraph
+    private let discharge:LightningMetal?
     private let base,weather,rank,detail:MTLTexture
     private var history=CloudHistory()
     private var previousWind:SIMD2<Double>?
@@ -19,11 +20,12 @@ import TailfinCore
 
     var canEncode:Bool { !clouds.isEncoding && !caches.isEncoding }
 
-    init(gpu:MTLDevice,drawableFormat:MTLPixelFormat)throws {
+    init(gpu:MTLDevice,drawableFormat:MTLPixelFormat,lightning:Bool=false)throws {
         targets=try CloudSceneTargets(gpu:gpu,drawableFormat:drawableFormat)
         caches=try CloudNativeCaches(gpu:gpu)
         depth=try SceneDistanceEncoder(gpu:gpu)
         clouds=try CloudRenderGraph(gpu:gpu)
+        discharge=lightning ? try LightningMetal(gpu:gpu) : nil
         func two(_ size:Int,_ data:[UInt8])throws->MTLTexture {
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:size,height:size,mipmapped:false)
             d.storageMode = .shared;d.usage = .shaderRead
@@ -58,7 +60,7 @@ import TailfinCore
     /// depth32Float, writes reverse depth, and does NOT composite clouds itself.
     /// No partial command may be committed if encoding throws.
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
-                conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,
+                conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -68,7 +70,8 @@ import TailfinCore
         let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x)
-        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled)
+        let flashActive=discharge != nil && (flash?.intensity ?? 0)>0.0005
+        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive)
         func note(_ stage:LiveHDRPolicy.Stage)throws {
             guard order.append(stage) else {throw CloudRenderGraph.Issue.layout}
         }
@@ -110,9 +113,14 @@ import TailfinCore
                 resetHistory()
                 return nil
             }
+            var image=buffer.composed
+            if flashActive,let discharge,let flash {
+                try note(.lightning)
+                image=try discharge.encode(command,image:image,distance:buffer.distance,view:camera,frame:flash)
+            }
             try note(.display)
             guard order.complete else {throw CloudRenderGraph.Issue.layout}
-            try targets.encodeDisplay(command:command,image:buffer.composed,drawable:drawable)
+            try targets.encodeDisplay(command:command,image:image,drawable:drawable)
             return Work(rawSerial:graphTicket,cacheSerial:baked.ticket)
         } catch {
             if let ticket=baked.ticket {caches.abandon(ticket:ticket)}

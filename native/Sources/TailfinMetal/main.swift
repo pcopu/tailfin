@@ -680,6 +680,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let flightSound:FlightAudioMetal?
     private var thunder=FlightThunder.Clock()
+    private let stormVisual,reducedFlashes:Bool
+    private var lightningCell:LightningChannel.Cell?
     private let album:FlightAlbum?
     private var photographRequested=false,photographInFlight=false
     private var photoStatus=""
@@ -702,8 +704,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool=true) throws {
         self.terrainStream=terrainStream
+        self.stormVisual=stormVisual;self.reducedFlashes=reducedFlashes
         surfaceInput=worldInput
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
         initialSurface=world;surface=world
@@ -858,7 +861,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 hdrSkyPSO=try pso("skyVertex","hdrSky")
                 hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
                 if decalPipeline != nil {hdrDecalPipeline=try makeDecalPipeline(.rgba16Float)}
-                hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat)
+                hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat,lightning:stormVisual)
                 hdrPolicy=LiveHDRPolicy(requested:true,available:true)
                 hdrStatus="\nExperimental HDR"
             } catch {hdrStatus="\nExperimental HDR unavailable · using legacy renderer"}
@@ -1000,7 +1003,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let anchor=geoAnchor,let mesh,
               let plan=try? FlightAlbum.revisit(photo,anchor:anchor,mesh:mesh,aircraft:profile)
         else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
-        course=nil;thunder=FlightThunder.Clock();flightSound?.clearThunder(stop:true)
+        course=nil;thunder=FlightThunder.Clock();lightningCell=nil;flightSound?.clearThunder(stop:true)
         resetGeneration+=1
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
         weather=plan.weather;daylight=plan.daylight
@@ -1040,7 +1043,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         worldTask?.cancel()
         surface=initialSurface;oldSurface=nil;surfaceBlend=nil
         terrainIssue=false;nextStreamRequest=0
-        paused=false;elapsed=0;weatherTravel = .zero;thunder=FlightThunder.Clock()
+        paused=false;elapsed=0;weatherTravel = .zero;thunder=FlightThunder.Clock();lightningCell=nil
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
         survey=SurveyCamera();surveySubject=nil
         keys.removeAll();flybySun=nil;flybyCoverage=nil
@@ -1212,6 +1215,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
             up=simd_cross(right,forward)
             fov=Float(pose.fovDegrees)
         }
+        let electrical = weather == .thunderstorm || weather == .imcStorm
+        let imc=weather == .imcStorm
+        var strike:SIMD3<Double>?
+        if stormVisual || flightSound != nil {
+            let velocity=flight.velocity
+            let speed=hypot(velocity.x,velocity.z)
+            let direction=speed>1 ? SIMD2(velocity.x/speed,velocity.z/speed) : SIMD2(-0.25,-0.968)
+            strike=thunder.step(elapsed:elapsed,active:electrical,inside:imc,
+                position:flight.position,velocity:velocity,forward:direction,base:style.cloudBase,top:style.cloudTop)
+            if stormVisual,let center=thunder.point {
+                if lightningCell?.center != center {
+                    var cell=LightningChannel.build(id:thunder.state.id,aircraft:flight.position,forward:direction,
+                                                    imc:imc,base:style.cloudBase,top:style.cloudTop)
+                    cell.center=center;lightningCell=cell
+                }
+            } else {lightningCell=nil}
+        }
         if let flightSound {
             let d=flight.instruments
             let ahead=SIMD3<Float>(-sin(Float(flight.yaw)),0,-cos(Float(flight.yaw)))
@@ -1219,13 +1239,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let front=max(0,Double(simd_dot(listener,ahead))/max(1,Double(simd_length(listener))))
             let mix=FlightAudio.targets(aircraft:profile,mode:camera.mode,ias:d.indicatedKnots,rpm:d.rpm,throttle:d.throttle,
                 bank:d.rollDegrees,inCloud:inCloud,weather:weather,rain:style.rainIntensity,front:front)
-            let electrical = weather == .thunderstorm || weather == .imcStorm
-            let velocity=flight.velocity
-            let speed=hypot(velocity.x,velocity.z)
-            let direction=speed>1 ? SIMD2(velocity.x/speed,velocity.z/speed) : SIMD2(-0.25,-0.968)
-            let strike=thunder.step(elapsed:elapsed,active:electrical,inside:weather == .imcStorm,
-                position:flight.position,velocity:velocity,forward:direction,
-                base:style.cloudBase,top:style.cloudTop)
             let arrival=strike.map { center in
                 let offset=SIMD3<Float>(center)-eye
                 let pan=simd_dot(offset,right)/max(1,simd_length(offset))
@@ -1329,13 +1342,21 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let hdr,let hdrScenePSO,let hdrSkyPSO,case .experimental(let ticket)=hdrPolicy.begin() {
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
+            let detailField=originalCloudField,travel=weatherTravel,hero=heroPosition
+            let transient:LightningMetal.Frame?=lightningCell.map { cell in
+                LightningMetal.Frame(cell:cell,flash:thunder.state,reduced:reducedFlashes,imc:imc,density:{ p in
+                    guard let detailField else {return 0}
+                    let sample=p+SIMD3(travel.x,0,travel.y)
+                    return detailField.sample(sample,style:style,coverage:coverage,hero:hero).w
+                })
+            }
             let settings=CloudRenderGraph.Conditions(weather:weather,daylight:daylight,solarOverride:flybySun,
                 coverage:flybyCoverage ?? 0.51,visible:true,cockpit:cockpit,weatherEffects:true,inCloud:inCloud,
-                wind:weatherTravel,flashPosition:.zero,flashAxis:.zero,portPosition:.zero,starboardPosition:.zero,
-                lightning:0,strobe:0,wingLights:0)
+                wind:weatherTravel,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
+                portPosition:.zero,starboardPosition:.zero,lightning:transient?.intensity ?? 0,strobe:0,wingLights:0)
             do {
                 guard try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
-                                     hero:heroPosition,quality:.balanced,renderScene:{ target,palette in
+                                     hero:heroPosition,quality:.balanced,flash:transient,renderScene:{ target,palette in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette)
                 }) != nil else {throw CloudRenderGraph.Issue.encoder}
                 useLegacy=false
@@ -1445,7 +1466,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var landmarkInput:String?,landmark:LocalLandmarkFlyby?
-            var renderingRequested:Bool?,controlRig=false
+            var renderingRequested:Bool?,controlRig=false,stormVisual=false,reducedFlashes:Bool?
             var courseConfiguration:TimedCourse.Configuration?,handlingURL:URL?
             var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
@@ -1455,6 +1476,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     handlingURL=url
                 case "--timed-course" where courseConfiguration == nil:
                     courseConfiguration=try TimedCourse.Configuration.read(url)
+                case "--storm-lightning" where !stormVisual && args[i+1]=="experimental":
+                    stormVisual=true
+                case "--reduce-flashes" where reducedFlashes == nil && ["true","false"].contains(args[i+1]):
+                    reducedFlashes=args[i+1]=="true"
                 case "--renderer" where renderingRequested == nil:
                     guard let requested=LiveHDRPolicy.wantsExperimental(args[i+1]) else {throw CloudRenderGraph.Issue.layout}
                     renderingRequested=requested
@@ -1626,6 +1651,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
             guard (audioDirectory==nil && radioStation==nil) || enableAudio else {throw FlightAudioMetal.Issue.asset}
+            if stormVisual && renderingRequested != true {throw CloudRenderGraph.Issue.layout}
             if renderingRequested==true {
                 guard originalClouds != false else {throw CloudRenderGraph.Issue.layout}
                 originalClouds=true
@@ -1644,7 +1670,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 }
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
             }
