@@ -1568,6 +1568,22 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--atlas-preferen
     FileHandle.standardOutput.write(try JSONEncoder().encode(reread))
 }
 
+if CommandLine.arguments==[CommandLine.arguments[0],"--check-vector-shore-distance"] {
+    struct Fixture:Decodable {let red:[UInt8];let size:Int;let meters:Double}
+    do {
+        let limit=8*1024*1024
+        var data=Data()
+        while let chunk=try FileHandle.standardInput.read(upToCount:min(65_536,limit+1-data.count)),!chunk.isEmpty {
+            data.append(chunk)
+            guard data.count<=limit else {throw VectorSurfaceTile.Issue.invalid}
+        }
+        let batch=try JSONDecoder().decode([Fixture].self,from:data)
+        guard batch.count<=128 else {throw VectorSurfaceTile.Issue.invalid}
+        let output=try batch.map {try VectorShoreDistance.encode(red:$0.red,size:$0.size,meters:$0.meters)}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(output));exit(0)
+    } catch {FileHandle.standardError.write(Data("Invalid shoreline fixture.\n".utf8));exit(1)}
+}
+
 if CommandLine.arguments.contains("--surface-detail-profiles") {
     let altitudes=[1000.0,4500,4500.01,6500,6500.01,15000]
     let widths=[0.0,520,520.01,1070,1070.01,2120,2120.01,3970,3970.01,1e9]

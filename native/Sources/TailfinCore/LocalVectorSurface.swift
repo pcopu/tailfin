@@ -19,7 +19,7 @@ public struct LocalVectorSurface: Sendable {
         guard let needed=try? TerrainStream.addresses(anchor:anchor,zoom:zoom,min:mesh.origin,max:end,limit:32),
               !needed.isEmpty else {return (rgba,[])}
         var buildings=[VectorBuildingMesh.Vertex](),roofChecks=0
-        var masks=[TerrainStream.Address:[UInt8]]()
+        var masks=[TerrainStream.Address:([UInt8],[UInt8])]()
         for address in needed {
             try Task.checkCancellation()
             let folder=root.appendingPathComponent(String(zoom),isDirectory:true)
@@ -41,7 +41,9 @@ public struct LocalVectorSurface: Sendable {
             guard let shapes=try? VectorSurfaceTile.decode(data),
                   let mask=try? VectorSurfaceTile.mask(shapes:shapes,meters:meters,size:Self.size)
             else {return (rgba,[])}
-            masks[address]=mask
+            let red=stride(from:0,to:mask.count,by:3).map {mask[$0]}
+            guard let shore=try? VectorShoreDistance.encode(red:red,size:Self.size,meters:meters) else {return (rgba,[])}
+            masks[address]=(mask,shore)
             let n=1<<zoom
             guard let center=anchor.tileFraction(world:(mesh.origin+end)/2,zoom:zoom),
                   let bounds=anchor.worldBounds(tileX:address.x+Int(((center.x-Double(address.x))/Double(n)).rounded())*n,
@@ -76,14 +78,18 @@ public struct LocalVectorSurface: Sendable {
                 let column=min(Int(xx),Int(tiles)-1),row=Int(p.y)
                 let px=min(size-1,max(0,Int((xx-Double(column))*Double(size))))
                 let py=min(size-1,max(0,Int((p.y-Double(row))*Double(size))))
-                guard let mask=masks[.init(zoom:zoom,x:column,y:row)] else {return (rgba,[])}
+                guard let (mask,distance)=masks[.init(zoom:zoom,x:column,y:row)] else {return (rgba,[])}
                 let i=(py*size+px)*3, j=(y*mesh.count+x)*4
                 // Ground-color preview only. Do not change geometry, true water depth or physics.
                 let water=mask[i]>0,bridge=mask[i+2]>0,road=mask[i+1]>0
                 let color:[Int],mix:Int
                 if bridge {color=[113,108,101];mix=57}
                 else if road {color=[68,65,61];mix=18+Int(mask[i+1])/4}
-                else if water {color=[30,77,94];mix=57}
+                else if water {
+                    let bank=max(0,Int(distance[py*size+px])-Int(VectorShoreDistance.land))
+                    let shore=max(0,24-bank)
+                    color=[30+shore/2,77+shore,94+shore/2];mix=57
+                }
                 else {continue}
                 for c in 0..<3 {output[j+c]=UInt8((Int(rgba[j+c])*(100-mix)+color[c]*mix+50)/100)}
             }
