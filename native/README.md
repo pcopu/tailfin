@@ -13,7 +13,7 @@ On macOS with Xcode and a Metal device, run from the repository root:
 swift run --package-path native TailfinMetal
 ```
 
-A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather, T day/night, 1/2 development chase/cockpit, drag look and scroll to zoom.
+A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather, T day/night, [/] selected altitude, 1 chase, 2 development cockpit, 3 wing, 4 air-to-air, 5 valley, drag look and scroll to zoom.
 The developing Metal view uses an original procedural landscape and adjustable
 haze and a developmental 16-step volumetric cloud pass. It is not Tailfin's streamed Earth or its full browser cloud pipeline. It flies the upstream light-cruise tuning. Both upstream
 fixed-wing profiles are available in Swift; there is no aircraft picker yet. The app has not yet
@@ -23,7 +23,7 @@ been compiled against the Apple SDK or exercised on an Apple GPU.
 
 Run `node native/scripts/replay-parity.mjs` from the repository root to
 compare the Swift executable with the upstream TypeScript atmosphere,
-lateral control, weather, daylight, and cloud-noise implementations.
+lateral control, weather, daylight, cloud noise, instruments and terrain lookahead.
 This needs Node 22.22+ with type stripping and Swift 5.9+.
 
 
@@ -34,16 +34,23 @@ type checking, MSL compilation, and rendering remain separate checks.
 
 - 67 time-step, weather, turbulence and throttle-offset values compared with
   the pinned TypeScript source.
-- 124 weather/daylight preset parameters matched exactly. 41,867 stored Worley\n  noise samples matched the upstream Float32 voxel bits exactly before GPU\n  texture conversion. The development pass uses a simplified integrator.\n- 3,360 lateral readings matched exactly across 480 sequential steps.
+- 124 weather/daylight preset parameters matched exactly. 41,867 stored Worley
+  noise samples matched the upstream Float32 voxel bits exactly before GPU
+  texture conversion. The development pass uses a simplified integrator.
+- 3,360 lateral readings matched exactly across 480 sequential steps.
 - 3,600 propulsion readings matched exactly across 720 sequential steps.
 - 532 altitude/atmosphere values and 378 altitude modes matched exactly.
 - The integrated Swift flight advanced 1,200 steps with manual override,
   autopilot reengagement, terrain clearance and flap deployment. This is not
   full upstream trajectory parity.
 
-Earth providers and attribution, aircraft models and selection, route navigation,
-remaining camera placements and full camera parity, full weather rendering, and live native validation remain
-pending. Provider terms must be reviewed separately; see the upstream
+Native replay checks 1,632 instrument and terrain-lookahead values against the
+browser implementation. Run `swift run --package-path native TailfinReplay --exterior`
+for 36 directed exterior camera checks, including terrain clearance and camera damping.
+
+Worldwide Earth streaming, aircraft selection and full models, non-Swiss routes,
+survey/formation and complete cockpit behavior, full weather rendering, and live
+native validation remain pending. Provider terms must be reviewed separately; see the upstream
 [third-party ledger](../docs/third-party.md).
 
 ## Local elevation (optional)

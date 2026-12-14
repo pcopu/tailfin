@@ -64,3 +64,37 @@ if CommandLine.arguments.contains("--instruments") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows.flatMap { $0 }))
 }
+
+if CommandLine.arguments.contains("--exterior") {
+    var count=0
+    func expect(_ a: SIMD3<Double>, _ b: SIMD3<Double>) {
+        precondition(zip([a.x,a.y,a.z],[b.x,b.y,b.z]).allSatisfy { abs($0-$1)<1e-10 })
+        count+=3
+    }
+    let origin=SIMD3<Double>(0,500,0)
+    var input=CameraInput(), rig=ExteriorCamera()
+    var view=rig.pose(input:input,heavy:false,position:origin,yaw:0,pitch:0,bank:0,elapsed:0,dt:0,elevation:{_ in 0})
+    expect(view.eye,origin+SIMD3(-5.6,3.05,14.2))
+    expect(view.target,origin+SIMD3(0.8,-0.55,-5.2))
+    input.select(.wing)
+    view=rig.pose(input:input,heavy:false,position:origin,yaw:.pi/2,pitch:0,bank:0,elapsed:0,dt:1/60,elevation:{_ in 0})
+    expect(view.eye,origin+SIMD3(2.35,1.32,7.95))
+    expect(view.target,origin+SIMD3(-3.6,-0.15,-0.9))
+    view=rig.pose(input:input,heavy:true,position:origin,yaw:0,pitch:0,bank:0,elapsed:0,dt:0,elevation:{_ in 0})
+    expect(view.eye,origin+SIMD3(-3.11,0.585,-15.2))
+    expect(view.target,origin+SIMD3(-3.11-19*cos(0.72),-2.4,-15.2+19*sin(0.72)))
+    precondition(view.fovDegrees==58)
+    input.select(.airToAir)
+    view=rig.pose(input:input,heavy:true,position:origin,yaw:0,pitch:0,bank:0,elapsed:0,dt:0,elevation:{_ in 0})
+    expect(view.eye,origin+SIMD3(8.2,1.72+sin(1.1)*0.16,-10.86)*8.2)
+    expect(view.target,origin+SIMD3(-0.12,0.06,0.25)*5.7)
+    input.select(.valley)
+    view=rig.pose(input:input,heavy:false,position:origin,yaw:0,pitch:0,bank:0,elapsed:0,dt:0,elevation:{_ in 550})
+    expect(view.eye,SIMD3(11.2,556,20.6))
+    expect(view.target,origin+SIMD3(-1.6,-4.6,-16.5))
+    let next=rig.pose(input:input,heavy:false,position:origin,yaw:.pi/2,pitch:0,bank:0,elapsed:0.05,dt:0.05,elevation:{_ in 0})
+    let a=1-exp(-6.5*1.4*0.05)
+    expect(next.eye,origin+SIMD3(11.2+(20.6-11.2)*a,4.9,20.6+(-11.2-20.6)*a))
+    expect(next.target,origin+SIMD3(-1.6+(-16.5+1.6)*a,-4.6,-16.5+(1.6+16.5)*a))
+    print("Verified \(count) exterior camera position and target components.")
+}
