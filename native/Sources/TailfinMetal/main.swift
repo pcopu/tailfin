@@ -1,6 +1,25 @@
 import Foundation
 import TailfinCore
 
+if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--inspect-aircraft-finish" {
+    struct Report:Encodable {let finish:AircraftFinish;let accents:Int?;let colors:[[Float]]?}
+    do {
+        let a=CommandLine.arguments
+        guard let profile=FlightAirframe(rawValue:a[2]) else {throw AircraftFinish.Issue.input}
+        let finish=try AircraftFinish.read(URL(fileURLWithPath:a[3]),aircraft:profile)
+        let model=a.count==5 ? try AirframeMesh.read(file:URL(fileURLWithPath:a[4]),finish:finish) : nil
+        let colors=model?.surfaces.map { s -> [Float] in
+            guard let model,model.vertices.indices.contains(s.start) else {return []}
+            let color=model.vertices[s.start].color
+            return [color.x,color.y,color.z,color.w]
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Report(finish:finish,accents:model?.appliedFinishAccents,colors:colors)))
+        print("");exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--course-replay" {
     struct Replay:Decodable {
         struct Sample:Decodable {let dt:Double;let position:TimedCourse.Position}
@@ -642,6 +661,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let coverage=aircraft.rigCoverage(profile)
             rigStatus="\nControl rig: \(coverage.bound.count) bound, \(coverage.absent.count) missing"
         }
+        if let aircraft,aircraft.appliedFinishAccents>0 {rigStatus+="\nLivery: \(aircraft.appliedFinishAccents) named paint accents · local skin unchanged"}
         framebufferOnly=(album==nil)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
@@ -1262,6 +1282,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
+            var airframeURL:URL?,finishURL:URL?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var renderingRequested:Bool?,controlRig=false
@@ -1332,8 +1353,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     controlRig=true
                 case "--airframe-clip" where airframeClip == nil:
                     airframeClip=args[i+1]
-                case "--airframe" where aircraft == nil:
-                    aircraft=try AirframeMesh.read(file:url)
+                case "--aircraft-finish" where finishURL == nil:
+                    finishURL=url
+                case "--airframe" where airframeURL == nil:
+                    airframeURL=url
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
             }
@@ -1423,6 +1446,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 originalClouds=true
             }
             let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory) : nil
+            if let airframeURL {
+                let finish=try finishURL.map {try AircraftFinish.read($0,aircraft:profile ?? .light)}
+                aircraft=try AirframeMesh.read(file:airframeURL,finish:finish)
+                if finish != nil,aircraft?.appliedFinishAccents==0 {throw AircraftFinish.Issue.unbound}
+            } else if finishURL != nil {throw AircraftFinish.Issue.unbound}
             if let clip=airframeClip,aircraft?.pose(clip:clip,seconds:0)==nil {throw AirframeMesh.Issue.geometry}
             if controlRig {
                 guard airframeClip==nil,let aircraft else {throw AirframeMesh.Issue.geometry}

@@ -23,6 +23,7 @@ public struct AirframeMesh: Sendable {
     }
     public let vertices:[Vertex]
     public let paints:[Paint]
+    public let appliedFinishAccents:Int
     public let surfaces:[Surface]
     public let clips:[Clip]
     public let pilotEye:SIMD3<Double>?
@@ -74,6 +75,7 @@ public struct AirframeMesh: Sendable {
                 let baseColorFactor:[Float]?
                 let baseColorTexture:TextureInfo?
             }
+            let name:String?
             let pbrMetallicRoughness:PBR?
             let alphaMode:String?,alphaCutoff:Float?
         }
@@ -157,7 +159,7 @@ public struct AirframeMesh: Sendable {
         }
     }
 
-    public static func read(file:URL)throws -> AirframeMesh {
+    public static func read(file:URL,finish:AircraftFinish?=nil)throws -> AirframeMesh {
         guard file.isFileURL else {throw Issue.format}
         let props=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard props.isRegularFile==true,props.isSymbolicLink != true,
@@ -166,10 +168,10 @@ public struct AirframeMesh: Sendable {
         defer {try? f.close()}
         let bytes=try f.read(upToCount:size+1) ?? Data()
         guard bytes.count==size else {throw Issue.format}
-        return try AirframeMesh(data:bytes)
+        return try AirframeMesh(data:bytes,finish:finish)
     }
 
-    public init(data: Data) throws {
+    public init(data: Data,finish:AircraftFinish?=nil) throws {
         guard data.count >= 28, data.count <= 32*1024*1024 else { throw Issue.limits }
         let data=Array(data)
         func word(_ offset: Int,_ width: Int=4) -> UInt32 {
@@ -210,7 +212,7 @@ public struct AirframeMesh: Sendable {
             return SIMD3(Double(Float(bitPattern:word(p))),Double(Float(bitPattern:word(p+4))),
                          Double(Float(bitPattern:word(p+8))))
         }
-        var paints=[Paint](),surfaces=[Surface](),paintIndices=[Int:Int](),paintBytes=0
+        var paints=[Paint](),surfaces=[Surface](),paintIndices=[Int:Int](),paintBytes=0,finishAccents=0
         func texture(_ id:Int)throws -> Int {
             if let cached=paintIndices[id] {return cached}
             guard paints.count<16 else {throw Issue.limits}
@@ -271,7 +273,10 @@ public struct AirframeMesh: Sendable {
                     let material=try part.material.map {try at(d.materials ?? [],$0)}
                     let factor=material?.pbrMetallicRoughness?.baseColorFactor ?? [1,1,1,1]
                     guard factor.count==4,factor.allSatisfy({(0...1).contains($0)}) else {throw Issue.geometry}
-                    let color=SIMD4(factor[0],factor[1],factor[2],factor[3])
+                    let color:SIMD4<Float>
+                    if let tint=finish?.accent(material?.name) {
+                        color=SIMD4(tint,factor[3]);finishAccents+=1
+                    } else {color=SIMD4(factor[0],factor[1],factor[2],factor[3])}
                     let alpha=material?.alphaMode ?? "OPAQUE"
                     let cutoff=alpha=="MASK" ? (material?.alphaCutoff ?? 0.5) : nil
                     guard alpha=="OPAQUE" || alpha=="MASK",cutoff.map({(0...1).contains($0)}) ?? true
@@ -385,7 +390,7 @@ public struct AirframeMesh: Sendable {
         if anchors.count==1,let point=restWorld[anchors[0]]?.origin,
            [point.x,point.y,point.z].allSatisfy({$0.isFinite && abs($0)<500}) {pilotEye=point}
         else {pilotEye=nil}
-        vertices=out;self.paints=paints;self.surfaces=surfaces
+        vertices=out;self.paints=paints;self.surfaces=surfaces;appliedFinishAccents=finishAccents
         clips=parsed;restNodes=nodeTransforms.map {$0 ?? identity}
         self.restWorld=restWorld;self.parents=parents;nodeOrder=order
         nodeNames=d.nodes.map { $0.name }
