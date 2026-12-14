@@ -367,3 +367,58 @@ if CommandLine.arguments.contains("--terrain-stream") {
     } catch TerrainStream.Issue.configuration {}
     print("Terrain stream verified antimeridian seams, overlapping-height identity, cache reuse, missing/stale rejection and hard tile budget.")
 }
+
+if CommandLine.arguments.contains("--temporal-cloud") {
+    var out=[Double](), accepted=0
+    for i in 0..<160 {
+        let n=Double(i), uv=SIMD2(0.05+Double(i*11%89)/100,0.07+Double(i*17%84)/100)
+        let depth=[18.0,42,720,4200,18000,115000][i%6]
+        let raw=SIMD2<Double>(97,61), full=SIMD2<Double>(131,91)
+        let shift=CloudSampling.subpixel[i%8], motion=Double(i%10)/10
+        let u=CloudTemporal.Input(uv:uv,rawResolution:raw,resolveResolution:full,subpixel:shift,
+                                  sceneDistance:depth,historyValid:i%4 != 0,motion:motion,
+                                  lightning:i%7==0 ? 0.6 : 0,strobe:i%9==0 ? 0.9 : 0,inCloud:Double(i%3)/3)
+        let expectedDepth=log2(depth+1)
+        let rawTap:(SIMD2<Double>)->CloudTemporal.Tap = { p in
+            let delta=n*0.07+p.x*9.1-p.y*4.3
+            let values=SIMD4(0.34+sin(delta)*0.18,0.52+sin(delta+0.4)*0.20,
+                             0.46+cos(delta+0.7)*0.20,0.55+cos(delta*0.81)*0.25)
+            let d=expectedDepth+(i%5==0 ? sin(p.x*103-p.y*83+n)*0.75 : 0.02)
+            return CloudTemporal.Tap(cloud:values,hitKilometres:6.2+1.4*sin(delta*0.42),logDepth:d)
+        }
+        let sampleHistory:(SIMD2<Double>)->SIMD4<Double> = { p in
+            accepted+=1
+            return SIMD4(0.52+p.x*0.31,0.31+p.y*0.37,0.48+0.2*p.x*p.y,0.29+0.42*p.x)
+        }
+        let project:(Double)->SIMD4<Double> = { distance in
+            SIMD4((i%8==1 ? 1.05 : -0.4)+distance*0.000083,0.41-distance*0.000038,0,i%13==0 ? -0.7 : 1)
+        }
+        let v=CloudTemporal.resolve(u,raw:rawTap,history:sampleHistory,reproject:project)
+        out.append(contentsOf:[v.x,v.y,v.z,v.w])
+    }
+    precondition(accepted>250 && accepted<700)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(out))
+}
+
+if CommandLine.arguments.contains("--cloud-history") {
+    var h=CloudHistory()
+    let a=CloudHistory.Transform(SIMD4(2,0,0,0),SIMD4(0,3,0,0),SIMD4(0,0,4,0),SIMD4(2,7,11,1))
+    let identity=SIMD4<Double>(0,0,0,1)
+    h.advect(x:3,z:4)
+    let cold=h.begin(position:SIMD3(5,100,7),rotation:identity,viewProjection:a)
+    precondition(!cold.valid && cold.wind == .zero && cold.sample==1)
+    h.advect(x:0.5,z:7);h.advect(x:2,z:-3);h.rebase(x:1000,z:-200)
+    let b=h.begin(position:SIMD3(-995,100,207),rotation:SIMD4(0,sin(0.0225),0,cos(0.0225)),viewProjection:.identity)
+    precondition(b.valid && abs(b.motion-0.5)<1e-12 && b.wind==SIMD2(2.5,4))
+    precondition(b.previous.map(SIMD4(2,3,4,1))==a.map(SIMD4(1002,3,-196,1)))
+    let c=h.begin(position:SIMD3(-995,100,207),rotation:SIMD4(0,sin(0.3),0,cos(0.3)),viewProjection:a)
+    precondition(!c.valid && c.previous.c0==a.c0)
+    let d=h.begin(position:SIMD3(-874,100,207),rotation:SIMD4(0,sin(0.3),0,cos(0.3)),viewProjection:a)
+    precondition(!d.valid && d.sample==4)
+    h.reset()
+    for i in 5...4096 {
+        let step=h.begin(position:.zero,rotation:identity,viewProjection:.identity)
+        precondition(step.valid == (i != 5) && step.sample==i%4096)
+    }
+    print("Verified wind carry, origin rebase, move/turn invalidation, explicit reset and 4096-frame phase wrap.")
+}

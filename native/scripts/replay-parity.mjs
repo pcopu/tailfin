@@ -274,3 +274,42 @@ for(const id of ids){
 }
 const actualMoisture=JSON.parse(execFileSync('swift',['run','-c','release','--package-path','native','TailfinReplay','--cloud-moisture'],{cwd:root,encoding:'utf8'}));
 console.log(expectedMoisture.length+' cloud moisture/detail values, delta '+close(actualMoisture,expectedMoisture,1e-12));
+
+// Run the actual resolve graph with analytic fixture textures and controlled
+// camera reconstruction. Projection validity and all color math stay upstream.
+N.prototype.negate=function(){return this.mul(-1);};
+N.prototype.assign=function(x){this.v=node(x).v.slice();return this;};
+N.prototype.level=function(){return this;};
+for(const [name,indices] of Object.entries({xy:[0,1],xyz:[0,1,2],rgb:[0,1,2]}))
+  Object.defineProperty(N.prototype,name,{get(){return new N(indices.map(i=>this.v[i]));}});
+const ts=read('src/atmosphere/cloud-resolve-shader.ts');
+const resolveOracle=new Function('env',`
+const {node,vector,unary,mixNode,clampNode,smoothNode,dtNode}=env;
+const Fn=f=>(...x)=>f(x),float=node,vec2=vector,vec3=(...x)=>x.length===1&&node(x[0]).v.length===1?vector(x[0],x[0],x[0]):vector(...x),
+  vec4=(...x)=>x.length===1&&node(x[0]).v.length===1?vector(x[0],x[0],x[0],x[0]):vector(...x),
+  abs=unary(Math.abs),floor=unary(Math.floor),exp=unary(Math.exp),log2=unary(Math.log2),
+  max=(a,b)=>node(a).zip(b,Math.max),min=(a,b)=>node(a).zip(b,Math.min),pow=(a,b)=>node(a).zip(b,Math.pow),
+  length=v=>node(Math.hypot(...v.v)),normalize=v=>v.div(length(v)),dot=dtNode,clamp=clampNode,mix=mixNode,smoothstep=smoothNode;
+const luminance=c=>dot(c,vec3(.2126,.7152,.0722)),If=(test,body)=>{if(test.v[0])body();};
+const MAX_CLOUD_DIST=115000,isBackgroundDepth=d=>d.greaterThanEqual(MAX_CLOUD_DIST);
+const getViewPosition=(_uv,depth)=>depth.v[0]===.5?vec3(0,0,-1):vec3(depth,0,0);
+let screenUV;
+`+strip(noImports(ts))+';return (uv,...args)=>{screenUV=uv;const material={};buildCloudResolveMaterial(material,...args);return material.fragmentNode;};')({node,vector,unary,mixNode,clampNode,smoothNode,dtNode});
+let temporalExpected=[];
+for(let i=0;i<160;i++){
+  const uv=vector(.05+i*11%89/100,.07+i*17%84/100),depth=[18,42,720,4200,18000,115000][i%6];
+  const texture=op=>({sample:p=>op(p.v[0],p.v[1])});
+  const wave=(x,y)=>i*.07+x*9.1-y*4.3;
+  const curr=texture((x,y)=>{const t=wave(x,y);return vector(.34+Math.sin(t)*.18,.52+Math.sin(t+.4)*.2,.46+Math.cos(t+.7)*.2,.55+Math.cos(t*.81)*.25);});
+  const meta=texture((x,y)=>vector(6.2+1.4*Math.sin(wave(x,y)*.42),Math.log2(depth+1)+(i%5===0?Math.sin(x*103-y*83+i)*.75:.02),1,1));
+  const prior=texture((x,y)=>vector(.52+x*.31,.31+y*.37,.48+.2*x*y,.29+.42*x));
+  const project={mul:p=>{const distance=-p.v[2];return vector((i%8===1?1.05:-.4)+distance*.000083,.41-distance*.000038,0,i%13===0?-.7:1);}};
+  temporalExpected.push(...resolveOracle(uv,null,{
+    uResolveResolution:vector(131,91),uCloudResolution:vector(97,61),uCloudInvResolution:vector(1/97,1/61),
+    uCloudSubpixel:vector(...shifts.slice(i%8*2,i%8*2+2)),uHistoryValid:node(i%4!==0?1:0),
+    uMotionFactor:node(i%10/10),uCamProjInv:null,uCamWorld:{mul:p=>p},
+    uCameraPos:vector(0,0,0),uWindAdvectStep:vector(0,0),uPrevViewProj:project,
+    uLightningIntensity:node(i%7===0?.6:0),uStrobePulse:node(i%9===0?.9:0),uLocalInCloud:node(i%3/3),
+  },curr,meta,prior,node(depth)).v);
+}
+console.log(temporalExpected.length+' resolved cloud RGBA components, delta '+close(run('--temporal-cloud'),temporalExpected,1e-11));

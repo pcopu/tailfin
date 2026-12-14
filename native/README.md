@@ -169,3 +169,13 @@ spawn, while `region` can select one of the documented fixed anchors.
 `swift run --package-path native TailfinMetal --check-terrain-stream /path/to/scene`
 checks two overlapping complete windows without a GPU. Synthetic files passed;
 symlinked, truncated, and missing tile files were rejected.
+
+## Temporal clouds in development
+
+The portable resolve replays nine-tap depth-aware denoising, cubic history,
+variance clipping and temporal blending against the pinned original graph.
+All 640 RGBA components matched within 6.08e-15 in the analytic-texture and
+controlled-projection fixtures. `TailfinReplay --cloud-history` also checks
+camera cuts, wind, rebasing, reset and phase wrap. The Metal resolve kernel is
+staged, but is not dispatched in the interactive app and still needs an Apple
+compile plus a full raw-cloud and scene-distance render pipeline.
