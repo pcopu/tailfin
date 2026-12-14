@@ -12,6 +12,7 @@ struct LocalSponsorArt {
         }
         github=read(.github);x=read(.x)
     }
+    var available:Set<SponsorPaint.Service> {Set([github == nil ? nil:.github,x == nil ? nil:.x].compactMap {$0})}
     func has(_ finish:AircraftFinish)->Bool {
         (!finish.github.visible || github != nil) && (!finish.x.visible || x != nil)
     }

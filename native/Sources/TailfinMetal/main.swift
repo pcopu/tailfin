@@ -621,12 +621,12 @@ if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-sponsor-art
     }
     exit(1)
 }
-if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-a350-generated-paint" {
+if [5,6].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-a350-generated-paint" {
     do {
         let a=CommandLine.arguments
         let model=try AirframeMesh.read(file:URL(fileURLWithPath:a[2]))
         let finish=try AircraftFinish.read(URL(fileURLWithPath:a[3]),aircraft:a[4]=="a350" ? .heavy:.light)
-        FileHandle.standardOutput.write(try JSONEncoder().encode(AirframeLiveFinish.generatedSlots(model,finish:finish)));exit(0)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(AirframeLiveFinish.generatedSlots(model,finish:finish,artwork:a.count==6 ? LocalSponsorArt(URL(fileURLWithPath:a[5])).available:[])));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 if CommandLine.arguments.count==8,CommandLine.arguments[1]=="--check-paint-lettering" {
@@ -2073,9 +2073,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             draft.github.visible=false;draft.x.visible=false
             if let available=try? draft.finish(.heavy),(try? AirframeLiveFinish.generatedSlots(old,finish:available)) != nil {
                 nativeDraft={ [weak self] in
-                    guard let self,let finish=LocalLiveryDraft.editLive(card,available,locale:locale) else {return}
+                    guard let self,let finish=LocalLiveryDraft.editLive(card,self.sessionPaint ?? start,locale:locale) else {return}
                     do {
-                        let proposed=try AirframePaintMetal.generated(gpu:gpu,model:old,finish:finish,current:self.aircraftDraws)
+                        let proposed=try AirframePaintMetal.generated(gpu:gpu,model:old,finish:finish,art:card.localBadges,current:self.aircraftDraws)
                         self.aircraftDraws=proposed;self.sessionPaint=finish
                         self.photoStatus="\nA350 draft paint applied for this flight"
                     } catch {self.photoStatus="\nA350 draft not applied · retained the previous paint"}

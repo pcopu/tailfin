@@ -18,12 +18,12 @@ import UniformTypeIdentifiers
         let options:SIMD2<Float>
     }
 
-    static func generated(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,current:[Draw])throws->[Draw] {
-        let slots=try AirframeLiveFinish.generatedSlots(model,finish:finish)
+    static func generated(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,art:LocalSponsorArt,current:[Draw])throws->[Draw] {
+        let slots=try AirframeLiveFinish.generatedSlots(model,finish:finish,artwork:art.available)
         guard current.count==model.surfaces.count,
               let scheme=AircraftFinish.Scheme(rawValue:finish.livery),
               let wing=AirlinerWingPreview.raster(scheme),let fin=AirlinerWingPreview.fin(finish),
-              let body=AirlinerWingPreview.body(finish) else {throw AirframeLiveFinish.Issue.material}
+              let body=AirlinerWingPreview.body(finish,art:art) else {throw AirframeLiveFinish.Issue.material}
         let images=["Skin":body,"Wing":wing,"Fin":fin]
         let loader=MTKTextureLoader(device:gpu)
         var maps=[String:MTLTexture](),result=current

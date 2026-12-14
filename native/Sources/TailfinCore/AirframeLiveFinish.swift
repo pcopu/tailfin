@@ -53,12 +53,13 @@ public extension AirframeLiveFinish {
 
     /// The original recipe also paints Nacelle/Gold vertex factors. Only
     /// same-scheme changes can leave those and the rig completely untouched.
-    static func generatedSlots(_ model:AirframeMesh,finish:AircraftFinish)throws->[GeneratedSlot] {
+    static func generatedSlots(_ model:AirframeMesh,finish:AircraftFinish,artwork:Set<SponsorPaint.Service>=[])throws->[GeneratedSlot] {
         let required:Set<String>=["Skin","Wing","Fin"]
         guard finish.paintAirframe == .heavy,let old=model.sealedPaint,old.source=="522c6550e0181cd64bef41434d4a724f6037a105",
               old.aircraft=="a350-1000",Set(old.bound)==required,old.unbound.isEmpty,
               try old.forAircraft(.heavy).livery==finish.livery,
-              !finish.github.visible,!finish.x.visible,AirlinerBodyPaint.draw(finish) != nil else {throw Issue.material}
+              (!finish.github.visible || artwork.contains(.github)),
+              (!finish.x.visible || artwork.contains(.x)),AirlinerBodyPaint.draw(finish) != nil else {throw Issue.material}
         var found=Set<String>(),slots=[GeneratedSlot]()
         for (i,surface) in model.surfaces.enumerated() {
             guard let name=surface.materialName,required.contains(name) else {continue}

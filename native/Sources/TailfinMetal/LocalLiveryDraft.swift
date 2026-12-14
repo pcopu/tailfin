@@ -108,14 +108,15 @@ import TailfinCore
             githubWing.image=nil;xWing.image=nil
         }
         selection=matching
-        save.isEnabled = !composing && draft.invalid.isEmpty
+        let missingArtwork=(try? draft.finish(aircraft.profile)).map {!aircraft.localBadges.has($0)} ?? false
+        save.isEnabled = !composing && draft.invalid.isEmpty && (!liveApply || !missingArtwork)
         save.title=liveApply ? "Apply for This Flight":(selection == nil ? "Export Paint Draft…" : t("studio.save"))
         if let bad=draft.invalid.first, !composing {
             let labels=[t("studio.airline"),"GitHub","X"]
             status.stringValue=labels[bad.rawValue]+": "+(bad.clean(draft[bad].text).unicodeScalars.count>bad.limit ?
                 t("studio.limit").replacingOccurrences(of:"{{limit}}",with:String(bad.limit)) : t("studio.invalid"))
         } else {
-            status.stringValue=liveApply ? "Only these paint textures change. Flight and camera are kept." : selection == nil ? "Export for local baking. The draft alone does not repaint the aircraft." :
+            status.stringValue=liveApply ? (missingArtwork ? "Add matching local sponsor outlines or hide those marks.":"Only these paint textures change. Flight and camera are kept.") : selection == nil ? "Export for local baking. The draft alone does not repaint the aircraft." :
                 "A matching prepared aircraft is available."
         }
     }
@@ -154,7 +155,7 @@ import TailfinCore
             preview=[bodyStatus,body,NSTextField(labelWithString:"Cirrus wing decals · preview"),
                      NSStackView(views:[githubWing,xWing])]
         }
-        let p=NSStackView(views:[swatch]+(liveApply ? []:[actions])+(liveApply ? Array(rows.prefix(1)):rows)+preview+[status])
+        let p=NSStackView(views:[swatch]+(liveApply ? []:[actions])+rows+preview+[status])
         p.orientation = .vertical;p.alignment = .leading;p.spacing=9
         for input in inputs {input.widthAnchor.constraint(equalToConstant:260).isActive=true}
         status.widthAnchor.constraint(lessThanOrEqualToConstant:420).isActive=true
@@ -164,20 +165,17 @@ import TailfinCore
     static func editLive(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,locale:String)->AircraftFinish? {
         let alert=NSAlert()
         alert.messageText="Paint this A350 for this flight"
-        alert.informativeText="Change the airline name or hide it. The current palette stays fixed; sponsor decals must be hidden for native paint. No files are changed."
+        alert.informativeText="The current palette stays fixed. Sponsor marks require matching original local outlines. No files are changed."
         let apply=alert.addButton(withTitle:"Apply for This Flight")
         alert.addButton(withTitle:FlightLanguage.text("studio.cancel",locale:locale))
         let editor=LocalLiveryDraft(aircraft,start,locale,apply)
-        editor.draft.github.visible=false;editor.draft.x.visible=false
-        editor.reflect();editor.swatch.isEnabled=false
-        editor.toggles[1].isHidden=true;editor.toggles[2].isHidden=true
-        editor.inputs[1].isHidden=true;editor.inputs[2].isHidden=true
+        editor.swatch.isEnabled=false
         editor.liveApply=true
         editor.update();alert.accessoryView=editor.panel()
         guard alert.runModal() == .alertFirstButtonReturn else {return nil}
         editor.read()
         guard !editor.composing,let finish=try? editor.draft.finish(.heavy),finish.livery==start.livery,
-              !finish.github.visible,!finish.x.visible else {return nil}
+              aircraft.localBadges.has(finish) else {return nil}
         return finish
     }
     static func edit(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,locale:String)->LocalHangar.Choice? {
