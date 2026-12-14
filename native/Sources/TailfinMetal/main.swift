@@ -535,10 +535,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
         resetGeneration+=1
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
-        weather=plan.weather;daylight=plan.daylight;flybySun=nil;flybyCoverage=nil
+        weather=plan.weather;daylight=plan.daylight
+        flybySun=plan.conditions.map {SIMD2($0.sunElevation,$0.sunAzimuth)}
+        flybyCoverage=plan.conditions?.coverage
         camera.select(plan.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
         if let orbit=plan.orbit {_=camera.restore(orbit,mode:plan.camera)}
-        exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=nil
+        exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=plan.subject
         keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
         photoStatus="\nRevisited photo location · camera controls restored"
         return true
@@ -720,8 +722,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if photographRequested,let album {
             photographRequested=false
             let location=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))
+            let subject=surveySubject.flatMap { subject in
+                geoAnchor?.coordinates(at:subject.point).map {
+                    FlightAlbum.Conditions.Subject(location:$0,fov:subject.fov,elevation:subject.elevation)
+                }
+            }
+            let conditions=FlightAlbum.Conditions(sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,subject:subject)
             let frame=FlightAlbum.Frame(location:location,altM:flight.position.y,headingDeg:flight.instruments.headingDegrees,
-                                        aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved)
+                                        aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved,conditions:conditions)
             photographInFlight=true
             do {
                 try FlightPhotoMetal.enqueue(command:command,texture:drawable.texture,album:album,frame:frame) { [weak self] result in

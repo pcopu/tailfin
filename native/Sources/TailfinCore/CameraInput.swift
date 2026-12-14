@@ -13,15 +13,9 @@ public struct CameraInput: Sendable {
     public struct Saved:Codable,Sendable,Equatable {
         public let yaw,pitch,zoom:Double
         public func valid(for mode:FlightCameraMode)->Bool {
-            let rad=Double.pi/180
-            switch mode {
-            case .cockpit:
-                return (-78.0*rad...78.0*rad).contains(yaw)
-                    && (-34.0*rad...38.0*rad).contains(pitch) && zoom==1
-            case .formation: return (-0.52...0.955).contains(yaw) && (-0.3...0.99).contains(pitch) && (0.05...19).contains(zoom)
-            case .survey: return (-1.85...1.85).contains(yaw) && (-1.2...1.2).contains(pitch) && (0.05...19).contains(zoom)
-            default: return (-Double.pi...Double.pi).contains(yaw) && (-0.45...0.85).contains(pitch) && (0.62...2.15).contains(zoom)
-            }
+            let framing=mode == .survey || mode == .formation
+            return (-3.142...3.142).contains(yaw) && (-1.571...1.571).contains(pitch)
+                && (framing ? 0.05...19 : 0.62...2.15).contains(zoom) && (mode != .cockpit || zoom==1)
         }
     }
     public var saved:Saved {

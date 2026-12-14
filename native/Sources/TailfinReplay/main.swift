@@ -772,14 +772,17 @@ if CommandLine.arguments.contains("--photo-album") {
     camera.select(.formation)
     camera.drag(horizontal:50,vertical:-30)
     let frame=FlightAlbum.Frame(location:SIMD2(46.58,7.98),altM:6000,headingDeg:335,
-                                aircraft:.light,weather:.goldenCumulus,daylight:.midday,shot:.formation,orbit:camera.saved)
+                                aircraft:.light,weather:.goldenCumulus,daylight:.midday,shot:.formation,orbit:camera.saved,
+                                conditions:.init(sun:SIMD2(14,238),coverage:0.51,
+                                                 subject:.init(location:SIMD2(46.58,7.98),fov:32,elevation:2000)))
     let a=try album.save(original:pixel,thumbnail:pixel,frame:frame,captured:Date(timeIntervalSince1970:100))
     let b=try album.save(original:pixel,thumbnail:pixel,frame:frame,captured:Date(timeIntervalSince1970:200))
     let anchor=GeoAnchor(latitude:46.58,longitude:7.98)!
     let mesh=GroundMesh(count:3,spacing:125,origin:SIMD2(-125,-125),sample:{_ in 7000})!
     let selected=try album.photo(a.id)
     let plan=try FlightAlbum.revisit(selected,anchor:anchor,mesh:mesh)
-    precondition(plan.position==SIMD3(0,7065,0) && plan.aircraft == .light && plan.orbit==camera.saved)
+    precondition(plan.position==SIMD3(0,7065,0) && plan.aircraft == .light && plan.orbit==camera.saved && plan.conditions==frame.conditions)
+    precondition(plan.subject?.point == .zero && plan.subject?.elevation==2000 && plan.subject?.fov==32)
     do {_=try FlightAlbum.revisit(selected,anchor:anchor,mesh:mesh,aircraft:.heavy);preconditionFailure("wrong aircraft accepted")}
     catch FlightAlbum.Issue.badFrame {}
     do {_=try FlightAlbum.revisit(selected,anchor:GeoAnchor(latitude:47,longitude:7)!,mesh:mesh);preconditionFailure("uncovered position accepted")}

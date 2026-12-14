@@ -2,19 +2,42 @@
 import Foundation
 
 public struct FlightAlbum:Sendable {
+    public struct Conditions:Codable,Sendable,Equatable {
+        public struct Subject:Codable,Sendable,Equatable {
+            public let latitude,longitude,fov:Double
+            public let elevation:Double?
+            public init(location:SIMD2<Double>,fov:Double,elevation:Double?=nil) {
+                latitude=location.x;longitude=location.y;self.fov=fov;self.elevation=elevation
+            }
+            var valid:Bool {
+                (-85.05112878...85.05112878).contains(latitude) && (-180...180).contains(longitude)
+                    && (3...64).contains(fov) && (elevation.map {(-500...10_000).contains($0)} ?? true)
+            }
+        }
+        public let sunElevation,sunAzimuth,coverage:Double
+        public let subject:Subject?
+        public init(sun:SIMD2<Double>,coverage:Double,subject:Subject?=nil) {
+            sunElevation=sun.x;sunAzimuth=sun.y;self.coverage=coverage;self.subject=subject
+        }
+        var valid:Bool {
+            (-12...65).contains(sunElevation) && (0...360).contains(sunAzimuth) && (0.05...0.95).contains(coverage)
+                && (subject?.valid ?? true)
+        }
+    }
     public struct Frame:Codable,Sendable,Equatable {
         public let lat,lon:Double?
         public let altM,headingDeg:Double
         public let aircraft,weather,daylight:String
         public let shotId:Int
         public let orbit:CameraInput.Saved?
+        public let conditions:Conditions?
         public init(location:SIMD2<Double>?,altM:Double,headingDeg:Double,aircraft:FlightAirframe,
-                    weather:Weather,daylight:Daylight,shot:FlightCameraMode,orbit:CameraInput.Saved?=nil) {
+                    weather:Weather,daylight:Daylight,shot:FlightCameraMode,orbit:CameraInput.Saved?=nil,conditions:Conditions?=nil) {
             self.lat=location?.x;self.lon=location?.y;self.altM=altM;self.headingDeg=headingDeg
-            self.aircraft=aircraft.rawValue;self.weather=weather.rawValue;self.daylight=daylight.rawValue;self.shotId=shot.rawValue;self.orbit=orbit
+            self.aircraft=aircraft.rawValue;self.weather=weather.rawValue;self.daylight=daylight.rawValue;self.shotId=shot.rawValue;self.orbit=orbit;self.conditions=conditions
         }
         var valid:Bool {
-            guard let mode=FlightCameraMode(rawValue:shotId),orbit?.valid(for:mode) ?? true else {return false}
+            guard let mode=FlightCameraMode(rawValue:shotId),orbit?.valid(for:mode) ?? true,conditions?.valid ?? true else {return false}
             return (lat == nil)==(lon == nil) && (lat.map {(-90...90).contains($0)} ?? true)
                 && (lon.map {(-180...180).contains($0)} ?? true)
                 && altM.isFinite && (0...360).contains(headingDeg)
@@ -37,6 +60,8 @@ public struct FlightAlbum:Sendable {
         public let daylight:Daylight
         public let camera:FlightCameraMode
         public let orbit:CameraInput.Saved?
+        public let conditions:Conditions?
+        public let subject:SurveyCamera.Subject?
     }
     public static func revisit(_ photo:Photo,anchor:GeoAnchor,mesh:GroundMesh,
                                aircraft preferred:FlightAirframe?=nil)throws -> Revisit {
@@ -46,8 +71,14 @@ public struct FlightAlbum:Sendable {
               let point=anchor.world(latitude:lat,longitude:lon),let ground=mesh.height(at:point),
               let weather=Weather(rawValue:f.weather),let daylight=Daylight(rawValue:f.daylight),
               let camera=FlightCameraMode(rawValue:f.shotId) else {throw Issue.badFrame}
+        var subject:SurveyCamera.Subject?
+        if let saved=f.conditions?.subject {
+            guard let point=anchor.world(latitude:saved.latitude,longitude:saved.longitude),
+                  let elevation=saved.elevation ?? mesh.height(at:point) else {throw Issue.badFrame}
+            subject=SurveyCamera.Subject(point:point,elevation:elevation,fov:saved.fov)
+        }
         return Revisit(position:SIMD3(point.x,max(ground+65,f.altM),point.y),yaw:-f.headingDeg * .pi/180,
-                       aircraft:aircraft,weather:weather,daylight:daylight,camera:camera,orbit:f.orbit)
+                       aircraft:aircraft,weather:weather,daylight:daylight,camera:camera,orbit:f.orbit,conditions:f.conditions,subject:subject)
     }
     public enum Issue:Error {case badFrame,badImage,badRecord,unsafeFolder}
     public let directory:URL
