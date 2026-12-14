@@ -1,21 +1,41 @@
 # Tailfin Native
 
-Native Swift/Metal port in progress, based on Felix Yang's Tailfin at
-`522c6550e0181cd64bef41434d4a724f6037a105`. The upstream MIT notice covers
-the ported project code; see the repository LICENSE. The native package
-does not bundle third-party scenery, imagery, aircraft assets, audio, or fonts.
+An in-progress Swift/Metal port of Felix Yang's Tailfin, pinned to upstream
+`522c6550e0181cd64bef41434d4a724f6037a105`. Keep the repository's MIT notice
+with the translated code. This native package bundles no third-party scenery,
+aircraft, imagery, fonts, or audio.
 
-The first checkpoint ports time-step bounds, weather turbulence, and climb
-throttle offset. `swift run --package-path native TailfinReplay` emits
-deterministic inputs for cross-language comparison. This is simulation-core
-work, not a playable native build. Aircraft dynamics, scenery, Metal rendering,
-controls, avionics, and native flight validation are still pending.
+## Development flight
 
-Native data providers must be integrated individually, retain visible
-attribution and usage limits, and not treat the upstream asset ledger as
-a redistribution license. See [upstream data and service credits](../docs/third-party.md).
+On macOS with Xcode and a Metal device, run from the repository root:
 
-The lateral controller now covers bank capture and leveling, opposite-roll
-recovery, pedals, gusts, and autopilot bank commands. The same replay command
-with `-- --lateral` records 480 consecutive states. All 3,360 reported values
-matched the upstream TypeScript controller on the cloud host in this run.
+```sh
+swift run --package-path native TailfinMetal
+```
+
+A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather.
+The developing Metal view uses an original procedural landscape and adjustable
+haze, not Tailfin's streamed Earth or volumetric clouds. Its profile is a
+development profile, not a port of the upstream fleet. The app has not yet
+been compiled against the Apple SDK or exercised on an Apple GPU.
+
+## Verified in the cloud
+
+`swift run --package-path native TailfinReplay` prints the deterministic
+atmosphere replay; add `-- --lateral` for the lateral replay. The Swift package
+builds on the cloud host, and the macOS source parses for arm64. Native AppKit
+type checking, MSL compilation, and rendering remain separate checks.
+
+- 67 time-step, weather, turbulence and throttle-offset values compared with
+  the pinned TypeScript source.
+- 3,360 lateral readings matched exactly across 480 sequential steps.
+- 3,600 propulsion readings matched exactly across 720 sequential steps.
+- 532 altitude/atmosphere values and 378 altitude modes matched exactly.
+- The integrated Swift flight advanced 1,200 steps with manual override,
+  autopilot reengagement, terrain clearance and flap deployment. This is not
+  full upstream trajectory parity.
+
+Earth providers and attribution, the real aircraft profiles, route navigation,
+seven camera modes, full weather rendering, and live native validation remain
+pending. Provider terms must be reviewed separately; see the upstream
+[third-party ledger](../docs/third-party.md).
