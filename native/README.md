@@ -294,3 +294,14 @@ Use `--inspect-airframe-rig FILE.glb light|heavy` to see the source control node
 ### Local flight deck
 
 `--flight-hub DIRECTORY` opens the native local destination/aircraft picker before launching a flight. It uses the same named terrain folders and bounded manifest admission as the command-line launcher. `--flight-hub-inventory DIRECTORY` lists the known destinations and which have matching local manifest headers, without reading tiles or opening a window. Terrain coverage is checked on launch; the full original Flight Hub, worldwide Atlas and aircraft preview pages are not ported by this picker. AppKit display is unverified on the Dot.
+
+### Searchable offline Atlas
+
+Generate a local language pack from the pinned upstream source (no network access or bundled maps):
+
+```sh
+node native/scripts/export-local-atlas.mjs fr /path/to/new-atlas.json
+swift run --package-path native TailfinMetal --atlas /path/to/new-atlas.json --terrain-stream /path/to/local-terrain
+```
+
+The picker preserves upstream names, search ranking, aliases, featured order and continent/ocean/category filters across 13 locales. The selected place uses the original formation-overflight setup and must pass local terrain validation. A catalog entry is not a claim that tiles are available. Use `--atlas-place ID` with the same flags to skip the picker; `--atlas-search CATALOG TERM FILTER` (empty filter for all) and `--atlas-check CATALOG TERRAIN ID light|heavy` work headlessly. The catalog exporter only reads the pinned Git object. Data and provider terms remain separate; no catalog copy, tile imagery, credentials or downloaded artifacts are shipped. The app never accesses a geocoder or preview imagery. AppKit native display still needs Apple validation.
