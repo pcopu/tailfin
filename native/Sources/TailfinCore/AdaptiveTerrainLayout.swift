@@ -6,13 +6,19 @@ public struct AdaptiveTerrainLayout:Sendable,Equatable,Codable {
     public let farDem,farColors,midDem,midColors,detailDem,detailColors:[Int]
 
     public init?(latitude:Double,profile:SurfaceDetail.Profile) {
-        guard latitude.isFinite,(-85...85).contains(latitude) else {return nil}
+        self.init(latitude:latitude,window:Double(profile.window),zoom:profile.zoom,latitudeLimit:85)
+    }
+    public init?(latitude:Double,capture:CaptureTerrainPlan.Profile) {
+        self.init(latitude:latitude,window:capture.window,zoom:capture.zoom,latitudeLimit:85.05)
+    }
+    private init?(latitude:Double,window:Double,zoom:Int,latitudeLimit:Double) {
+        guard latitude.isFinite,abs(latitude)<=latitudeLimit else {return nil}
         let normalized=1/(40_075_016.685_578_49*cos(latitude*(.pi/180)))
-        func fit(_ span:Int,_ tiles:Double,_ cap:Int)->Int {
-            min(cap,Int(floor(log2(tiles/(Double(span)*normalized)))))
+        func fit(_ span:Double,_ tiles:Double,_ cap:Int)->Int {
+            min(cap,Int(floor(log2(tiles/(span*normalized)))))
         }
         far=fit(220_000,12,10);mid=fit(64_000,10.5,12);midColor=min(mid+1,13)
-        detail=fit(profile.window,11,13);detailColor=min(latitude < -60 ? 13:22,fit(profile.window,22,profile.zoom))
+        detail=fit(window,11,13);detailColor=min(latitude < -60 ? 13:22,fit(window,22,zoom))
         farDem=[far,far-1];farColors=[far-1,far]
         midDem=[mid]+farDem;midColors=farColors+[mid,midColor]
         detailDem=[detail]+midDem

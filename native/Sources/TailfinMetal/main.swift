@@ -293,14 +293,64 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--showcase-plan"
     }
 }
 
-if CommandLine.arguments.count==6 && CommandLine.arguments[1]=="--showcase-preflight" {
+if CommandLine.arguments.count==11,CommandLine.arguments[1]=="--plan-capture-archive" {
+    struct Plan:Encodable {let elevation,imagery:[[Int]];let files:[String];let centers:[[Double]]}
+    let a=CommandLine.arguments.dropFirst(2).compactMap(Double.init)
+    guard a.count==9,let anchor=GeoAnchor(latitude:a[0],longitude:a[1]) else {exit(2)}
+    let plan=try CaptureTerrainPlan(anchor:anchor,span:a[2],far:SIMD2(a[3],a[4]),mid:SIMD2(a[5],a[6]),target:SIMD2(a[7],a[8]))
+    var files=[String]()
+    for i in plan.windows.indices {
+        let key=try RollingAtlasSource.Key(captureTier:i,window:plan.windows[i],level:plan.levels[i])
+        files += [key.filename,key.demFilename]
+    }
+    let address:(TerrainStream.Address)->[Int] = {[$0.zoom,$0.x,$0.y]}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Plan(elevation:plan.dem.map(address),imagery:plan.imagery.map(address),
+                                                                  files:files,centers:plan.windows.map {[$0.center.x,$0.center.y]})))
+    exit(0)
+}
+
+if [5,6,7].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-capture-terrain" {
+    let args=CommandLine.arguments
+    guard let latitude=Double(args[2]),let longitude=Double(args[3]),let width=Double(args[4]),
+          let anchor=GeoAnchor(latitude:latitude,longitude:longitude) else {exit(2)}
+    let plan=try CaptureTerrainPlan(anchor:anchor,span:width,far:SIMD2(-200,0),mid:SIMD2(900,1100),target:SIMD2(2050.49,-1600.5))
+    let epoch=CaptureTerrainEpoch(),old=await epoch.begin(),ticket=await epoch.begin()
+    let stale:Bool
+    do {try await epoch.ensure(old);stale=false} catch {stale=true}
+    guard stale else {exit(2)}
+    if args.count==7 {
+        let root=URL(fileURLWithPath:args[5],isDirectory:true)
+        let prepared=try await LocalCaptureTerrain.prepare(root,anchor:anchor,span:width,subject:SIMD2(2050.49,-1600.5),
+                                                           epoch:epoch,token:ticket)
+        let h=prepared.rings.height(at:SIMD2(2050,-1600))
+        guard h==0 else {exit(2)}
+        guard let touched=prepared.stamps.first(where:{$0.url.lastPathComponent==args[6]})?.url else {exit(2)}
+        try FileManager.default.setAttributes([.modificationDate:Date(timeIntervalSince1970:1)],ofItemAtPath:touched.path)
+        do {try await prepared.ensure();exit(2)} catch {print("prepared-and-rejected-stale-source")}
+    } else if args.count==6 {
+        do {
+            try await LocalCaptureTerrain.checkTiles(URL(fileURLWithPath:args[5],isDirectory:true),plan:plan,epoch:epoch,token:ticket)
+            print("complete")
+        } catch {print("missing-or-invalid")}
+    } else {
+        let addresses:(TerrainStream.Address)->[Int] = {[$0.zoom,$0.x,$0.y]}
+        struct Report:Encodable {let width,bias,recenter:Double;let zoom:Int;let layout:AdaptiveTerrainLayout;let dem,imagery:[[Int]]}
+        let r=Report(width:plan.profile.window,bias:plan.profile.bias,recenter:plan.profile.recenter,zoom:plan.profile.zoom,
+                     layout:plan.layout,dem:plan.dem.map(addresses),imagery:plan.imagery.map(addresses))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(r))
+    }
+    exit(0)
+}
+
+if [6,7].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--showcase-preflight" {
     do {
         let a=CommandLine.arguments
         guard let fps=Double(a[5]) else {throw ShowcasePlan.Issue.plan}
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
         let catalog=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:a[4],isDirectory:true))
-        let report=try await ShowcasePreflight.make(plan:plan,catalog:catalog,input:input)
+        let archive=a.count==7 ? URL(fileURLWithPath:a[6],isDirectory:true):nil
+        let report=try await ShowcasePreflight.make(plan:plan,catalog:catalog,input:input,archive:archive)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report));print("");exit(0)
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
@@ -1994,6 +2044,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var renderBasis=TerrainRenderBasis()
     private var courseStart:TimedCourse?,course:TimedCourse?
     private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
+    fileprivate var coveredShowcaseReady:Bool {hdrPolicy.enabled && rollingPackedDEM && rollingAtlas != nil}
     fileprivate func recordShowcase(_ take:ShowcasePreflight.Take,writer:ShowcaseVideoMetal,policy:ShowcaseExportPolicy) {
         showcase=take;showcaseWriter=writer
         surveySubject=take.start.subject
@@ -3830,20 +3881,34 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         }
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard args.count==9,let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard [9,10].contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
         let policy=try ShowcaseExportPolicy(fps:plan.fps,frames:plan.total,width:width,height:height)
         let catalog=try LocalAtlas(file:URL(fileURLWithPath:args[2]))
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:args[3],isDirectory:true))
-        let take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input)
+        let archive=args.count==10 ? URL(fileURLWithPath:args[9],isDirectory:true):nil
+        let take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
+        let packed:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
+        if let coverage=take.capturedTerrain {
+            try await coverage.ensure()
+            let ready=try await TerrainBaseAtlasMetal.stage(coverage.source,rings:coverage.rings,device:gpu,
+                                                            packedDEM:true,captureSpan:coverage.plan.profile.window)
+            guard ready.matches(coverage.rings,captureSpan:coverage.plan.profile.window) else {throw ShowcasePlan.Issue.detail}
+            try await coverage.ensure()
+            packed=ready
+        } else {packed=nil}
         let aircraft=try AirframeMesh.read(file:URL(fileURLWithPath:args[4]))
         let start=take.start
         let terrain=OfflineTerrain.SceneData(anchor:start.anchor,mesh:take.surface.mesh,
             spawn:SIMD2(start.position.x,start.position.z),yaw:start.yaw,route:[],region:nil)
         let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:take.aircraft,
-            useOriginalClouds:true,openingFlyby:start,worldInitial:take.surface)
+            useOriginalClouds:true,openingFlyby:start,experimentalHDR:packed != nil,worldInitial:take.surface,
+            terrainCascade:take.capturedTerrain?.rings,clipmap:packed != nil,terrainBiome:packed != nil,
+            startingAtlas:packed,rollingPackedDEM:packed != nil)
+        if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
+        try await take.capturedTerrain?.ensure()
         let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination) { [weak self] result in
             self?.showcaseView=nil
             switch result {

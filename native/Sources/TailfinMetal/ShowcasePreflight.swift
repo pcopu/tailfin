@@ -17,6 +17,7 @@ enum ShowcasePreflight {
         let spanMeters:Double
         let sun,subject:[Double]
         let poses:[Pose]
+        let verifiedTiles:[Int]?
     }
 
     struct Take {
@@ -26,17 +27,18 @@ enum ShowcasePreflight {
         let aircraft:FlightAirframe
         let clock:Int
         let frames:[RenderFrame]
+        let capturedTerrain:LocalCaptureTerrain.Result?
     }
     struct RenderFrame {
         let flight:FixedWing
         let camera:CameraInput
     }
 
-    static func make(plan:ShowcasePlan,catalog:LocalAtlas,input:LocalSurfaceInput) async throws -> Report {
-        try await prepare(plan:plan,catalog:catalog,input:input).report
+    static func make(plan:ShowcasePlan,catalog:LocalAtlas,input:LocalSurfaceInput,archive:URL?=nil) async throws -> Report {
+        try await prepare(plan:plan,catalog:catalog,input:input,archive:archive).report
     }
 
-    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,input:LocalSurfaceInput) async throws -> Take {
+    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,input:LocalSurfaceInput,archive:URL?=nil) async throws -> Take {
         guard plan.total<=7200 else {throw ShowcasePlan.Issue.plan}
         let timeline=try (0..<plan.total).map(plan.frame)
         let first=timeline[0]
@@ -65,15 +67,30 @@ enum ShowcasePreflight {
               timeline.dropFirst().allSatisfy({$0.cues.isEmpty}) else {throw ShowcasePlan.Issue.unsupported}
         let frame=try place.frame(profile,mode:mode)
         let at=try input.origin(SIMD2(frame.lat,frame.lon))
-        guard input.detail != nil,input.detail != input.base else {throw ShowcasePlan.Issue.detail}
-        let surface=try await input.initial(SIMD2(frame.lat,frame.lon),checkDetail:true)
-        guard surface.status == .detail else {throw ShowcasePlan.Issue.detail}
-        let grid=surface.surface.mesh
         let span=first.spanMeters ?? 24000
-        let extent=SIMD2<Double>(repeating:span/2)
-        guard grid.height(at:at-extent) != nil,grid.height(at:at+extent) != nil else {throw ShowcasePlan.Issue.detail}
+        let captured:LocalCaptureTerrain.Result?
+        let surface:SurfaceStream.Snapshot
+        let grid:GroundMesh
+        if let archive {
+            guard let target=frame.view?.target,let local=GeoAnchor(latitude:frame.lat,longitude:frame.lon),
+                  let location=local.coordinates(at:SIMD2(target.x,target.z)),
+                  let point=input.anchor.world(latitude:location.x,longitude:location.y) else {throw ShowcasePlan.Issue.detail}
+            let epoch=CaptureTerrainEpoch(),token=await epoch.begin()
+            let ready=try await LocalCaptureTerrain.prepare(archive,anchor:input.anchor,span:span,subject:point,epoch:epoch,token:token)
+            captured=ready;surface=ready.rings.far.surface;grid=surface.mesh
+        } else {
+            guard input.detail != nil,input.detail != input.base else {throw ShowcasePlan.Issue.detail}
+            let initial=try await input.initial(SIMD2(frame.lat,frame.lon),checkDetail:true)
+            guard initial.status == .detail else {throw ShowcasePlan.Issue.detail}
+            captured=nil;surface=initial.surface;grid=surface.mesh
+            let extent=SIMD2<Double>(repeating:span/2)
+            guard grid.height(at:at-extent) != nil,grid.height(at:at+extent) != nil else {throw ShowcasePlan.Issue.detail}
+        }
+        func height(_ p:SIMD2<Double>)->Double? {
+            captured?.rings.height(at:p) ?? grid.height(at:p)
+        }
         let start=try PreparedFlyby.make(frame,anchor:input.anchor,mesh:grid)
-        guard let subject=start.subject,let ground=grid.height(at:subject.point) else {throw ShowcasePlan.Issue.detail}
+        guard let subject=start.subject,let ground=height(subject.point) else {throw ShowcasePlan.Issue.detail}
         let conditions=weather ?? start.weather
         let daylight=sun ?? start.sun
         var camera=CameraInput()
@@ -97,19 +114,20 @@ enum ShowcasePreflight {
                 }
             }
             flight.step(FlightStep(dt:item.dt,elapsed:item.time+item.dt,weather:conditions),
-                        ground:{x,z in grid.height(at:SIMD2(x,z)) ?? .nan},
+                        ground:{x,z in height(SIMD2(x,z)) ?? .nan},
                         surroundingPeak:{x,z,yaw in TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,
-                            elevation:{grid.height(at:$0) ?? .nan},regionalMax:{grid.maximum(near:$0,radius:$1)})})
+                            elevation:{height($0) ?? .nan},regionalMax:{grid.maximum(near:$0,radius:$1)})})
             let p=flight.position
             guard p.x.isFinite,p.y.isFinite,p.z.isFinite,grid.height(at:SIMD2(p.x,p.z)) != nil else {throw ShowcasePlan.Issue.detail}
             render.append(RenderFrame(flight:flight,camera:camera))
             poses.append(Pose(index:item.index,time:item.time+item.dt,position:[p.x,p.y,p.z],camera:camera.saved,
                               heading:flight.instruments.headingDegrees))
         }
-        let level=surface.surface.level
+        let level=captured?.rings.detail?.surface.level ?? surface.level
         let report=Report(destination:id,aircraft:frame.aircraft,weather:conditions.rawValue,shot:frame.shotId,
                       elevationZoom:level.dem,imageryZoom:level.color,spanMeters:span,sun:[daylight.x,daylight.y],
-                      subject:[subject.point.x,subject.elevation ?? ground,subject.point.y,subject.fov],poses:poses)
-        return Take(report:report,start:start,surface:surface.surface,aircraft:profile,clock:plan.fps,frames:render)
+                      subject:[subject.point.x,subject.elevation ?? ground,subject.point.y,subject.fov],poses:poses,verifiedTiles:captured.map {[$0.plan.dem.count,$0.plan.imagery.count]})
+        try await captured?.ensure()
+        return Take(report:report,start:start,surface:surface,aircraft:profile,clock:plan.fps,frames:render,capturedTerrain:captured)
     }
 }

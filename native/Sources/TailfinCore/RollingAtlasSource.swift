@@ -17,6 +17,11 @@ public struct RollingAtlasSource:Sendable {
             return ["far","mid","detail"][tier]+"-"+doubles.joined(separator:"-")+"-\(level.dem)-\(level.color)"+upper+".rgba"
         }
         public var demFilename:String {String(filename.dropLast(5))+".f32"}
+        public init(captureTier:Int,window:CaptureTerrainPlan.Window,level:SurfaceStream.Level) throws {
+            guard (0..<3).contains(captureTier) else {throw Issue.incomplete}
+            tier=captureTier;origin=window.origin;span=window.span;self.level=level
+            generation=1;mixedLevels=nil
+        }
         fileprivate init(tier:Int,ring:TerrainCascade.Ring) {
             self.tier=tier;origin=ring.mesh.origin;span=ring.span
             level=ring.surface.level;mixedLevels=ring.surface.mixedLevels;generation=ring.surface.generation
@@ -25,7 +30,7 @@ public struct RollingAtlasSource:Sendable {
     public struct Staged<Value:Sendable>:Sendable {
         public let keys:[Key]
         public let values:[Value]
-        public func matches(_ rings:TerrainCascade,adaptive:Bool=false)->Bool {(try? RollingAtlasSource.keys(rings,adaptive:adaptive))==keys}
+        public func matches(_ rings:TerrainCascade,adaptive:Bool=false,captureSpan:Double?=nil)->Bool {(try? RollingAtlasSource.keys(rings,adaptive:adaptive,captureSpan:captureSpan))==keys}
     }
     public let root:URL
     public init(_ root:URL)throws {
@@ -34,12 +39,15 @@ public struct RollingAtlasSource:Sendable {
         guard info.isDirectory==true,info.isSymbolicLink != true,path.resolvingSymlinksInPath().path==path.path else {throw Issue.incomplete}
         self.root=path
     }
-    public static func keys(_ rings:TerrainCascade,adaptive:Bool=false)throws->[Key] {
+    public static func keys(_ rings:TerrainCascade,adaptive:Bool=false,captureSpan:Double?=nil)throws->[Key] {
         guard let mid=rings.mid,let detail=rings.detail,mid.opacity==1,detail.opacity==1,
               TerrainBaseAtlas.matches(span:rings.far.span,moving:false),
               abs(mid.span-64_000)<0.01 else {throw Issue.incomplete}
         let widths=adaptive ? [920.0,1860,3850,6650,9200,14000,28000]:[9200.0,14000,28000]
-        guard widths.contains(where:{abs($0-detail.span)<0.01}) else {throw Issue.incomplete}
+        if let captureSpan {
+            guard (try? CaptureTerrainPlan.Profile(captureSpan)) != nil,abs(detail.span-captureSpan)<0.01
+            else {throw Issue.incomplete}
+        } else if !widths.contains(where:{abs($0-detail.span)<0.01}) {throw Issue.incomplete}
         return [rings.far,mid,detail].enumerated().map {Key(tier:$0.offset,ring:$0.element)}
     }
     public func read(_ key:Key)throws->Data {
@@ -50,9 +58,9 @@ public struct RollingAtlasSource:Sendable {
         try Task.checkCancellation()
         return bytes
     }
-    public static func stage<Value:Sendable>(_ rings:TerrainCascade,adaptive:Bool=false,reusing previous:Staged<Value>?=nil,
+    public static func stage<Value:Sendable>(_ rings:TerrainCascade,adaptive:Bool=false,captureSpan:Double?=nil,reusing previous:Staged<Value>?=nil,
                  upload:(Key)async throws->Value)async throws->Staged<Value> {
-        let expected=try keys(rings,adaptive:adaptive)
+        let expected=try keys(rings,adaptive:adaptive,captureSpan:captureSpan)
         var values=[Value]()
         for key in expected {
             try Task.checkCancellation()

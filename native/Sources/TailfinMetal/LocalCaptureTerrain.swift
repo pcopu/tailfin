@@ -1,0 +1,99 @@
+import Foundation
+import TailfinCore
+
+/// Explicit immutable archive for one take. No requests, fallback tiles, or
+/// writes: actual coverage is checked before any renderer/export starts.
+enum LocalCaptureTerrain {
+    struct Config:Decodable {let far,mid:[Double]}
+    struct Stamp:Equatable {
+        let url:URL,size:UInt64,inode:UInt64,date:Date
+        init(_ url:URL)throws {
+            let info=try FileManager.default.attributesOfItem(atPath:url.path)
+            guard url.resolvingSymlinksInPath().path==url.path,info[.type] as? FileAttributeType == .typeRegular,
+                  let size=(info[.size] as? NSNumber)?.uint64Value,
+                  let inode=(info[.systemFileNumber] as? NSNumber)?.uint64Value,
+                  let date=info[.modificationDate] as? Date else {throw ShowcasePlan.Issue.detail}
+            self.url=url;self.size=size;self.inode=inode;self.date=date
+        }
+    }
+    struct Result {
+        let rings:TerrainCascade,source:RollingAtlasSource,plan:CaptureTerrainPlan
+        let epoch:CaptureTerrainEpoch,token:UInt64,stamps:[Stamp]
+        func ensure()async throws {
+            try await epoch.ensure(token)
+            for stamp in stamps where try Stamp(stamp.url) != stamp {throw RollingAtlasSource.Issue.stale}
+        }
+    }
+    static func prepare(_ directory:URL,anchor:GeoAnchor,span:Double,subject:SIMD2<Double>,
+                        epoch:CaptureTerrainEpoch,token:UInt64)async throws->Result {
+        let root=directory.standardizedFileURL
+        let config=try JSONDecoder().decode(Config.self,from:HangarFinishes.read(root.appendingPathComponent("capture.json"),cap:4096))
+        guard config.far.count==2,config.mid.count==2 else {throw ShowcasePlan.Issue.detail}
+        let plan=try CaptureTerrainPlan(anchor:anchor,span:span,
+           far:SIMD2(config.far[0],config.far[1]),mid:SIMD2(config.mid[0],config.mid[1]),target:subject)
+        try await checkTiles(root,plan:plan,epoch:epoch,token:token)
+        let atlas=try RollingAtlasSource(root.appendingPathComponent("atlases",isDirectory:true))
+        var rings=[TerrainCascade.Ring](),stamps=[Stamp]()
+        for i in 0..<3 {
+            try await epoch.ensure(token)
+            let window=plan.windows[i],key=try RollingAtlasSource.Key(captureTier:i,window:window,level:plan.levels[i])
+            let file=atlas.root.appendingPathComponent(key.demFilename),size=TerrainPackedDEM.sizes[i]
+            let pair=try [file,atlas.root.appendingPathComponent(key.filename)].map(Stamp.init)
+            let dem=try HangarFinishes.read(file,cap:size*size*4)
+            guard dem.count==size*size*4 else {throw ShowcasePlan.Issue.detail}
+            let rgba=try atlas.read(key)
+            let count=[221,129,33][i]
+            let step=window.span/Double(count-1)
+            let mesh=dem.withUnsafeBytes { raw in
+                GroundMesh(count:count,spacing:step,origin:window.origin) {p in
+                    let uv=(p-window.origin)/window.span
+                    let u=Int(min(Double(size-1),max(0,(uv.x*Double(size-1)).rounded())))
+                    let v=Int(min(Double(size-1),max(0,(uv.y*Double(size-1)).rounded())))
+                    let h=Float(bitPattern:UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:(v*size+u)*4,as:UInt32.self)))
+                    return (-12000...12000).contains(h) ? Double(h):nil
+                }
+            }
+            guard let mesh else {throw ShowcasePlan.Issue.detail}
+            // Validate all elevation cells (not only the coarse pose grid).
+            try dem.withUnsafeBytes {raw in
+                for j in 0..<(size*size) {
+                    if j%32768==0 {try Task.checkCancellation()}
+                    let h=Float(bitPattern:UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:j*4,as:UInt32.self)))
+                    guard (-12000...12000).contains(h) else {throw ShowcasePlan.Issue.detail}
+                }
+            }
+            let colorSide=i==0 ? TerrainBaseAtlas.side:TerrainFineAtlas.side
+            var preview=[UInt8](repeating:255,count:count*count*4)
+            for z in 0..<count {for x in 0..<count {
+                let pixel=(z*(colorSide-1)/(count-1)*colorSide+x*(colorSide-1)/(count-1))*4
+                for c in 0..<3 {preview[(z*count+x)*4+c]=rgba[pixel+c]}
+            }}
+            guard let ring=TerrainCascade.Ring(.init(mesh:mesh,rgba:preview,level:key.level,generation:1))
+            else {throw ShowcasePlan.Issue.detail}
+            for stamp in pair where try Stamp(stamp.url) != stamp {throw RollingAtlasSource.Issue.stale}
+            stamps.append(contentsOf:pair)
+            rings.append(ring)
+        }
+        let complete=try TerrainCascade(far:rings[0],mid:rings[1],detail:rings[2])
+        let keyed=try RollingAtlasSource.keys(complete,captureSpan:span)
+        for (index,key) in keyed.enumerated() {
+            guard key.filename == (try RollingAtlasSource.Key(captureTier:index,window:plan.windows[index],level:plan.levels[index])).filename
+            else {throw ShowcasePlan.Issue.detail}
+        }
+        let result=Result(rings:complete,source:atlas,plan:plan,epoch:epoch,token:token,stamps:stamps)
+        try await result.ensure()
+        return result
+    }
+    static func checkTiles(_ root:URL,plan:CaptureTerrainPlan,epoch:CaptureTerrainEpoch,token:UInt64)async throws {
+        for (layer,tiles) in [("elevation",plan.dem),("imagery",plan.imagery)] {
+            for a in tiles {
+                try await epoch.ensure(token)
+                let path=root.appendingPathComponent("tiles").appendingPathComponent(layer)
+                    .appendingPathComponent(String(a.zoom)).appendingPathComponent("\(a.x)-\(a.y).rgb")
+                let n=TerrainSourceCascade.rgbBytes
+                guard try HangarFinishes.read(path,cap:n).count==n else {throw ShowcasePlan.Issue.detail}
+            }
+        }
+        try await epoch.ensure(token)
+    }
+}
