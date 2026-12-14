@@ -8,6 +8,33 @@ let values = times.map(Atmosphere.flightTimeStep)
     + times.flatMap { t in phases.map { Atmosphere.turbulence(seconds: t, phase: $0) } }
     + climbs.map(Atmosphere.climbThrottleOffset)
     + Weather.allCases.map(\.turbulenceScale)
+if CommandLine.arguments.contains("--showcase-export-policy") {
+    var policy=try ShowcaseExportPolicy(fps:60,frames:180,width:1920,height:1080)
+    func rejecting(_ operation:() throws ->Void)throws {
+        do {try operation()} catch {return}
+        throw ShowcaseExportPolicy.Issue.sequence
+    }
+    try rejecting { _=try ShowcaseExportPolicy(fps:60,frames:180,width:1919,height:1080) }
+    try rejecting {try policy.finish(verifiedFrames:180)}
+    try rejecting {try policy.reserve(frame:1,width:1920,height:1080)}
+    try rejecting {try policy.reserve(frame:0,width:1920,height:1079)}
+    try rejecting {try policy.append(frame:0,bytes:policy.byteCount)}
+    for i in 0..<180 {
+        try policy.reserve(frame:i,width:1920,height:1080)
+        try rejecting {try policy.reserve(frame:i,width:1920,height:1080)}
+        try rejecting {try policy.append(frame:i,bytes:policy.byteCount-1)}
+        try rejecting {try policy.append(frame:i+1,bytes:policy.byteCount)}
+        try policy.append(frame:i,bytes:policy.byteCount)
+        try rejecting {try policy.append(frame:i,bytes:policy.byteCount)}
+    }
+    try rejecting {try policy.finish(verifiedFrames:179)}
+    try rejecting {try policy.finish(verifiedFrames:181)}
+    try rejecting {try policy.reserve(frame:180,width:1920,height:1080)}
+    try policy.finish(verifiedFrames:180)
+    print("Showcase export policy: 180 frames admitted, all 728 missing/duplicate/truncation/format cases rejected.")
+    exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

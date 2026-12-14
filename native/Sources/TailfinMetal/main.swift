@@ -564,6 +564,20 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var paused=false, showControls=true
     private let geoAnchor:GeoAnchor?
     private var courseStart:TimedCourse?,course:TimedCourse?
+    private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
+    fileprivate func recordShowcase(_ take:ShowcasePreflight.Take,writer:ShowcaseVideoMetal,policy:ShowcaseExportPolicy) {
+        showcase=take;showcaseWriter=writer
+        surveySubject=take.start.subject
+        weather=Weather(rawValue:take.report.weather) ?? take.start.weather
+        flybySun=SIMD2(take.report.sun[0],take.report.sun[1])
+        flybyCoverage=take.start.coverage
+        framebufferOnly=false
+        autoResizeDrawable=false
+        drawableSize=CGSize(width:CGFloat(policy.width),height:CGFloat(policy.height))
+    }
+    fileprivate func cancelShowcase() {
+        showcaseWriter?.fail(ShowcaseExportPolicy.Issue.incomplete)
+    }
     fileprivate func startCourse(_ configuration:TimedCourse.Configuration)throws {
         guard let position=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z)) else {throw TimedCourse.Issue.invalid}
         let opening=try TimedCourse(configuration:configuration,start:.init(lat:position.x,lon:position.y))
@@ -754,6 +768,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     required init(coder: NSCoder) { fatalError("Use init(gpu:)") }
     override func keyDown(with event: NSEvent) {
+        guard showcase==nil else {return}
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
         if !event.isARepeat {
             if let flightSound,event.keyCode==11 {
@@ -884,9 +899,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let openingFlyby {applyFlyby(openingFlyby)}
     }
     override func mouseDragged(with event: NSEvent) {
+        guard showcase==nil else {return}
         camera.drag(horizontal:event.deltaX,vertical:event.deltaY,subjectFOV:surveySubject?.fov ?? 26)
     }
-    override func scrollWheel(with event: NSEvent) { camera.scroll(event.scrollingDeltaY,subjectFOV:surveySubject?.fov ?? 26) }
+    override func scrollWheel(with event: NSEvent) {
+        guard showcase==nil else {return}; camera.scroll(event.scrollingDeltaY,subjectFOV:surveySubject?.fov ?? 26) }
     override func keyUp(with event: NSEvent) { if let key=FlightKeyboardMetal.browser[event.keyCode] {keys.remove(key)} }
     override func resignFirstResponder() -> Bool { keys.removeAll(); return super.resignFirstResponder() }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -953,12 +970,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        showcaseWriter?.deadline()
+        if let writer=showcaseWriter,!writer.ready {return}
+        let captureIndex=showcaseWriter?.next
         guard !hdrPolicy.inFlight,!(hdrPolicy.enabled && hdr?.canEncode==false) else {return}
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let dt=paused ? 0 : min(0.05,max(0,now-(last ?? now)))
-        last=now;elapsed+=dt
+        let dt:Double
+        if let take=showcase,let captureIndex {
+            guard take.frames.indices.contains(captureIndex) else {return}
+            let frame=take.frames[captureIndex]
+            flight=frame.flight;camera=frame.camera
+            dt=1/Double(take.clock);elapsed=Double(captureIndex+1)/Double(take.clock)
+        } else {
+            dt=paused ? 0 : min(0.05,max(0,now-(last ?? now)));elapsed+=dt
+        }
+        last=now
         let axes=FlightKeyboard.axes(keys)
         let style=weather.style
         let coverage=style.densityMultiplier>0 ? min(0.98,max(0.06,(flybyCoverage ?? 0.51)*style.coverageScale+style.coverageBias)) : 0
@@ -984,7 +1012,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // step an unloaded cell. A missing window cannot reset height to zero.
         let nextPoint=point+travel*max(0.1,dt)
         let waitingForTerrain=(terrainStream != nil || surfaceInput != nil) && mesh?.height(at:nextPoint)==nil
-        if !waitingForTerrain {
+        if !waitingForTerrain,showcase==nil {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axes.roll,
                           rudder:axes.rudder, throttle:axes.throttle,level:axes.level),
                     ground:{ elevation(SIMD2($0,$1)) },
@@ -1149,11 +1177,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
         }
         if useLegacy {
-            if photographRequested {pass.colorAttachments[0].storeAction = .store}
+            if photographRequested || captureIndex != nil {pass.colorAttachments[0].storeAction = .store}
             pass.depthAttachment.clearDepth = 0
             pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
             do {try render(submitted,pass,pipeline,skyPipeline,aircraftPipeline,nil)}
-            catch {return}
+            catch {showcaseWriter?.fail(error);return}
         }
         if photographRequested,let album {
             photographRequested=false
@@ -1178,8 +1206,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 photographInFlight=false;photoStatus="\nPhoto unavailable at this drawable size"
             }
         }
+        if let writer=showcaseWriter,let captureIndex {
+            do {try writer.readback(drawable.texture,command:submitted,frame:captureIndex)}
+            catch {writer.fail(error);return}
+        }
         submitted.present(drawable)
         submitted.commit()
+        if let writer=showcaseWriter,let captureIndex {writer.consume(frame:captureIndex,command:submitted)}
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
         let coverage=waitingForTerrain ? "\nFlight paused: no local tiles ahead" :
             (terrainIssue ? "\nNext terrain window unavailable; keeping last mesh" :
@@ -1202,8 +1235,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
 }
 
 @MainActor
-private final class AppDelegate: NSObject, NSApplicationDelegate {
+private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
+    private var showcaseView: FlightView?
+    func windowWillClose(_ notification:Notification) {
+        showcaseView?.cancelShowcase()
+    }
+    func applicationWillTerminate(_ notification:Notification) {
+        showcaseView?.cancelShowcase()
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { await openFlightWindow() }
     }
@@ -1212,6 +1252,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
+            if args.first=="--record-showcase-experimental" {
+                try await openShowcase(args,gpu:gpu)
+                return
+            }
             guard args.count%2==0, args.count<=36 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
@@ -1406,9 +1450,49 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             window = win
             NSApp.activate(ignoringOtherApps:true)
         } catch {
+            if CommandLine.arguments.dropFirst().first=="--record-showcase-experimental" {
+                FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+            }
             NSAlert(error:error).runModal()
             NSApp.terminate(nil)
         }
+    }
+    private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
+        guard args.count==9,let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        else {throw ShowcaseExportPolicy.Issue.invalid}
+        let destination=URL(fileURLWithPath:args[5])
+        let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
+        let policy=try ShowcaseExportPolicy(fps:plan.fps,frames:plan.total,width:width,height:height)
+        let catalog=try LocalAtlas(file:URL(fileURLWithPath:args[2]))
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:args[3],isDirectory:true))
+        let take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input)
+        let aircraft=try AirframeMesh.read(file:URL(fileURLWithPath:args[4]))
+        let start=take.start
+        let terrain=OfflineTerrain.SceneData(anchor:start.anchor,mesh:take.surface.mesh,
+            spawn:SIMD2(start.position.x,start.position.z),yaw:start.yaw,route:[],region:nil)
+        let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:take.aircraft,
+            useOriginalClouds:true,openingFlyby:start,worldInitial:take.surface)
+        let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination) { [weak self] result in
+            self?.showcaseView=nil
+            switch result {
+            case .success(let file): print(file.path);exit(0)
+            case .failure(let error):
+                FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+            }
+        }
+        view.recordShowcase(take,writer:writer,policy:policy)
+        let win=NSWindow(contentRect:NSRect(x:0,y:0,width:960,height:540),styleMask:[.titled,.closable],
+                         backing:.buffered,defer:false)
+        win.title="Tailfin Metal · Experimental local video export"
+        win.delegate=self;win.contentView=view;win.center();win.makeKeyAndOrderFront(nil)
+        window=win;showcaseView=view
+        Task { @MainActor [weak writer] in
+            while let writer {
+                try? await Task.sleep(for:.seconds(1))
+                writer.deadline()
+            }
+        }
+        NSApp.activate(ignoringOtherApps:true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

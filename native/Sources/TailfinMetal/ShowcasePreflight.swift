@@ -19,7 +19,24 @@ enum ShowcasePreflight {
         let poses:[Pose]
     }
 
+    struct Take {
+        let report:Report
+        let start:PreparedFlyby
+        let surface:SurfaceStream.Snapshot
+        let aircraft:FlightAirframe
+        let clock:Int
+        let frames:[RenderFrame]
+    }
+    struct RenderFrame {
+        let flight:FixedWing
+        let camera:CameraInput
+    }
+
     static func make(plan:ShowcasePlan,catalog:LocalAtlas,input:LocalSurfaceInput) async throws -> Report {
+        try await prepare(plan:plan,catalog:catalog,input:input).report
+    }
+
+    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,input:LocalSurfaceInput) async throws -> Take {
         guard plan.total<=7200 else {throw ShowcasePlan.Issue.plan}
         let timeline=try (0..<plan.total).map(plan.frame)
         let first=timeline[0]
@@ -64,7 +81,7 @@ enum ShowcasePreflight {
         if let orbit=start.orbit {camera.restoreFlyby(orbit,mode:start.camera)}
         var flight=FixedWing(tuning:profile.tuning,position:start.position,yaw:start.yaw,altitude:frame.altM)
         var pointer:SIMD2<Double>?
-        var poses:[Pose]=[]
+        var poses:[Pose]=[],render:[RenderFrame]=[]
         for item in timeline {
             try Task.checkCancellation()
             for event in item.pointer {
@@ -85,12 +102,14 @@ enum ShowcasePreflight {
                             elevation:{grid.height(at:$0) ?? .nan},regionalMax:{grid.maximum(near:$0,radius:$1)})})
             let p=flight.position
             guard p.x.isFinite,p.y.isFinite,p.z.isFinite,grid.height(at:SIMD2(p.x,p.z)) != nil else {throw ShowcasePlan.Issue.detail}
+            render.append(RenderFrame(flight:flight,camera:camera))
             poses.append(Pose(index:item.index,time:item.time+item.dt,position:[p.x,p.y,p.z],camera:camera.saved,
                               heading:flight.instruments.headingDegrees))
         }
         let level=surface.surface.level
-        return Report(destination:id,aircraft:frame.aircraft,weather:conditions.rawValue,shot:frame.shotId,
+        let report=Report(destination:id,aircraft:frame.aircraft,weather:conditions.rawValue,shot:frame.shotId,
                       elevationZoom:level.dem,imageryZoom:level.color,spanMeters:span,sun:[daylight.x,daylight.y],
                       subject:[subject.point.x,subject.elevation ?? ground,subject.point.y,subject.fov],poses:poses)
+        return Take(report:report,start:start,surface:surface.surface,aircraft:profile,clock:plan.fps,frames:render)
     }
 }
