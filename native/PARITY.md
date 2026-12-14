@@ -1,0 +1,12 @@
+# Native port parity
+
+| Workflow | Verified on the Dot | Not yet equivalent / remaining gate |
+| --- | --- | --- |
+| Flight, altitude, Swiss tour and input | Both aircraft replays; 32,768 key combinations; eight-waypoint tour; terrain-aware departure | Apple input, flight window, game controller |
+| Fixed and rolling elevation | Three named destinations in both modes, local WGS84 starts, date-line tile planning, missing data rejection | Worldwide provider/cache policy, authorized terrain and aerial imagery, world visual parity |
+| Framed Flyby and photos | Pinned Lofoten import, pose and code re-export; atomic photo/thumbnail metadata fixture, camera and scene revisit | Three-second Apple Flyby acceptance, actual Metal capture/PNG output, original Atlas/Flight Hub, video, social sharing |
+| Clouds and atmosphere | CPU/reference controls, cache and HDR stage inputs, guarded Retina sizing | Live default still development renderer; complete Metal pipeline, image and performance verification on Apple GPU |
+| Aircraft | Two flight/control profiles; local mesh path and development geometry | Verified real model/textures/liveries, animated submesh/material parity |
+| Sound and radio | 252 upstream cases / 8,316 numeric controls, 131,406 looped words, 117,920 seeded glazing PCM samples, 10 stations / 11 radio states, 11 flap motor transitions | Apple AV output, full Web Audio mix, original studio programs, Internet station streaming, thunder; no redistributed recordings |
+
+The Dot cannot run Apple's Metal/AppKit/AVFoundation paths. All local tile and audio imports require user-supplied inputs. No provider assets, private credentials or network-backed audio are part of the native package.

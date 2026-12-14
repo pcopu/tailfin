@@ -40,6 +40,24 @@ public enum FlightAudio {
             cabinGain:heavy ? (cabin ? 0.69 : 0.09) : 0,glassGain:has ? rain*(cabin ? 0.348 : 0.065) : 0,fans:fans)
     }
 
+    public struct FlapMotor:Sendable {
+        public enum Action:Equatable,Sendable {case silent,stop,play(Double)}
+        private var last:Double?
+        private var vehicle:FlightAirframe?
+        public init() {}
+        public mutating func update(aircraft:FlightAirframe?,mode:FlightCameraMode,selectedFlaps:Double)->Action {
+            if vehicle != aircraft {
+                vehicle=aircraft
+                last=aircraft == .heavy ? selectedFlaps : nil
+                return .stop
+            }
+            guard aircraft == .heavy,selectedFlaps.isFinite else {return .silent}
+            defer {last=selectedFlaps}
+            guard let last,last != selectedFlaps else {return .silent}
+            return .play(mode == .wing ? 1.37 : mode == .cockpit ? 0.91 : 0.47)
+        }
+    }
+
     public static func overlapLength(frames:Int,sampleRate:Double,seconds:Double)->Int {
         guard frames>0,sampleRate.isFinite,sampleRate>0,seconds.isFinite,seconds>0 else {return 0}
         return Int(min(Double(frames/4),(seconds*sampleRate).rounded(.toNearestOrAwayFromZero)))

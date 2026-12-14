@@ -885,3 +885,20 @@ if CommandLine.arguments.contains("--flight-rain-texture") {
     let pcm=FlightAudio.droplets(sampleRate:8000)
     FileHandle.standardOutput.write(try JSONEncoder().encode([pcm.left,pcm.right]))
 }
+
+if CommandLine.arguments.contains("--flap-audio") {
+    var motor=FlightAudio.FlapMotor()
+    let frames:[(FlightAirframe?,FlightCameraMode,Double)]=[
+        (.light,.cockpit,0),(.light,.cockpit,1),(.heavy,.cockpit,1),(.heavy,.cockpit,1),
+        (.heavy,.wing,0.5),(.heavy,.cockpit,0),(.heavy,.chase,1),(.heavy,.chase,1),
+        (nil,.chase,0),(.heavy,.survey,0),(.heavy,.survey,0.5),
+    ]
+    let report=frames.map { vehicle,mode,flaps -> Double in
+        switch motor.update(aircraft:vehicle,mode:mode,selectedFlaps:flaps) {
+        case .silent: 0
+        case .stop: -1
+        case .play(let gain): gain
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(report))
+}

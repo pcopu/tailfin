@@ -711,7 +711,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let listener=eye-body
             let front=max(0,Double(simd_dot(listener,ahead))/max(1,Double(simd_length(listener))))
             flightSound.update(FlightAudio.targets(aircraft:profile,mode:camera.mode,ias:d.indicatedKnots,rpm:d.rpm,throttle:d.throttle,
-                bank:d.rollDegrees,inCloud:inCloud,weather:weather,rain:style.rainIntensity,front:front),now:now,paused:paused)
+                bank:d.rollDegrees,inCloud:inCloud,weather:weather,rain:style.rainIntensity,front:front),now:now,paused:paused,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget)
         }
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)

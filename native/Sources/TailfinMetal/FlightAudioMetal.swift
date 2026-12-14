@@ -22,12 +22,23 @@ import TailfinCore
     private let localAssets:URL?
     private var radio=CabinRadio()
     private var radioPlayer:AVAudioPlayer?
+    private var flapPlayer:AVAudioPlayer?
+    private var motor=FlightAudio.FlapMotor()
+    private let flapAsset:URL?
     private var playing=false
     private var lastUpdate = -1.0
     enum Issue:Error {case format,asset}
 
     init(localAssets:URL?)throws {
         self.localAssets=localAssets
+        flapAsset=try localAssets.flatMap { base -> URL? in
+            let url=base.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("flaps.mp3")
+            guard FileManager.default.fileExists(atPath:url.path) else {return nil}
+            let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+            guard info.isRegularFile==true,info.isSymbolicLink != true,let size=info.fileSize,(1...12_000_000).contains(size)
+            else {throw Issue.asset}
+            return url
+        }
         guard let format=AVAudioFormat(standardFormatWithSampleRate:48_000,channels:1),
               let harmonic=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2400),
               let noise=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:96_000),
@@ -110,7 +121,7 @@ import TailfinCore
     }
 
     func toggle()throws {
-        if playing {engine.pause();playing=false;return}
+        if playing {engine.pause();flapPlayer?.stop();playing=false;return}
         try engine.start()
         for v in fan+nacelles.flatMap({$0})+[wind,piston,cabin,glass] where !v.player.isPlaying {v.player.play()}
         playing=true;lastUpdate = -1
@@ -158,7 +169,30 @@ import TailfinCore
             radioPlayer=player
         } catch {radio.report(.error,ticket:ticket)}
     }
-    func update(_ t:FlightAudio.Targets,now:Double,paused:Bool) {
+    private func stopFlaps() {
+        guard let player=flapPlayer else {return}
+        flapPlayer=nil
+        player.setVolume(0,fadeDuration:0.18)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds:180_000_000)
+            player.stop()
+        }
+    }
+    func update(_ t:FlightAudio.Targets,now:Double,paused:Bool,aircraft:FlightAirframe,mode:FlightCameraMode,selectedFlaps:Double) {
+        let action=motor.update(aircraft:aircraft,mode:mode,selectedFlaps:selectedFlaps)
+        if playing {
+            switch action {
+            case .silent: break
+            case .stop: stopFlaps()
+            case .play(let level):
+                stopFlaps()
+                if let flapAsset,let player=try? AVAudioPlayer(contentsOf:flapAsset),
+                   player.duration.isFinite,(0.05...45).contains(player.duration) {
+                    player.volume=Float(level*0.45*radio.duck*(paused ? 0.24 : 1))
+                    if player.prepareToPlay(),player.play() {flapPlayer=player}
+                }
+            }
+        }
         guard playing,now-lastUpdate>=0.045 else {return}
         lastUpdate=now
         engine.mainMixerNode.outputVolume=Float((paused ? 0.06 : 0.25)*radio.duck)

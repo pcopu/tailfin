@@ -100,3 +100,7 @@ for(let c=0;c<2;c++){
 }
 assert(rainMax<5e-7);
 console.log('Stereo glazing impact texture: '+originalRain[0].length*2+' PCM samples versus seeded upstream; max difference '+rainMax+'.');
+
+const flapReport=JSON.parse(execFileSync('swift',['run','--package-path','native','TailfinReplay','--flap-audio'],{cwd:root,encoding:'utf8'}));
+assert.deepEqual(flapReport,[-1,0,-1,0,1.37,0.91,0.47,0,-1,-1,0.47]);
+console.log('11 flap motor transitions: initial select, ignored light/held input, switch fade, wing/cockpit/exterior gains.');
