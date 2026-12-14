@@ -49,6 +49,7 @@ public struct FixedWing: Sendable {
     public var yaw: Double { lateral.yaw }
     public var bank: Double { lateral.bankRight }
     private var heading: Double
+    public private(set) var route: ScenicRoute?
     public let tuning: FixedWingTuning
 
     public init(tuning: FixedWingTuning, position: SIMD3<Double>, yaw: Double, altitude: Double, autopilot: Bool = true) {
@@ -64,8 +65,15 @@ public struct FixedWing: Sendable {
     }
 
     public mutating func setAutopilot(_ enabled: Bool) {
-        if enabled && !autopilot { heading = lateral.trackYaw }
+        if enabled && !autopilot {
+            if route != nil { route?.selectNearest(position:SIMD2(position.x,position.z),yaw:lateral.trackYaw) }
+            else { heading = lateral.trackYaw }
+        }
         autopilot = enabled
+    }
+    public mutating func setRoute(_ waypoints: [ScenicRoute.Waypoint]) {
+        route = ScenicRoute(waypoints:waypoints,at:SIMD2(position.x,position.z),yaw:lateral.trackYaw)
+        if route == nil { heading = lateral.trackYaw }
     }
     public mutating func setFlaps(_ amount: Double) {
         let value = Self.clamp(amount, 0, 1)
@@ -87,7 +95,11 @@ public struct FixedWing: Sendable {
             bankRight: lateral.bankRight, verticalSpeed: velocity.y)
         let turbulence = (input.weather.turbulenceScale + input.inCloud * 0.58) * tuning.turbulence
         let bankLimit = 24 * rad
-        let nextBank = autopilot ? Self.clamp(-Self.wrap(heading - lateral.trackYaw) * 0.85, -bankLimit, bankLimit) : nil
+        let nextBank: Double?
+        if autopilot {
+            let target = route?.desiredYaw(position:SIMD2(position.x,position.z),speed:engine.speedMps) ?? heading
+            nextBank = Self.clamp(-Self.wrap(target - lateral.trackYaw) * 0.85, -bankLimit, bankLimit)
+        } else { nextBank = nil }
         let track = lateral.step(dt: dt, speedMps: engine.speedMps, rollAxis: input.roll,
             rudderAxis: input.rudder, gust: Atmosphere.turbulence(seconds: time * 0.85, phase: 0.7) * 1.05 * rad * turbulence,
             autopilotBank: nextBank, tuning: tuning.lateral, responseScale: input.responseScale,
