@@ -45,3 +45,33 @@ public enum AirframeLiveFinish {
         }
     }
 }
+
+public extension AirframeLiveFinish {
+    struct GeneratedSlot:Encodable,Sendable,Equatable {
+        public let surface:Int,name:String,mipmapped:Bool
+    }
+
+    /// The original recipe also paints Nacelle/Gold vertex factors. Only
+    /// same-scheme changes can leave those and the rig completely untouched.
+    static func generatedSlots(_ model:AirframeMesh,finish:AircraftFinish)throws->[GeneratedSlot] {
+        let required:Set<String>=["Skin","Wing","Fin"]
+        guard finish.paintAirframe == .heavy,let old=model.sealedPaint,old.source=="522c6550e0181cd64bef41434d4a724f6037a105",
+              old.aircraft=="a350-1000",Set(old.bound)==required,old.unbound.isEmpty,
+              try old.forAircraft(.heavy).livery==finish.livery,
+              !finish.github.visible,!finish.x.visible,AirlinerBodyPaint.draw(finish) != nil else {throw Issue.material}
+        var found=Set<String>(),slots=[GeneratedSlot]()
+        for (i,surface) in model.surfaces.enumerated() {
+            guard let name=surface.materialName,required.contains(name) else {continue}
+            guard let paint=surface.paint,model.paints.indices.contains(paint),surface.count>0,
+                  surface.start>=0,surface.start+surface.count<=model.vertices.count,
+                  !surface.decal,surface.cutoff==nil,surface.optics.prop == .none,
+                  model.vertices[surface.start..<(surface.start+surface.count)].allSatisfy({
+                      $0.color==SIMD4(repeating:1) && $0.uv.x.isFinite && $0.uv.y.isFinite
+                  }) else {throw Issue.material}
+            found.insert(name)
+            slots.append(GeneratedSlot(surface:i,name:name,mipmapped:(9984...9987).contains(model.paints[paint].sampler.min)))
+        }
+        guard found==required,slots.count<=256 else {throw Issue.material}
+        return slots
+    }
+}

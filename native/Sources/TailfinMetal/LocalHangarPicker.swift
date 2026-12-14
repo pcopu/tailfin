@@ -59,13 +59,14 @@ import TailfinCore
         paint.selectItem(at:i)
         changePaint()
     }
-    static func select(_ planes:[LocalHangar.Aircraft],profile:FlightAirframe?,locale:String,live:Bool=false)->LocalHangar.Choice? {
+    static func select(_ planes:[LocalHangar.Aircraft],profile:FlightAirframe?,locale:String,live:Bool=false,liveDraft:(()->Void)?=nil)->LocalHangar.Choice? {
         let box=NSAlert()
         box.messageText=FlightLanguage.text("tabs.hangar",locale:locale)
         box.informativeText=live ? "Apply a prepared finish to the current aircraft. Flight and camera stay unchanged." :
             "Board a locally prepared aircraft. No aircraft assets are downloaded."
         let go=box.addButton(withTitle:FlightLanguage.text(live ? "studio.save" : "hangar.switch",locale:locale))
         box.addButton(withTitle:"Cancel")
+        if liveDraft != nil {box.addButton(withTitle:"Paint Current A350…")}
         let picker=LocalHangarPicker(planes:planes,profile:profile,button:go,locale:locale)
         let panel=NSStackView(views:[picker.plane,picker.detail,
             NSTextField(labelWithString:FlightLanguage.text("studio.paint",locale:locale)),picker.paint,picker.mark,
@@ -74,7 +75,9 @@ import TailfinCore
         picker.mark.widthAnchor.constraint(lessThanOrEqualToConstant:420).isActive=true
         panel.frame.size=panel.fittingSize
         box.accessoryView=panel
-        guard box.runModal() == .alertFirstButtonReturn else {return nil}
+        let choice=box.runModal()
+        if choice == .alertThirdButtonReturn {liveDraft?();return nil}
+        guard choice == .alertFirstButtonReturn else {return nil}
         return picker.choice
     }
 }

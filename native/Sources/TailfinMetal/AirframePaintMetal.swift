@@ -18,6 +18,35 @@ import UniformTypeIdentifiers
         let options:SIMD2<Float>
     }
 
+    static func generated(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,current:[Draw])throws->[Draw] {
+        let slots=try AirframeLiveFinish.generatedSlots(model,finish:finish)
+        guard current.count==model.surfaces.count,
+              let scheme=AircraftFinish.Scheme(rawValue:finish.livery),
+              let wing=AirlinerWingPreview.raster(scheme),let fin=AirlinerWingPreview.fin(finish),
+              let body=AirlinerWingPreview.body(finish) else {throw AirframeLiveFinish.Issue.material}
+        let images=["Skin":body,"Wing":wing,"Fin":fin]
+        let loader=MTKTextureLoader(device:gpu)
+        var maps=[String:MTLTexture](),result=current
+        for slot in slots {
+            let baseline=current[slot.surface],key=slot.name+(slot.mipmapped ? ":mip":"")
+            guard baseline.options.x==1,baseline.start==model.surfaces[slot.surface].start,
+                  baseline.count==model.surfaces[slot.surface].count else {throw AirframeLiveFinish.Issue.material}
+            let tex:MTLTexture
+            if let prepared=maps[key] {tex=prepared}
+            else {
+                guard let image=images[slot.name],let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                      cg.width==(slot.name=="Skin" ? 4096:2048),cg.height==1024 else {throw AirframeLiveFinish.Issue.material}
+                tex=try loader.newTexture(cgImage:cg,options:[.SRGB:true,.origin:MTKTextureLoader.Origin.topLeft.rawValue,
+                                                             .generateMipmaps:slot.mipmapped])
+                maps[key]=tex
+            }
+            result[slot.surface]=Draw(start:baseline.start,count:baseline.count,decal:baseline.decal,texture:tex,
+                sampler:baseline.sampler,emissionMap:baseline.emissionMap,emissionSampler:baseline.emissionSampler,
+                optics:baseline.optics,center:baseline.center,options:baseline.options)
+        }
+        return result
+    }
+
     static func draws(gpu:MTLDevice,model:AirframeMesh?,count:Int)throws -> [Draw] {
         func address(_ gltf:Int)->MTLSamplerAddressMode {
             switch gltf {case 33071: .clampToEdge;case 33648: .mirrorRepeat;default: .repeat}

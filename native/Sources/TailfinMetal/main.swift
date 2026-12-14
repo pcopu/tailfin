@@ -578,6 +578,14 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-a350-generated-paint" {
+    do {
+        let a=CommandLine.arguments
+        let model=try AirframeMesh.read(file:URL(fileURLWithPath:a[2]))
+        let finish=try AircraftFinish.read(URL(fileURLWithPath:a[3]),aircraft:a[4]=="a350" ? .heavy:.light)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(AirframeLiveFinish.generatedSlots(model,finish:finish)));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
 if CommandLine.arguments.count==8,CommandLine.arguments[1]=="--check-paint-lettering" {
     let a=CommandLine.arguments.dropFirst(2).compactMap(Double.init)
     if a.count==6,let f=PaintLettering.fit(.init(left:a[0],right:a[1],above:a[2],below:a[3],advance:a[4]),
@@ -1503,6 +1511,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
     private let animatedAircraft:AirframeMesh?,airframeClip:String?
+    private var visiblePaintModel:AirframeMesh?,sessionPaint:AircraftFinish?
     private let controlRigEnabled,materialOptics:Bool
     private struct OpticalMaterial {var emission,controls:SIMD4<Float>}
     private var controlsRig=AirframeControls()
@@ -1654,6 +1663,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         terrainPlaceholder=placeholder
         self.airframeClip=airframeClip
         animatedAircraft=(airframeClip != nil || controlRig) ? aircraft : nil
+        visiblePaintModel=aircraft
         controlRigEnabled=controlRig;self.materialOptics=materialOptics
         pilotEye=aircraft?.pilotEye ?? SIMD3(0,1.12,0)
         geoAnchor=terrain?.anchor;startingAnchor=terrain?.anchor
@@ -2013,7 +2023,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let state=try flightHangarState.map(HangarFinishes.load) ?? HangarFinishes()
         let cards=try hangar.inventory(state).filter {$0.profile==profile}
         let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
-        guard let choice=LocalHangarPicker.select(cards,profile:profile,locale:locale,live:true) else {return}
+        let nativeDraft:(()->Void)?
+        if profile == .heavy,let card=cards.first,let old=visiblePaintModel,
+           let stamp=old.sealedPaint,let start=try? stamp.forAircraft(.heavy) {
+            var draft=AircraftFinish.Draft(sessionPaint ?? start)
+            draft.github.visible=false;draft.x.visible=false
+            if let available=try? draft.finish(.heavy),(try? AirframeLiveFinish.generatedSlots(old,finish:available)) != nil {
+                nativeDraft={ [weak self] in
+                    guard let self,let finish=LocalLiveryDraft.editLive(card,available,locale:locale) else {return}
+                    do {
+                        let proposed=try AirframePaintMetal.generated(gpu:gpu,model:old,finish:finish,current:self.aircraftDraws)
+                        self.aircraftDraws=proposed;self.sessionPaint=finish
+                        self.photoStatus="\nA350 draft paint applied for this flight"
+                    } catch {self.photoStatus="\nA350 draft not applied · retained the previous paint"}
+                }
+            } else {nativeDraft=nil}
+        } else {nativeDraft=nil}
+        guard let choice=LocalHangarPicker.select(cards,profile:profile,locale:locale,live:true,liveDraft:nativeDraft) else {return}
         let proposed=try hangar.board(profile:profile,id:choice.id,optics:materialOptics)
         try AirframeLiveFinish.verify(aircraft:original,variant:proposed.aircraft)
         let vertices=proposed.aircraft.vertices
@@ -2027,7 +2053,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             try saved.save(store)
         }
         // All checks, resource creation and persistence precede the single visible commit.
-        aircraftBuffer=buffer;aircraftDraws=draws
+        aircraftBuffer=buffer;aircraftDraws=draws;visiblePaintModel=proposed.aircraft;sessionPaint=nil
         photoStatus="\nApplied local paint · "+proposed.choice.label
     }
 
