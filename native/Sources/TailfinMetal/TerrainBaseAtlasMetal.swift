@@ -3,6 +3,24 @@ import Metal
 import TailfinCore
 
 enum TerrainBaseAtlasMetal {
+    struct Texture: @unchecked Sendable {let value:MTLTexture}
+    struct Device: @unchecked Sendable {let value:MTLDevice}
+
+    static func stage(_ source:RollingAtlasSource,rings:TerrainCascade,device:MTLDevice)async throws
+        ->RollingAtlasSource.Staged<Texture> {
+        let gpu=Device(value:device)
+        let work=Task.detached(priority:.utility) {
+            try await RollingAtlasSource.stage(rings) { key in
+                try Task.checkCancellation()
+                let bytes=try source.read(key)
+                let texture=try upload(bytes,device:gpu.value,fine:key.tier != 0)
+                try Task.checkCancellation()
+                return Texture(value:texture)
+            }
+        }
+        return try await withTaskCancellationHandler(operation:{try await work.value},onCancel:{work.cancel()})
+    }
+
     static func upload(_ data:Data,device:MTLDevice,fine:Bool=false)throws->MTLTexture {
         let n=fine ? TerrainFineAtlas.side:TerrainBaseAtlas.side
         let levels=fine ? TerrainFineAtlas.levels:TerrainBaseAtlas.levels

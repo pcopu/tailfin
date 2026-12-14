@@ -994,6 +994,60 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-local-terra
         FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
     } catch {FileHandle.standardError.write(Data("Local reframe fixture failed.\n".utf8));exit(1)}
 }
+if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--plan-rolling-atlases" {
+    let args=CommandLine.arguments
+    let p=args.count==4 ? TerrainStart.parse(args[3]):nil
+    guard args.count==3 || p != nil else {throw TerrainCascade.Issue.invalid}
+    let stage=try await LocalTerrainCascade.load(URL(fileURLWithPath:args[2],isDirectory:true),start:p)
+    for key in try RollingAtlasSource.keys(stage.rings) {
+        print(key.filename, "origin",key.origin.x,key.origin.y,"span",key.span)
+    }
+    exit(0)
+}
+if [2,3].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-rolling-atlas-fixture" {
+    @Sendable func ring(_ i:Int,_ center:SIMD2<Double>,_ generation:UInt64)->TerrainCascade.Ring? {
+        let span=[220000.0,64000,14000][i],n=[221,129,71][i]
+        guard let grid=GroundMesh(count:n,spacing:span/Double(n-1),origin:center-SIMD2(repeating:span*0.5),sample:{_ in 120})
+        else {return nil}
+        return TerrainCascade.Ring(.init(mesh:grid,rgba:[UInt8](repeating:255,count:n*n*4),
+                                         level:.init(dem:10+i,color:10+i),generation:generation))
+    }
+    let original=try TerrainCascade(far:ring(0,.zero,7)!,mid:ring(1,.zero,7),detail:ring(2,.zero,7))
+    let movement=RollingTerrainCascade.Movement(position:SIMD2(29_000,0),forward:SIMD2(1,0),altitude:1500)
+    let actor=RollingTerrainCascade(initial:original,read:{i,center,_ in ring(i,center,8)})
+    guard let first=try await actor.prepare(movement),let latest=try await actor.prepare(movement) else {exit(2)}
+    let names=try (RollingAtlasSource.keys(original)+RollingAtlasSource.keys(latest.rings)).map(\.filename)
+    if CommandLine.arguments.count==2 {
+        FileHandle.standardOutput.write(try JSONEncoder().encode(names));exit(0)
+    }
+    let input=try RollingAtlasSource(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+    func prepare(_ rings:TerrainCascade)async throws -> RollingAtlasSource.Staged<Int> {
+        try await RollingAtlasSource.stage(rings) { key in try input.read(key).count }
+    }
+    let initial=try await prepare(original)
+    guard initial.matches(original),!initial.matches(latest.rings),initial.values==[16_777_216,67_108_864,67_108_864]
+    else {exit(2)}
+    let cancel=await Task {
+        let value=try? await RollingAtlasSource.stage(latest.rings) { key in
+            withUnsafeCurrentTask {$0?.cancel()}
+            return key.tier
+        }
+        return value==nil
+    }.value
+    guard cancel else {exit(2)}
+    let staged=try? await prepare(latest.rings)
+    let stale=await actor.admit(first,at:movement.position)
+    let before=await actor.snapshot()
+    let held=before.far.surface.generation==7
+    var committed=false
+    if let staged,staged.matches(latest.rings) {
+        committed=await actor.admit(latest,at:movement.position)
+        let next=await actor.snapshot()
+        guard staged.matches(next),next.far.surface.generation==8 else {exit(2)}
+    }
+    let captured=[committed,stale,false,held]
+    FileHandle.standardOutput.write(try JSONEncoder().encode(captured));exit(0)
+}
 if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-rolling-cascade" {
     do {
         let args=CommandLine.arguments
@@ -1675,7 +1729,7 @@ private enum Scene {
             const float distance=length(s.world-p.eye.xyz);
             const float2 uv=((s.world.xz-p.grid.xy)/p.grid.z+.5f)/p.grid.w;
             const bool atlas=biomeSky.horizon.w>.5f;
-            const float2 uvAtlas=(s.world.xz-p.grid.xy)/220000.f;
+            const float2 uvAtlas=(s.world.xz-p.grid.xy)/(p.grid.z*(p.grid.w-1.f));
             const TerrainImageTaps far=atlas ? terrainAtlasTaps(clamp(uvAtlas,.0005f,.9995f),2048.f,baseAtlas)
                 : terrainTaps(uv,p.grid.w,current,previous,p.surface.y);
             float3 sharpened=far.center*(1.f+far.detail*.6f*(1.f-smoothstep(42000.f,115000.f,distance)));
@@ -1781,6 +1835,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdr:CloudScenePipeline?
     private let terrainBaseAtlas:MTLTexture?
     private let terrainFineAtlases:(MTLTexture,MTLTexture)?
+    private let rollingAtlasSource:RollingAtlasSource?
+    private let startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
+    private var rollingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
     private let skirtDem:MTLBuffer?
     private var cloudSurfaceShadows=false,terrainHorizonShadows=false,terrainBiome=false,hydrothermal=false
     private struct BiomeUniform {var sun,sky,horizon,flash,thermal:SIMD4<Float>}
@@ -1948,7 +2005,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil) throws {
+        self.rollingAtlasSource=rollingAtlasSource
+        self.startingAtlas=startingAtlas;self.rollingAtlas=startingAtlas
         terrainBaseAtlas=try baseAtlas.map {try TerrainBaseAtlasMetal.upload($0,device:gpu)}
         terrainFineAtlases=try fineAtlases.map {
             (try TerrainBaseAtlasMetal.upload($0.mid,device:gpu,fine:true),
@@ -2030,7 +2090,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if terrainBiome,experimentalHDR,let staged=try? makeScene(wanted.0,wanted.1,true) {
             lib=staged.0;vectorBuildingPipelines=staged.1
             self.cloudSurfaceShadows=wanted.0;self.terrainHorizonShadows=wanted.1;self.terrainBiome=true;self.hydrothermal=hydrothermal
-        } else if outerDEM != nil || fineAtlases != nil {
+        } else if outerDEM != nil || fineAtlases != nil || startingAtlas != nil {
             throw TerrainBaseAtlas.Issue.layout
         } else if (wanted.0 || wanted.1),let staged=try? makeScene(wanted.0,wanted.1) {
             lib=staged.0;vectorBuildingPipelines=staged.1
@@ -2499,7 +2559,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         renderBasis=TerrainRenderBasis();geoAnchor=startingAnchor;cloudOrigin = .zero
         invalidateLayerHistory=true
         if let initialTerrainCascade,let rollingCascade {
-            terrainCascade=initialTerrainCascade
+            terrainCascade=initialTerrainCascade;rollingAtlas=startingAtlas
             Task { await rollingCascade.reset(to:initialTerrainCascade.rings) }
         }
         surface=initialSurface;oldSurface=nil;surfaceBlend=nil
@@ -2558,6 +2618,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             do {
                 guard let candidate=try await rollingCascade.prepare(movement),
                       let self,self.resetGeneration==token,!Task.isCancelled else {return}
+                let stagedAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
+                if let source=self.rollingAtlasSource {
+                    let staged=try await TerrainBaseAtlasMetal.stage(source,rings:candidate.rings,device:gpu)
+                    guard self.resetGeneration==token,!Task.isCancelled,staged.matches(candidate.rings) else {return}
+                    stagedAtlas=staged
+                } else {stagedAtlas=nil}
                 let rings=try basis.convert(candidate.rings)
                 let far=try SurfaceMetal(rings.far.surface,gpu:gpu)
                 let composite=try TerrainCascadeMetal(rings,gpu:gpu)
@@ -2566,6 +2632,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       self.resetGeneration==token,!Task.isCancelled else {return}
                 // No await between the complete GPU-buffer tuple assignments.
                 self.terrainCascade=composite;self.surface=far;self.mesh=far.snapshot.mesh;self.samples=far.heights
+                self.rollingAtlas=stagedAtlas
                 self.worldStatus="\nWorld: updated complete local rings"
             } catch {
                 if let self,self.resetGeneration==token,!Task.isCancelled {
@@ -2918,14 +2985,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let flash=lightningCell?.center ?? .zero
                 let intensity = stormVisual && electrical && !reducedFlashes ? thunder.state.intensity:0
                 let thermal=hydrothermal ? geoAnchor.flatMap {HydrothermalBasin.origin(in:$0)} : nil
+                let rolling=rollingAtlas?.values
                 var biome=BiomeUniform(sun:SIMD4(SIMD3<Float>(palette.sun*style.sunIntensityScale*style.sunVisibility),0),
-                    sky:SIMD4(SIMD3<Float>(palette.mid),0),horizon:SIMD4(SIMD3<Float>(palette.horizon),terrainFineAtlases != nil ? 2:(terrainBaseAtlas == nil ? 0:1)),
+                    sky:SIMD4(SIMD3<Float>(palette.mid),0),horizon:SIMD4(SIMD3<Float>(palette.horizon),rolling != nil || terrainFineAtlases != nil ? 2:(terrainBaseAtlas == nil ? 0:1)),
                     flash:SIMD4(SIMD3<Float>(flash),Float(intensity)),
                     thermal:SIMD4(Float(thermal?.x ?? 0),Float(thermal?.y ?? 0),Float(hypot(style.windX,style.windZ)/45),thermal == nil ? 0:1))
                 encoder.setFragmentBytes(&biome,length:MemoryLayout<BiomeUniform>.stride,index:13)
-                encoder.setFragmentTexture(terrainBaseAtlas ?? terrainPlaceholder,index:18)
-                encoder.setFragmentTexture(terrainFineAtlases?.0 ?? terrainPlaceholder,index:19)
-                encoder.setFragmentTexture(terrainFineAtlases?.1 ?? terrainPlaceholder,index:20)
+                encoder.setFragmentTexture(rolling?[0].value ?? terrainBaseAtlas ?? terrainPlaceholder,index:18)
+                encoder.setFragmentTexture(rolling?[1].value ?? terrainFineAtlases?.0 ?? terrainPlaceholder,index:19)
+                encoder.setFragmentTexture(rolling?[2].value ?? terrainFineAtlases?.1 ?? terrainPlaceholder,index:20)
             }
             encoder.setRenderPipelineState(sky)
             encoder.setDepthStencilState(skyDepth)
@@ -3267,7 +3335,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
-            var baseAtlasFile:URL?,outerDEMFile:URL?,midAtlasFile:URL?,detailAtlasFile:URL?
+            var baseAtlasFile:URL?,outerDEMFile:URL?,midAtlasFile:URL?,detailAtlasFile:URL?,rollingAtlasFolder:URL?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
             var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,cascadeMotion=false,adaptiveCascades=false,cloudSurfaceShadows=false,terrainHorizonShadows=false,terrainBiome=false,hydrothermal=false
             var rollingCascade:RollingTerrainCascade?
@@ -3380,6 +3448,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     terrain = try OfflineTerrain.load(directory:url)
                 case "--world-tile-cache" where tileCacheParent == nil:
                     tileCacheParent=url
+                case "--terrain-rolling-atlases" where rollingAtlasFolder==nil:
+                    rollingAtlasFolder=url
                 case "--terrain-mid-atlas" where midAtlasFile==nil:
                     midAtlasFile=url
                 case "--terrain-detail-atlas" where detailAtlasFile==nil:
@@ -3602,6 +3672,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                                    harborFile != nil || cascades != nil || !localOcean) {
                 throw NSError(domain:"Experimental city reflections require local vector terrain, experimental ocean and HDR, without a custom harbor.",code:3)
             }
+            let atlasSource:RollingAtlasSource?,startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
+            if let rollingAtlasFolder {
+                guard terrainBiome,renderingRequested==true,cascadeMotion,!adaptiveCascades,
+                      baseAtlasFile==nil,midAtlasFile==nil,detailAtlasFile==nil,outerDEMFile==nil,
+                      let cascades else {throw TerrainBaseAtlas.Issue.layout}
+                let input=try RollingAtlasSource(rollingAtlasFolder)
+                startingAtlas=try await TerrainBaseAtlasMetal.stage(input,rings:cascades,device:gpu)
+                atlasSource=input
+            } else {atlasSource=nil;startingAtlas=nil}
             let baseAtlas=try baseAtlasFile.map { file in
                 guard terrainBiome,let cascades,TerrainBaseAtlas.matches(span:cascades.far.span,moving:cascadeMotion)
                 else {throw TerrainBaseAtlas.Issue.layout}
@@ -3632,7 +3711,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}
