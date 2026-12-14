@@ -15,8 +15,10 @@ swift run --package-path native TailfinMetal
 
 A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather, T day/night, [/] selected altitude, 1 chase, 2 development cockpit, 3 wing, 4 air-to-air, 5 valley, drag look and scroll to zoom.
 The developing Metal view uses an original procedural landscape and adjustable
-haze and a developmental 16-step volumetric cloud pass. It is not Tailfin's streamed Earth or its full browser cloud pipeline. It flies the upstream light-cruise tuning. Both upstream
-fixed-wing profiles are available in Swift; there is no aircraft picker yet. The app has not yet
+haze and a developmental 16-step volumetric cloud pass. It is not Tailfin's streamed Earth or its full browser cloud pipeline. The default is the upstream light-cruise tuning. Launch with `--aircraft heavy`
+for the original heavy-cruise dynamics, exterior camera scaling, cabin window
+and cockpit framing. `--aircraft light` explicitly selects the default.
+These flags select the flight profile, not a bundled aircraft asset. The app has not yet
 been compiled against the Apple SDK or exercised on an Apple GPU.
 
 ## Verified in the cloud
@@ -48,7 +50,7 @@ Native replay checks 1,632 instrument and terrain-lookahead values against the
 browser implementation. Run `swift run --package-path native TailfinReplay --exterior`
 for 36 directed exterior camera checks, including terrain clearance and camera damping.
 
-Worldwide Earth streaming, aircraft selection and full models, non-Swiss routes,
+Worldwide Earth streaming, graphical aircraft selection and full models, non-Swiss routes,
 survey/formation and complete cockpit behavior, full weather rendering, and live
 native validation remain pending. Provider terms must be reviewed separately; see the upstream
 [third-party ledger](../docs/third-party.md).

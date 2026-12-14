@@ -98,3 +98,17 @@ if CommandLine.arguments.contains("--exterior") {
     expect(next.target,origin+SIMD3(-1.6+(-16.5+1.6)*a,-4.6,-16.5+(1.6+16.5)*a))
     print("Verified \(count) exterior camera position and target components.")
 }
+
+if CommandLine.arguments.contains("--fleet") {
+    let trajectories = FlightAirframe.allCases.map { profile -> [Double] in
+        var wing=FixedWing(tuning:profile.tuning,position:SIMD3(0,5000,0),yaw:0,altitude:5000,autopilot:false)
+        for i in 0..<600 {
+            wing.step(.init(dt:1/60,elapsed:Double(i)/60,weather:.skyClear,inCloud:0,throttle:1),
+                      ground:{_,_ in 0},surroundingPeak:{_,_,_ in 0})
+        }
+        return [wing.instruments.tasKnots,wing.instruments.rpm,profile.cockpitPitchDegrees,Double(profile.cockpitFOV)]
+    }
+    precondition(trajectories[1][0]>trajectories[0][0] && trajectories[0][2 ... 3] == [-4.5,60]
+        && trajectories[1][2 ... 3] == [-13,66])
+    FileHandle.standardOutput.write(try JSONEncoder().encode(trajectories))
+}

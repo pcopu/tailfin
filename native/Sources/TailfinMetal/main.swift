@@ -156,14 +156,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var exterior = ExteriorCamera()
     private let hud = NSTextField(labelWithString: "")
     private var flight: FixedWing
+    private let profile: FlightAirframe
     override var acceptsFirstResponder: Bool { true }
 
-    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil) throws {
+    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light) throws {
+        self.profile=profile
         let mesh = terrain?.mesh
         self.mesh = mesh
         let spawn = terrain?.spawn ?? .zero
         let base = max(5000,(mesh?.height(at:spawn) ?? 0)+220)
-        var start = FixedWing(tuning:Fleet.lightCruise,position:SIMD3(spawn.x,base,spawn.y),
+        var start = FixedWing(tuning:profile.tuning,position:SIMD3(spawn.x,base,spawn.y),
                               yaw:terrain?.yaw ?? 0,altitude:5000)
         if let terrain, !terrain.route.isEmpty { start.setRoute(terrain.route) }
         flight = start
@@ -234,7 +236,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard !event.isARepeat else { return }
         switch event.keyCode {
         case 18: camera.select(.chase)
-        case 19: camera.select(.cockpit,cockpitPitchDegrees:-4.5); exterior = ExteriorCamera()
+        case 19: camera.select(.cockpit,cockpitPitchDegrees:profile.cockpitPitchDegrees); exterior = ExteriorCamera()
         case 20: camera.select(.wing)
         case 21: camera.select(.airToAir)
         case 23: camera.select(.valley)
@@ -291,9 +293,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             right=r*cos(b)-u*sin(b)
             up=u*cos(b)+r*sin(b)
             eye=body+up*1.2
-            fov=60
+            fov=profile.cockpitFOV
         } else {
-            let pose=exterior.pose(input:camera,heavy:false,position:flight.position,yaw:flight.yaw,
+            let pose=exterior.pose(input:camera,heavy:profile == .heavy,position:flight.position,yaw:flight.yaw,
                 pitch:flight.pitch,bank:flight.bank,elapsed:elapsed,dt:dt,elevation:elevation)
             eye=SIMD3<Float>(pose.eye)
             forward=simd_normalize(SIMD3<Float>(pose.target-pose.eye))
@@ -357,12 +359,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=4 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY and/or --airframe GLB",code:3) }
+            guard args.count%2==0, args.count<=6 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --airframe GLB or --aircraft light|heavy",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var aircraft: AirframeMesh?
+            var profile: FlightAirframe?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--aircraft" where profile == nil:
+                    guard let parsed=FlightAirframe(rawValue:args[i+1]) else {
+                        throw NSError(domain:"TailfinMetal: --aircraft accepts light or heavy",code:3)
+                    }
+                    profile=parsed
                 case "--terrain" where terrain == nil:
                     terrain = try OfflineTerrain.load(directory:url)
                 case "--airframe" where aircraft == nil:
@@ -378,7 +386,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
             }
-            let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft)
+            let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light)
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)

@@ -24,3 +24,13 @@ public enum Fleet {
         turbulence:0.48
     )
 }
+
+public enum FlightAirframe: String, CaseIterable, Sendable {
+    case light, heavy
+
+    public var tuning: FixedWingTuning {
+        switch self { case .light: Fleet.lightCruise; case .heavy: Fleet.heavyCruise }
+    }
+    public var cockpitPitchDegrees: Double { self == .light ? -4.5 : -13 }
+    public var cockpitFOV: Float { self == .light ? 60 : 66 }
+}
