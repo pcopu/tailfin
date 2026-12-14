@@ -7,13 +7,15 @@ struct LocalSurfaceInput:Sendable {
         let latitude,longitude,spacing:Double
         let baseDEM,baseColor:Int
         let detailDEM,detailColor:Int?
+        let revision:String?
     }
     let anchor:GeoAnchor
     let stream:SurfaceStream
     let base:SurfaceStream.Level
     let detail:SurfaceStream.Level?
+    let diskCache:LocalTileDiskCache?
 
-    static func open(_ folder:URL)throws -> Self {
+    static func open(_ folder:URL,cache parent:URL?=nil)throws -> Self {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
         let config=root.appendingPathComponent("surface.json")
         let data=try read(config,cap:16_384)
@@ -27,15 +29,40 @@ struct LocalSurfaceInput:Sendable {
             guard (m.baseDEM...22).contains(dem),(m.baseColor...22).contains(color) else {throw SurfaceStream.Issue.invalid}
             detail=SurfaceStream.Level(dem:dem,color:color)
         } else {detail=nil}
+        let diskCache:LocalTileDiskCache?
+        if let parent {
+            do {diskCache=try cache(for:root,parent:parent,revision:m.revision,create:true)}
+            catch LocalTileDiskCache.Issue.busy {diskCache=nil}
+        } else {diskCache=nil}
         let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,source:{ key in
+            let slot=LocalTileDiskCache.Key(layer:key.layer == .elevation ? .dem : .satNative,
+                                          z:key.address.zoom,x:key.address.x,y:key.address.y)
+            if let diskCache,let slot,let data=await diskCache.get(slot),data.count==256*256*3 {return data}
             let layer=root.appendingPathComponent(key.layer.rawValue,isDirectory:true)
             let z=layer.appendingPathComponent(String(key.address.zoom),isDirectory:true)
             let path=z.appendingPathComponent("\(key.address.x)-\(key.address.y).rgb")
             guard path.resolvingSymlinksInPath().path==path.path else {throw SurfaceStream.Issue.invalid}
             guard FileManager.default.fileExists(atPath:path.path) else {return nil}
-            return try read(path,cap:256*256*3)
+            let tile=try read(path,cap:256*256*3)
+            if tile.count==256*256*3,let diskCache,let slot {await diskCache.put(slot,data:tile)}
+            return tile
         })
-        return Self(anchor:anchor,stream:stream,base:base,detail:detail)
+        return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache)
+    }
+
+    static func existingCache(_ folder:URL,parent:URL)throws ->LocalTileDiskCache {
+        let root=folder.standardizedFileURL.resolvingSymlinksInPath()
+        let data=try read(root.appendingPathComponent("surface.json"),cap:16_384)
+        let config=try JSONDecoder().decode(Config.self,from:data)
+        return try cache(for:root,parent:parent,revision:config.revision,create:false)
+    }
+
+    private static func cache(for root:URL,parent:URL,revision:String?,create:Bool)throws ->LocalTileDiskCache {
+        guard let revision,revision.range(of:#"\A[A-Za-z0-9._-]{1,80}\z"#,options:.regularExpression) != nil else {
+            throw NSError(domain:"Local world tile caching requires an immutable source revision in surface.json.",code:4)
+        }
+        let namespace=LocalDigest.sha256(Data(("surface-rgb-v1\0"+root.path+"\0"+revision).utf8))
+        return try LocalTileDiskCache(parent:parent,namespace:namespace,create:create)
     }
 
     func origin(_ position:SIMD2<Double>?)throws -> SIMD2<Double> {

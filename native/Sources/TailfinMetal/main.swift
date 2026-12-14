@@ -90,6 +90,21 @@ if ["--hangar-inventory","--hangar-board"].contains(CommandLine.arguments.dropFi
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if ["--tile-cache-usage","--tile-cache-clear"].contains(CommandLine.arguments.dropFirst().first ?? "") {
+    do {
+        let a=CommandLine.arguments,clearing=a[1]=="--tile-cache-clear"
+        guard a.count==(clearing ? 5 : 4),!clearing || a[4]=="--confirm" else {throw LocalTileDiskCache.Issue.path}
+        do {
+            let cache=try LocalSurfaceInput.existingCache(URL(fileURLWithPath:a[2],isDirectory:true),
+                parent:URL(fileURLWithPath:a[3],isDirectory:true))
+            if clearing {guard await cache.clear() else {throw LocalTileDiskCache.Issue.path}}
+            guard let usage=await cache.usage() else {throw LocalTileDiskCache.Issue.path}
+            FileHandle.standardOutput.write(try JSONEncoder().encode(usage))
+        } catch LocalTileDiskCache.Issue.notInitialized {print("{\"count\":0,\"bytes\":0}");exit(0)}
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--album-export-original" {
     do {
         let a=CommandLine.arguments
@@ -269,10 +284,11 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-world-sur
     }
 }
 
-if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-world-surface" {
+if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--check-world-surface" {
     struct Result:Encodable {let status:String;let elevationZoom,imageryZoom,count:Int;let elevation:Double;let rgba:[UInt8]}
     do {
-        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        let parent=CommandLine.arguments.count==5 ? URL(fileURLWithPath:CommandLine.arguments[4],isDirectory:true) : nil
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true),cache:parent)
         guard let coordinates=TerrainStart.parse(CommandLine.arguments[3]),
               let point=input.anchor.world(latitude:coordinates.x,longitude:coordinates.y)
         else {throw SurfaceStream.Issue.invalid}
@@ -984,7 +1000,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
                     effects:flightSound?.effectsVolume,music:flightSound?.radioVolume)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
-                                         rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal")
+                                         rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache)
                 do {
                     switch menu.run() {
                     case .cancel: break
@@ -1550,7 +1566,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             guard args.count%2==0, args.count<=36 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
-            var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?
+            var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var airframeURL:URL?,finishURL:URL?
@@ -1619,6 +1635,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     destinationID=args[i+1]
                 case "--terrain" where terrain == nil && streamDirectory == nil:
                     terrain = try OfflineTerrain.load(directory:url)
+                case "--world-tile-cache" where tileCacheParent == nil:
+                    tileCacheParent=url
                 case "--world-surface" where worldDirectory == nil:
                     worldDirectory=url
                 case "--terrain-stream" where terrain == nil && streamDirectory == nil:
@@ -1698,10 +1716,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 }
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
+            if tileCacheParent != nil && worldDirectory==nil {throw LocalTileDiskCache.Issue.path}
             if let worldDirectory {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       photoID==nil else {throw SurfaceStream.Issue.invalid}
-                let input=try LocalSurfaceInput.open(worldDirectory)
+                let input=try LocalSurfaceInput.open(worldDirectory,cache:tileCacheParent)
                 let point=try input.origin(geographicStart)
                 let result:SurfaceStream.Result
                 do {result=try await input.initial(geographicStart)}

@@ -223,6 +223,36 @@ if CommandLine.arguments.contains("--lightning-shutter-policy") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(reports));exit(0)
 }
 
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--tile-cache-policy" {
+    struct Report:Encodable {
+        let checks:[Int?]
+        let before,after:LocalTileDiskCache.Usage
+        let cleared:Bool
+    }
+    let root=URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)
+    let namespace=String(repeating:"a",count:64)
+    let cache=try LocalTileDiskCache(parent:root,namespace:namespace)
+    func key(_ n:Int)->LocalTileDiskCache.Key {
+        LocalTileDiskCache.Key(layer:n%2==0 ? .dem : .satNative,z:12,x:n,y:0)!
+    }
+    for n in 0..<2475 {await cache.put(key(n),data:Data(repeating:UInt8(n%251),count:1+n%4))}
+    await cache.put(key(2470),data:Data([223,224,225,226,227]))
+    let absent=await cache.get(key(0))
+    guard absent==nil,let before=await cache.usage() else {throw LocalTileDiskCache.Issue.path}
+    var checks=[Int?]()
+    for n in [0,391,392,433,434,1240,2399,2400,2431,2432,2470,2474] {
+        let data=await cache.get(key(n))
+        checks.append(data?.first.map(Int.init))
+    }
+    let owned=root.appendingPathComponent("tailfin-earth-tiles-v1-"+namespace)
+    let unrelated=owned.appendingPathComponent("9999.dem.12.58.0.tile")
+    try Data([99,100,101]).write(to:unrelated,options:.withoutOverwriting)
+    let cleared=await cache.clear()
+    guard let after=await cache.usage(),try Data(contentsOf:unrelated)==Data([99,100,101]) else {throw LocalTileDiskCache.Issue.path}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Report(checks:checks,before:before,after:after,cleared:cleared)))
+    exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

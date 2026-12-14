@@ -22,9 +22,10 @@ import TailfinCore
     private let heavy:Bool
     private let hasAlbum:Bool
     private let rendering:String
+    private let tileCache:LocalTileDiskCache?
 
-    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String) {
-        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering
+    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil) {
+        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
         azimuth=NSSlider(value:draft.sun.y,minValue:0,maxValue:359,target:nil,action:nil)
@@ -114,6 +115,10 @@ import TailfinCore
     @objc private func changedWeather(){
         coverage.isEnabled=weather.indexOfSelectedItem != 0;showValues()
     }
+    @objc private func manageCache(){
+        guard let tileCache else {return}
+        Task { @MainActor in await TileCachePanel.open(tileCache) }
+    }
     func run()->Result {
         language.addItems(withTitles:["System"]+FlightLanguage.names)
         language.selectItem(at:original.flight.language.flatMap {FlightLanguage.tags.firstIndex(of:$0)}.map {$0+1} ?? 0)
@@ -146,7 +151,9 @@ import TailfinCore
         tab("conditions",[row("sky.weather",weather),row("sky.time",daylight),row("sky.elevation",elevation),
                            row("sky.direction",azimuth),row("sky.cover",coverage),row("sky.reduce",flashes)])
         if original.effects != nil {tab("audio",[row("radio.effects",effects),row("radio.music",music)])}
-        tab("graphics",[hud,row("graphics.rendering",NSTextField(labelWithString:rendering))])
+        var renderingControls:[NSView]=[hud,row("graphics.rendering",NSTextField(labelWithString:rendering))]
+        if tileCache != nil {renderingControls.append(NSButton(title:"Map cache…",target:self,action:#selector(manageCache)))}
+        tab("graphics",renderingControls)
         if hasAlbum {tab("album",[label("tabs.album"),label("menu.photograph")])}
         tabs.widthAnchor.constraint(equalToConstant:520).isActive=true
         tabs.heightAnchor.constraint(equalToConstant:360).isActive=true
