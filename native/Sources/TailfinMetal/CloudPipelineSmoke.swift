@@ -9,6 +9,7 @@ import simd
     struct RawUniforms {
         var camera,rawSetup,weather,optical,sun,solarColor,baseAmbient,topAmbient,groundBounce:SIMD4<Float>
         var cacheNear,cacheFar,history,midSky,horizon:SIMD4<Float>
+        var nearSpecial,portWing,starboardWing,flash,flashAxis:SIMD4<Float>
         var inverseProjection,cameraWorld:simd_float4x4
     }
     struct ResolveUniforms {
@@ -82,7 +83,9 @@ import simd
             optical:SIMD4(0,1.22,0,0),sun:SIMD4(0,0.8,-0.6,0.4),solarColor:SIMD4(1,0.78,0.57,0.00002),
             baseAmbient:SIMD4(0.25,0.35,0.46,0),topAmbient:SIMD4(0.72,0.82,0.92,0),groundBounce:SIMD4(0.27,0.35,0.42,0),
             cacheNear:SIMD4(0,0,40960,0),cacheFar:SIMD4(0,0,249600,0),history:SIMD4(1,0,0,0),
-            midSky:SIMD4(0.4,0.5,0.75,0),horizon:SIMD4(0.51,0.64,0.8,0),inverseProjection:mid,cameraWorld:mid)
+            midSky:SIMD4(0.4,0.5,0.75,0),horizon:SIMD4(0.51,0.64,0.8,0),
+            nearSpecial:SIMD4(0,2,0.8,0),portWing:.zero,starboardWing:.zero,flash:.zero,flashAxis:.zero,
+            inverseProjection:mid,cameraWorld:mid)
         var resolveU=ResolveUniforms(rawAndResolvedSize:SIMD4(repeating:Float(size)),subpixelHistory:.zero,
             position:SIMD4(0,4000,0,0),windAndEffects:.zero,atmosphere:.zero,inverseProjection:mid,cameraWorld:mid,
             previousViewProjection:mid)
@@ -104,10 +107,13 @@ import simd
             }
             return result
         }
-        for cloudy in [false,true] {
+        for mode in 0..<3 {
+            let cloudy=mode>0
             rawU.optical.x=cloudy ? 0.023 : 0
+            rawU.history.w=mode==2 ? 0.85 : 0
+            rawU.nearSpecial.x=mode==2 ? 0.92 : 0
             guard let command=queue.makeCommandBuffer() else {throw Failure.absent("command buffer")}
-            try runStage(command,rawPipeline,[z,rank,field,field,light,light,detail,raw,meta,map]) {
+            try runStage(command,rawPipeline,[z,rank,field,field,light,light,detail,raw,meta,map,field]) {
                 $0.setBytes(&rawU,length:MemoryLayout<RawUniforms>.stride,index:0)
             }
             try runStage(command,resolvePipeline,[raw,meta,prior,z,resolved]) {
@@ -132,7 +138,7 @@ import simd
                 else {throw Failure.mismatch("clear scene changed")}
             }
         }
-        return "\(gpu.name): verified clear/cloudy 8×8 raw → resolve → composite smoke."
+        return "\(gpu.name): verified clear/cloudy/IMC 8×8 raw → resolve → composite smoke."
     }
 }
 #endif

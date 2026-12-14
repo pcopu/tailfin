@@ -19,12 +19,12 @@ public enum CloudMarch {
 
     /// Calls field, moisture and lighting in the same staged order as the
     /// browser march. Distance units are metres except metadata.x, which is km.
-    public static func run(_ u:Input,field:(Double)->SIMD4<Double>,
+    public static func run(_ u:Input,near:CloudNear.Volume = .init(),field:(Double)->SIMD4<Double>,
                            moisture:(Double,Double,SIMD4<Double>)->Double,
                            lighting:(Double,Double,Double,Double,SIMD4<Double>)->SIMD3<Double>) -> Raw {
         let start=min(u.start,u.sceneDistance),end=min(u.end,u.sceneDistance),span=end-start
         let slab=min(115000,max(40000,start+span*0.36))/1000
-        var scatter=SIMD3<Double>.zero,trans=1.0,hit=0.0,hitWeight=0.0
+        var scatter=near.radiance,trans=near.transmittance,hit=near.hitSum,hitWeight=near.hitWeight
         var count=0,skipped=0,refinements=0,empty=0.0,t=start
         if span>4 && u.sceneDistance>2.6 {
             let coarse=clamp(span/14,380,1500)

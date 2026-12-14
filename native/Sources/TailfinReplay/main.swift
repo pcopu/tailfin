@@ -494,3 +494,22 @@ if CommandLine.arguments.contains("--cloud-air") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(out))
 }
+
+if CommandLine.arguments.contains("--cloud-near") {
+    var rows=[Double]()
+    for i in 0..<144 {
+        let n=Double(i),imc=[0.0,0.07,0.36,1.0][i%4]
+        let u=CloudNear.Input(camera:SIMD3(n*9,3600,700),ray:SIMD3(0.36,n/520-0.16,-0.82),top:SIMD3(0.68,0.74,0.87),
+            base:SIMD3(0.32,0.38,0.49),directSun:SIMD3(0.62,0.54,0.45),port:SIMD3(n*9-4,3600,692),
+            starboard:SIMD3(n*9+4,3601,692),sceneDistance:Double(i*79%260+2),nearStart:Double(i%14),
+            localCloud:Double(i%13)/12,imc:imc,jitter:Double(i%19)/18,sunVisibility:0.8,
+            strobe:Double(i%5)/6,wingLights:i%3==0 ? 1 : 0)
+        let v=CloudNear.run(u,toWeather:{p in p+SIMD3(413,1.9,-75)},noise:{p in
+            SIMD4(0.48+sin(p.x*4-p.z*7)*0.39,0.57+cos(p.z*5+p.y*3)*0.4,0.53,0.65)
+        },detail:{p in
+            SIMD4(0.52+cos(p.x*4-p.z*7)*0.4,0.44+sin(p.z*2+p.y*5)*0.35,0.62,0.54+cos(p.z*0.8)*0.38)
+        },lightning:{p in SIMD3(0.31,0.43,0.54)*(0.05+0.04*cos(p.z*0.1))})
+        rows += [v.radiance.x,v.radiance.y,v.radiance.z,v.transmittance,v.hitSum,v.hitWeight]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}

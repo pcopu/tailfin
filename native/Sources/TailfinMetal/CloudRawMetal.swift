@@ -14,6 +14,7 @@ struct TailfinRawUniforms {
     float4 cacheNear, cacheFar; // center x/z, width in metres, unused
     float4 history; // phase index, rain column, lightning, IMC strength
     float4 midSky, horizon;
+    float4 nearSpecial,portWing,starboardWing,flash,flashAxis; // local cloud/start/sunVis/strobe; port.w = lights
     float4x4 inverseProjection,cameraWorld;
 };
 
@@ -132,6 +133,75 @@ float4 tailfinAirShafts(float3 ray,float start,float end,float phase,constant Ta
     return float4(light,trans);
 }
 
+float3 tailfinWeatherPoint(float3 p,constant TailfinRawUniforms &u) {
+    const float2 d=p.xz-u.camera.xz;
+    return p+float3(u.weather.z,dot(d,d)*(0.5f/6371000.0f),u.weather.w);
+}
+float3 tailfinFlash(float3 p,constant TailfinRawUniforms &u) {
+    if(u.history.z<=0.001f) return float3(0);
+    const float3 d=(p-u.flash.xyz)*0.001f,closest=u.flashAxis.xyz*clamp(dot(d,u.flashAxis.xyz),-2.7f,5.5f);
+    const float3 perpendicular=d-closest;
+    const float separation=dot(perpendicular,perpendicular);
+    const float alignment=max(0.0f,dot(normalize(p-u.camera.xyz),normalize(u.flash.xyz-u.camera.xyz)));
+    const float light=exp(dot(d,d)*(-0.0124f))*0.13f+exp(separation*(-0.325f))*0.76f+exp(separation*(-0.048f))*0.42f;
+    const float diffuse=pow(alignment,17.0f)*0.16f+0.039f;
+    return float3(1.13f,1.38f,2.61f)*mix(light,diffuse,u.history.w)*u.history.z;
+}
+struct TailfinNear { float3 light; float trans,hit,weight; };
+void tailfinNearAccumulate(thread TailfinNear &r,float3 color,float next,float t) {
+    const float w=r.trans*(1-next);
+    r.light+=color*w;r.hit+=t*w;r.weight+=w;r.trans*=next;
+}
+TailfinNear tailfinNearField(float3 ray,float scene,float jitter,float3 directSun,constant TailfinRawUniforms &u,
+                            texture3d<float,access::sample> noise,texture3d<float,access::sample> detail) {
+    constexpr sampler tile(coord::normalized,address::repeat,filter::linear);
+    TailfinNear result={float3(0),1,0,0};
+    const float start=u.nearSpecial.y,localCloud=u.nearSpecial.x,imc=u.history.w;
+    if(imc>0.05f && scene>start) {
+        const float3 storm=normalize(float3(0.34f,0.84f,-0.42f));
+        const float bias=clamp(dot(ray,storm)*0.5f+0.5f,0.0f,1.0f);
+        for(uint i=0;i<18;++i) {
+            const float f0=float(i)*(1.0f/18),f1=(float(i)+1)*(1.0f/18);
+            const float t0=start+210*(f0*0.2f+f0*f0*0.8f),t1=start+210*(f1*0.2f+f1*f1*0.8f);
+            if(t0>=scene || result.trans<=0.0022f) continue;
+            const float t=mix(t0,t1,jitter),step=max(0.8f,min(t1,scene)-t0);
+            const float3 near=u.camera.xyz+ray*t, adv=tailfinWeatherPoint(near,u);
+            const float4 cell=noise.sample(tile,adv*(1.0f/560),level(0.0f));
+            const float4 mid=detail.sample(tile,adv*(1.0f/125),level(0.0f));
+            const float macro=smoothstep(0.24f,0.76f,cell.r*0.64f+cell.g*0.36f);
+            const float roll=mid.r*0.56f+mid.g*0.28f+mid.a*0.16f;
+            const float gate=smoothstep(start,start+10.5f,t);
+            const float d=max(smoothstep(0.44f,0.66f,macro*0.48f+roll*0.52f),smoothstep(92.0f,175.0f,t-start)*0.92f)*gate;
+            const float tap=noise.sample(tile,(adv+storm*85)*(1.0f/560),level(0.0f)).r;
+            const float occl=clamp(tap*0.66f+mid.b*0.34f,0.0f,1.0f);
+            const float shaft=exp(occl*(-3.5f))*mix(0.14f,1.0f,macro)*mix(0.46f,1.52f,bias);
+            const float ridge=smoothstep(0.38f,0.74f,roll)*0.36f;
+            const float shade=clamp(pow(clamp(shaft*1.72f,0.0f,1.0f),1.08f)+ridge*mix(0.3f,1.0f,macro),0.0f,1.0f);
+            const float3 silver=u.topAmbient.xyz*2.8f+directSun*0.085f;
+            float3 color=mix(u.topAmbient.xyz*0.42f,silver,float3(shade))+directSun*(u.nearSpecial.z*0.08f*shade);
+            color+=tailfinFlash(near,u)*(shade*0.58f+0.12f);
+            const float3 dp=near-u.portWing.xyz,ds=near-u.starboardWing.xyz;
+            const float port=dot(dp,dp),star=dot(ds,ds);
+            const float xenon=exp(port*(-0.026f))+exp(star*(-0.026f));
+            color+=(float3(0.88f,0.95f,1)*(xenon*u.nearSpecial.w*1.85f)+float3(1,0.14f,0.1f)*(exp(port*(-0.22f))*0.18f)
+                    +float3(0.1f,1,0.36f)*(exp(star*(-0.22f))*0.18f))*u.portWing.w;
+            tailfinNearAccumulate(result,color,exp(-mix(0.0035f,0.108f,d)*gate*imc*step),t);
+        }
+    } else if(localCloud>0.05f && scene>6) {
+        constexpr float2 taps[]={{12,16},{36,32},{84,58}};
+        for(uint i=0;i<3;++i) {
+            const float t=taps[i].x+(jitter-0.5f)*(taps[i].y*0.7f);
+            if(t>=scene || result.trans<=0.02f) continue;
+            const float3 p=u.camera.xyz+ray*t;
+            const float4 d=detail.sample(tile,tailfinWeatherPoint(p,u)*(1.0f/135),level(0.0f));
+            const float3 color=mix(u.baseAmbient.xyz*0.65f,u.topAmbient.xyz*1.02f,float3(d.g))
+                + directSun*(u.nearSpecial.z*0.28f)+tailfinFlash(p,u);
+            tailfinNearAccumulate(result,color,exp(-localCloud*localCloud*d.r*0.012f*taps[i].y),t);
+        }
+    }
+    return result;
+}
+
 kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[texture(0)]],
                             texture2d<float,access::sample> blueNoise [[texture(1)]],
                             texture3d<float,access::sample> nearField [[texture(2)]],
@@ -142,6 +212,7 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
                             texture2d<float,access::write> raw [[texture(7)]],
                             texture2d<float,access::write> meta [[texture(8)]],
                             texture2d<float,access::sample> weatherMap [[texture(9)]],
+                            texture3d<float,access::sample> noiseBase [[texture(10)]],
                             constant TailfinRawUniforms &u [[buffer(0)]],uint2 i [[thread_position_in_grid]]) {
     if(any(i>=uint2(raw.get_width(),raw.get_height()))) return;
     constexpr sampler nearestClamp(coord::normalized,address::clamp_to_edge,filter::nearest);
@@ -153,12 +224,14 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
     const float span=bounds.y-bounds.x,slab=clamp(bounds.x+span*0.36f,40000.0f,115000.0f)*0.001f;
     float3 accum=float3(0);
     float trans=1,hitDist=0,hitWeight=0;
-    if(u.optical.x>0 && span>4 && scene>2.6f) {
+    if(u.optical.x>0 && (span>4 || u.history.w>0.05f) && scene>2.6f) {
         const float4 ranks=blueNoise.sample(nearestRepeat,(float2(i)+0.5f)/64,level(0.0f))*(255.0f/256.0f)+0.5f/256.0f;
         const float4 rand=fract(ranks+float4(0.618034f,0.414214f,0.754878f,0.56984f)*u.history.x);
         const float stride=rand.b*0.088f+0.956f,skipScale=rand.a*0.19f+0.905f;
         const float3 phase=tailfinPhase(dot(ray,u.sun.xyz));
         const float3 direct=u.solarColor.xyz*smoothstep(-0.075f,0.055f,u.sun.y);
+        const TailfinNear near=tailfinNearField(ray,scene,rand.r,direct,u,noiseBase,detail);
+        accum=near.light;trans=near.trans;hitDist=near.hit;hitWeight=near.weight;
         const float pixelAngle=abs((u.inverseProjection*float4(0,1,0,0)).y)*2*u.camera.w;
         const float coarse=clamp(span/14,380.0f,1500.0f);
         float t=bounds.x,empty=0;
@@ -187,7 +260,7 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
                 const float path=mix(stepLen,min(stepLen,fine),rand.r);
                 empty=0;
                 const float4 light=tailfinLocal(parcel,blend,lod,rand.g,density,shape,u,nearField,farField,nearLight,farLight,detail);
-                const float3 color=tailfinRadiance(phase,light,shape,direct,density,u);
+                const float3 color=tailfinRadiance(phase,light,shape,direct,density,u)+tailfinFlash(u.camera.xyz+offset,u);
                 const float next=exp(-density*path*u.optical.y),w=trans*(1-next);
                 accum+=color*w;hitDist+=distance*w;hitWeight+=w;trans*=next;
             } else { empty+=1; }

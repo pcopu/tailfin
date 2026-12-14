@@ -419,3 +419,29 @@ for(let i=0;i<144;i++){
   airExpected.push(...air.v,...comp.v);
 }
 console.log(airExpected.length+' shaft/rain and premultiplied composite values, delta '+close(run('--cloud-air'),airExpected,1e-12));
+
+const nearCode=rays.slice(rays.indexOf('          If(imcCoreActive.greaterThan'),rays.indexOf('          const pixelAngle = abs'));
+assert(nearCode.includes('Loop(IMC_STEPS') && nearCode.includes('fringeDists'));
+const nearOracle=new Function('env',`
+const {node,vector,mixNode,clampNode,smoothNode,unary,dtNode}=env;
+const Fn=f=>(...x)=>f(x),float=node,vec3=vector,exp=unary(Math.exp),pow=(a,b)=>node(a).zip(b,Math.pow),
+  min=(a,b)=>node(a).zip(b,Math.min),max=(a,b)=>node(a).zip(b,Math.max),mix=mixNode,clamp=clampNode,
+  smoothstep=smoothNode,dot=dtNode,normalize=v=>v.div(Math.hypot(...v.v)),texture3DLevel=(t,p)=>t(p);
+const If=(test,f)=>{const on=test.v[0];if(on)f();return {ElseIf:(alt,g)=>{if(!on&&alt.v[0])g();}};};
+const Loop=(n,f)=>{for(let i=0;i<n;i++)f({i:node(i)});};
+return i=>{
+ const u={uCameraPos:vector(i*9,3600,700),uImcNearStart:node(i%14),uLocalInCloud:node(i%13/12),
+   uCloudTopAmbient:vector(.68,.74,.87),uCloudBaseAmbient:vector(.32,.38,.49),uSunVisibility:node(.8),
+   uPortWingPos:vector(i*9-4,3600,692),uStbdWingPos:vector(i*9+4,3601,692),uStrobePulse:node(i%5/6),uWingLights:node(i%3===0?1:0),
+   noise3DTexture:p=>vector(.48+Math.sin(p.x.v[0]*4-p.z.v[0]*7)*.39,.57+Math.cos(p.z.v[0]*5+p.y.v[0]*3)*.4,.53,.65),
+   detail3DTexture:p=>vector(.52+Math.cos(p.x.v[0]*4-p.z.v[0]*7)*.4,.44+Math.sin(p.z.v[0]*2+p.y.v[0]*5)*.35,.62,.54+Math.cos(p.z.v[0]*.8)*.38)};
+ const volume={toWeather:p=>p.add(vector(413,1.9,-75))};
+ const lightningScatter=p=>vector(.31,.43,.54).mul(.05+.04*Math.cos(p.z.v[0]*.1));
+ const rdWorld=vector(.36,i/520-.16,-.82),directSun=vector(.62,.54,.45),sceneDist=node(i*79%260+2);
+ const imcCoreActive=node([0,.07,.36,1][i%4]),jitter=node(i%19/18);
+ const accumLight=vector(0,0,0),transmittance=node(1),hitDistSum=node(0),hitWeightSum=node(0);
+`+strip(nearCode)+`
+ return [...accumLight.v,transmittance.v[0],hitDistSum.v[0],hitWeightSum.v[0]];
+};`)({node,vector,mixNode,clampNode,smoothNode,unary,dtNode});
+const nearExpected=Array.from({length:144},(_,i)=>nearOracle(i)).flat();
+console.log(nearExpected.length+' IMC and fringe volume components, delta '+close(run('--cloud-near'),nearExpected,1e-11));
