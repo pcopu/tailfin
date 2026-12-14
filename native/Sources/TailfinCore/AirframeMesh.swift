@@ -1,13 +1,28 @@
 import Foundation
 
-/// Embedded static triangle and vertex-color subset of glTF 2 GLB. No external URLs, embedded scripts,
-/// textures, Draco, skinning or animation are interpreted by this reader.
+/// Embedded static glTF 2 GLB subset. No external URLs, Draco, skinning or animation.
 public struct AirframeMesh: Sendable {
     public struct Vertex: Sendable {
         public var position, normal: SIMD3<Float>
         public var color: SIMD4<Float>
+        public var uv:SIMD2<Float> = .zero
     }
-    public let vertices: [Vertex]
+    public struct Paint:Sendable {
+        public struct Sampler:Sendable {
+            public let mag,min,wrapS,wrapT:Int
+        }
+        public let bytes:Data
+        public let mime:String
+        public let sampler:Sampler
+    }
+    public struct Surface:Sendable {
+        public let start,count:Int
+        public let paint:Int?
+        public let cutoff:Float?
+    }
+    public let vertices:[Vertex]
+    public let paints:[Paint]
+    public let surfaces:[Surface]
 
     public enum Issue: LocalizedError {
         case format, compression, geometry, limits
@@ -40,11 +55,20 @@ public struct AirframeMesh: Sendable {
         }
         struct Mesh: Decodable { let primitives: [Primitive] }
         struct Material: Decodable {
-            struct PBR: Decodable { let baseColorFactor: [Float]? }
-            let pbrMetallicRoughness: PBR?
+            struct PBR: Decodable {
+                struct TextureInfo:Decodable {let index:Int;let texCoord:Int?;let extensions:[String:Ignored]?}
+                let baseColorFactor:[Float]?
+                let baseColorTexture:TextureInfo?
+            }
+            let pbrMetallicRoughness:PBR?
+            let alphaMode:String?,alphaCutoff:Float?
         }
+        struct Image:Decodable {let uri,mimeType:String?;let bufferView:Int?}
+        struct Texture:Decodable {let source,sampler:Int?}
+        struct Sampler:Decodable {let magFilter,minFilter,wrapS,wrapT:Int?}
         let nodes: [Node], meshes: [Mesh], buffers: [Buffer], bufferViews: [View], accessors: [Access]
-        let scenes: [Scene], scene: Int?, materials: [Material]?, extensionsRequired: [String]?
+        let scenes:[Scene],scene:Int?,materials:[Material]?,extensionsRequired:[String]?
+        let images:[Image]?,textures:[Texture]?,samplers:[Sampler]?
     }
 
     private struct Transform {
@@ -146,6 +170,32 @@ public struct AirframeMesh: Sendable {
             return SIMD3(Double(Float(bitPattern:word(p))),Double(Float(bitPattern:word(p+4))),
                          Double(Float(bitPattern:word(p+8))))
         }
+        var paints=[Paint](),surfaces=[Surface](),paintIndices=[Int:Int](),paintBytes=0
+        func texture(_ id:Int)throws -> Int {
+            if let cached=paintIndices[id] {return cached}
+            guard paints.count<16 else {throw Issue.limits}
+            let t=try at(d.textures ?? [],id)
+            guard let source=t.source else {throw Issue.format}
+            let image=try at(d.images ?? [],source)
+            guard image.uri==nil,let mime=image.mimeType,["image/png","image/jpeg"].contains(mime),
+                  let view=image.bufferView else {throw Issue.format}
+            let v=try at(d.bufferViews,view),offset=v.byteOffset ?? 0,declared=d.buffers[0].byteLength
+            guard v.buffer==0,v.byteStride==nil,(0...declared).contains(offset),
+                  (12...8*1024*1024).contains(v.byteLength),v.byteLength<=declared-offset,
+                  paintBytes+v.byteLength<=16*1024*1024 else {throw Issue.limits}
+            let sampler=try t.sampler.map {try at(d.samplers ?? [],$0)}
+            let mag=sampler?.magFilter ?? 9729,min=sampler?.minFilter ?? 9987
+            let wrapS=sampler?.wrapS ?? 10497,wrapT=sampler?.wrapT ?? 10497
+            guard [9728,9729].contains(mag),[9728,9729,9984,9985,9986,9987].contains(min),
+                  [33071,33648,10497].contains(wrapS),[33071,33648,10497].contains(wrapT) else {throw Issue.format}
+            let bytes=Data(data[(bin+offset)..<(bin+offset+v.byteLength)])
+            guard mime=="image/png" ? bytes.starts(with:[137,80,78,71,13,10,26,10]) : bytes.starts(with:[255,216,255])
+            else {throw Issue.format}
+            let index=paints.count
+            paints.append(Paint(bytes:bytes,mime:mime,sampler:.init(mag:mag,min:min,wrapS:wrapS,wrapT:wrapT)))
+            paintBytes+=v.byteLength;paintIndices[id]=index
+            return index
+        }
         let root=try at(d.scenes,d.scene ?? 0)
         var out=[Vertex]()
         var visited=Set<Int>()
@@ -173,9 +223,26 @@ public struct AirframeMesh: Sendable {
                     } else {paint=nil}
                     let count=index?.count ?? positions.count
                     guard positions.count==normals.count, count%3==0, out.count+count<=750_000 else { throw Issue.limits }
-                    let factor=try part.material.map { try at(d.materials ?? [],$0).pbrMetallicRoughness?.baseColorFactor ?? [1,1,1,1] } ?? [1,1,1,1]
-                    guard factor.count==4, factor.allSatisfy({(0...1).contains($0)}) else { throw Issue.geometry }
+                    let material=try part.material.map {try at(d.materials ?? [],$0)}
+                    let factor=material?.pbrMetallicRoughness?.baseColorFactor ?? [1,1,1,1]
+                    guard factor.count==4,factor.allSatisfy({(0...1).contains($0)}) else {throw Issue.geometry}
                     let color=SIMD4(factor[0],factor[1],factor[2],factor[3])
+                    let alpha=material?.alphaMode ?? "OPAQUE"
+                    let cutoff=alpha=="MASK" ? (material?.alphaCutoff ?? 0.5) : nil
+                    guard alpha=="OPAQUE" || alpha=="MASK",cutoff.map({(0...1).contains($0)}) ?? true
+                    else {throw Issue.geometry}
+                    var uv:Slice?,imageIndex:Int?
+                    if let info=material?.pbrMetallicRoughness?.baseColorTexture {
+                        guard (info.texCoord ?? 0)==0,info.extensions?.isEmpty != false,
+                              let index=part.attributes["TEXCOORD_0"] else {throw Issue.geometry}
+                        let t=try at(d.accessors,index)
+                        let slice=try access(index,type:"VEC2",dimensions:2,kinds:[5121,5123,5126],
+                                             normalized:t.componentType != 5126)
+                        guard slice.count==positions.count else {throw Issue.geometry}
+                        uv=slice;imageIndex=try texture(info.index)
+                    }
+                    guard surfaces.count<4096 else {throw Issue.limits}
+                    surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff))
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3
@@ -198,7 +265,17 @@ public struct AirframeMesh: Sendable {
                                 shaded[c]*=component
                             }
                         }
-                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded))
+                        var coordinate=SIMD2<Float>.zero
+                        if let uv {
+                            let w=uv.component==5121 ? 1 : uv.component==5123 ? 2 : 4
+                            for axis in 0..<2 {
+                                let raw=word(uv.start+k*uv.stride+axis*w,w)
+                                let u=w==4 ? Float(bitPattern:raw) : Float(raw)/(w==1 ? 255 : 65535)
+                                guard u.isFinite,abs(u)<=1024 else {throw Issue.geometry}
+                                coordinate[axis]=u
+                            }
+                        }
+                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate))
                     }
                 }
             }
@@ -206,6 +283,6 @@ public struct AirframeMesh: Sendable {
         }
         for i in root.nodes { try visit(i,[],[]) }
         guard !out.isEmpty else { throw Issue.geometry }
-        vertices=out
+        vertices=out;self.paints=paints;self.surfaces=surfaces
     }
 }

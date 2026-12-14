@@ -940,3 +940,27 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-verti
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(vertices))
 }
+
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-materials" {
+    let model=try AirframeMesh(data:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2])))
+    struct Texture:Encodable {
+        let bytes:Data
+        let mime:String
+        let sampling:[Int]
+    }
+    struct Surface:Encodable {
+        let start,count:Int
+        let paint:Int?
+        let cutoff:Float?
+    }
+    struct Manifest:Encodable {
+        let textures:[Texture]
+        let surfaces:[Surface]
+        let uv:[[Float]]
+    }
+    let report=Manifest(textures:model.paints.map {Texture(bytes:$0.bytes,mime:$0.mime,
+                                                          sampling:[$0.sampler.mag,$0.sampler.min,$0.sampler.wrapS,$0.sampler.wrapT])},
+                        surfaces:model.surfaces.map {Surface(start:$0.start,count:$0.count,paint:$0.paint,cutoff:$0.cutoff)},
+                        uv:model.vertices.map {[$0.uv.x,$0.uv.y]})
+    FileHandle.standardOutput.write(try JSONEncoder().encode(report))
+}

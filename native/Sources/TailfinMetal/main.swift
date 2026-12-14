@@ -148,9 +148,9 @@ private enum Scene {
     #define CLOUD_ARGS
     #endif
     struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; };
-    struct ModelVertex { float3 position; float3 normal; float4 color; };
+    struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
-    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; };
+    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; };
     vertex ModelSurface aircraftVertex(uint id [[vertex_id]], constant Pose &p [[buffer(0)]],
                              device const ModelVertex *vertices [[buffer(1)]],
                              constant ModelPose &m [[buffer(2)]]) {
@@ -159,11 +159,15 @@ private enum Scene {
         float3 normal=m.right.xyz*v.normal.x + m.up.xyz*v.normal.y - m.forward.xyz*v.normal.z;
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
-        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color};
+        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv};
     }
-    fragment half4 aircraftFragment(ModelSurface s [[stage_in]],constant Pose &p [[buffer(0)]]) {
+    fragment half4 aircraftFragment(ModelSurface s [[stage_in]],constant Pose &p [[buffer(0)]],
+                                    constant float2 &paint [[buffer(1)]],
+                                    texture2d<float> pattern [[texture(0)]],sampler paintSampler [[sampler(0)]]) {
+        const float4 color=s.color*(paint.x>0.5f ? pattern.sample(paintSampler,s.uv) : float4(1));
+        if(paint.y>=0 && color.a<paint.y) discard_fragment();
         float light=.3f+.7f*max(0.0f,dot(normalize(s.normal),p.sun.xyz)*p.sun.w);
-        return half4(half3(s.color.rgb*light),1);
+        return half4(half3(color.rgb*light),1);
     }
     struct Surface { float4 position [[position]]; float3 world; };
     float elevation(float2 p) {
@@ -316,7 +320,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var pipeline: MTLRenderPipelineState?
     private var aircraftPipeline: MTLRenderPipelineState?
     private var aircraftBuffer: MTLBuffer?
-    private var aircraftCount = 0
+    private var aircraftDraws=[AirframePaintMetal.Draw]()
     private var skyPipeline: MTLRenderPipelineState?
     private var skyDepth: MTLDepthStencilState?
     private var cloudTexture: MTLTexture?
@@ -411,7 +415,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
             }
             guard aircraftBuffer != nil else { throw NSError(domain:"TailfinMetal",code:5) }
-            aircraftCount=vertices.count
+            aircraftDraws=try AirframePaintMetal.draws(gpu:gpu,model:aircraft,count:vertices.count)
         }
         let skyState=MTLDepthStencilDescriptor()
         skyState.depthCompareFunction = .always
@@ -799,7 +803,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setRenderPipelineState(aircraftPipeline)
                 encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
                 encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
-                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:aircraftCount)
+                for surface in aircraftDraws {
+                    var paint=surface.options
+                    encoder.setFragmentTexture(surface.texture,index:0)
+                    encoder.setFragmentSamplerState(surface.sampler,index:0)
+                    encoder.setFragmentBytes(&paint,length:MemoryLayout<SIMD2<Float>>.stride,index:1)
+                    encoder.drawPrimitives(type:.triangle,vertexStart:surface.start,vertexCount:surface.count)
+                }
             }
             encoder.endEncoding()
         }
