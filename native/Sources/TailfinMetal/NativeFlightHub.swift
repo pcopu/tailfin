@@ -1,0 +1,183 @@
+#if os(macOS)
+import AppKit
+import TailfinCore
+
+/// The subset of upstream Flight Menu controls backed by the native flight.
+@MainActor final class NativeFlightHub:NSObject {
+    enum Result {
+        case cancel,apply(FlightHubSettings),album
+    }
+    private let box=NSAlert(),tabs=NSTabView(),language=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let trim=NSPopUpButton(frame:.zero,pullsDown:false),flaps=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let camera=NSPopUpButton(frame:.zero,pullsDown:false),weather=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let daylight=NSPopUpButton(frame:.zero,pullsDown:false),flashes=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let autopilot=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let level=NSButton(checkboxWithTitle:"",target:nil,action:nil),hud=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private var labels:[(NSTextField,String)]=[],choices:[(NSPopUpButton,[String])]=[]
+    private var toggleLabels:[(NSButton,String)]=[]
+    private var readouts:[(NSSlider,NSTextField)]=[]
+    private let altitude,elevation,azimuth,coverage,effects,music:NSSlider
+    private let preferred=Locale.preferredLanguages
+    private let original:FlightHubSettings
+    private let heavy:Bool
+    private let hasAlbum:Bool
+    private let rendering:String
+
+    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String) {
+        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering
+        altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
+        elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
+        azimuth=NSSlider(value:draft.sun.y,minValue:0,maxValue:359,target:nil,action:nil)
+        coverage=NSSlider(value:draft.coverage,minValue:0.05,maxValue:0.95,target:nil,action:nil)
+        effects=NSSlider(value:draft.effects ?? 0.68,minValue:0,maxValue:1,target:nil,action:nil)
+        music=NSSlider(value:draft.music ?? 0.55,minValue:0,maxValue:1,target:nil,action:nil)
+        super.init()
+    }
+
+    private var selectedLanguage:String? {
+        let index=language.indexOfSelectedItem-1
+        return FlightLanguage.tags.indices.contains(index) ? FlightLanguage.tags[index] : nil
+    }
+    private var locale:String {FlightLanguage.choose(selectedLanguage,preferred:preferred)}
+    private func t(_ id:String)->String {FlightLanguage.text(id,locale:locale)}
+    private func label(_ key:String)->NSTextField {
+        let field=NSTextField(labelWithString:t(key));labels.append((field,key));return field
+    }
+    private func choose(_ box:NSPopUpButton,_ messages:[String],_ selection:Int) {
+        box.addItems(withTitles:messages.map(t));box.selectItem(at:selection);choices.append((box,messages))
+    }
+    private func toggle(_ box:NSButton,_ key:String,_ value:Bool) {
+        box.title=t(key);box.state=value ? .on : .off;toggleLabels.append((box,key))
+    }
+    private func row(_ key:String,_ widget:NSView)->NSStackView {
+        var fields=[label(key) as NSView,widget]
+        if let slider=widget as? NSSlider {
+            slider.setAccessibilityLabel(t(key))
+            slider.target=self;slider.action=#selector(showValues)
+            let amount=NSTextField(labelWithString:"")
+            readouts.append((slider,amount));fields.append(amount)
+        }
+        let stack=NSStackView(views:fields)
+        stack.orientation = .horizontal;stack.spacing=14
+        return stack
+    }
+    private func tab(_ id:String,_ views:[NSView]) {
+        let item=NSTabViewItem(identifier:id)
+        item.label=t("tabs."+id)
+        let column=NSStackView(views:views)
+        column.orientation = .vertical;column.alignment = .leading;column.spacing=10
+        let wrapper=NSView(frame:NSRect(x:0,y:0,width:490,height:300))
+        column.translatesAutoresizingMaskIntoConstraints=false
+        wrapper.addSubview(column)
+        NSLayoutConstraint.activate([column.leadingAnchor.constraint(equalTo:wrapper.leadingAnchor,constant:16),
+                                    column.topAnchor.constraint(equalTo:wrapper.topAnchor,constant:16)])
+        item.view=wrapper;tabs.addTabViewItem(item)
+    }
+    @objc private func showValues() {
+        let fmt=NumberFormatter();fmt.locale=Locale(identifier:locale);fmt.maximumFractionDigits=1
+        for (slider,amount) in readouts {
+            let value=slider.doubleValue
+            let number:Double
+            let unit:String
+            if slider === altitude {number=(value/1000).rounded()*1000;unit=" m"}
+            else if slider === elevation {number=(value*2).rounded()/2;unit="°"}
+            else if slider === azimuth {number=value.rounded();unit="°"}
+            else {number=(value*100).rounded();unit="%"}
+            amount.stringValue=(slider === coverage && !coverage.isEnabled) ? t("sky.clear") :
+                (fmt.string(from:NSNumber(value:number)) ?? String(number))+unit
+        }
+    }
+    @objc private func changedLanguage(){
+        language.item(at:0)?.title=t("language.system")
+        box.messageText=t("menu.settings")
+        box.buttons.first?.title=t("menu.return")
+        if hasAlbum,box.buttons.count>2 {box.buttons[2].title=t("tabs.album")}
+        for (l,key) in labels {l.stringValue=t(key)}
+        for (b,key) in toggleLabels {b.title=t(key)}
+        for (p,keys) in choices {
+            let selected=p.indexOfSelectedItem
+            p.removeAllItems();p.addItems(withTitles:keys.map(t));p.selectItem(at:selected)
+        }
+        flashes.item(at:0)?.title="System Reduce Motion"
+        flashes.item(at:2)?.title="Full lightning effects"
+        for item in tabs.tabViewItems {
+            if let id=item.identifier as? String {item.label=t("tabs."+id)}
+        }
+        showValues()
+    }
+    @objc private func changedDaylight(){
+        let i=daylight.indexOfSelectedItem
+        guard Daylight.allCases.indices.contains(i) else {return}
+        let values=Daylight.allCases[i].anglesDegrees
+        elevation.doubleValue=values.x;azimuth.doubleValue=values.y;showValues()
+    }
+    @objc private func changedWeather(){
+        coverage.isEnabled=weather.indexOfSelectedItem != 0;showValues()
+    }
+    func run()->Result {
+        language.addItems(withTitles:["System"]+FlightLanguage.names)
+        language.selectItem(at:original.flight.language.flatMap {FlightLanguage.tags.firstIndex(of:$0)}.map {$0+1} ?? 0)
+        language.target=self;language.action=#selector(changedLanguage)
+        box.messageText=t("menu.settings")
+        box.addButton(withTitle:t("menu.return"))
+        box.addButton(withTitle:"Cancel")
+        if hasAlbum {box.addButton(withTitle:t("tabs.album"))}
+        let mode=FlightHandling.Response.allCases
+        choose(trim,mode.map {"response."+$0.rawValue},mode.firstIndex(of:original.flight.turnResponse) ?? 1)
+        let flapsValues=[0.0,0.5,1.0]
+        choose(flaps,["flaps.up","flaps.half","flaps.full"],flapsValues.firstIndex(of:original.flaps) ?? 0)
+        choose(camera,["camera.chase","camera.cockpit",heavy ? "camera.window" : "camera.wing","camera.airToAir",
+                       "camera.valley","camera.survey","camera.formation"],original.camera.rawValue-1)
+        toggle(autopilot,"flight.auto",original.autopilot)
+        toggle(level,"flight.level",original.flight.autoLevel)
+        toggle(hud,"flight.hud",original.hud)
+        choose(weather,FlightHubSettings.weather.map {"weather."+$0.rawValue},FlightHubSettings.weather.firstIndex(of:original.weather) ?? 0)
+        weather.target=self;weather.action=#selector(changedWeather);changedWeather()
+        choose(daylight,Daylight.allCases.map {"time."+$0.rawValue},Daylight.allCases.firstIndex(of:original.daylight) ?? 0)
+        daylight.target=self;daylight.action=#selector(changedDaylight)
+        choose(flashes,["language.system","sky.reduce","sky.soften"],original.flight.reduceFlashes.map {$0 ? 1 : 2} ?? 0)
+        // The third selection explicitly retains full lightning rather than softening it.
+        flashes.item(at:2)?.title="Full lightning effects"
+        for slider in [altitude,elevation,azimuth,coverage,effects,music] {
+            slider.widthAnchor.constraint(equalToConstant:230).isActive=true
+        }
+        tab("flight",[autopilot,row("flight.response",trim),level,row("flight.flaps",flaps),
+                      row("flight.selected",altitude),row("flight.camera",camera)])
+        tab("conditions",[row("sky.weather",weather),row("sky.time",daylight),row("sky.elevation",elevation),
+                           row("sky.direction",azimuth),row("sky.cover",coverage),row("sky.reduce",flashes)])
+        if original.effects != nil {tab("audio",[row("radio.effects",effects),row("radio.music",music)])}
+        tab("graphics",[hud,row("graphics.rendering",NSTextField(labelWithString:rendering))])
+        if hasAlbum {tab("album",[label("tabs.album"),label("menu.photograph")])}
+        tabs.widthAnchor.constraint(equalToConstant:520).isActive=true
+        tabs.heightAnchor.constraint(equalToConstant:360).isActive=true
+        let outer=NSStackView(views:[row("language.title",language),tabs])
+        outer.orientation = .vertical;outer.alignment = .leading;outer.spacing=10
+        outer.frame.size=outer.fittingSize;box.accessoryView=outer;changedLanguage()
+        let result=box.runModal()
+        if result == .alertThirdButtonReturn && hasAlbum {return .album}
+        guard result == .alertFirstButtonReturn,
+              let mode=mode[safe:trim.indexOfSelectedItem],let wing=flapsValues[safe:flaps.indexOfSelectedItem],
+              let camera=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1),
+              let weather=FlightHubSettings.weather[safe:weather.indexOfSelectedItem],
+              let day=Daylight.allCases[safe:daylight.indexOfSelectedItem] else {return .cancel}
+        var next=original
+        let soft:Bool?=flashes.indexOfSelectedItem==0 ? nil : flashes.indexOfSelectedItem==1
+        next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:soft,language:selectedLanguage)
+        next.autopilot=autopilot.state == .on;next.flaps=wing
+        if altitude.doubleValue != original.altitude {next.altitude=min(12000,max(4000,(altitude.doubleValue/1000).rounded()*1000))}
+        next.camera=camera;next.weather=weather;next.daylight=day
+        if elevation.doubleValue != original.sun.x || azimuth.doubleValue != min(359,original.sun.y) {
+            let el=elevation.doubleValue==original.sun.x ? original.sun.x : (elevation.doubleValue*2).rounded()/2
+            let az=azimuth.doubleValue==min(359,original.sun.y) ? original.sun.y : azimuth.doubleValue.rounded()
+            next.setSun(elevation:el,azimuth:az)
+        }
+        if coverage.doubleValue != original.coverage {next.coverage=min(0.95,max(0.05,(coverage.doubleValue*100).rounded()/100))}
+        next.hud=hud.state == .on
+        if original.effects != nil {next.effects=effects.doubleValue;next.music=music.doubleValue}
+        return .apply(next)
+    }
+}
+private extension Array {
+    subscript(safe index:Int)->Element? {indices.contains(index) ? self[index] : nil}
+}
+#endif

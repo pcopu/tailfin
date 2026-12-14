@@ -168,6 +168,37 @@ if CommandLine.arguments.contains("--lightning-visual-policy") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
 
+if CommandLine.arguments.contains("--flight-hub-source") {
+    struct View:Encodable {
+        let tags,names,tabs,weather:[String]
+        let strings:[String:[String:String]]
+        let daylight:[String:[Double]]
+        let surfaces:[[String]]
+        let solar:[[Double]]
+    }
+    let maps=Dictionary(uniqueKeysWithValues:FlightLanguage.tags.map { tag in
+        let labels=Dictionary(uniqueKeysWithValues:FlightLanguage.keys.map {($0,FlightLanguage.text($0,locale:tag))})
+        return (tag,labels)
+    })
+    var draft=FlightHubSettings(flight:.init(),autopilot:true,flaps:0,altitude:7000,camera:.chase,
+        weather:.goldenCumulus,daylight:.midday,sun:SIMD2(12,318),coverage:0.51,hud:true,effects:0.68,music:0.55)
+    var solar=[[Double]]()
+    for x in [-100.0,-12,0,12,65,320] {for y in [-721.0,-360,-60,0,359,360,720.5] {
+        draft.setSun(elevation:x,azimuth:y);solar.append([draft.sun.x,draft.sun.y])
+    }}
+    let report=View(tags:FlightLanguage.tags,names:FlightLanguage.names,tabs:FlightHubSettings.tabOrder,
+       weather:FlightHubSettings.weather.map(\.rawValue),strings:maps,
+       daylight:Dictionary(uniqueKeysWithValues:Daylight.allCases.map {($0.rawValue,[$0.anglesDegrees.x,$0.anglesDegrees.y])}),
+       surfaces:[FlightHubSettings.visibleTabs(audio:false,album:false),FlightHubSettings.visibleTabs(audio:true,album:true)],solar:solar)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+}
+
+if CommandLine.arguments.count>=3 && CommandLine.arguments[1]=="--flight-hub-language" {
+    let supplied=CommandLine.arguments[2]
+    let chosen=FlightLanguage.choose(supplied=="auto" ? nil : supplied,preferred:Array(CommandLine.arguments.dropFirst(3)))
+    print(chosen);exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

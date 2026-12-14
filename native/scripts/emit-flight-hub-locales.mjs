@@ -1,0 +1,38 @@
+// Pure source generation of the original MIT menu labels, no network or assets.
+import {execFileSync} from 'node:child_process';
+import {stripTypeScriptTypes} from 'node:module';
+import {fileURLToPath} from 'node:url';
+export const tags=['en','zh-CN','zh-TW','ja','ko','fr','de','es','pt-BR','it','nl','pl','ru'];
+const keys=[
+ 'menu.title','menu.settings','menu.resume','menu.return','tabs.flight','tabs.conditions','tabs.audio','tabs.graphics',
+ 'tabs.album','language.title','language.label','flight.controls','flight.auto','flight.flaps','flight.response',
+ 'flight.level','flight.selected','flight.camera','flight.hud','response.gentle','response.standard','response.quick',
+ 'flaps.up','flaps.half','flaps.full','camera.chase','camera.cockpit','camera.wing','camera.window','camera.airToAir',
+ 'camera.valley','camera.survey','camera.formation','sky.weather','sky.time','sky.elevation','sky.direction','sky.cover',
+ 'sky.reduce','sky.soften','sky.clear','time.dawn','time.midday','time.sunset','time.dusk','time.night','weather.sky-clear',
+ 'weather.golden-cumulus','weather.clear-alpine','weather.overcast-rain','weather.thunderstorm','weather.imc-storm',
+ 'radio.effects','radio.music','radio.mix','graphics.rendering',
+];
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const read=tag=>execFileSync('git',['show',pin+':src/i18n/messages/'+tag.toLowerCase()+'.ts'],{encoding:'utf8'});
+export function values(){
+ return Object.fromEntries(tags.map(tag=>{
+  const s=new Function(stripTypeScriptTypes(read(tag),{mode:'strip'}).replace(/^export \{[^}]*\} from .+;$/gm,'').replace(/^import [^;]+;$/gm,'').replace(/^export /gm,'')+';return messages;')();
+  return [tag,Object.fromEntries(keys.map(key=>{
+   const [pane,name]=key.split('.');
+   if(typeof s[pane]?.[name]!=='string')throw Error(tag+' '+key);
+   return [key,s[pane][name]];
+  }))];
+ }));
+}
+const quote=str=>'"'+str.replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n').replaceAll('\r','\\r').replaceAll('\t','\\t')+'"';
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ console.log('// Generated from the MIT Tailfin project at '+pin+'. Do not edit by hand.');
+ console.log('enum FlightHubStrings { static let local:[String:[String:String]] = [');
+ for(const [tag,items] of Object.entries(values())){
+  console.log('    '+quote(tag)+': [');
+  for(const [key,value] of Object.entries(items))console.log('        '+quote(key)+': '+quote(value)+',');
+  console.log('    ],');
+ }
+ console.log('] }');
+}

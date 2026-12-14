@@ -58,6 +58,19 @@ if [3,5,6].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="-
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--flight-language" {
+    do {
+        let a=CommandLine.arguments,file=URL(fileURLWithPath:a[2])
+        var prefs=try FlightHandling.load(file)
+        if a.count==4 {
+            guard a[3]=="auto" || FlightLanguage.tags.contains(a[3]) else {throw FlightHandling.Issue.invalid}
+            prefs.language=a[3]=="auto" ? nil : a[3]
+            try prefs.save(file)
+        }
+        print(prefs.language ?? "auto");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--album-export-original" {
     do {
         let a=CommandLine.arguments
@@ -938,14 +951,39 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if event.keyCode==16 {
                 let wasPaused=paused;paused=true;keys.removeAll()
                 defer {paused=wasPaused;last=nil}
-                var current=handling
-                if let flashOverride {current.reduceFlashes=flashOverride}
-                if let selection=FlightHandlingPanel.choose(current,persistent:handlingURL != nil,experimentalLightning:stormVisual) {
-                    do {
-                        if let handlingURL {try selection.save(handlingURL)}
-                        handling=selection;flashOverride=nil
-                    } catch {photoStatus="\nHandling not saved: "+error.localizedDescription}
-                }
+                var preferences=handling
+                if let flashOverride {preferences.reduceFlashes=flashOverride}
+                let draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
+                    altitude:flight.selectedAltitude,camera:camera.mode,weather:weather,daylight:daylight,
+                    sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
+                    effects:flightSound?.effectsVolume,music:flightSound?.radioVolume)
+                let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
+                                         rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal")
+                do {
+                    switch menu.run() {
+                    case .cancel: break
+                    case .album:
+                        if let album,let path=try LocalPhotoHandoff(album:album).run(){photoStatus="\nSaved "+path.lastPathComponent}
+                    case .apply(let next):
+                        if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
+                        handling=next.flight;flashOverride=nil
+                        flight.setAutopilot(next.autopilot)
+                        flight.setFlaps(next.flaps)
+                        if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
+                        if next.camera != draft.camera {
+                            camera.select(next.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
+                            exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
+                            surveySubject=flight.route.map { .init(point:$0.current.point) }
+                        }
+                        weather=next.weather;daylight=next.daylight
+                        if next.sun != draft.sun || next.daylight != draft.daylight {flybySun=next.sun}
+                        if next.coverage != draft.coverage {flybyCoverage=next.coverage}
+                        hud.isHidden = !next.hud
+                        if let flightSound,let effects=next.effects,let music=next.music {
+                            flightSound.changeEffectsVolume(effects);_=flightSound.changeRadioVolume(music)
+                        }
+                    }
+                } catch {photoStatus="\nFlight options: "+error.localizedDescription}
                 return
             }
             if event.keyCode==34,let album {
