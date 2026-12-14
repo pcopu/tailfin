@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CityLandmark:String,CaseIterable,Sendable {
-    case eiffel,needle,taipei,ifc,finance,jinMao,petronas,willis,empire,flyer,taj,marina,burj,oneWorld,cnTower,skytree,khufu,khafre,menkaure,giA,giB,giC,giiiA,giiiB,giiiC
+    case eiffel,needle,taipei,ifc,finance,jinMao,petronas,willis,empire,flyer,taj,marina,burj,oneWorld,shanghai,pearl,opera,cnTower,skytree,khufu,khafre,menkaure,giA,giB,giC,giiiA,giiiB,giiiC
 
     private var parameters:(Double,Double,Double,Double,Double,Double) {
         switch self {
@@ -18,6 +18,9 @@ public enum CityLandmark:String,CaseIterable,Sendable {
         case .marina: return (1.283724,103.86054,81,0,0,0)
         case .burj: return (25.19719,55.27437,74,0,0,0)
         case .oneWorld: return (40.713,-74.01319,44,0,0,0)
+        case .shanghai: return (31.23562,121.50127,58,0,0,0)
+        case .pearl: return (31.241893,121.49526,58,0,0,0)
+        case .opera: return (-33.857119,151.215158,65,0,0,0)
         case .needle: return (47.620504,-122.349308,33,0,0,0)
         case .cnTower: return (43.642589,-79.387086,35,0,0,0)
         case .skytree: return (35.710045,139.810719,39,0,0,0)
@@ -35,7 +38,7 @@ public enum CityLandmark:String,CaseIterable,Sendable {
     public var coordinates:SIMD2<Double> {SIMD2(parameters.0,parameters.1)}
     public var exclusionRadius:Double {parameters.2}
     private var boundsPadding:Double {self == .marina || self == .taj ? 235:Self.recipeIDs.contains(self) ? 128:self == .eiffel || self == .petronas || self == .willis || self == .empire || self == .flyer ? 128:self == .finance || self == .jinMao || self == .taipei || self == .ifc || self == .needle || self == .cnTower || self == .skytree ? 66:parameters.3*0.56+8}
-    private static let recipeIDs:Set<Self>=[.willis,.empire,.flyer,.taj,.marina,.burj,.oneWorld]
+    private static let recipeIDs:Set<Self>=[.willis,.empire,.flyer,.taj,.marina,.burj,.oneWorld,.shanghai,.pearl,.opera]
     private typealias Point=SIMD3<Double>
 
     public func localMesh()->[VectorBuildingMesh.Vertex] {
