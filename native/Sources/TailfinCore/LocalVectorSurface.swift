@@ -18,6 +18,12 @@ public struct LocalVectorSurface: Sendable {
         guard rgba.count==mesh.count*mesh.count*4 else {throw VectorSurfaceTile.Issue.invalid}
         guard let needed=try? TerrainStream.addresses(anchor:anchor,zoom:zoom,min:mesh.origin,max:end,limit:32),
               !needed.isEmpty else {return (rgba,[])}
+        let bridgeSite:SIMD2<Double>?
+        if let site=anchor.world(latitude:BrooklynBridgeMesh.location.x,longitude:BrooklynBridgeMesh.location.y),
+           mesh.height(at:site-SIMD2(repeating:600)) != nil,mesh.height(at:site+SIMD2(repeating:600)) != nil {bridgeSite=site}
+        else {bridgeSite=nil}
+        let bridge=bridgeSite.map {BrooklynBridgeMesh.make(origin:$0)} ?? []
+        let buildingBudget=60_000-bridge.count
         var buildings=[VectorBuildingMesh.Vertex](),roofChecks=0
         var masks=[TerrainStream.Address:([UInt8],[UInt8])]()
         for address in needed {
@@ -66,19 +72,20 @@ public struct LocalVectorSurface: Sendable {
                     guard points.allSatisfy({mesh.height(at:$0) != nil}),
                           let ground=mesh.height(at:point),
                           let triangles=VectorBuildingMesh.extrude(rings:polygon,bottom:base,height:height,
-                                                                  ground:ground,maxVertices:60_000-buildings.count)
+                                                                  ground:ground,maxVertices:buildingBudget-buildings.count)
                     else {continue}
                     buildings+=triangles
                     if base==0,height>=46,polygon.count==1,roofCount<42 {
                         let result=VectorRoofPlant.build(ring:polygon[0],center:point,roof:ground+height,
                             variation:VectorRoofPlant.seed(featureID:shape.featureID,height:height),
-                            maxVertices:60_000-buildings.count-roofPlants.count)
+                            maxVertices:buildingBudget-buildings.count-roofPlants.count)
                         if !result.isEmpty {roofPlants+=result;roofCount+=1}
                     }
                 }
             }
-            if roofPlants.count<=60_000-buildings.count {buildings+=roofPlants}
+            if roofPlants.count<=buildingBudget-buildings.count {buildings+=roofPlants}
         }
+        buildings+=bridge
         var output=rgba
         let tiles=Double(1<<zoom),size=Self.size
         for y in 0..<mesh.count {
@@ -95,7 +102,8 @@ public struct LocalVectorSurface: Sendable {
                 guard let (mask,distance)=masks[.init(zoom:zoom,x:column,y:row)] else {return (rgba,[])}
                 let i=(py*size+px)*3, j=(y*mesh.count+x)*4
                 // Ground-color preview only. Do not change geometry, true water depth or physics.
-                let water=mask[i]>0,bridge=mask[i+2]>0,road=mask[i+1]>0
+                let underBridge=bridgeSite.map {BrooklynBridgeMesh.coversDeck(point-$0)} ?? false
+                let water=mask[i]>0,bridge=mask[i+2]>0 && !underBridge,road=mask[i+1]>0 && !underBridge
                 let color:[Int],mix:Int
                 if bridge {color=[113,108,101];mix=57}
                 else if road {color=[68,65,61];mix=18+Int(mask[i+1])/4}

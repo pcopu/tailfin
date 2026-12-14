@@ -513,3 +513,5 @@ The optional local water tint uses the upstream shore-distance bytes, cross-chec
 The offline city mesh now preserves in-tile concave outlines and open courtyards. A terrain source fixture verifies roof area, walls, face winding, normals and invalid-ring rejection.
 
 Eligible local mapped roofs can draw the original seeded rooftop equipment shapes. The offline fixture compares 120 expanded vertices and their normals to the pinned original geometry routine; material and actual Apple GPU parity remain open.
+
+The local vector scene can now stage the elevated Brooklyn Bridge procedural mesh. All 50,544 expanded vertices match the pinned original geometry maker; live Apple draw is not yet verified.

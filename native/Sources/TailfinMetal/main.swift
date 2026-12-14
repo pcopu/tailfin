@@ -387,6 +387,14 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-world-sur
     }
 }
 
+if CommandLine.arguments.dropFirst()==["--check-brooklyn-bridge"] {
+    let state=BrooklynBridgeMesh.make()
+    let data=state.flatMap { v in
+        [v.position.x,v.position.y,v.position.z,v.normal.x,v.normal.y,v.normal.z,v.material.x,v.material.y]
+    }
+    do {FileHandle.standardOutput.write(try JSONEncoder().encode(data));exit(0)}
+    catch {exit(1)}
+}
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-vector-building-geometry" {
     do {
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
