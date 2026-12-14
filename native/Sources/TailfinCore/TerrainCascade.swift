@@ -46,6 +46,27 @@ public struct TerrainCascade:Sendable {
         let m=mid?.weight(at:p) ?? 0,d=detail?.weight(at:p) ?? 0
         return SIMD3((1-m)*(1-d),m*(1-d),d)
     }
+    /// Physics is not the visual shader feather. Preserve upstream first
+    /// eligible DEM and the distinct 4% and 3% safety margins.
+    public func flightHeight(at p:SIMD2<Double>)->Double? {
+        for (ring,margin) in [(detail,0.04),(mid,0.03),(Optional(far),0.0)] {
+            guard let ring else {continue}
+            let g=ring.mesh,uv=(p-g.origin)/ring.span
+            guard uv.x>margin,uv.x<1-margin,uv.y>margin,uv.y<1-margin else {continue}
+            let sample=uv*Double(g.count-1),x=Int(floor(sample.x)),y=Int(floor(sample.y))
+            let t=sample-SIMD2(Double(x),Double(y)),d=g.heights,n=g.count
+            let a=Double(d[y*n+x]),b=Double(d[y*n+min(n-1,x+1)])
+            let c=Double(d[min(n-1,y+1)*n+x]),e=Double(d[min(n-1,y+1)*n+min(n-1,x+1)])
+            let top=a+(b-a)*t.x,bottom=c+(e-c)*t.x
+            return top+(bottom-top)*t.y
+        }
+        return nil
+    }
+    public func flightMaximum(at p:SIMD2<Double>,radius:Double)->Double? {
+        guard radius.isFinite else {return nil}
+        return [detail,mid,far].compactMap {$0?.mesh.maximum(near:p,radius:max(250,radius))}.max()
+    }
+
     public func height(at p:SIMD2<Double>)->Double? {
         guard let weights=weights(at:p),let h=far.mesh.height(at:p) else {return nil}
         func refined(_ r:Ring?,_ w:Double)->Double {

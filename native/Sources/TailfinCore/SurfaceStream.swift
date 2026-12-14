@@ -20,7 +20,12 @@ public actor SurfaceStream {
         public var buildings:[VectorBuildingMesh.Vertex] = []
         public let level:Level
         public let generation:UInt64
-        public var mixedLevels:Level? = nil // Maximum contributing zooms; level is the guaranteed minimum.
+        public var mixedLevels:Level? // Maximum contributing zooms; level is the guaranteed minimum.
+        public init(mesh:GroundMesh,rgba:[UInt8],buildings:[VectorBuildingMesh.Vertex]=[],level:Level,
+                    generation:UInt64,mixedLevels:Level?=nil) {
+            self.mesh=mesh;self.rgba=rgba;self.buildings=buildings;self.level=level
+            self.generation=generation;self.mixedLevels=mixedLevels
+        }
     }
     public struct Result:Sendable {
         public enum Detail:String,Sendable {case base,detail,retained}

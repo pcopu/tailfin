@@ -578,6 +578,23 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-terrain-flight-dem"] {
+    func ring(_ span:Double,_ base:Double)->TerrainCascade.Ring {
+        let origin=SIMD2(repeating:-span/2),spacing=span/8
+        let mesh=GroundMesh(count:9,spacing:spacing,origin:origin,sample:{p in
+            let o=(p-origin)/spacing
+            return base+o.x*o.y+o.x*2-o.y
+        })!
+        return TerrainCascade.Ring(.init(mesh:mesh,rgba:Array(repeating:255,count:324),level:.init(dem:0,color:0),generation:0))!
+    }
+    let cascades=try TerrainCascade(far:ring(7200,110),mid:ring(3600,400),detail:ring(1800,800))
+    let coordinates=[-3700.0,-1800,-1693,-1691,-900,-829,-827,-530,-52,0,39,317,827,829,1691,1693,3600]
+    let samples=coordinates.flatMap {x in coordinates.map {y -> [Double?] in
+        let p=SIMD2(x,y)
+        return [x,y,cascades.flightHeight(at:p),cascades.flightMaximum(at:p,radius:380)]
+    }}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(samples));exit(0)
+}
 if CommandLine.arguments == [CommandLine.arguments[0],"--check-cached-terrain"] {
     do {
         let anchor=GeoAnchor(latitude:0,longitude:0)!
@@ -2248,9 +2265,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
         prepareRollingTerrain(around:point,now:now)
         prepareWorldSurface(around:point,now:now)
         let blend=surfaceBlend,time=now-surfaceStart
-        let localHeight=terrainCascade?.rings.height(at:point) ?? blend?.height(at:point,elapsed:time) ?? mesh?.height(at:point) ?? 0
-        let elevation: (SIMD2<Double>) -> Double = { [mesh,terrainStream,surfaceInput,terrainCascade] p in
-            terrainCascade?.rings.height(at:p) ?? blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)
+        let activeRings=terrainCascade?.rings,physical=adaptiveCascades
+        let terrainHeight:(SIMD2<Double>)->Double? = {p in
+            physical ? activeRings?.flightHeight(at:p):activeRings?.height(at:p)
+        }
+        let localHeight=terrainHeight(point) ?? blend?.height(at:point,elapsed:time) ?? mesh?.height(at:point) ?? 0
+        let elevation: (SIMD2<Double>) -> Double = { [mesh,terrainStream,surfaceInput] p in
+            terrainHeight(p) ?? blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)
                 ?? (mesh == nil ? Scene.height(p.x,p.y) : (terrainStream == nil && surfaceInput == nil ? 0 : localHeight))
         }
         let travel=SIMD2(flight.velocity.x,flight.velocity.z)
@@ -2266,7 +2287,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     surroundingPeak:{ [mesh] x,z,yaw in
                         TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation,
                             regionalMax:{ point,radius in
-                                let a=mesh?.maximum(near:point,radius:radius)
+                                let a=physical ? activeRings?.flightMaximum(at:point,radius:radius):mesh?.maximum(near:point,radius:radius)
                                 let b=blend?.from.mesh.maximum(near:point,radius:radius)
                                 if let a,let b {return max(a,b)}
                                 return a ?? b
