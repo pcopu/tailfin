@@ -417,6 +417,37 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-nasa-night-
     } catch {FileHandle.standardError.write(Data((String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst()==["--check-authorized-daylight-fixture"] {
+    do {
+        let key="synthetic-token-not-a-credential"
+        let environment=["TAILFIN_ESRI_AUTHORIZED":"1","TAILFIN_ESRI_TOKEN":key,"TAILFIN_ESRI_ATTRIBUTION":"Esri synthetic fixture"]
+        guard (try? EsriImagery(authorization:[:]))==nil else {throw EsriImagery.Issue.invalid}
+        let provider=try EsriImagery(authorization:environment)
+        let png=Data([137,80,78,71,13,10,26,10,0x7f]) // injected nonproduction marker, never sent
+        let input=try AuthorizedDaylight.open(SIMD2(46.58,7.98),esri:provider,
+            elevation:{_ in
+                var rgb=Data(repeating:0,count:256*256*3)
+                for i in stride(from:0,to:rgb.count,by:3) {rgb[i]=128;rgb[i+1]=123}
+                return rgb
+            },transport:{request in
+                guard let url=request.url,url.host=="ibasemaps-api.arcgis.com",
+                    url.path.hasPrefix("/arcgis/rest/services/World_Imagery/MapServer/tile/11/"),
+                    url.query=="blankTile=false",!url.absoluteString.contains(key),
+                    request.value(forHTTPHeaderField:"X-Esri-Authorization")=="Bearer "+key,
+                    !request.httpShouldHandleCookies else {throw EsriImagery.Issue.invalid}
+                return png
+            },decode:{body in
+                guard body==png else {throw EsriImagery.Issue.invalid}
+                return Data(repeating:137,count:256*256*3)
+            })
+        let result=try await input.initial(nil),pixels=result.surface.rgba
+        guard result.surface.mesh.height(at:.zero)==123,pixels.count==129*129*4,
+              pixels.enumerated().allSatisfy({ $0.element==($0.offset%4==3 ? 255:137) })
+        else {throw EsriImagery.Issue.invalid}
+        print("Authorized daylight fixture: 129 × 129 complete paired elevation and imagery")
+        exit(0)
+    } catch {FileHandle.standardError.write(Data("Authorized daylight fixture failed.\n".utf8));exit(1)}
+}
 if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--preview-vector-surface" {
     do {
         let args=CommandLine.arguments,path=URL(fileURLWithPath:args[2])
@@ -1251,6 +1282,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         NSLayoutConstraint.activate([button.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-12),
                                      button.bottomAnchor.constraint(equalTo:bottomAnchor,constant:mapzen ? -38 : -8)])
     }
+    fileprivate func enableImageryCredits(_ attribution:String) {
+        let button=NSButton(title:"Imagery: "+attribution,target:self,action:#selector(showImageryCredits))
+        button.bezelStyle = .rounded
+        button.translatesAutoresizingMaskIntoConstraints=false;addSubview(button)
+        NSLayoutConstraint.activate([button.leadingAnchor.constraint(equalTo:leadingAnchor,constant:12),
+                                     button.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-8)])
+    }
+    @objc private func showImageryCredits() {NSWorkspace.shared.open(EsriImagery.creditPage)}
     @objc private func showNASACredits() {NSWorkspace.shared.open(NightLightMosaic.source)}
     @objc private func showMapzenCredits() {NSWorkspace.shared.open(MapzenTerrain.credits)}
     fileprivate var flightHangar:LocalHangar?,flightHangarState:URL?
@@ -2399,6 +2438,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             guard args.count%2==0, args.count<=52 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
+            var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
             var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
@@ -2491,6 +2531,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     destinationID=args[i+1]
                 case "--night-lights" where !nasaNight && args[i+1]=="nasa-viirs":
                     nasaNight=true
+                case "--terrain-esri-authorized" where esriOrigin==nil:
+                    guard let point=TerrainStart.parse(args[i+1]) else {throw EsriImagery.Issue.configuration}
+                    esriOrigin=point
+                    esriImagery=try EsriImagery(authorization:ProcessInfo.processInfo.environment)
                 case "--terrain-mapzen" where mapzenOrigin==nil:
                     guard let point=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     mapzenOrigin=point
@@ -2601,7 +2645,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:result.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
                 worldInput=input;worldInitial=result.surface
             }
-            if geographicStart != nil && streamDirectory == nil && worldDirectory == nil && cascadeDirectory == nil && mapzenOrigin == nil {throw TerrainStream.Issue.configuration}
+            if let esriOrigin,let esriImagery {
+                guard terrain==nil,streamDirectory==nil,worldDirectory==nil,cascadeDirectory==nil,mapzenOrigin==nil,
+                      destinationRoot==nil,destinationID==nil,hubRoot==nil,photoID==nil,album==nil,
+                      !localOcean,!nasaNight,atlasFile==nil,landmarkInput==nil
+                else {throw EsriImagery.Issue.configuration}
+                let input=try AuthorizedDaylight.open(esriOrigin,esri:esriImagery,
+                    elevation:{try await MapzenTerrain.readRGB($0)},transport:EsriImagery.download,decode:AuthorizedDaylight.decode)
+                let point=try input.origin(geographicStart)
+                let first=try await input.initial(geographicStart)
+                terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:first.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
+                worldInput=input;worldInitial=first.surface
+            }
+            if geographicStart != nil && streamDirectory == nil && worldDirectory == nil && cascadeDirectory == nil && mapzenOrigin == nil && esriOrigin == nil {throw TerrainStream.Issue.configuration}
             if let mapzenOrigin {
                 guard terrain==nil,streamDirectory==nil,worldDirectory==nil,cascadeDirectory==nil,
                       destinationRoot==nil,destinationID==nil,hubRoot==nil,!localOcean
@@ -2699,7 +2755,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,clipmap:clipmap,nasaNight:nasaNight)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
-            if mapzenOrigin != nil {view.enableMapzenCredits()}
+            if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
+            if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}
             if nasaNight {view.enableNASACredits(mapzen:mapzenOrigin != nil)}
             if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL);view.flightHangarState=hangarState}
             if let handlingURL {
@@ -2722,6 +2779,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                                backing:.buffered,defer:false)
             win.title=terrain?.region.map { "Tailfin Metal · "+$0.label } ?? (stream != nil ? "Tailfin Metal · Rolling local terrain" :
                 (terrain == nil ? "Tailfin Metal · Procedural development scene" : "Tailfin Metal · Local elevation tiles"))
+            if esriImagery != nil {win.title="Tailfin Metal · Esri World Imagery"}
             win.contentView = view
             win.center()
             win.makeKeyAndOrderFront(nil)

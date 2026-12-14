@@ -20,11 +20,14 @@ public enum MapzenTerrain {
                 URL(string:"https://elevation-tiles-prod.s3.amazonaws.com/"+suffix)!)
     }
     public static func read(_ tile:TerrainStream.Address,transport:@escaping Transport=download) async throws->TerrariumTile? {
+        try await readRGB(tile,transport:transport).flatMap {TerrariumTile(rgb:Array($0),stride:3)}
+    }
+    public static func readRGB(_ tile:TerrainStream.Address,transport:@escaping Transport=download) async throws->Data? {
         let (primary,alternate)=try endpoints(tile)
         let result=try await TerrainSourceCascade.read(.init(address:tile,layer:.elevation),budgetMS:requestBudgetMS,
           primary:{_,ms in try await decode(primary,ms,transport)},
           alternate:{_,ms in try await decode(alternate,ms,transport)})
-        return result.flatMap {TerrariumTile(rgb:Array($0.data),stride:3)}
+        return result?.data
     }
     private static func decode(_ url:URL,_ ms:Double,_ transport:Transport)async throws->Data {
         let png=try await transport(url,ms)
@@ -52,16 +55,19 @@ enum SceneryPNGTransport {
         return URLSession(configuration:config,delegate:delegate,delegateQueue:queue)
     }()
     static func request(_ url:URL,timeoutMS:Double) async throws->Data {
+        var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:timeoutMS/1000)
+        request.httpShouldHandleCookies=false
+        request.setValue("TailfinNative/1 (github.com/pcopu/tailfin)",forHTTPHeaderField:"User-Agent")
+        request.setValue("image/png",forHTTPHeaderField:"Accept")
+        return try await self.request(request,allowJPEG:false)
+    }
+    static func request(_ request:URLRequest,allowJPEG:Bool) async throws->Data {
         try Task.checkCancellation()
         let ticket=Ticket()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:timeoutMS/1000)
-                request.httpShouldHandleCookies=false
-                request.setValue("TailfinNative/1 (github.com/pcopu/tailfin)",forHTTPHeaderField:"User-Agent")
-                request.setValue("image/png",forHTTPHeaderField:"Accept")
                 let task=client.dataTask(with:request)
-                delegate.register(task,continuation:continuation)
+                delegate.register(task,allowJPEG:allowJPEG,continuation:continuation)
                 ticket.start(task)
             }
         } onCancel: {ticket.cancel()}
@@ -81,12 +87,13 @@ enum SceneryPNGTransport {
     private final class Receiver:NSObject,URLSessionDataDelegate,@unchecked Sendable {
         private struct Transfer {
             let continuation:CheckedContinuation<Data,Error>
+            let allowJPEG:Bool
             var body=Data(),failure:Error?
         }
         private let lock=NSLock()
         private var transfers=[Int:Transfer]()
-        func register(_ task:URLSessionTask,continuation:CheckedContinuation<Data,Error>) {
-            lock.lock();transfers[task.taskIdentifier]=Transfer(continuation:continuation);lock.unlock()
+        func register(_ task:URLSessionTask,allowJPEG:Bool,continuation:CheckedContinuation<Data,Error>) {
+            lock.lock();transfers[task.taskIdentifier]=Transfer(continuation:continuation,allowJPEG:allowJPEG);lock.unlock()
         }
         func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void) {
             completionHandler(nil)
@@ -94,7 +101,8 @@ enum SceneryPNGTransport {
         func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive response:URLResponse,completionHandler:@escaping (URLSession.ResponseDisposition)->Void) {
             // Some HTTPS proxies expose a body-less CONNECT acknowledgement before
             // the origin response. The decoder still requires signature, chunks, CRC and exact scan size.
-            let png=response.mimeType=="image/png" || (response.mimeType==nil && response.expectedContentLength<0)
+            lock.lock();let jpeg=transfers[dataTask.taskIdentifier]?.allowJPEG==true;lock.unlock()
+            let png=response.mimeType=="image/png" || (jpeg && response.mimeType=="image/jpeg") || (!jpeg && response.mimeType==nil && response.expectedContentLength<0)
             if let http=response as? HTTPURLResponse,http.statusCode==200,png,
                response.expectedContentLength<=TerrariumPNG.maxBytes {completionHandler(.allow)}
             else {

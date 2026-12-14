@@ -495,3 +495,7 @@ Add `--night-lights nasa-viirs` to anchored terrain for near-dusk source night m
 ### Local vector surface preview
 
 Use `--preview-vector-surface TILE.pbf WIDTH_METRES NEW.ppm` to inspect admitted local OpenMapTiles water and road decks. See [scenery sources](SCENERY-SOURCES.md) for supported vector features, original attribution and remaining runtime gaps.
+
+### Authorized daytime imagery
+
+`--terrain-esri-authorized LAT,LON` joins the original Esri World Imagery and Mapzen elevation in a live native surface, off by default. Review the [required authorization and attribution](SCENERY-SOURCES.md#authorized-daytime-imagery-macos-opt-in) before using the mode. Synthetic paired-surface verification passed; actual Esri and Apple runtime are not validated.

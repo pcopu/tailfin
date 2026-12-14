@@ -5,7 +5,7 @@ Reference implementation: Felix Yang’s Tailfin at `522c6550e0181cd64bef41434d4
 | Layer used by the reference | Provider and terms | Native path |
 |---|---|---|
 | Terrain elevations | [Mapzen Terrain Tiles on the AWS Open Data Registry](https://registry.opendata.aws/terrain-tiles/), Terrarium PNG, with [underlying data-source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) | Opt-in live elevation from the same S3 bucket and alternate hostname; numeric terrain, not photos. Visible credit button opens attribution. |
-| Daytime satellite/aerial imagery | [Esri World Imagery](https://developers.arcgis.com/documentation/mapping-and-location-services/mapping/basemaps/arcgis-styles/) | Not enabled. Esri's current developer path requires authorized application access and provider attribution. A public HTTP response from a legacy tile address does not establish permission. |
+| Daytime satellite/aerial imagery | [Esri World Imagery](https://developers.arcgis.com/documentation/mapping-and-location-services/mapping/basemaps/arcgis-styles/) | Explicit licensed-session option only. It is off by default and requires authorized application access and full provider attribution. A public HTTP response from a legacy tile address does not establish permission. |
 | Daytime alternate imagery | [EOX Sentinel-2 cloudless 2021](https://eox.at/2022/05/sentinel-2-cloudless-2021/), [EOxCloudless terms](https://cloudless.eox.at/documentation/license) | Not enabled by default. Noncommercial attribution/share-alike conditions or a separate commercial license apply. |
 | Buildings and mapped surface features | [OpenFreeMap](https://openfreemap.org/quick_start/) vector tiles, OpenMapTiles / [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [current public service terms](https://openfreemap.org/tos/) | Not bundled and not a satellite source. Public service use must comply with its interactive and user-initiated download limits. |
 | Night-light mask | [NASA GIBS / VIIRS Night Lights](https://nasa-gibs.github.io/gibs-api-docs/) | Opt-in near-dusk terrain lighting, using the original 2016 mask. Never used as a daytime texture. |
@@ -43,3 +43,17 @@ swift run --package-path native TailfinMetal --preview-vector-surface tile.pbf 2
 ```
 
 Pass the tile width in ground metres (2560 is an example); the output path must not exist. The bounded decoder recognizes the upstream water and transportation layers, drawing water in red, roads in green and bridge decks in blue. It preserves water holes, excludes intermittent water, tunneled water/roads and indoor roads, and uses original class widths and one-way deck narrowing. This is a CPU preview, not browser Canvas pixel parity or a live scenery layer: antialiasing, lamp dashes, shore distances, special landmark masks, buildings and world integration are not yet supplied. This command never downloads tiles or writes a provider cache. Credit applies to any actual data you display.
+
+### Authorized daytime imagery (macOS, opt-in)
+
+For a separately authorized ArcGIS application and territory, supply these settings only in the launch environment:
+
+- `TAILFIN_ESRI_AUTHORIZED=1`: confirms your Esri agreement covers online 3D display in this application and any service usage or charges. An access token by itself does not establish those rights.
+- `TAILFIN_ESRI_TOKEN`: your own appropriately scoped, authorized access token. Never commit it, put it in a command line, or share it.
+- `TAILFIN_ESRI_ATTRIBUTION`: complete applicable Esri and imagery-provider credits for the territory. Do not use the mode if you cannot keep attribution accurate while flying the intended region.
+
+```sh
+swift run --package-path native TailfinMetal --terrain-esri-authorized 46.58,7.98
+```
+
+This uses the [documented authenticated World Imagery service](https://developers.arcgis.com/rest/basemap-styles/service-data/) and the original Mapzen elevation source as a paired surface. The provider token is sent only in the [Esri authorization header](https://developers.arcgis.com/documentation/security-and-authentication/reference/http-authorization-headers/); no cookies, redirects, token in URL, public legacy URL fallback, on-disk tile cache or in-app photo album in this mode. It requests active windows serially and admits only complete paired surface data. No EOX rail is enabled. No provider account or gated endpoint has been tested; Apple ImageIO and Metal runtime checks are pending. The shared adapter/wiring is verified on the Dot with a synthetic transport via `--check-authorized-daylight-fixture`.
