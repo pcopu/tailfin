@@ -148,3 +148,13 @@ uses base material colors; it does not apply textures, skinning or animations.
 The original two GLBs require Draco decompression in a local converter first.
 The Apple draw is not yet verified; cloud validation used a synthetic GLB and
 confirmed rejects for an invalid index, a cycle and the original Draco form.
+
+## Rolling terrain assembly
+
+`TailfinCore.TerrainStream` accepts an asynchronous local or caller-authorized
+tile provider. It plans bilinear sample coverage across the longitude seam,
+keeps a bounded decoded-tile cache, and publishes only complete current meshes.
+Missing or superseded requests preserve the last complete window. Run
+`swift run --package-path native TailfinReplay --terrain-stream` for the
+synthetic coverage, cache, and stale-response checks. This is not yet wired to
+the interactive app and makes no network or tile-provider calls on its own.

@@ -293,3 +293,77 @@ if CommandLine.arguments.contains("--cloud-moisture") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }
+
+if CommandLine.arguments.contains("--terrain-stream") {
+    actor Source {
+        var calls=[TerrainStream.Address]()
+        var fail=false
+        func fetch(_ a:TerrainStream.Address)->TerrariumTile? {
+            calls.append(a)
+            if fail { return nil }
+            let offset=(a.x*33+a.y*9)%256
+            var values=[UInt8]()
+            values.reserveCapacity(256*256*3)
+            for y in 0..<256 {
+                for x in 0..<256 {
+                    values.append(132);values.append(UInt8((offset+x+y)%256));values.append(0)
+                }
+            }
+            return TerrariumTile(rgb:values,stride:3)
+        }
+        func stop(){ fail=true }
+    }
+    let source=Source()
+    let anchor=GeoAnchor(latitude:0,longitude:179.999)!
+    let stream=try TerrainStream(anchor:anchor,zoom:10,count:65,spacing:125,capacity:8,
+                                 provider:{ await source.fetch($0) })
+    let first=try await stream.update(around:.zero)
+    let repeatWindow=try await stream.update(around:SIMD2(90,0))
+    precondition(first.generation==repeatWindow.generation)
+    precondition(Set(first.addresses.map(\.x))==[0,1023])
+    let before=await source.calls.count
+    let moved=try await stream.update(around:SIMD2(2000,0))
+    precondition(moved.generation>first.generation)
+    precondition(moved.mesh.height(at:.zero)==first.mesh.height(at:.zero))
+    let after=await source.calls.count
+    precondition(before==after && after==first.addresses.count)
+    await source.stop()
+    do {
+        _=try await stream.update(around:SIMD2(280000,0))
+        fatalError("Missing tile replaced the active window")
+    } catch TerrainStream.Issue.missing(_) {
+        let current=await stream.current
+        precondition(current?.generation==moved.generation)
+    }
+    actor Gate {
+        let tile=TerrariumTile(rgb:Array(repeating:UInt8(130),count:256*256*3),stride:3)!
+        var waiting:CheckedContinuation<Void,Never>?
+        var hasHeld=false
+        func delayed() async ->TerrariumTile {
+            if !hasHeld {
+                hasHeld=true
+                await withCheckedContinuation { waiting=$0 }
+            }
+            return tile
+        }
+        func ready()->Bool { waiting != nil }
+        func release() { waiting?.resume();waiting=nil }
+    }
+    let gate=Gate()
+    let rapid=try TerrainStream(anchor:anchor,zoom:10,count:65,spacing:125,capacity:8,
+                                provider:{ _ in await gate.delayed() })
+    let slow=Task { try await rapid.update(around:.zero) }
+    while !(await gate.ready()) { await Task.yield() }
+    let newest=try await rapid.update(around:SIMD2(21000,0))
+    await gate.release()
+    do { _=try await slow.value; fatalError("Stale request committed") }
+    catch TerrainStream.Issue.superseded {
+        let active=await rapid.current
+        precondition(active?.generation==newest.generation)
+    }
+    do {
+        _=try TerrainStream.addresses(anchor:anchor,zoom:10,min:SIMD2(-4000,-4000),max:SIMD2(4000,4000),limit:1)
+        fatalError("Exceeded tile budget")
+    } catch TerrainStream.Issue.configuration {}
+    print("Terrain stream verified antimeridian seams, overlapping-height identity, cache reuse, missing/stale rejection and hard tile budget.")
+}

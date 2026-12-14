@@ -1,0 +1,98 @@
+import Foundation
+
+/// Provider-neutral rolling terrain assembly. Missing tiles never become sea
+/// level and only a complete mesh replaces the last usable generation.
+public actor TerrainStream {
+    public struct Address: Hashable, Sendable {
+        public let zoom:Int, x:Int, y:Int
+        public init(zoom:Int,x:Int,y:Int) { (self.zoom,self.x,self.y)=(zoom,x,y) }
+    }
+    public typealias Provider = @Sendable (Address) async throws -> TerrariumTile?
+    public struct Window: Sendable {
+        public let mesh:GroundMesh
+        public let addresses:[Address]
+        public let generation:UInt64
+    }
+    public enum Issue: Error, Equatable { case configuration, coverage, superseded, missing(Address) }
+    private let anchor:GeoAnchor, zoom:Int, count:Int, capacity:Int
+    private let spacing:Double, shift:Double
+    private let provider:Provider
+    private var generation:UInt64=0, tileOrder:[Address]=[], cache:[Address:TerrariumTile]=[:]
+    public private(set) var current:Window?
+
+    public init(anchor:GeoAnchor,zoom:Int,count:Int=129,spacing:Double=125,capacity:Int=32,
+                provider:@escaping Provider) throws {
+        guard (0...22).contains(zoom), (3...257).contains(count), count%2==1,
+              (20...1000).contains(spacing), (1...128).contains(capacity) else { throw Issue.configuration }
+        self.anchor=anchor;self.zoom=zoom;self.count=count;self.spacing=spacing;self.capacity=capacity
+        self.provider=provider
+        shift=Double(max(1,count/4))*spacing
+    }
+
+    public func update(around center:SIMD2<Double>) async throws -> Window {
+        guard center.x.isFinite,center.y.isFinite else { throw Issue.configuration }
+        let c=SIMD2(floor(center.x/shift+0.5),floor(center.y/shift+0.5))*shift
+        let radius=Double(count/2)*spacing, origin=c-SIMD2(repeating:radius)
+        generation &+= 1
+        let request=generation
+        if let current,current.mesh.origin==origin { return current }
+        let addresses=try Self.addresses(anchor:anchor,zoom:zoom,min:origin,max:c+SIMD2(repeating:radius),limit:capacity)
+        var tiles=[EarthElevation.Key:TerrariumTile]()
+        for address in addresses {
+            try Task.checkCancellation()
+            let tile:TerrariumTile
+            if let cached=cache[address] { tile=cached }
+            else {
+                let loaded=try await provider(address)
+                guard generation==request else { throw Issue.superseded }
+                try Task.checkCancellation()
+                guard let loaded else { throw Issue.missing(address) }
+                tile=loaded
+            }
+            touch(address,tile)
+            tiles[.init(x:address.x,y:address.y)]=tile
+        }
+        guard let earth=EarthElevation(zoom:zoom,tiles:tiles),
+              let mesh=GroundMesh(count:count,spacing:spacing,origin:origin,sample:{earth.height(world:$0,anchor:anchor)})
+        else { throw Issue.coverage }
+        let window=Window(mesh:mesh,addresses:addresses,generation:request)
+        current=window
+        return window
+    }
+
+    private func touch(_ address:Address,_ tile:TerrariumTile) {
+        tileOrder.removeAll { $0==address }
+        tileOrder.append(address)
+        cache[address]=tile
+        if tileOrder.count>capacity { cache.removeValue(forKey:tileOrder.removeFirst()) }
+    }
+
+    /// Enumerate every tile potentially sampled by bilinear filtering, including
+    /// both sides of the longitude seam. Never wrap latitude through a pole.
+    public static func addresses(anchor:GeoAnchor,zoom:Int,min lower:SIMD2<Double>,max upper:SIMD2<Double>,
+                                 limit:Int) throws -> [Address] {
+        guard lower.x<=upper.x,lower.y<=upper.y,(1...128).contains(limit),
+              let a=anchor.tileFraction(world:lower,zoom:zoom),let b=anchor.tileFraction(world:upper,zoom:zoom)
+        else { throw Issue.configuration }
+        let n=1<<zoom,w=Double(TerrariumTile.width), width=Double(n)*w
+        let rawMin=(a*w)-SIMD2(repeating:0.5),rawMax=(b*w)-SIMD2(repeating:0.5)
+        guard rawMin.y>=0,rawMax.y<=width-1 else { throw Issue.coverage }
+        let dx=rawMax.x-rawMin.x
+        guard dx.isFinite,dx>=0,dx<=Double(limit)*w else { throw Issue.configuration }
+        let x=rawMin.x.truncatingRemainder(dividingBy:width)
+        guard x.isFinite else { throw Issue.coverage }
+        let minX=Int(floor(floor(x)/w)),maxX=Int(floor(ceil(x+dx)/w))
+        let minY=Int(floor(floor(rawMin.y)/w)),maxY=Int(floor(ceil(rawMax.y)/w))
+        var seen=Set<Address>(),result=[Address]()
+        for y in minY...maxY {
+            for x in minX...maxX {
+                let a=Address(zoom:zoom,x:(x%n+n)%n,y:y)
+                if seen.insert(a).inserted {
+                    guard result.count<limit else { throw Issue.configuration }
+                    result.append(a)
+                }
+            }
+        }
+        return result
+    }
+}
