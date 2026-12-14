@@ -33,3 +33,13 @@ Add `--night-lights nasa-viirs` to a georeferenced local terrain or Mapzen fligh
 ```sh
 swift run --package-path native TailfinMetal --check-nasa-night-tile 46.58,7.98
 ```
+
+### Offline vector surface inspection
+
+A raw, lawfully obtained, decompressed OpenMapTiles MVT file can be inspected without contacting the tile service:
+
+```sh
+swift run --package-path native TailfinMetal --preview-vector-surface tile.pbf 2560 surface.ppm
+```
+
+Pass the tile width in ground metres (2560 is an example); the output path must not exist. The bounded decoder recognizes the upstream water and transportation layers, drawing water in red, roads in green and bridge decks in blue. It preserves water holes, excludes intermittent water, tunneled water/roads and indoor roads, and uses original class widths and one-way deck narrowing. This is a CPU preview, not browser Canvas pixel parity or a live scenery layer: antialiasing, lamp dashes, shore distances, special landmark masks, buildings and world integration are not yet supplied. This command never downloads tiles or writes a provider cache. Credit applies to any actual data you display.

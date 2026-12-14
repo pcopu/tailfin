@@ -417,6 +417,23 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-nasa-night-
     } catch {FileHandle.standardError.write(Data((String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--preview-vector-surface" {
+    do {
+        let args=CommandLine.arguments,path=URL(fileURLWithPath:args[2])
+        let info=try path.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,
+              let count=info.fileSize,(1..<VectorSurfaceTile.limit).contains(count),
+              let meters=Double(args[3]) else {throw VectorSurfaceTile.Issue.invalid}
+        let file=try FileHandle(forReadingFrom:path)
+        defer {try? file.close()}
+        let data=try file.read(upToCount:count+1) ?? Data()
+        guard data.count==count else {throw VectorSurfaceTile.Issue.invalid}
+        let result=try VectorSurfaceTile.preview(data,meters:meters)
+        try result.write(to:URL(fileURLWithPath:args[4]),options:[.withoutOverwriting])
+        print("Wrote offline vector surface preview")
+        exit(0)
+    } catch {FileHandle.standardError.write(Data("Vector surface preview unavailable.\n".utf8));exit(1)}
+}
 if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-mapzen-tile" {
     let a=CommandLine.arguments
     do {

@@ -491,3 +491,7 @@ Optional `--terrain-clipmap experimental` requires the local terrain-cascades pa
 Use `--terrain-mapzen 46.58,7.98` for the original anonymous Mapzen Terrain Tiles elevation source. The rolling window is live, with an explicit credit button and no persistent tile storage. The Dot’s real `--check-mapzen-terrain` request assembled two AWS tiles and returned 2,204.7893 m; synthetic PNG admission and rejection checks passed. This is elevation only, not the licensed Esri/EOX imagery. See [scenery sources](SCENERY-SOURCES.md) for terms and credits. Existing offline modes are unchanged.
 
 Add `--night-lights nasa-viirs` to anchored terrain for near-dusk source night masks, with visible NASA credits. It requests the original local 3×3 2016 VIIRS tile window only as needed. A sampled public NASA tile yielded 65,536 alpha samples (28,937 nonzero); portable checks match the original tile window and verify incomplete data cannot publish. The optional shader draws the VIIRS-backed land light subset; road/bridge and shoreline reflection require separate source data. This is not daylight satellite imagery.
+
+### Local vector surface preview
+
+Use `--preview-vector-surface TILE.pbf WIDTH_METRES NEW.ppm` to inspect admitted local OpenMapTiles water and road decks. See [scenery sources](SCENERY-SOURCES.md) for supported vector features, original attribution and remaining runtime gaps.
