@@ -1922,3 +1922,11 @@ if CommandLine.arguments.contains("--terrain-clipmap-source") {
     let result=Report(grid:digest(m.grid),meta:digest(m.meta),indices:digest(m.indices),vertexCount:m.grid.count,indexCount:m.indices.count,samples:samples)
     FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
 }
+
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--decode-mapzen-fixture" {
+    do {
+        let png=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2]))
+        let rgb=try TerrariumPNG.decode(png)
+        FileHandle.standardOutput.write(rgb);exit(0)
+    } catch {FileHandle.standardError.write(Data("Invalid Terrarium PNG\n".utf8));exit(2)}
+}

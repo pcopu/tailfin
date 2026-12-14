@@ -15,6 +15,16 @@ struct TerrainStreamInput: Sendable {
     let yaw:Double
     let route:[ScenicRoute.Waypoint]
 
+    static func mapzen(center:SIMD2<Double>,start geographicStart:SIMD2<Double>?=nil,zoom:Int=10)throws->Self {
+        guard MapzenTerrain.zoomRange.contains(zoom),let anchor=GeoAnchor(latitude:center.x,longitude:center.y),
+              let start=anchor.world(latitude:(geographicStart ?? center).x,longitude:(geographicStart ?? center).y)
+        else {throw TerrainStream.Issue.configuration}
+        let stream=try TerrainStream(anchor:anchor,zoom:zoom,spacing:125,capacity:32,provider:{ address in
+            try await MapzenTerrain.read(address)
+        })
+        return Self(anchor:anchor,region:nil,stream:stream,start:start,yaw:0,route:[])
+    }
+
     static func open(directory:URL, geographicStart:SIMD2<Double>? = nil) throws -> TerrainStreamInput {
         let root=directory.standardizedFileURL.resolvingSymlinksInPath()
         let configURL=root.appendingPathComponent("stream.json")

@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "TailfinCore", targets: ["TailfinCore"]),
                .executable(name: "TailfinMetal", targets: ["TailfinMetal"]),
                .executable(name: "TailfinReplay", targets: ["TailfinReplay"])],
-    targets: [.target(name: "TailfinCore"),
+    targets: [.systemLibrary(name: "CZlib"), .target(name: "TailfinCore", dependencies: ["CZlib"]),
               .executableTarget(name: "TailfinMetal", dependencies: ["TailfinCore"]),
               .executableTarget(name: "TailfinReplay", dependencies: ["TailfinCore"])]
 )

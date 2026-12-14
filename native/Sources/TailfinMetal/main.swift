@@ -406,6 +406,31 @@ if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--c
     }
 }
 
+if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-mapzen-tile" {
+    let a=CommandLine.arguments
+    do {
+        guard let z=Int(a[2]),let x=Int(a[3]),let y=Int(a[4]) else {throw MapzenTerrain.Issue.invalid}
+        let tile=TerrainStream.Address(zoom:z,x:x,y:y)
+        let (url,_)=try MapzenTerrain.endpoints(tile)
+        let data=try await MapzenTerrain.download(url,MapzenTerrain.requestBudgetMS)
+        let rgb=try TerrariumPNG.decode(data)
+        print("Mapzen tile \(z)/\(x)/\(y): \(data.count) PNG bytes; \(rgb.count) decoded RGB bytes")
+        exit(0)
+    } catch {FileHandle.standardError.write(Data((String(describing:error)+"\n").utf8));exit(1)}
+}
+
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terrain" {
+    struct Report:Encodable {let height:Double,tiles:Int;let source,attribution:String}
+    do {
+        guard let point=TerrainStart.parse(CommandLine.arguments[2]) else {throw TerrainStream.Issue.configuration}
+        let input=try TerrainStreamInput.mapzen(center:point)
+        let backed=try await input.stream.update(around:input.start)
+        guard let height=backed.mesh.height(at:input.start) else {throw TerrainStream.Issue.coverage}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Report(height:height,tiles:backed.addresses.count,
+            source:MapzenTerrain.source.absoluteString,attribution:MapzenTerrain.attribution)));exit(0)
+    } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
+}
+
 if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-terrain-cascades" {
     struct Report:Encodable {let loaded:[Bool];let center:SIMD3<Double>?;let height:Double?;let offEdge:Double?;let spans:[Double?]}
     do {
@@ -1170,6 +1195,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
     private var openingFlyby:PreparedFlyby?
     fileprivate var flightAtlas:LocalAtlas?,flightAtlasState:URL?
+    fileprivate func enableMapzenCredits() {
+        let button=NSButton(title:MapzenTerrain.attribution,target:self,action:#selector(showMapzenCredits))
+        button.bezelStyle = .rounded;button.toolTip="Open official elevation source credits"
+        button.translatesAutoresizingMaskIntoConstraints=false
+        addSubview(button)
+        NSLayoutConstraint.activate([button.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-12),
+                                     button.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-8)])
+    }
+    @objc private func showMapzenCredits() {NSWorkspace.shared.open(MapzenTerrain.credits)}
     fileprivate var flightHangar:LocalHangar?,flightHangarState:URL?
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let flightSound:FlightAudioMetal?
@@ -2303,7 +2337,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             guard args.count%2==0, args.count<=52 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
-            var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
+            var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
             var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
@@ -2394,6 +2428,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     destinationRoot=URL(fileURLWithPath:args[i+1],isDirectory:true)
                 case "--destination" where destinationID == nil:
                     destinationID=args[i+1]
+                case "--terrain-mapzen" where mapzenOrigin==nil:
+                    guard let point=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
+                    mapzenOrigin=point
                 case "--terrain" where terrain == nil && streamDirectory == nil:
                     terrain = try OfflineTerrain.load(directory:url)
                 case "--world-tile-cache" where tileCacheParent == nil:
@@ -2440,7 +2477,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 aircraft=local.aircraft;profile=pick.aircraft;hangarChoice=local.choice
             } else if hangarState != nil {throw LocalHangar.Issue.directory}
             if let atlasFile {
-                guard streamDirectory != nil || worldDirectory != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
+                guard streamDirectory != nil || worldDirectory != nil || mapzenOrigin != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       geographicStart==nil,photoID==nil else {throw LocalAtlas.Issue.invalid}
                 let atlas=try LocalAtlas(file:atlasFile)
                 launchAtlas=atlas
@@ -2501,7 +2538,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:result.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
                 worldInput=input;worldInitial=result.surface
             }
-            if geographicStart != nil && streamDirectory == nil && worldDirectory == nil && cascadeDirectory == nil {throw TerrainStream.Issue.configuration}
+            if geographicStart != nil && streamDirectory == nil && worldDirectory == nil && cascadeDirectory == nil && mapzenOrigin == nil {throw TerrainStream.Issue.configuration}
+            if let mapzenOrigin {
+                guard terrain==nil,streamDirectory==nil,worldDirectory==nil,cascadeDirectory==nil,
+                      destinationRoot==nil,destinationID==nil,hubRoot==nil,!localOcean
+                else {throw TerrainStream.Issue.configuration}
+                streamInput=try TerrainStreamInput.mapzen(center:mapzenOrigin,start:geographicStart)
+            }
             if let directory=streamDirectory {
                 streamInput=try TerrainStreamInput.open(directory:directory,geographicStart:geographicStart)
             }
@@ -2590,6 +2633,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,clipmap:clipmap)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
+            if mapzenOrigin != nil {view.enableMapzenCredits()}
             if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL);view.flightHangarState=hangarState}
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
