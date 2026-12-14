@@ -43,9 +43,15 @@ public struct FlightStep: Sendable {
 public struct FixedWing: Sendable {
     public private(set) var position: SIMD3<Double>, velocity = SIMD3<Double>.zero
     public private(set) var pitch = 0.0, elevator = 0.0, load = 1.0
+    private var groundHeight = 0.0, loadFactor = 1.0
     public private(set) var flapsTarget = 0.0, flapsActual = 0.0, selectedAltitude: Double
     public private(set) var effectiveAltitude: Double, autopilot: Bool
     public private(set) var lateral = LateralControl(), engine: Propulsion
+    public var instruments: FlightInstruments {
+        FlightInstruments(positionY:position.y,groundY:groundHeight,speedMPS:engine.speedMps,
+            climbMPS:velocity.y,yaw:yaw,pitch:pitch,roll:bank,throttle:engine.throttle,
+            rpm:engine.rpm,baseLoad:loadFactor,load:load,flaps:flapsActual)
+    }
     public var yaw: Double { lateral.yaw }
     public var bank: Double { lateral.bankRight }
     private var heading: Double
@@ -87,7 +93,11 @@ public struct FixedWing: Sendable {
     public mutating func step(_ input: FlightStep, ground: (Double, Double) -> Double,
                               surroundingPeak: (Double, Double, Double) -> Double) {
         let dt = Atmosphere.flightTimeStep(input.dt), time = input.elapsed, rad = Double.pi / 180
-        if dt <= 0 { refreshAltitude(surroundingPeak); syncVelocity(); return }
+        if dt <= 0 {
+            groundHeight = max(0,ground(position.x,position.z))
+            loadFactor = Propulsion.bankLoadFactor(lateral.bankRight)
+            refreshAltitude(surroundingPeak); syncVelocity(); return
+        }
         if input.roll != 0 || input.rudder != 0 || input.level { setAutopilot(false) }
         flapsActual = Self.damp(flapsActual, flapsTarget, 2.8, dt)
         let baseLoad = engine.step(tuning.propulsion, dt: dt, autopilot: autopilot,
@@ -107,7 +117,9 @@ public struct FixedWing: Sendable {
         position.x -= sin(track) * engine.speedMps * dt
         position.z -= cos(track) * engine.speedMps * dt
 
-        let floor = max(0, ground(position.x, position.z)) + 65
+        groundHeight = max(0, ground(position.x, position.z))
+        loadFactor = baseLoad
+        let floor = groundHeight + 65
         refreshAltitude(surroundingPeak)
         let heave = Atmosphere.turbulence(seconds: time * 0.55, phase: 2.9) * (0.35 + turbulence * 0.65)
         let desired = Altitude.targetVerticalSpeed(current: position.y, target: effectiveAltitude, heave: heave)

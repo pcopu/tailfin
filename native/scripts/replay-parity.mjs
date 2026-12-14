@@ -69,3 +69,20 @@ const bits=[[8,1,0],[12,3,1234],[19,7,4294967295],[32,6,42]].flatMap(([size,p,se
   Array.from(new Uint32Array(worley.samplePeriodicWorley3DGrid(size,p,worley.buildWorleyPoints3D(p,seed)).buffer)));
 assert.deepEqual(generated.noise,bits);
 console.log(bits.length+' cloud noise voxels match bit for bit.');
+
+// Instrument and terrain lookahead inputs match TailfinReplay's deterministic stream.
+const names=['headingDegFromYaw','sampleIsaAtmosphere','writeFlightTelemetry','sampleSurroundingTerrainPeak'];
+const isaConstants=atmosphere.slice(atmosphere.indexOf('export const GRAVITY'),atmosphere.indexOf('export type { AltitudeMode'));
+const inst=new Function('const METERS_TO_FEET=1/0.3048,clamp=(x,a,b)=>Math.min(b,Math.max(a,x));'
+  +strip(read("src/config/constants.ts").match(/export const CRUISE_ISA_OAT_C = [^;]+;/)[0]+isaConstants+names.map(n=>extract(atmosphere,n)).join('\n'))+';return {'+names.join(',')+'}')();
+const observations=Array.from({length:96},(_,n)=>{
+  const x=n*13,z=-n*7,y=n*250-250,ground=n%7*500,yaw=(n-48)/3,base=0.8+n/70;
+  const d=inst.writeFlightTelemetry({}, {posX:x,posY:y,posZ:z,groundY:ground,speedMps:13+n*1.52,
+    verticalSpeedMps:n-48,yawRad:yaw,pitchRad:(n-48)/160,bankRightRad:(48-n)/80,
+    throttle:n/96,rpm:500+n*19,loadFactorBase:base,gLoadSmoothed:base+0.02,flapsActual:n%5/4});
+  const peak=inst.sampleSurroundingTerrainPeak((x,z)=>100+0.07*x-0.11*z,
+    ()=>n%2===0?n*5:NaN,x,z,-Math.sin(yaw),-Math.cos(yaw),Math.cos(yaw),-Math.sin(yaw));
+  return [d.iasKt,d.tasKt,d.altFt,d.aglFt,d.vsiFpm,d.headingDeg,d.pitchDeg,d.rollDeg,d.throttle,
+    d.rpm,d.aoaDeg,d.gLoad,d.flaps,Number(d.stall),d.oatC,d.baroInHg,peak];
+}).flat();
+console.log(observations.length+' instrumentation and lookahead values, delta '+close(run('--instruments'),observations,1e-10));

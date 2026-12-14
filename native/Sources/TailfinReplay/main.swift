@@ -47,3 +47,20 @@ if CommandLine.arguments.contains("--render-inputs") {
     let noise=params.flatMap { CloudNoise.worley(size:$0.0,period:$0.1,seed:$0.2) }.map(\.bitPattern)
     FileHandle.standardOutput.write(try JSONEncoder().encode(Report(styles:styles,light:light,noise:noise)))
 }
+
+if CommandLine.arguments.contains("--instruments") {
+    let rows = (0..<96).map { i -> [Double] in
+        let n = Double(i), x = n*13, z = -n*7, y = n*250-250, ground = n.truncatingRemainder(dividingBy:7)*500
+        let yaw = (n-48)/3, pitch = (n-48)/160, roll = (48-n)/80
+        let speed = 13+n*1.52, climb = n-48, throttle = n/96, rpm = 500+n*19
+        let base = 0.8+n/70, load = base+0.02, flaps = Double(i%5)/4
+        let d = FlightInstruments(positionY:y,groundY:ground,speedMPS:speed,climbMPS:climb,
+            yaw:yaw,pitch:pitch,roll:roll,throttle:throttle,rpm:rpm,baseLoad:base,load:load,flaps:flaps)
+        let peak = TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:{ p in 100+0.07*p.x-0.11*p.y },
+            regionalMax:{ _,_ in i%2 == 0 ? n*5 : .nan })
+        return [d.indicatedKnots,d.tasKnots,d.altitudeFeet,d.heightFeet,d.verticalFeetPerMinute,
+            d.headingDegrees,d.pitchDegrees,d.rollDegrees,d.throttle,d.rpm,d.angleOfAttackDegrees,
+            d.load,d.flaps,d.stallWarning ? 1 : 0,d.airTemperatureCelsius,d.barometerInHg,peak]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows.flatMap { $0 }))
+}

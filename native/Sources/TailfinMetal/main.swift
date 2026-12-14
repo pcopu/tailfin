@@ -234,6 +234,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         switch event.keyCode {
         case 18: camera.select(.chase)
         case 19: camera.select(.cockpit,cockpitPitchDegrees:-4.5)
+        case 33: flight.selectAltitude(flight.selectedAltitude-1000)
+        case 30: flight.selectAltitude(flight.selectedAltitude+1000)
         case 35: flight.setAutopilot(!flight.autopilot)
         case 5: flight.setFlaps(flight.flapsTarget >= 1 ? 0 : flight.flapsTarget + 0.5)
         case 17:
@@ -264,16 +266,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
             (keys.contains(positive) ? 1 : 0) - (keys.contains(negative) ? 1 : 0)
         }
         let inCloud = cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather)
+        let elevation: (SIMD2<Double>) -> Double = { [mesh] p in
+            mesh?.height(at:p) ?? (mesh == nil ? Scene.height(p.x,p.y) : 0)
+        }
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axis(2,0),
                           rudder:axis(14,12),throttle:axis(13,1),level:keys.contains(37)),
-                    ground:{ [mesh] x,z in mesh?.height(at:SIMD2(x,z)) ?? (mesh == nil ? Scene.height(x,z) : 0) },
-                    surroundingPeak:{ [mesh] x,z,yaw in
-            (0...8).map { i in
-                let d = Double(i) * 1400
-                let p=SIMD2(x-sin(yaw)*d,z-cos(yaw)*d)
-                return mesh?.height(at:p) ?? (mesh == nil ? Scene.height(p.x,p.y) : 0)
-            }.max() ?? 0
-        })
+                    ground:{ elevation(SIMD2($0,$1)) },
+                    surroundingPeak:{x,z,yaw in
+                        TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation)
+                    })
         let cockpit = camera.mode == .cockpit
         let y=Float(flight.yaw + (cockpit ? camera.cockpitYaw : camera.orbitYaw))
         let pitch=Float(flight.pitch + (cockpit ? camera.cockpitPitch : -0.14-camera.orbitPitch))
@@ -328,7 +329,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
         let coverage = outside ? "\nOutside local terrain coverage" : ""
         let waypoint = flight.route.map { " · next "+$0.current.name } ?? ""
-        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\(waypoint)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather · T day/night · 1/2 cameras · drag look\(coverage)"
+        let d=flight.instruments
+        let warning=d.stallWarning ? " · STALL" : ""
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · [/] altitude · M/T weather/daylight · 1/2 camera\(coverage)"
     }
 }
 
@@ -370,7 +373,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             win.makeKeyAndOrderFront(nil)
             win.makeFirstResponder(view)
             window = win
-            NSApp.activate()
+            NSApp.activate(ignoringOtherApps:true)
         } catch {
             NSAlert(error:error).runModal()
             NSApp.terminate(nil)
