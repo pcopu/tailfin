@@ -24,6 +24,8 @@ import TailfinCore
     private var schedule=CloudFrameSchedule()
     private var targets:Targets?
     private var tracking:UInt64?
+    private var pendingResolved:MTLTexture?
+    func resolvedTexture(serial:UInt64)->MTLTexture? {tracking==serial ? pendingResolved : nil}
     var isEncoding:Bool {tracking != nil}
     private(set) var completedOutput:MTLTexture?
 
@@ -97,6 +99,7 @@ import TailfinCore
                         $0.setBytes(&resolve,length:MemoryLayout<Resolve>.stride,index:0)
                 }
             }
+            pendingResolved=textures.accum[work.writeSlot]
             try notify(.composite)
             var enable:Float=enabled ? 1 : 0
             try stage(command,compositeState,[inputs.scene,inputs.distance,textures.accum[work.writeSlot],target],
@@ -107,7 +110,7 @@ import TailfinCore
             _=schedule.finish(serial:work.serial,succeeded:false)
             // A failed allocation/replacement must not stand in for the formerly
             // active size, even if the next frame returns to that old size.
-            targets=nil
+            targets=nil;pendingResolved=nil
             throw error
         }
         tracking=work.serial
@@ -115,7 +118,7 @@ import TailfinCore
             let success=finished.status == .completed
             Task { @MainActor [weak self] in
                 guard let self,self.tracking==work.serial else {return}
-                self.tracking=nil
+                self.tracking=nil;self.pendingResolved=nil
                 if self.schedule.finish(serial:work.serial,succeeded:success) { self.completedOutput=target }
             }
         }
@@ -124,7 +127,7 @@ import TailfinCore
 
     func abandon(serial:UInt64) {
         guard tracking==serial else {return}
-        tracking=nil
+        tracking=nil;pendingResolved=nil
         _=schedule.finish(serial:serial,succeeded:false)
         targets=nil
     }

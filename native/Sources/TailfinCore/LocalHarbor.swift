@@ -9,7 +9,7 @@ public struct LocalHarbor:Sendable {
         struct Triangle:Decodable {let points:[[Double]],linearRGB:[Double]}
     }
     public struct Vertex:Sendable {public let point,linearRGB:SIMD4<Float>}
-    public struct Summary:Encodable {public let triangles:Int,latitude,longitude:Double}
+    public struct Summary:Encodable,Sendable {public let triangles:Int,latitude,longitude:Double}
     public let vertices:[Vertex]
     public let summary:Summary
     public enum Issue:LocalizedError {

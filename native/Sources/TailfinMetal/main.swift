@@ -877,6 +877,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,hdrReflectionPSO,hdrHarborPSO:MTLRenderPipelineState?
     private var harborRenderer:HarborReflectionMetal?
     private var rainRenderer:PrecipitationMetal?
+    private var vaporRenderer:VaporMetal?
     private var precipitation=FlightPrecipitation()
     private var rainWeather:Weather?,rainLocalCloud=0.0
     private var hdrPolicy=LiveHDRPolicy()
@@ -1145,7 +1146,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
                 hdrScenePSO=try pso("terrain","hdrLandscape")
                 if waterReflections {hdrReflectionPSO=try pso("terrain","hdrReflectiveLandscape")}
-                if exteriorRain {rainRenderer=try PrecipitationMetal(gpu:gpu)}
+                if exteriorRain {rainRenderer=try PrecipitationMetal(gpu:gpu);vaporRenderer=try VaporMetal(gpu:gpu)}
                 if let harborScene {
                     hdrHarborPSO=try pso("terrain","hdrHarborLandscape")
                     harborRenderer=try HarborReflectionMetal(gpu:gpu,scene:harborScene)
@@ -1153,7 +1154,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 hdrSkyPSO=try pso("skyVertex","hdrSky")
                 hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
                 if decalPipeline != nil {hdrDecalPipeline=try makeDecalPipeline(.rgba16Float)}
-                hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat,lightning:stormVisual)
+                hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat,lightning:stormVisual,glass:exteriorRain)
                 hdrPolicy=LiveHDRPolicy(requested:true,available:true)
                 hdrStatus="\nExperimental HDR"
             } catch {hdrStatus="\nExperimental HDR unavailable · using legacy renderer"}
@@ -1746,6 +1747,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     scroll:SIMD4(SIMD3<Float>(frame.scroll),0),apparent:SIMD4(SIMD3<Float>(frame.apparent),0),
                     color:SIMD4(SIMD3<Float>(light),Float(frame.exteriorRain))))
             }
+            if let palette,let vaporRenderer,let frame=rainFrame,frame.vapor {
+                let env=FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,weatherEffects:layers.weatherEffects,
+                    cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),sunElevation:oceanElevation)
+                vaporRenderer.encode(encoder,.init(eye:uniform.eye,right:uniform.right,up:uniform.up,forward:uniform.forward,
+                    lens:SIMD4(uniform.lens.x,uniform.lens.y,Float(frame.vaporNear),0),
+                    scroll:SIMD4(SIMD3<Float>(frame.vaporScroll),Float(elapsed)),
+                    velocity:SIMD4(SIMD3<Float>(frame.vaporApparent),0),
+                    base:SIMD4(SIMD3<Float>(palette.cloudBase),Float(frame.vaporOpacity)),
+                    top:SIMD4(SIMD3<Float>(palette.cloudTop),Float(env.imc)),
+                    sun:SIMD4(SIMD3<Float>(palette.sun),Float(env.sunVisibility))))
+            }
             encoder.endEncoding()
         }
         var submitted=command
@@ -1766,12 +1778,21 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:inCloud,
                 wind:weatherTravel,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
                 portPosition:.zero,starboardPosition:.zero,lightning:transient?.intensity ?? 0,strobe:0,wingLights:0)
+            let glass:WindshieldMetal.Frame?=rainFrame.flatMap { frame in
+                guard frame.windshield > 0.01,frame.wetness > 0.005 else {return nil}
+                let yaw=Float(flight.yaw),pitch=Float(flight.pitch),bank=Float(flight.bank)
+                let f=SIMD3<Float>(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
+                let r=SIMD3<Float>(cos(yaw),0,-sin(yaw)),up=simd_cross(r,f)
+                return WindshieldMetal.Frame(wetness:Float(frame.wetness),impact:Float(frame.impact),time:Float(frame.flowTime),
+                    strength:Float(frame.windshield),speed:Float(frame.velocityScale),localCloud:Float(rainLocalCloud),
+                    right:SIMD4(r*cos(bank)-up*sin(bank),0),up:SIMD4(up*cos(bank)+r*sin(bank),0),forward:SIMD4(f,0))
+            }
             do {
                 let harborView=try harborRenderer?.encode(command,camera:bridge,elapsed:elapsed,
                     fov:Double(fov),aspect:Double(aspect),visible:layers.terrain && layers.ocean)
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:heroPosition,quality:showcase == nil ? renderQuality.level : .balanced,flash:transient,
-                                     waterReflection:waterReflections && layers.ocean,renderScene:{ target,palette,cloudSurface in
+                                     waterReflection:waterReflections && layers.ocean,glass:glass,elapsed:elapsed,renderScene:{ target,palette,cloudSurface in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,harborView)
                 }) else {throw CloudRenderGraph.Issue.encoder}
                 presentedLight=work.presentedLight;useLegacy=false

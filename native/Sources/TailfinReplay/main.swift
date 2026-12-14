@@ -1158,6 +1158,40 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--windshield-source") {
+    struct Row:Encodable {
+        let ray,normal,scene,base,ambient,refracted,display:SIMD3<Double>
+        let uv:SIMD2<Double>;let cloud:SIMD4<Double>;let cloudy:Bool
+        let distance,beadHeight,coverage,film,river,ring:Double
+        let hit:WindshieldOptics.Projection
+    }
+    var rows=[Row]()
+    for i in 0..<576 {
+        let t=Double(i)
+        let ray=SIMD3(sin(t*0.45),cos(t*0.44)*0.67,-1.0),normal=SIMD3(cos(t*0.79),sin(t*1.7),0.62)
+        let distance=Double(i%31)*0.22,uv=SIMD2(Double(i%21)/20,Double(i%37)/36)
+        let film=Double(i%67)/66,bead=Double(i%51)/50,coverage=Double(i%33)/32,river=Double(i%47)/46,ring=Double(i%11)/10
+        let scene=SIMD3(0.4,0.24,0.35),base=SIMD3(0.88,0.51,0.37),ambient=SIMD3(0.2,0.3,0.5)
+        let cloud=SIMD4(0.41,-0.12,0.35,Double(i%37)*0.051-0.25),cloudy=i%19 != 0
+        let hit=WindshieldOptics.projection(ray:ray,distance:distance,uv:uv,normal:normal,beadHeight:bead,coverage:coverage,film:film,river:river)
+        let refracted=WindshieldOptics.refract(scene:scene,cloud:cloud,clouds:cloudy)
+        let display=WindshieldOptics.blend(base:base,refracted:refracted,cloudAmbient:ambient,film:film,river:river,ring:ring,mask:hit.mask)
+        rows.append(Row(ray:ray,normal:normal,scene:scene,base:base,ambient:ambient,refracted:refracted,
+                        display:display,uv:uv,cloud:cloud,cloudy:cloudy,distance:distance,beadHeight:bead,
+                        coverage:coverage,film:film,river:river,ring:ring,hit:hit))
+    }
+    for cloudy in [false,true] {for flash in [false,true] {for reflection in [false,true] {
+        var cursor=LiveHDRPolicy.PassCursor(cloudy:cloudy,lightning:flash,waterReflection:reflection,windshield:true)
+        let stages=LiveHDRPolicy.stages(cloudy:cloudy,lightning:flash,waterReflection:reflection,windshield:true)
+        precondition(!cursor.append(.windshield))
+        precondition(stages.contains(.depth) && stages.suffix(2)==[.windshield,.display])
+        precondition((stages.firstIndex(of:.resolve) != nil)==cloudy)
+        for stage in stages {precondition(cursor.append(stage))}
+        precondition(cursor.complete)
+    }}}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
 if CommandLine.arguments.contains("--precipitation-source") {
     struct Row:Encodable {
         let dt,local,rain,fov,height:Double
@@ -1177,9 +1211,14 @@ if CommandLine.arguments.contains("--precipitation-source") {
         rows.append(Row(dt:dt,local:local,rain:rain,fov:Double(fov),height:height,velocity:velocity,wind:wind,clouds:clouds,
             imc:imc,effects:effects,cockpit:cockpit,jump:jump,frame:frame))
     }
-    struct Result:Encodable {let rows:[Row];let seeds:[SIMD4<Float>]}
+    struct Result:Encodable {let rows:[Row];let seeds:[SIMD4<Float>];let shreds:[FlightPrecipitation.Shred];let noise:[[Double]]}
     let seeds=(0..<FlightPrecipitation.streaks).map(FlightPrecipitation.seeds)
-    FileHandle.standardOutput.write(try JSONEncoder().encode(Result(rows:rows,seeds:seeds)));exit(0)
+    let shreds=(0..<FlightPrecipitation.shreds).map(FlightPrecipitation.shred)
+    let noise=(0..<1024).map { i -> [Double] in
+        let x=Double(i%43)*0.834-14.78,y=Double(i%69)*(-0.43)+16.1,z=Double(i%197)*0.137-17.9
+        return [x,y,z,FlightPrecipitation.materialX(SIMD3(x,y,z))]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Result(rows:rows,seeds:seeds,shreds:shreds,noise:noise)));exit(0)
 }
 
 if CommandLine.arguments.contains("--harbor-camera-source") {
