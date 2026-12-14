@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {readFileSync,writeFileSync,mkdtempSync,symlinkSync,rmSync} from 'node:fs';
 import {stripTypeScriptTypes as strip} from 'node:module';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const get=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
 const volume=get('src/atmosphere/cloud-volume.ts');
@@ -67,3 +69,43 @@ for(const [sequence,row] of rows.entries()){
 const main=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 assert(main.includes('const float3 rgb=pairedPhoto;')&&!main.includes('rgb=pairedPhoto('));
 console.log('Water reflection: 256 pinned cloud/harbor shader-expression replays, same-scene band and cache coordinates, sky composition, and projected sample UV/alpha.');
+const cam=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--harbor-camera-source']));
+assert.equal(cam.rows.length,128);
+for(const q of ['eye.position.y *= -1', 'eye.quaternion.set(-q.x, q.y, -q.z, q.w)', 'eye.zoom = camera.zoom * 0.86',
+  'Math.abs(elapsed - last) < 1 / 24','camera.position.y < 9600'])assert(harborSource.includes(q));
+const dot3=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+for(const row of cam.rows){
+  const [x0,y,z0,w]=row.rotation,x=-x0,z=-z0;
+  const r=[1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y)];
+  const u=[2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x)];
+  const f=[-2*(x*z+w*y),-2*(y*z-w*x),-1+2*(x*x+y*y)];
+  const eye=[row.eye[0],-row.eye[1],row.eye[2]];
+  const rel=eye.map((e,i)=>row.point[i]-e);
+  close(row.clip,[dot3(rel,r)*row.lens[0]*.86,dot3(rel,u)*row.lens[1]*.86,row.near,dot3(rel,f)]);
+}
+let last=-Infinity,oldFov,oldAspect;
+for(const [t,h,fov,aspect,visible,success,admit] of cam.events){
+  if(!visible||h>=9600){last=-Infinity;assert.equal(admit,0);continue;}
+  const repaint=!(Math.abs(t-last)<1/24&&Math.abs(fov-oldFov)<.5&&Math.abs(aspect-oldAspect)<.01);
+  assert.equal(admit,+repaint);
+  if(repaint){last=success?t:-Infinity;oldFov=fov;oldAspect=aspect;}
+}
+const root=mkdtempSync(join(tmpdir(),'tailfin-local-harbor-'));
+try {
+  const file=join(root,'scene.json'),world=join(root,'surface.json');
+  const triangles=[{points:[[180,0,-130],[180,24,-130],[210,0,-130]],linearRGB:[.15,.22,.4]},
+                   {points:[[185,7,-118],[211,7,-132],[211,8,-132]],linearRGB:[.7,.1,.04]}];
+  writeFileSync(world,JSON.stringify({latitude:35,longitude:-83,spacing:450,baseDEM:0,baseColor:0}));
+  const scene={version:1,latitude:35,longitude:-83,triangles};
+  writeFileSync(file,JSON.stringify(scene));
+  const shell='native/.build/debug/TailfinMetal',inspect=(path=file)=>[shell,['--inspect-harbor',path,root]];
+  assert.deepEqual(JSON.parse(execFileSync(...inspect())),{triangles:2,latitude:35,longitude:-83});
+  const fail=path=>assert.notEqual(spawnSync(...inspect(path)).status,0);
+  const link=join(root,'link.json');symlinkSync(file,link);fail(link);
+  for(const invalid of [{...scene,latitude:34},{...scene,triangles:[]},{...scene,triangles:[{...triangles[0],points:Array(3).fill([0,0,0])}]},
+    {...scene,triangles:[{...triangles[0],linearRGB:[-1,0,3]}]},
+    {...scene,triangles:[{...triangles[0],points:[[0,0,217000],...triangles[0].points.slice(1)]}]}]){
+    writeFileSync(file,JSON.stringify(invalid));fail();
+  }
+  console.log('Local harbor: 128 exact original reflected camera projections, 500 pass/cadence decisions, and bounded georeferenced fixture admission.');
+}finally{rmSync(root,{recursive:true,force:true});}

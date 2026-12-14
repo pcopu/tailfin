@@ -1,0 +1,92 @@
+#if os(macOS)
+import Metal
+import simd
+import TailfinCore
+
+@MainActor final class HarborReflectionMetal {
+    struct View {
+        var matrix:simd_float4x4
+        var state:SIMD4<Float>
+    }
+    private let target,depth:MTLTexture
+    private let vertices:MTLBuffer
+    private let count:Int
+    private let pipeline:MTLRenderPipelineState
+    private let depthState:MTLDepthStencilState
+    private var timing=LocalHarbor.Timing(),last=matrix_identity_float4x4
+    private var serial:UInt64=0
+    private(set) var available=false
+    var texture:MTLTexture {target}
+
+    init(gpu:MTLDevice,scene:LocalHarbor)throws {
+        func texture(_ format:MTLPixelFormat, sampled:Bool)throws ->MTLTexture {
+            let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:896,height:504,mipmapped:false)
+            d.storageMode = .private;d.usage=sampled ? [.renderTarget,.shaderRead] : [.renderTarget]
+            guard let t=gpu.makeTexture(descriptor:d) else {throw CloudRenderGraph.Issue.texture}
+            return t
+        }
+        target=try texture(.rgba16Float,sampled:true);depth=try texture(.depth32Float,sampled:false)
+        count=scene.vertices.count
+        let buffer=scene.vertices.withUnsafeBytes {
+            gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+        }
+        guard let buffer else {throw CloudRenderGraph.Issue.texture};vertices=buffer
+        let lib=try gpu.makeLibrary(source:Self.source,options:nil)
+        let p=MTLRenderPipelineDescriptor()
+        p.vertexFunction=lib.makeFunction(name:"harborVertex");p.fragmentFunction=lib.makeFunction(name:"harborFragment")
+        p.colorAttachments[0].pixelFormat = .rgba16Float;p.depthAttachmentPixelFormat = .depth32Float
+        pipeline=try gpu.makeRenderPipelineState(descriptor:p)
+        let d=MTLDepthStencilDescriptor();d.depthCompareFunction = .greaterEqual;d.isDepthWriteEnabled=true
+        guard let sample=gpu.makeDepthStencilState(descriptor:d) else {throw CloudRenderGraph.Issue.pipeline};depthState=sample
+    }
+    private static func matrix(_ camera:NativeCloudCamera)->simd_float4x4 {
+        let t=camera.viewProjection
+        return simd_float4x4(columns:(SIMD4<Float>(t.c0),SIMD4<Float>(t.c1),SIMD4<Float>(t.c2),SIMD4<Float>(t.c3)))
+    }
+    func invalidate() {serial &+= 1;timing.invalidate();available=false}
+    func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
+                visible:Bool)throws -> View {
+        let active=visible && camera.eye.y<9600
+        let fresh=timing.plan(elapsed:elapsed,height:camera.eye.y,fov:fov,aspect:aspect,visible:visible,geometry:count>0)
+        if !active {invalidate();return View(matrix:last,state:.zero)}
+        if !fresh {return View(matrix:last,state:SIMD4(available ? 1 : 0,0,0,0))}
+        let p=MTLRenderPassDescriptor()
+        p.colorAttachments[0].texture=target;p.colorAttachments[0].loadAction = .clear
+        p.colorAttachments[0].storeAction = .store;p.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0)
+        p.depthAttachment.texture=depth;p.depthAttachment.loadAction = .clear
+        p.depthAttachment.storeAction = .dontCare;p.depthAttachment.clearDepth=0
+        guard let e=command.makeRenderCommandEncoder(descriptor:p) else {throw CloudRenderGraph.Issue.encoder}
+        let transform=Self.matrix(LocalHarbor.mirror(camera))
+        var uniform=transform
+        e.setRenderPipelineState(pipeline);e.setDepthStencilState(depthState)
+        e.setVertexBuffer(vertices,offset:0,index:0)
+        e.setVertexBytes(&uniform,length:MemoryLayout<simd_float4x4>.stride,index:1)
+        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
+        e.endEncoding()
+        serial &+= 1;let ticket=serial
+        command.addCompletedHandler { [weak self] result in
+            let ok=result.status == .completed
+            Task { @MainActor [weak self] in
+                guard let self,self.serial==ticket else {return}
+                if ok {
+                    self.timing.commit(elapsed:elapsed,fov:fov,aspect:aspect)
+                    self.last=transform;self.available=true
+                } else {self.invalidate()}
+            }
+        }
+        return View(matrix:transform,state:SIMD4(1,0,0,0))
+    }
+
+    private static let source="""
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Input {float4 point,color;};
+    struct Pixel {float4 position [[position]];float4 color;};
+    vertex Pixel harborVertex(uint i [[vertex_id]],device const Input *geometry [[buffer(0)]],
+                              constant float4x4 &view [[buffer(1)]]) {
+        return {view*geometry[i].point,geometry[i].color};
+    }
+    fragment half4 harborFragment(Pixel p [[stage_in]]) {return half4(p.color);}
+    """
+}
+#endif

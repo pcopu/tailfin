@@ -1158,6 +1158,37 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--harbor-camera-source") {
+    struct CameraRow:Encodable {
+        let eye,right,up,forward:SIMD3<Double>
+        let rotation,point,clip:SIMD4<Double>
+        let lens:SIMD2<Double>;let near:Double
+    }
+    var rows=[CameraRow]()
+    for i in 0..<128 {
+        let yaw=Double(i)*0.1,pitch=Double(i%14)*0.08-0.52,bank=Double(i%27)*0.09-1.2
+        let f=SIMD3(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
+        let r=SIMD3(cos(yaw),0,-sin(yaw))
+        let u=SIMD3(r.y*f.z-r.z*f.y,r.z*f.x-r.x*f.z,r.x*f.y-r.y*f.x)
+        let camera=NativeCloudCamera(eye:SIMD3(1230,350+Double(i)*32,-400),
+            right:r*cos(bank)-u*sin(bank),up:u*cos(bank)+r*sin(bank),forward:f,lens:SIMD2(0.9,1.7))
+        let point=SIMD4(500-Double(i)*11,0,-1100+Double(i)*20,1)
+        rows.append(CameraRow(eye:camera.eye,right:camera.right,up:camera.up,forward:f,rotation:camera.rotation,
+            point:point,clip:LocalHarbor.mirror(camera).viewProjection.map(point),lens:camera.lens,near:camera.near))
+    }
+    var timing=LocalHarbor.Timing(),events=[[Double]]()
+    for i in 0..<500 {
+        let elapsed=Double(i%144)/120,heading=i%13==0 ? 46.0 : 45,aspect=i%35==0 ? 1.5:1.45
+        let high=i%33==0 ? 9600.0 : 8600,visible=i%43 != 0
+        let success=i%73 != 0
+        let plan=timing.plan(elapsed:elapsed,height:high,fov:heading,aspect:aspect,visible:visible,geometry:true)
+        if plan {if success {timing.commit(elapsed:elapsed,fov:heading,aspect:aspect)} else {timing.invalidate()}}
+        events.append([elapsed,high,heading,aspect,visible ? 1 : 0,success ? 1 : 0,plan ? 1 : 0])
+    }
+    struct Report:Encodable {let rows:[CameraRow];let events:[[Double]]}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Report(rows:rows,events:events)));exit(0)
+}
+
 if CommandLine.arguments.contains("--water-reflection-source") {
     struct Row:Encodable {
         let origin,ray,camera,clear,tint,lightColor,light,sky,normal:SIMD3<Double>
