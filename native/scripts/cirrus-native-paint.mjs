@@ -58,3 +58,18 @@ try{
  assert.notEqual(spawnSync(bin,['--check-cirrus-base',file]).status,0);
 }finally{rmSync(dir,{recursive:true,force:true})}
 console.log(count+' original Cirrus paint operations and source base-file controls');
+const wingSource=slice(read('aircraft/models/sr22t/paint'),'export function cirrusRig');
+const palette=slice(read('config/liveries.catalog'),'export const LIVERIES','export type LiveryId');
+const wingOracle=new Function(stripTypeScriptTypes(palette+'\n'+wingSource,{mode:'strip'}).replaceAll('export ','')
+ +'\nconst sponsor=(c,k,m,x,y,w,h,s,ink)=>{if(m.visible&&m.text)c.badge(k,m.text,[x,y,w,h],ink)}; return cirrusRig;')();
+let wings=0;
+for(const livery of ['cobalt','glacier','meridian'])for(const kind of ['github','x'])for(const text of ['-','flyer_1','pilot']){
+ if(kind==='github'&&text.includes('_'))continue; // GitHub retains upstream dash-only handle validation.
+ const surface=wingOracle({},'SR22T G7').surfaces.get(kind==='github'?'GitHub_livery':'X_livery'),commands=[];
+ surface.draw({clearRect(...args){commands.push({kind:'clear',ink:0,args})},badge(kind,text,args,ink){
+   commands.push({kind,ink:Number.parseInt(ink.slice(1),16),args,text});
+ }},{livery,[kind]:{visible:text!=='-',text}});
+ assert.deepEqual(cli('--check-cirrus-native-wing',livery,kind,text),
+                  {width:surface.width,height:surface.height,flipY:surface.flipY,commands});wings++;
+}
+console.log(wings+' original transparent wing texture cases and flip metadata match');

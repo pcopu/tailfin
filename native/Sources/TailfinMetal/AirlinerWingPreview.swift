@@ -22,6 +22,10 @@ import TailfinCore
               image.width==bound.width,image.height==bound.height else {return nil}
         return CirrusPaint.draw(finish).flatMap {raster($0,width:4096,height:4096,art:art,image:image,surface:.cirrus)}
     }
+    static func cirrusWing(_ service:SponsorPaint.Service,finish:AircraftFinish,art:LocalSponsorArt)->NSImage? {
+        guard let wing=CirrusPaint.wing(service,finish:finish) else {return nil}
+        return raster(wing.commands,width:wing.width,height:wing.height,art:art,surface:.wing,transparent:true)
+    }
     private static func textLine(_ text:String,_ ink:CGColor)->CTLine? {
         let font=CTFontCreateWithName("Arial-BoldMT" as CFString,100,nil)
         guard CTFontCopyPostScriptName(font) as String == "Arial-BoldMT" else {return nil}
@@ -82,11 +86,11 @@ import TailfinCore
     }
     private static func raster(_ ops:[AirlinerWingPaint.Command],width:Int=2048,height:Int=1024,
                                art:LocalSponsorArt=LocalSponsorArt(),image:CGImage?=nil,
-                               surface:SponsorPaint.Surface = .airliner)->NSImage? {
+                               surface:SponsorPaint.Surface = .airliner,transparent:Bool=false)->NSImage? {
         let w=width,h=height
         guard let rgb=CGColorSpace(name:CGColorSpace.sRGB),
               let context=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
-                                    space:rgb,bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)
+                                    space:rgb,bitmapInfo:(transparent ? CGImageAlphaInfo.premultipliedLast:CGImageAlphaInfo.noneSkipLast).rawValue)
         else {return nil}
         context.translateBy(x:0,y:CGFloat(h));context.scaleBy(x:1,y:-1)
         context.setLineCap(.butt)
@@ -144,6 +148,7 @@ import TailfinCore
                 context.saveGState();context.clip(to:rect())
                 context.drawLinearGradient(g,start:CGPoint(x:v[4],y:v[5]),end:CGPoint(x:v[6],y:v[7]),options:[])
                 context.restoreGState()
+            case "clear":context.clear(rect())
             case "fillRect":context.fill(rect())
             case "roundRect":
                 context.setLineWidth(v[5]);context.addPath(CGPath(roundedRect:rect(),cornerWidth:v[4],cornerHeight:v[4],transform:nil));context.strokePath()

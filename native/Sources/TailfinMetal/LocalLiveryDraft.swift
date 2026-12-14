@@ -16,6 +16,7 @@ import TailfinCore
     private let wing=NSImageView(frame:.zero),fin=NSImageView(frame:.zero),body=NSImageView(frame:.zero)
     private let finStatus=NSTextField(labelWithString:"A350 tail texture · preview")
     private let bodyStatus=NSTextField(labelWithString:"A350 fuselage texture · preview")
+    private let githubWing=NSImageView(frame:.zero),xWing=NSImageView(frame:.zero)
     private var paintedFinKey:String?,paintedBodyKey:String?
     private var bodyWork:Task<Void,Never>?
     private var paintedWing:AircraftFinish.Scheme?
@@ -36,6 +37,7 @@ import TailfinCore
             toggles[i].title=label;toggles[i].target=self;toggles[i].action=#selector(change)
             inputs[i].delegate=self;inputs[i].setAccessibilityLabel(label)
         }
+        githubWing.imageScaling = .scaleProportionallyDown;xWing.imageScaling = .scaleProportionallyDown
         wing.imageScaling = .scaleProportionallyDown;fin.imageScaling = .scaleProportionallyDown;body.imageScaling = .scaleProportionallyDown
         wing.setAccessibilityLabel("A350 wing texture draft preview, not installed")
         reflect()
@@ -87,6 +89,8 @@ import TailfinCore
             let key=finish.livery+"|"+(finish.airline.visible ? finish.airline.text:"")+"|"+(finish.github.visible ? finish.github.text:"")+"|"+(finish.x.visible ? finish.x.text:"")
             if paintedBodyKey != key {
                 paintedBodyKey=key;body.image=nil;bodyWork?.cancel()
+                githubWing.image=AirlinerWingPreview.cirrusWing(.github,finish:finish,art:aircraft.localBadges)
+                xWing.image=AirlinerWingPreview.cirrusWing(.x,finish:finish,art:aircraft.localBadges)
                 if !FileManager.default.fileExists(atPath:base.path) {bodyStatus.stringValue="Cirrus preview needs the original local cirrus-base.png."}
                 else if !aircraft.localBadges.has(finish) {bodyStatus.stringValue="Add exact local sponsor outline files or hide those marks."}
                 else {
@@ -101,6 +105,7 @@ import TailfinCore
             }
         } else {
             fin.image=nil;paintedFinKey=nil;body.image=nil;paintedBodyKey=nil;bodyWork?.cancel()
+            githubWing.image=nil;xWing.image=nil
         }
         selection=matching
         save.isEnabled = !composing && draft.invalid.isEmpty
@@ -140,7 +145,14 @@ import TailfinCore
         } else {
             body.widthAnchor.constraint(equalToConstant:260).isActive=true
             body.heightAnchor.constraint(equalToConstant:190).isActive=true
-            preview=[bodyStatus,body]
+            for image in [githubWing,xWing] {
+                image.widthAnchor.constraint(equalToConstant:150).isActive=true
+                image.heightAnchor.constraint(equalToConstant:28).isActive=true
+            }
+            githubWing.setAccessibilityLabel("Cirrus GitHub wing marking")
+            xWing.setAccessibilityLabel("Cirrus X wing marking")
+            preview=[bodyStatus,body,NSTextField(labelWithString:"Cirrus wing decals · preview"),
+                     NSStackView(views:[githubWing,xWing])]
         }
         let p=NSStackView(views:[swatch]+(liveApply ? []:[actions])+(liveApply ? Array(rows.prefix(1)):rows)+preview+[status])
         p.orientation = .vertical;p.alignment = .leading;p.spacing=9

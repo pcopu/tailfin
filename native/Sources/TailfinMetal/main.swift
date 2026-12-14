@@ -584,6 +584,17 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-cirrus-base
     }
     exit(1)
 }
+if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-cirrus-native-wing" {
+    let a=CommandLine.arguments
+    var d=AircraftFinish.Draft(.factory(.light));d.livery=a[2]
+    if let service=SponsorPaint.Service(rawValue:a[3]) {
+        d[service == .github ? .github:.x] = .init(a[4] != "-",a[4])
+        if let finish=try? d.finish(.light),let commands=CirrusPaint.wing(service,finish:finish) {
+            FileHandle.standardOutput.write(try JSONEncoder().encode(commands));exit(0)
+        }
+    }
+    exit(1)
+}
 if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-cirrus-native-recipe" {
     let a=CommandLine.arguments
     var d=AircraftFinish.Draft(.factory(.light));d.livery=a[2]

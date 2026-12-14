@@ -63,3 +63,27 @@ public enum CirrusPaint {
         put("restore");return tape
     }
 }
+
+public extension CirrusPaint {
+    struct Wing:Encodable,Sendable {
+        public let width,height:Int
+        public let flipY:Bool
+        public let commands:[AirlinerWingPaint.Command]
+    }
+    static func wing(_ service:SponsorPaint.Service,finish f:AircraftFinish)->Wing? {
+        guard f.paintAirframe == .light else {return nil}
+        let trim:UInt32
+        switch AircraftFinish.Scheme(rawValue:f.livery) {
+        case .cobalt:trim=0xff5621
+        case .glacier:trim=0x1bc5c0
+        case .meridian:trim=0xf24439
+        default:return nil
+        }
+        var ops=[AirlinerWingPaint.Command("clear",0,[0,0,1536,256])]
+        let mark=service == .github ? f.github:f.x
+        if mark.visible && !mark.text.isEmpty {
+            ops.append(.init(service.rawValue,trim,[768,128,1460,225],text:mark.text))
+        }
+        return Wing(width:1536,height:256,flipY:true,commands:ops)
+    }
+}
