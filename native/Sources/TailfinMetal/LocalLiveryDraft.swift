@@ -1,0 +1,102 @@
+#if os(macOS)
+import AppKit
+import TailfinCore
+
+/// Draft-only UI. A changed finish may select an already prepared model or be exported;
+/// it never uses an old model to simulate a live paint preview.
+@MainActor final class LocalLiveryDraft:NSObject,NSTextFieldDelegate {
+    private let aircraft:LocalHangar.Aircraft,locale:String
+    private var draft:AircraftFinish.Draft
+    private let swatch=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let toggles=(0..<3).map {_ in NSButton(checkboxWithTitle:"",target:nil,action:nil)}
+    private let inputs=(0..<3).map {_ in NSTextField(string:"")}
+    private let status=NSTextField(wrappingLabelWithString:""),save:NSButton
+    private var selection:LocalHangar.Choice?
+    private func t(_ key:String)->String {FlightLanguage.text(key,locale:locale)}
+    private var matching:LocalHangar.Choice? {
+        guard let finish=try? draft.finish(aircraft.profile) else {return nil}
+        return aircraft.choices.first {$0.id != "stock" && $0.finish.matching(finish)}
+    }
+    private var composing:Bool {
+        inputs.contains {($0.currentEditor() as? NSTextView)?.hasMarkedText() == true}
+    }
+    init(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,_ locale:String,_ save:NSButton){
+        self.aircraft=aircraft;self.locale=locale;self.save=save;draft = .init(start)
+        super.init()
+        swatch.addItems(withTitles:AircraftFinish.schemes(aircraft.profile).map(\.name))
+        swatch.target=self;swatch.action=#selector(change)
+        for (i,label) in [t("studio.airline"),"GitHub","X"].enumerated() {
+            toggles[i].title=label;toggles[i].target=self;toggles[i].action=#selector(change)
+            inputs[i].delegate=self;inputs[i].setAccessibilityLabel(label)
+        }
+        reflect()
+    }
+    private func reflect(){
+        swatch.selectItem(at:AircraftFinish.schemes(aircraft.profile).firstIndex(where:{$0.rawValue==draft.livery}) ?? 0)
+        for slot in AircraftFinish.Slot.allCases {
+            inputs[slot.rawValue].stringValue=draft[slot].text
+            toggles[slot.rawValue].state=draft[slot].visible ? .on : .off
+        }
+        update()
+    }
+    private func read(){
+        let schemes=AircraftFinish.schemes(aircraft.profile),index=swatch.indexOfSelectedItem
+        if schemes.indices.contains(index) {draft.livery=schemes[index].rawValue}
+        for slot in AircraftFinish.Slot.allCases {
+            let i=slot.rawValue
+            draft[slot] = .init(toggles[i].state == .on,inputs[i].stringValue)
+        }
+    }
+    private func update(){
+        for i in inputs.indices {inputs[i].isEnabled=toggles[i].state == .on}
+        selection=matching
+        save.isEnabled = !composing && draft.invalid.isEmpty
+        save.title=selection == nil ? "Export Paint Draft…" : t("studio.save")
+        if let bad=draft.invalid.first, !composing {
+            let labels=[t("studio.airline"),"GitHub","X"]
+            status.stringValue=labels[bad.rawValue]+": "+(bad.clean(draft[bad].text).unicodeScalars.count>bad.limit ?
+                t("studio.limit").replacingOccurrences(of:"{limit}",with:String(bad.limit)) : t("studio.invalid"))
+        } else {
+            status.stringValue=selection == nil ? "Export for local baking. The draft alone does not repaint the aircraft." :
+                "A matching prepared aircraft is available."
+        }
+    }
+    @objc private func change(){read();update()}
+    @objc private func brand(){read();draft.preset(creator:false);reflect()}
+    @objc private func creator(){read();draft.preset(creator:true);reflect()}
+    @objc private func hide(){read();draft.hide();reflect()}
+    @objc private func factory(){draft = .init(.factory(aircraft.profile));reflect()}
+    func controlTextDidChange(_ obj:Notification){change()}
+    private func panel()->NSStackView {
+        let actions=NSStackView(views:[
+            NSButton(title:"TAILFIN",target:self,action:#selector(brand)),NSButton(title:"Felix Yang",target:self,action:#selector(creator)),
+            NSButton(title:t("studio.hide"),target:self,action:#selector(hide)),NSButton(title:t("studio.factory"),target:self,action:#selector(factory))])
+        let p=NSStackView(views:[swatch,actions]+inputs.indices.map{NSStackView(views:[toggles[$0],inputs[$0]])}+[status])
+        p.orientation = .vertical;p.alignment = .leading;p.spacing=9
+        for input in inputs {input.widthAnchor.constraint(equalToConstant:260).isActive=true}
+        status.widthAnchor.constraint(lessThanOrEqualToConstant:420).isActive=true
+        p.frame.size=p.fittingSize
+        return p
+    }
+    static func edit(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,locale:String)->LocalHangar.Choice? {
+        let alert=NSAlert()
+        alert.messageText=FlightLanguage.text("studio.edit",locale:locale)
+        alert.informativeText=aircraft.name
+        let save=alert.addButton(withTitle:"Export Paint Draft…")
+        alert.addButton(withTitle:FlightLanguage.text("studio.cancel",locale:locale))
+        let editor=LocalLiveryDraft(aircraft,start,locale,save)
+        alert.accessoryView=editor.panel()
+        guard alert.runModal() == .alertFirstButtonReturn else {return nil}
+        editor.read()
+        guard !editor.composing,let finish=try? editor.draft.finish(aircraft.profile) else {return nil}
+        if let matched=editor.matching {return matched}
+        let panel=NSSavePanel();panel.nameFieldStringValue=aircraft.id+"-finish.json"
+        guard panel.runModal() == .OK,let url=panel.url else {return nil}
+        do {
+            let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
+            try encoder.encode(finish).write(to:url,options:.withoutOverwriting)
+        } catch {NSAlert(error:error).runModal()}
+        return nil
+    }
+}
+#endif

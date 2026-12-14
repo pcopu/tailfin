@@ -65,6 +65,56 @@ public struct AircraftFinish: Encodable, Sendable, Equatable {
     public func matching(_ value:AircraftFinish)->Bool {
         livery==value.livery && airline==value.airline && github==value.github && x==value.x
     }
+    public enum Slot:Int, CaseIterable, Sendable {
+        case airline,github,x
+        public var limit:Int { [24,39,15][rawValue] }
+        private var format:String {
+            [#"(?s)\A(?=.*[\p{L}\p{N}])[^\p{Cc}\p{Cf}\p{Cs}]+\z"#,
+             #"\A[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\z"#,#"\A[A-Za-z0-9_]+\z"#][rawValue]
+        }
+        public func clean(_ input:String)->String {
+            var text=input.precomposedStringWithCanonicalMapping.trimmingCharacters(in:AircraftFinish.space)
+            if self == .airline {
+                return text.unicodeScalars.split(whereSeparator:AircraftFinish.space.contains).map(String.init).joined(separator:" ")
+            }
+            if text.first=="@" {text.removeFirst()}
+            return text
+        }
+        public func valid(_ input:String)->Bool {
+            let text=clean(input)
+            return text.unicodeScalars.count<=limit && text.range(of:format,options:.regularExpression) != nil
+        }
+    }
+    public struct Draft: Codable, Sendable {
+        public struct Entry:Codable,Sendable {
+            public var visible:Bool,text:String
+            public init(_ visible:Bool,_ text:String){self.visible=visible;self.text=text}
+        }
+        public var livery:String
+        public var airline,github,x:Entry
+        public init(_ finish:AircraftFinish){
+            livery=finish.livery
+            airline=Entry(finish.airline.visible,finish.airline.text)
+            github=Entry(finish.github.visible,finish.github.text)
+            x=Entry(finish.x.visible,finish.x.text)
+        }
+        public subscript(_ slot:Slot)->Entry {
+            get {switch slot {case .airline:airline;case .github:github;case .x:x}}
+            set {switch slot {case .airline:airline=newValue;case .github:github=newValue;case .x:x=newValue}}
+        }
+        public var invalid:[Slot] {Slot.allCases.filter {self[$0].visible && !$0.valid(self[$0].text)}}
+        public mutating func hide(){for slot in Slot.allCases {self[slot].visible=false}}
+        public mutating func preset(creator:Bool) {
+            airline=Entry(true,creator ? "FELIX YANG" : "TAILFIN")
+            github=Entry(creator,"felixpy")
+            x=Entry(creator,"gofelixpy")
+        }
+        public func finish(_ aircraft:FlightAirframe)throws -> AircraftFinish {
+            guard invalid.isEmpty,AircraftFinish.schemes(aircraft).contains(where:{$0.rawValue==livery})
+            else {throw Issue.input}
+            return AircraftFinish(aircraft:aircraft,data:try JSONEncoder().encode(self))
+        }
+    }
     public init(aircraft:FlightAirframe,data:Data) {
         let raw=try? JSONDecoder().decode(Raw.self,from:data)
         let allowed=Self.schemes(aircraft)
@@ -74,13 +124,9 @@ public struct AircraftFinish: Encodable, Sendable, Equatable {
         self.aircraft=aircraft
         func normalize(_ value:Raw.Mark?,_ slot:Int,_ factory:String)->Mark {
             guard let value else {return Mark(visible:true,text:factory)}
-            var text=value.text.precomposedStringWithCanonicalMapping.trimmingCharacters(in:Self.space)
-            if slot==0 {text=text.unicodeScalars.split(whereSeparator:Self.space.contains).map(String.init).joined(separator:" ")}
-            else if text.first=="@" {text.removeFirst()}
-            let format=[#"(?s)\A(?=.*[\p{L}\p{N}])[^\p{Cc}\p{Cf}\p{Cs}]+\z"#,
-                        #"\A[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\z"#,#"\A[A-Za-z0-9_]+\z"#][slot]
-            guard text.unicodeScalars.count<=[24,39,15][slot],text.range(of:format,options:.regularExpression) != nil
-            else {return Mark(visible:false,text:"")}
+            let field=Slot(rawValue:slot)!
+            guard field.valid(value.text) else {return Mark(visible:false,text:"")}
+            let text=field.clean(value.text)
             return Mark(visible:value.visible,text:text)
         }
         airline=normalize(raw?.airline,0,"FELIX YANG")

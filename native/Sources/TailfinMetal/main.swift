@@ -71,6 +71,26 @@ if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--f
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--inspect-livery-draft" {
+    do {
+        let a=CommandLine.arguments
+        guard a.count==5,let aircraft=FlightAirframe(rawValue:a[2]) else {throw AircraftFinish.Issue.input}
+        var draft=try JSONDecoder().decode(AircraftFinish.Draft.self,from:HangarFinishes.read(URL(fileURLWithPath:a[3]),cap:16384))
+        switch a[4] {
+        case "keep":break
+        case "hide":draft.hide()
+        case "tailfin":draft.preset(creator:false)
+        case "creator":draft.preset(creator:true)
+        case "factory":draft = .init(.factory(aircraft))
+        default:throw AircraftFinish.Issue.input
+        }
+        let e=JSONEncoder()
+        if draft.invalid.isEmpty {FileHandle.standardOutput.write(try e.encode(draft.finish(aircraft)))}
+        else {FileHandle.standardOutput.write(try e.encode(draft.invalid.map {["airline","github","x"][$0.rawValue]}))}
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if ["--hangar-inventory","--hangar-board"].contains(CommandLine.arguments.dropFirst().first ?? "") {
     do {
         let a=CommandLine.arguments,boarding=a[1]=="--hangar-board"

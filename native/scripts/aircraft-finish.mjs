@@ -12,7 +12,7 @@ const options=Object.fromEntries(['sr22t','a350-1000'].map(id=>{
   assert(match,id);return [id,{liveries:JSON.parse(match[1].replaceAll("'",'"'))}];
 }));
 const original=new Function(raw('src/config/liveries.catalog.ts')+'\nconst FLEET='+JSON.stringify(options)+';'
-  +'\n'+raw('src/platform/records.ts')+'\n'+raw('src/aircraft/finish.ts')+'\nreturn {readFinish,tailLetters,LIVERIES};')();
+  +'\n'+raw('src/platform/records.ts')+'\n'+raw('src/aircraft/finish.ts')+'\nreturn {readFinish,tailLetters,LIVERIES,validMark,MARKS,TAILFIN_MARKS,CREATOR,factoryFinish};')();
 const dir=mkdtempSync(join(tmpdir(),'tailfin-finish-'));
 const input=join(dir,'finish.json'),mesh=join(dir,'fixture.glb');
 const run=(profile,asset)=>JSON.parse(execFileSync('native/.build/debug/TailfinMetal',
@@ -53,6 +53,29 @@ try {
       checks++;
     }
   }
+  const editor=readFileSync('src/ui/hangar/LiveryStudio.tsx','utf8');
+  for(const fragment of ['setDraft({ ...draft, ...TAILFIN_MARKS })','setDraft({ ...draft, ...CREATOR })',
+    'setDraft(factoryFinish(id))','MARKS.some(invalid)','airline: { ...prev.airline, visible: false }'])
+    assert(editor.includes(fragment),fragment);
+  let edits=0;
+  for(const [profile,id] of [['light','sr22t'],['heavy','a350-1000']])
+    for(const [i,text] of strings.entries())
+      for(const action of ['keep','hide','tailfin','creator','factory']) {
+        const draft={livery:['glacier','meridian'][i%2],airline:{visible:i%3!==0,text},
+          github:{visible:i%3!==1,text},x:{visible:i%3!==2,text}};
+        const expected=structuredClone(draft);
+        if(action==='hide') for(const field of original.MARKS) expected[field].visible=false;
+        if(action==='tailfin') Object.assign(expected,original.TAILFIN_MARKS);
+        if(action==='creator') Object.assign(expected,original.CREATOR);
+        if(action==='factory') Object.assign(expected,original.factoryFinish(id));
+        writeFileSync(input,JSON.stringify(draft));
+        const invalid=original.MARKS.filter(field=>expected[field].visible&&!original.validMark(field,expected[field].text));
+        const normalized=original.readFinish(id,expected);
+        const actual=JSON.parse(execFileSync('native/.build/debug/TailfinMetal',['--inspect-livery-draft',profile,input,action]));
+        assert.deepEqual(actual,invalid.length?invalid:{...normalized,tailLetters:original.tailLetters(normalized.airline.text)});
+        edits++;
+      }
+  console.log(`Livery draft: ${edits} pinned editor actions and normalized results exact.`);
   fixture(['Nacelle','Gold','Skin','gold']);
   function linear(v) {return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4);}
   function color(hex) {return [1,3,5].map(i=>linear(parseInt(hex.slice(i,i+2),16)/255)).concat([1]);}

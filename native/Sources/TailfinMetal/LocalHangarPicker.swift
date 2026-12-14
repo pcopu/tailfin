@@ -51,6 +51,14 @@ import TailfinCore
             mark.stringValue=(marks.isEmpty ? t("studio.hide") : marks)+unbound
         }
     }
+    @objc private func editPaint(){
+        guard let current else {return}
+        let start=choice?.finish ?? current.savedFinish
+        guard let selected=LocalLiveryDraft.edit(current,start,locale:locale),
+              let i=current.choices.firstIndex(where:{$0.id==selected.id}) else {return}
+        paint.selectItem(at:i)
+        changePaint()
+    }
     static func select(_ planes:[LocalHangar.Aircraft],profile:FlightAirframe?,locale:String)->LocalHangar.Choice? {
         let box=NSAlert()
         box.messageText=FlightLanguage.text("tabs.hangar",locale:locale)
@@ -59,7 +67,8 @@ import TailfinCore
         box.addButton(withTitle:"Cancel")
         let picker=LocalHangarPicker(planes:planes,profile:profile,button:go,locale:locale)
         let panel=NSStackView(views:[picker.plane,picker.detail,
-            NSTextField(labelWithString:FlightLanguage.text("studio.paint",locale:locale)),picker.paint,picker.mark])
+            NSTextField(labelWithString:FlightLanguage.text("studio.paint",locale:locale)),picker.paint,picker.mark,
+            NSButton(title:FlightLanguage.text("studio.edit",locale:locale),target:picker,action:#selector(editPaint))])
         panel.orientation = .vertical;panel.alignment = .leading;panel.spacing=9
         picker.mark.widthAnchor.constraint(lessThanOrEqualToConstant:420).isActive=true
         panel.frame.size=panel.fittingSize
