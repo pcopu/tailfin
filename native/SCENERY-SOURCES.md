@@ -91,3 +91,7 @@ The complete local terrain path stages the original Eiffel structure with its ma
 ### Giza pyramid group
 
 The complete local terrain path now stages the nine original Giza pyramid meshes, including the stepped stone courses and Khafre's cap. Each retains its original position, terrain reference and duplicate-footprint exclusion radius. Nine independently invoked pinned source oracles match all 8,748 expanded vertices and material/ground tags. Apple GPU display remains unverified.
+
+### Space Needle
+
+The complete local terrain path stages the original Space Needle, including its curved legs, observation-disk profile, bracing and light tags. The Dot oracle exactly matches all 9,636 expanded Float32 vertices, normals, mapped ground reference and paint/datum metadata. Native GPU and material parity remain unverified.
