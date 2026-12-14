@@ -44,7 +44,10 @@ type checking, MSL compilation, and rendering remain separate checks.
   4,849,664 bytes matching the
   original. A CPU implementation of the original cloud-field graph matched
   1,152 field values across all six weather presets; the development Metal
-  pass does not consume the original textures or graph yet.
+  pass does not consume the original textures or graph yet. `swift build -c release
+  --package-path native` followed by `python3 native/scripts/check-cloud-field-msl.py`
+  checks the generated Metal expressions via portable Clang. Apple shader
+  compilation and GPU filtering are still unverified.
 - 3,360 lateral readings matched exactly across 480 sequential steps.
 - 3,600 propulsion readings matched exactly across 720 sequential steps.
 - 532 altitude/atmosphere values and 378 altitude modes matched exactly.
