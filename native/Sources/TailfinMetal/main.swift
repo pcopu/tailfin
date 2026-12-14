@@ -578,6 +578,10 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-airliner-wing-recipe",
+   let scheme=AircraftFinish.Scheme(rawValue:CommandLine.arguments[2]) {
+    FileHandle.standardOutput.write(try JSONEncoder().encode(AirlinerWingPaint.draw(scheme)));exit(0)
+}
 if CommandLine.arguments == [CommandLine.arguments[0],"--check-terrain-flight-dem"] {
     func ring(_ span:Double,_ base:Double)->TerrainCascade.Ring {
         let origin=SIMD2(repeating:-span/2),spacing=span/8
