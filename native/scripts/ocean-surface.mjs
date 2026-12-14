@@ -35,6 +35,20 @@ for(const [h,land,cover,trop,r,g,b,rr,rg,rb,sea,ev,x,z,time,foot,cos,wx,wz,fresn
   assert(Math.abs(fresnel-(1-Math.max(.025,cos))**5*.96-.0204)<1e-13);
   assert.deepEqual(flags,[0,sea>=.5?1:0,1-sea>=.5?1:0,1]);
 }
+const terrain=get('src/world/terrain/terrain-shader.ts');
+const marine=terrain.slice(terrain.indexOf('    const nearSea ='),terrain.indexOf('    const nearGeoFade'));
+const partitions=terrain.slice(terrain.indexOf('    const flatWater ='),terrain.indexOf('    const rockMask ='));
+const wet=new Function('hC','slopeUp','rawSat','spectralSea','waterEvidence','snowMask','wMid','params','mapped','bridge','satLuma',
+  'float','smoothstep','max','mix','clamp',marine+partitions+';return [waterMask.v,inlandWaterMask.v,span.v];');
+const cases=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--wet-surface-source']));
+assert.equal(cases.length,384);
+for(const [h,slope,r,g,b,sea,evidence,snow,mid,tropical,water,weight,bridge,...out] of cases){
+  const expected=wet(f(h),f(slope),cs([r,g,b]),f(sea),f(evidence),f(snow),f(mid),{uniforms:{uTropical:f(tropical)}},
+   {water:f(water),weight:f(weight)},f(bridge),f(r*.2126+g*.7152+b*.0722),f,(a,b,x)=>f(smooth(a.v,b.v,x.v)),
+   (...x)=>f(Math.max(...x.map(v=>v.v))),(a,b,t)=>f(a.v+(b.v-a.v)*t.v),
+   (v,a,b)=>f(Math.max(a.v,Math.min(b.v,v.v))));
+  expected.forEach((v,i)=>assert(Math.abs(out[i]-v)<1e-13));
+}
 const folder=mkdtempSync(join(tmpdir(),'tailfin-local-coast-'));
 try {
   const zoom=8;
@@ -55,7 +69,19 @@ try {
   assert.equal(result.covered,129**2);assert.equal(result.land+result.water,result.covered);
   assert(result.water>3000&&result.land>3000);
   assert(result.seaMinimum<.001 && result.seaMaximum>.99);
+  // Stage a genuinely elevated, flat dark inland lake next to dry flats.
+  const e=Buffer.alloc(256*256*3),rgb=Buffer.alloc(256*256*3);
+  for(let yy=0;yy<256;yy++)for(let xx=0;xx<256;xx++){
+    const k=(yy*256+xx)*3;
+    e.set([128,64,0],k);
+    rgb.set(xx>=111&&xx<146?[13,70,82]:[123,112,81],k);
+  }
+  writeFileSync(join(folder,'elevation',String(zoom),`${x}-${y}.rgb`),e);
+  writeFileSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`),rgb);
+  const lake=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
+  assert(lake.inland>3000&&lake.land>4000);
+  assert.equal(lake.water,lake.inland);
   rmSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`));
   assert.notEqual(spawnSync(shell,['--inspect-ocean-surface',folder]).status,0);
-  console.log(`Coast: ${rows.length} pinned spectral/swell/visibility/Fresnel examples, real local tile pipeline synthetic coastal pair ${result.land} land / ${result.water} water; missing imagery rejected.`);
+  console.log(`Coast: ${rows.length} pinned spectral/swell/visibility/Fresnel examples, real local tile pipeline synthetic coastal pair ${result.land} land / ${result.water} water; plus ${lake.inland} elevated inland lake samples and ${cases.length} exact source partition cases; missing imagery rejected.`);
 } finally {rmSync(folder,{recursive:true,force:true});}

@@ -23,6 +23,22 @@ public enum OceanSurface {
         let edge=land+(1-signal-0.5)*0.38
         return SIMD2(max(1-smooth(0.16,0.84,edge),tidal*signal,lagoon),evidence)
     }
+    /// Wet-surface material partition after the upstream coast classifier.
+    /// Unavailable reference layers must use zero confidence, not an invented survey.
+    public static func partition(sea spectral:Double,evidence:Double,height h:Double,slopeUp:Double,
+                                 photo c:SIMD3<Double>,snow:Double,mid:Double,tropical:Double,
+                                 surveyed:Double,trust:Double,bridge:Double)->SIMD3<Double> {
+        let marine=max(1-smooth(9,38,h),spectral)
+        let sea=spectral+(surveyed*marine-spectral)*trust
+        let luma=c.x*0.2126+c.y*0.7152+c.z*0.0722
+        let inferred=(1-sea)*smooth(0.993,0.9998,slopeUp)*evidence*smooth(1,9,h)*(1-smooth(0.12,0.26,luma))*(1-snow)
+        let surveyedLake=surveyed*(1-marine)*smooth(0.67,0.92,slopeUp)
+        let inland=inferred+(surveyedLake-inferred)*trust
+        let deck=smooth(0.034,0.107,c.x)*(1-smooth(0.012,0.055,c.y-c.x))*(1-smooth(0.02,0.09,c.z-c.x))
+        let structures=deck*(1-evidence)*(1-trust)*(1-tropical)*mid
+        let wet=min(1,max(0,sea*(1-structures)+inland))
+        return SIMD3(wet*(1-bridge),inland,bridge*max(wet,surveyed*trust))
+    }
     public static func visible(mask:Double,land:Bool,ocean:Bool)->Bool {
         let a=land ? 1.0 : 0,b=ocean ? 1.0 : 0
         return a+(b-a)*mask >= 0.5

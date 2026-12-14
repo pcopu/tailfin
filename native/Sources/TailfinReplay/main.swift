@@ -1158,6 +1158,21 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--wet-surface-source") {
+    var result=[[Double]]()
+    for i in 0..<384 {
+        let h=Double(i%140)-20,terrain=Double(i%25)/24,photo=SIMD3(Double(i*97%451),Double(i*269%477),Double(i*461%481))/951
+        let sea=Double(i%61)/60,evidence=Double(i%19)/18,snow=Double(i%59)/58,
+            mid=Double(i%97)/96,tropical=Double(i%17)/16,survey=Double(i%31)/30,trust=Double(i%29)/28,bridge=Double(i%13)/12
+        let part=OceanSurface.partition(sea:sea,evidence:evidence,height:h,slopeUp:terrain,
+            photo:photo,snow:snow,mid:mid,tropical:tropical,surveyed:survey,trust:trust,bridge:bridge)
+        let input:[Double]=[h,terrain,photo.x,photo.y,photo.z,sea,evidence,snow]
+        let detail:[Double]=[mid,tropical,survey,trust,bridge,part.x,part.y,part.z]
+        result.append(input+detail)
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+}
+
 if CommandLine.arguments.contains("--ocean-source") {
     var rows=[[Double]]()
     for i in 0..<256 {

@@ -8,13 +8,25 @@ enum OceanMetal {
     }
     private static let TailfinOceanWaves=OceanSurface.swells.map {"float3(\($0.x)f,\($0.y)f,\($0.z)f)"}.joined(separator:",")
     private static let body="""
-    float oceanSea(float h,float land,float3 c) {
+    float2 oceanCoast(float h,float land,float3 c) {
         const float evidence=smoothstep(.002f,.042f,min(c.b,c.g)-c.r*1.09f);
         const float navy=smoothstep(.16f,.41f,(c.b-max(c.r,c.g))/(c.b+.004f))
             *smoothstep(.004f,.012f,c.b)*(1-smoothstep(.04f,.12f,c.r));
         const float signal=max(evidence,navy);
         const float edge=land+(1-signal-.5f)*.38f;
-        return max(1-smoothstep(.16f,.84f,edge),(1-smoothstep(2.f,12.f,h))*signal);
+        return float2(max(1-smoothstep(.16f,.84f,edge),(1-smoothstep(2.f,12.f,h))*signal),evidence);
+    }
+    // Local imagery supplies the mid field. No surveyed mask, bridge, or regional tropical metadata.
+    float2 oceanPartition(float h,float slope,float3 c,float2 coast) {
+        const float luma=dot(c,float3(.2126f,.7152f,.0722f));
+        const float maximum=max(c.r,max(c.g,c.b));
+        const float chroma=(maximum-min(c.r,min(c.g,c.b)))/max(maximum,.005f);
+        const float snow=smoothstep(.24f,.52f,luma)*(1-smoothstep(.14f,.36f,chroma))*smoothstep(820.f,1520.f,h);
+        const float inland=(1-coast.x)*smoothstep(.993f,.9998f,slope)*coast.y*smoothstep(1.f,9.f,h)
+                          *(1-smoothstep(.12f,.26f,luma))*(1-snow);
+        const float deck=smoothstep(.034f,.107f,c.r)*(1-smoothstep(.012f,.055f,c.g-c.r))*(1-smoothstep(.02f,.09f,c.b-c.r));
+        const float structures=deck*(1-coast.y);
+        return float2(clamp(coast.x*(1-structures)+inland,0.f,1.f),inland);
     }
     float oceanHash(float2 p) {
         p-=floor(p/512.f)*512.f;
@@ -53,11 +65,11 @@ enum OceanMetal {
     float3 oceanSRGB(float3 c) {
         return select(pow((c+.055f)/1.055f,float3(2.4f)),c/12.92f,c<=.04045f);
     }
-    float3 oceanColor(float2 xz,float h,float3 view,float footprint,float time,float wind,float wet,
+    float3 oceanColor(float2 xz,float h,float3 view,float footprint,float time,float wind,float wet,float lake,float3 imagery,
                       float3 sunDir,float3 sunColor,float3 horizon,float3 warm,float3 skyColor) {
         const float2 swell=float2(dot(xz,float2(.00057f,.00041f)),dot(xz,float2(-.0012f,.00164f)));
         const float patch=oceanPatch(swell-time*float2(.007f,.002f));
-        const float state=clamp(wind,.25f,1.75f)*(smoothstep(.16f,.85f,patch)*.75f+.68f);
+        const float state=clamp(wind,.25f,1.75f)*(smoothstep(.16f,.85f,patch)*.75f+.68f)*mix(1.f,.48f,lake);
         constexpr float2 windDir=float2(.842f,.54f);
         const float2 drift=xz-windDir*time*3.3f,lanes=float2(dot(drift,windDir),dot(drift,float2(-.54f,.842f)));
         const float streak=oceanGust(lanes*float2(.0027f,.0063f)+patch*float2(1.28f,-1.57f));
@@ -82,7 +94,10 @@ enum OceanMetal {
         const float3 deep=mix(oceanSRGB(float3(22,54,60)/255.f),oceanSRGB(float3(36,75,80)/255.f),patch);
         const float3 shallow=mix(oceanSRGB(float3(40,64,67)/255.f),oceanSRGB(float3(56,77,76)/255.f),patch);
         const float3 scatter=mix(oceanSRGB(float3(35,68,76)/255.f),oceanSRGB(float3(56,116,119)/255.f),patch)*.13f;
-        const float3 body=(mix(deep,shallow,exp(float3(-.32f,-.145f,-.105f)*bed))+scatter)*upLight
+        const float sediment=smoothstep(-.006f,.044f,imagery.g-.72f*imagery.b);
+        const float3 lakeBody=mix(oceanSRGB(float3(16,50,66)/255.f),oceanSRGB(float3(53,78,67)/255.f),sediment)
+            *(patch*.46f+.77f);
+        const float3 body=(mix(mix(deep,shallow,exp(float3(-.32f,-.145f,-.105f)*bed)),lakeBody,lake)+scatter)*upLight
                           *((ripples*.16f+.92f)*(patch*.29f+.85f));
         const float3 reflected=reflect(-view,n);
         const float alignment=max(dot(reflected,sunDir),0.f);

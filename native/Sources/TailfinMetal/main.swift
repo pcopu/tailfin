@@ -126,7 +126,7 @@ if ["--hangar-inventory","--hangar-board"].contains(CommandLine.arguments.dropFi
 
 if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--inspect-ocean-surface" {
     do {
-        struct Result:Encodable {let water,land,covered:Int;let seaMinimum,seaMaximum:Double}
+        struct Result:Encodable {let water,land,inland,covered:Int;let seaMinimum,seaMaximum:Double}
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
         let pair=try await input.initial(nil).surface
         let heights=pair.mesh.heights
@@ -135,15 +135,30 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--inspect-ocean-sur
             let x=Double(k)/255
             return x<=0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4)
         }
-        var water=0,seaMinimum=1.0,seaMaximum=0.0
+        var water=0,lake=0,seaMinimum=1.0,seaMaximum=0.0
         for (i,h) in heights.enumerated() {
             let c=SIMD3(linear(pixels[i*4]),linear(pixels[i*4+1]),linear(pixels[i*4+2]))
-            let sea=OceanSurface.classify(height:Double(h),land:OceanSurface.smooth(-1,1,Double(h)),
-                photo:c,reference:c,imagery:1,tropical:0).x
+            let width=pair.mesh.count,spacing=pair.mesh.spacing
+            let x=i%width,y=i/width
+            let loX=(x==0 ? i : i-1),hiX=(x==width-1 ? i : i+1)
+            let loY=(y==0 ? i : i-width),hiY=(y==width-1 ? i : i+width)
+            let dx=Double(heights[hiX]-heights[loX])/(spacing*Double(hiX-loX))
+            let dz=Double(heights[hiY]-heights[loY])/(spacing*Double((hiY-loY)/width))
+            let slope=1/sqrt(1+dx*dx+dz*dz)
+            let coast=OceanSurface.classify(height:Double(h),land:OceanSurface.smooth(-1,1,Double(h)),
+                photo:c,reference:c,imagery:1,tropical:0)
+            let luma=c.x*0.2126+c.y*0.7152+c.z*0.0722,maxC=max(c.x,c.y,c.z)
+            let chroma=(maxC-min(c.x,c.y,c.z))/max(maxC,0.005)
+            let snow=OceanSurface.smooth(0.24,0.52,luma)*(1-OceanSurface.smooth(0.14,0.36,chroma))
+                * OceanSurface.smooth(820,1520,Double(h))
+            let wet=OceanSurface.partition(sea:coast.x,evidence:coast.y,height:Double(h),slopeUp:slope,photo:c,snow:snow,
+                mid:1,tropical:0,surveyed:0,trust:0,bridge:0)
+            let sea=wet.x
+            if wet.y>=0.5 {lake+=1}
             seaMinimum=min(seaMinimum,sea);seaMaximum=max(seaMaximum,sea)
             if OceanSurface.visible(mask:sea,land:false,ocean:true) {water+=1}
         }
-        FileHandle.standardOutput.write(try JSONEncoder().encode(Result(water:water,land:heights.count-water,
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Result(water:water,land:heights.count-water,inland:lake,
             covered:heights.count,seaMinimum:seaMinimum,seaMaximum:seaMaximum)))
         print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
@@ -691,14 +706,16 @@ private enum Scene {
         return mix(previous.sample(rock,uv).rgb,current.sample(rock,uv).rgb,p.surface.y);
     }
     #ifdef TAILFIN_LOCAL_OCEAN
-    float3 shadeCoastal(Surface s,constant Pose &p,float3 land,float3 photo) {
+    float3 shadeCoastal(Surface s,constant Pose &p,float3 land,float3 photo,float slopeUp) {
         const float footprint=max(.001f,max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz))));
-        const float mask=p.surface.x>.5f ? oceanSea(s.coastal.x,s.coastal.y,photo) : 0.f;
+        const float2 partition=p.surface.x>.5f ? oceanPartition(s.coastal.x,slopeUp,photo,
+            oceanCoast(s.coastal.x,s.coastal.y,photo)) : float2(0);
+        const float mask=partition.x;
         if(mix(p.ocean.x,p.ocean.y,mask)<.5f) discard_fragment();
         if(mask<=.001f) return land;
         const float3 delta=p.eye.xyz-s.world;
         const float3 view=delta/max(length(delta),.001f);
-        const float3 sea=oceanColor(s.world.xz,s.coastal.x,view,footprint,p.wind.z,p.ocean.z,p.ocean.w,p.sun.xyz,
+        const float3 sea=oceanColor(s.world.xz,s.coastal.x,view,footprint,p.wind.z,p.ocean.z,p.ocean.w,partition.y,photo,p.sun.xyz,
                                     p.waterSun.xyz,p.waterHorizon.xyz,p.waterWarm.xyz,p.waterSky.xyz);
         return mix(land,sea,mask);
     }
@@ -711,7 +728,7 @@ private enum Scene {
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.0f,2800.0f,s.world.y));
         const float3 photo=p.surface.x>0.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
         #ifdef TAILFIN_LOCAL_OCEAN
-        return half4(half3(shadeCoastal(s,p,photo*light,photo)),1);
+        return half4(half3(shadeCoastal(s,p,photo*light,photo,normal.y)),1);
         #else
         return half4(half3(photo*light),1);
         #endif
@@ -732,7 +749,7 @@ private enum Scene {
         float f=1-exp(-length(s.world-p.eye.xyz)*p.lens.z);
         float3 distance=s.world-p.eye.xyz;
         #ifdef TAILFIN_LOCAL_OCEAN
-        const float3 physical=shadeCoastal(s,p,pairedPhoto*light,pairedPhoto);
+        const float3 physical=shadeCoastal(s,p,pairedPhoto*light,pairedPhoto,n.y);
         const float3 lit=select(1.055f*pow(physical,float3(1.0f/2.4f))-0.055f,12.92f*physical,physical<=0.0031308f);
         #else
         const float3 lit=grass*light;
