@@ -10,6 +10,31 @@ public struct CameraInput: Sendable {
     public private(set) var orbitYaw = 0.0, orbitPitch = 0.0, zoom = 1.0
     public private(set) var cockpitYaw = 0.0, cockpitPitch = 0.0
 
+    public struct Saved:Codable,Sendable,Equatable {
+        public let yaw,pitch,zoom:Double
+        public func valid(for mode:FlightCameraMode)->Bool {
+            let rad=Double.pi/180
+            switch mode {
+            case .cockpit:
+                return (-78.0*rad...78.0*rad).contains(yaw)
+                    && (-34.0*rad...38.0*rad).contains(pitch) && zoom==1
+            case .formation: return (-0.52...0.955).contains(yaw) && (-0.3...0.99).contains(pitch) && (0.05...19).contains(zoom)
+            case .survey: return (-1.85...1.85).contains(yaw) && (-1.2...1.2).contains(pitch) && (0.05...19).contains(zoom)
+            default: return (-Double.pi...Double.pi).contains(yaw) && (-0.45...0.85).contains(pitch) && (0.62...2.15).contains(zoom)
+            }
+        }
+    }
+    public var saved:Saved {
+        mode == .cockpit ? Saved(yaw:cockpitYaw,pitch:cockpitPitch,zoom:1) : Saved(yaw:orbitYaw,pitch:orbitPitch,zoom:zoom)
+    }
+    public mutating func restore(_ saved:Saved,mode:FlightCameraMode)->Bool {
+        guard saved.valid(for:mode) else {return false}
+        select(mode)
+        if mode == .cockpit {(cockpitYaw,cockpitPitch)=(saved.yaw,saved.pitch)}
+        else {(orbitYaw,orbitPitch,zoom)=(saved.yaw,saved.pitch,saved.zoom)}
+        return true
+    }
+
     public init() {}
 
     public mutating func select(_ mode: FlightCameraMode, cockpitPitchDegrees: Double = 0) {

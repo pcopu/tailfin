@@ -522,9 +522,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                          yaw:-photo.frame.headingDeg * .pi/180,altitude:photo.frame.altM)
         weather=nextWeather;daylight=nextDaylight
         camera.select(nextCamera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
+        if let orbit=photo.frame.orbit {_=camera.restore(orbit,mode:nextCamera)}
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=nil
         keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
-        photoStatus="\nRevisited latest photo location · camera mode restored"
+        photoStatus="\nRevisited latest photo location · camera controls restored"
     }
 
     private func resetFlight() {
@@ -694,7 +695,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             photographRequested=false
             let location=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))
             let frame=FlightAlbum.Frame(location:location,altM:flight.position.y,headingDeg:flight.instruments.headingDegrees,
-                                        aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode)
+                                        aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved)
             photographInFlight=true
             do {
                 try FlightPhotoMetal.enqueue(command:command,texture:drawable.texture,album:album,frame:frame) { [weak self] result in

@@ -7,13 +7,15 @@ public struct FlightAlbum:Sendable {
         public let altM,headingDeg:Double
         public let aircraft,weather,daylight:String
         public let shotId:Int
+        public let orbit:CameraInput.Saved?
         public init(location:SIMD2<Double>?,altM:Double,headingDeg:Double,aircraft:FlightAirframe,
-                    weather:Weather,daylight:Daylight,shot:FlightCameraMode) {
+                    weather:Weather,daylight:Daylight,shot:FlightCameraMode,orbit:CameraInput.Saved?=nil) {
             self.lat=location?.x;self.lon=location?.y;self.altM=altM;self.headingDeg=headingDeg
-            self.aircraft=aircraft.rawValue;self.weather=weather.rawValue;self.daylight=daylight.rawValue;self.shotId=shot.rawValue
+            self.aircraft=aircraft.rawValue;self.weather=weather.rawValue;self.daylight=daylight.rawValue;self.shotId=shot.rawValue;self.orbit=orbit
         }
         var valid:Bool {
-            (lat == nil)==(lon == nil) && (lat.map {(-90...90).contains($0)} ?? true)
+            guard let mode=FlightCameraMode(rawValue:shotId),orbit?.valid(for:mode) ?? true else {return false}
+            return (lat == nil)==(lon == nil) && (lat.map {(-90...90).contains($0)} ?? true)
                 && (lon.map {(-180...180).contains($0)} ?? true)
                 && altM.isFinite && (0...360).contains(headingDeg)
                 && FlightAirframe(rawValue:aircraft) != nil && Weather(rawValue:weather) != nil

@@ -756,8 +756,23 @@ if CommandLine.arguments.contains("--photo-album") {
     defer {try? FileManager.default.removeItem(at:dir)}
     let album=try FlightAlbum(directory:dir)
     let pixel=Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=")!
+    for mode in FlightCameraMode.allCases {
+        var camera=CameraInput(),restored=CameraInput()
+        camera.select(mode,cockpitPitchDegrees:6)
+        camera.drag(horizontal:64,vertical:-82)
+        camera.scroll(120)
+        let bytes=try JSONEncoder().encode(camera.saved)
+        let view=try JSONDecoder().decode(CameraInput.Saved.self,from:bytes)
+        precondition(restored.restore(view,mode:mode) && restored.saved==camera.saved && restored.mode==mode)
+    }
+    let garbage=try JSONDecoder().decode(CameraInput.Saved.self,from:Data("{\"yaw\":0,\"pitch\":0,\"zoom\":99}".utf8))
+    var badCamera=CameraInput()
+    precondition(!badCamera.restore(garbage,mode:.chase))
+    var camera=CameraInput()
+    camera.select(.formation)
+    camera.drag(horizontal:50,vertical:-30)
     let frame=FlightAlbum.Frame(location:SIMD2(46.58,7.98),altM:6000,headingDeg:335,
-                                aircraft:.light,weather:.goldenCumulus,daylight:.midday,shot:.formation)
+                                aircraft:.light,weather:.goldenCumulus,daylight:.midday,shot:.formation,orbit:camera.saved)
     let a=try album.save(original:pixel,thumbnail:pixel,frame:frame,captured:Date(timeIntervalSince1970:100))
     let b=try album.save(original:pixel,thumbnail:pixel,frame:frame,captured:Date(timeIntervalSince1970:200))
     let pending=dir.appendingPathComponent(".pending-interrupted")
@@ -781,5 +796,5 @@ if CommandLine.arguments.contains("--photo-album") {
     try album.remove(b.id)
     let remainder=try album.list()
     precondition(remainder==[a])
-    print("Photo album: save/reopen, newest-first, original+thumbnail bytes, incomplete record, unsafe symlink, invalid image and remove verified.")
+    print("Photo album: save/reopen, newest-first, original+thumbnail bytes, incomplete record, unsafe symlink, invalid image, remove and seven camera control roundtrips verified.")
 }
