@@ -2,6 +2,7 @@
 import AppKit
 import CoreGraphics
 import CoreText
+import ImageIO
 import TailfinCore
 
 @MainActor enum AirlinerWingPreview {
@@ -12,6 +13,14 @@ import TailfinCore
     static func body(_ finish:AircraftFinish,art:LocalSponsorArt=LocalSponsorArt())->NSImage? {
         guard art.has(finish) else {return nil}
         return AirlinerBodyPaint.draw(finish).flatMap {raster($0,width:4096,art:art)}
+    }
+    static func cirrus(_ finish:AircraftFinish,base:URL,art:LocalSponsorArt)->NSImage? {
+        guard art.has(finish),let (bytes,bound)=try? LocalCirrusBase.read(base),
+              let source=CGImageSourceCreateWithData(bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+              CGImageSourceGetType(source) as String? == "public.png",CGImageSourceGetCount(source)==1,
+              let image=CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCache:false] as CFDictionary),
+              image.width==bound.width,image.height==bound.height else {return nil}
+        return CirrusPaint.draw(finish).flatMap {raster($0,width:4096,height:4096,art:art,image:image,surface:.cirrus)}
     }
     private static func textLine(_ text:String,_ ink:CGColor)->CTLine? {
         let font=CTFontCreateWithName("Arial-BoldMT" as CFString,100,nil)
@@ -71,8 +80,10 @@ import TailfinCore
         }
         return lettering(layout.label,[group-span/2,0,span,0.76,0],ink,context)
     }
-    private static func raster(_ ops:[AirlinerWingPaint.Command],width:Int=2048,art:LocalSponsorArt=LocalSponsorArt())->NSImage? {
-        let w=width,h=AirlinerWingPaint.height
+    private static func raster(_ ops:[AirlinerWingPaint.Command],width:Int=2048,height:Int=1024,
+                               art:LocalSponsorArt=LocalSponsorArt(),image:CGImage?=nil,
+                               surface:SponsorPaint.Surface = .airliner)->NSImage? {
+        let w=width,h=height
         guard let rgb=CGColorSpace(name:CGColorSpace.sRGB),
               let context=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
                                     space:rgb,bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)
@@ -89,7 +100,7 @@ import TailfinCore
             switch op.kind {
             case "github","x":
                 guard let text=op.text,let service=SponsorPaint.Service(rawValue:op.kind),
-                      sponsor(service,.airliner,text,v,art,color,context) else {return nil}
+                      sponsor(service,surface,text,v,art,color,context) else {return nil}
             case "glyph":
                 guard let text=op.text,let contours=PaintGlyph.polygons(text) else {return nil}
                 context.beginPath()
@@ -109,6 +120,21 @@ import TailfinCore
             case "scale":context.scaleBy(x:v[0],y:v[1])
             case "transform":context.concatenate(CGAffineTransform(a:v[0],b:v[1],c:v[2],d:v[3],tx:v[4],ty:v[5]))
             case "clipRect":context.clip(to:rect())
+            case "close":context.closePath()
+            case "base":
+                guard let image else {return nil}
+                context.saveGState();context.translateBy(x:0,y:v[3]);context.scaleBy(x:1,y:-1)
+                context.draw(image,in:rect());context.restoreGState()
+            case "pathGradient":
+                guard let g=CGGradient(colorsSpace:rgb,colors:[color,ink(UInt32(v[4])),ink(UInt32(v[4])),ink(UInt32(v[5]))] as CFArray,
+                                       locations:[0,0.34,0.63,1]) else {return nil}
+                context.saveGState();context.clip()
+                context.drawLinearGradient(g,start:CGPoint(x:v[0],y:v[1]),end:CGPoint(x:v[2],y:v[3]),
+                                           options:[.drawsBeforeStartLocation,.drawsAfterEndLocation])
+                context.restoreGState()
+            case "fillRoundRect":
+                context.addPath(CGPath(roundedRect:rect(),cornerWidth:v[4],cornerHeight:v[4],transform:nil))
+                context.fillPath()
             case "begin":context.beginPath();context.move(to:CGPoint(x:v[0],y:v[1]))
             case "to":context.addLine(to:CGPoint(x:v[0],y:v[1]))
             case "curve":context.addCurve(to:CGPoint(x:v[4],y:v[5]),control1:CGPoint(x:v[0],y:v[1]),control2:CGPoint(x:v[2],y:v[3]))

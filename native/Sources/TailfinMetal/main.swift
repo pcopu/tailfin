@@ -578,6 +578,21 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-cirrus-base" {
+    if let (_,size)=try? LocalCirrusBase.read(URL(fileURLWithPath:CommandLine.arguments[2])) {
+        FileHandle.standardOutput.write(try JSONEncoder().encode(size));exit(0)
+    }
+    exit(1)
+}
+if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-cirrus-native-recipe" {
+    let a=CommandLine.arguments
+    var d=AircraftFinish.Draft(.factory(.light));d.livery=a[2]
+    d.airline = .init(a[3] != "-",a[3]);d.github = .init(true,"pilot");d.x = .init(true,"pilot")
+    if let finish=try? d.finish(.light),let commands=CirrusPaint.draw(finish) {
+        FileHandle.standardOutput.write(try JSONEncoder().encode(commands));exit(0)
+    }
+    exit(1)
+}
 if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-sponsor-layout" {
     let a=CommandLine.arguments
     if let service=SponsorPaint.Service(rawValue:a[2]),let surface=SponsorPaint.Surface(rawValue:a[3]),

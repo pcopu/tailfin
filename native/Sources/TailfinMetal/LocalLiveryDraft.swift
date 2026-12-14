@@ -83,6 +83,22 @@ import TailfinCore
                     }
                 }
             }
+        } else if let base=aircraft.cirrusBase,let finish=try? draft.finish(.light) {
+            let key=finish.livery+"|"+(finish.airline.visible ? finish.airline.text:"")+"|"+(finish.github.visible ? finish.github.text:"")+"|"+(finish.x.visible ? finish.x.text:"")
+            if paintedBodyKey != key {
+                paintedBodyKey=key;body.image=nil;bodyWork?.cancel()
+                if !FileManager.default.fileExists(atPath:base.path) {bodyStatus.stringValue="Cirrus preview needs the original local cirrus-base.png."}
+                else if !aircraft.localBadges.has(finish) {bodyStatus.stringValue="Add exact local sponsor outline files or hide those marks."}
+                else {
+                    bodyStatus.stringValue="Generating original Cirrus paint…"
+                    bodyWork=Task { [weak self] in
+                        do {try await Task.sleep(nanoseconds:220_000_000)} catch {return}
+                        guard let self,!Task.isCancelled,self.paintedBodyKey==key else {return}
+                        self.body.image=AirlinerWingPreview.cirrus(finish,base:base,art:self.aircraft.localBadges)
+                        self.bodyStatus.stringValue=self.body.image == nil ? "Cirrus preview unavailable · check the local base PNG and Arial Bold":"Cirrus fuselage atlas · preview"
+                    }
+                }
+            }
         } else {
             fin.image=nil;paintedFinKey=nil;body.image=nil;paintedBodyKey=nil;bodyWork?.cancel()
         }
@@ -121,7 +137,11 @@ import TailfinCore
             body.widthAnchor.constraint(equalToConstant:400).isActive=true
             body.heightAnchor.constraint(equalToConstant:100).isActive=true
             preview=[NSStackView(views:[wingPanel,finPanel]),bodyStatus,body]
-        } else {preview=[]}
+        } else {
+            body.widthAnchor.constraint(equalToConstant:260).isActive=true
+            body.heightAnchor.constraint(equalToConstant:190).isActive=true
+            preview=[bodyStatus,body]
+        }
         let p=NSStackView(views:[swatch]+(liveApply ? []:[actions])+(liveApply ? Array(rows.prefix(1)):rows)+preview+[status])
         p.orientation = .vertical;p.alignment = .leading;p.spacing=9
         for input in inputs {input.widthAnchor.constraint(equalToConstant:260).isActive=true}
