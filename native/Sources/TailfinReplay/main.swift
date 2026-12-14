@@ -148,3 +148,15 @@ if CommandLine.arguments.contains("--cockpit") {
     precondition(abs(moved.eye.z-(origin.z-0.03+(1-0.78)*0.008*h))<1e-12)
     print("Verified cockpit look sign, dome basis, head inertia and two damping rates.")
 }
+
+if CommandLine.arguments.contains("--terrain-peak") {
+    let grid = GroundMesh(count:129,spacing:50,origin:SIMD2(-3200,-3200)) {
+        let i=Int(($0.x+3200)/50),j=Int(($0.y+3200)/50)
+        return Double((i*643+j*577)%1931)-200
+    }!
+    let cases=(0..<160).map { i in
+        grid.maximum(near:SIMD2(Double(i*313%13000-6500),Double(i*113%9800-4900)),
+                     radius:Double(i*103%4120))
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(cases))
+}

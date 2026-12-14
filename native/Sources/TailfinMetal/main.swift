@@ -280,8 +280,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axis(2,0),
                           rudder:axis(14,12),throttle:axis(13,1),level:keys.contains(37)),
                     ground:{ elevation(SIMD2($0,$1)) },
-                    surroundingPeak:{x,z,yaw in
-                        TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation)
+                    surroundingPeak:{ [mesh] x,z,yaw in
+                        TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation,
+                            regionalMax:{ mesh?.maximum(near:$0,radius:$1) })
                     })
         let cockpit = camera.mode == .cockpit
         let body=SIMD3<Float>(flight.position)

@@ -91,8 +91,10 @@ incomplete-coverage rejection on the cloud host. The second needs macOS.
 
 To enable the original Swiss scenic autopilot, use `region: "swiss-alps"`,
 `latitude: 46.58`, `longitude: 7.98`, and at least enough mesh extent to cover
-its eight waypoints (for example, `spacing: 450`). The loader rejects a partial
-route. The Swiss spawn and geographic offset are from the pinned original.
+its eight waypoints. At `zoom: 11` and `spacing: 450`, provide tile columns
+1067–1071 and rows 722–727, inclusive. This exact coverage and rejection of
+missing tiles were checked with synthetic elevations, not downloaded Swiss data.
+The loader rejects a partial route. The Swiss spawn and geographic offset are from the pinned original.
 The route replay matched nearest-waypoint choice, waypoint advance and
 heading over 120 samples against the original JS calculations.
 

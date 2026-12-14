@@ -38,4 +38,28 @@ public struct GroundMesh: Sendable {
         if x >= y { return a + (b-a)*x + (d-b)*y }
         return a + (d-c)*x + (c-a)*y
     }
+
+    /// Single-grid analogue of the upstream elevation-cascade disk maximum.
+    /// No streamed/far elevation fallback is implied for a finite local mesh.
+    public func maximum(near center: SIMD2<Double>, radius: Double) -> Double? {
+        guard radius.isFinite, radius >= 0, center.x.isFinite, center.y.isFinite else { return nil }
+        let span=Double(count-1)*spacing, end=origin+SIMD2(repeating:span)
+        guard center.x+radius>=origin.x, center.x-radius<=end.x,
+              center.y+radius>=origin.y, center.y-radius<=end.y else { return nil }
+        func cell(_ coord: Double,_ start: Double)->Double {
+            min(1,max(0,(coord-start)/span))*Double(count-1)
+        }
+        let x0=Int(floor(cell(center.x-radius,origin.x))), x1=Int(ceil(cell(center.x+radius,origin.x)))
+        let y0=Int(floor(cell(center.y-radius,origin.y))), y1=Int(ceil(cell(center.y+radius,origin.y)))
+        let step=max(1,max(x1-x0,y1-y0)/48), inv=1/Double(count-1), r2=radius*radius
+        var peak = -Double.infinity
+        for j in stride(from:y0,through:y1,by:step) {
+            let z=origin.y+Double(j)*inv*span-center.y
+            for i in stride(from:x0,through:x1,by:step) {
+                let x=origin.x+Double(i)*inv*span-center.x
+                if x*x+z*z<=r2 { peak=max(peak,Double(heights[j*count+i])) }
+            }
+        }
+        return peak.isFinite ? peak : nil
+    }
 }

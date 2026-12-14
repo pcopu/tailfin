@@ -86,3 +86,12 @@ const observations=Array.from({length:96},(_,n)=>{
     d.rpm,d.aoaDeg,d.gLoad,d.flaps,Number(d.stall),d.oatC,d.baroInHg,peak];
 }).flat();
 console.log(observations.length+' instrumentation and lookahead values, delta '+close(run('--instruments'),observations,1e-10));
+
+const file=read('src/world/streaming/atlas-buffers.ts');
+const peakInDisk=new Function('const clampCPU=(x,a,b)=>Math.min(b,Math.max(a,x));'
+  +strip(extract(file,'sampleDemGridMaxInDisk'))+';return sampleDemGridMaxInDisk')();
+const elevation=new Float32Array(Array.from({length:129*129},(_,n)=>((n%129)*643+Math.floor(n/129)*577)%1931-200));
+const rect={minX:-3200,maxX:3200,minZ:-3200,maxZ:3200};
+const peaks=Array.from({length:160},(_,i)=>peakInDisk(elevation,129,rect,i*313%13000-6500,i*113%9800-4900,i*103%4120));
+assert.deepEqual(run('--terrain-peak'),peaks);
+console.log(peaks.length+' regional elevation-disk lookups match exactly including uncovered cases.');
