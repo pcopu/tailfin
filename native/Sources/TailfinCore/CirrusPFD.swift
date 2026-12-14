@@ -14,11 +14,12 @@ public enum CirrusPFD {
             stall=f.stallWarning;self.ocean=ocean
         }
     }
-    private static let digits:[Character:[UInt8]]=[
+    static let digits:[Character:[UInt8]]=[
         "0":[7,5,5,5,7],"1":[2,6,2,2,7],"2":[7,1,7,4,7],"3":[7,1,7,1,7],"4":[5,5,7,1,1],
         "5":[7,4,7,1,7],"6":[7,4,7,5,7],"7":[7,1,1,1,1],"8":[7,5,7,5,7],"9":[7,5,7,1,7],
         "-":[0,0,7,0,0],".":[0,0,0,0,2],"I":[7,2,2,2,7],"A":[2,5,7,5,5],"S":[7,4,7,1,7],
-        "T":[7,2,2,2,2],"K":[5,6,4,6,5],"D":[6,5,5,5,6]]
+        "T":[7,2,2,2,2],"K":[5,6,4,6,5],"D":[6,5,5,5,6],"F":[7,4,6,4,4],"L":[4,4,4,4,7],"M":[5,7,7,5,5],
+        "N":[5,7,7,7,5],"O":[7,5,5,5,7],"P":[7,5,7,4,4],"R":[6,5,6,5,5],"W":[5,5,7,7,5]]
     public static func render(_ f:Input)->[UInt8]? {
         guard [f.indicated,f.trueSpeed,f.altitude,f.vertical,f.roll,f.pitch,f.heading,f.barometer]
             .allSatisfy({$0.isFinite && abs($0)<1_000_000}) else {return nil}

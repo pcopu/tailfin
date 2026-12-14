@@ -1671,3 +1671,27 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-pfd-rgba" 
     guard let rgba=CirrusPFD.render(.init(f,ocean:variant=="ocean")) else {exit(2)}
     FileHandle.standardOutput.write(Data(rgba));exit(0)
 }
+
+if CommandLine.arguments.contains("--cirrus-mfd-source") {
+    var rows=[[Double]]()
+    for i in 0..<256 {
+        let rpm=Double(i)*14,throttle=Double(i%131-10)/100,altFeet=i%2==0 ? 19_999.9 : 20_000
+        let engine=CirrusMFD.Engine(rpm:rpm,throttle:throttle,altFeet:altFeet)
+        let map=CirrusMFD.Map(position:SIMD2(Double(i)*432,-Double(i)*104),heading:Double(i)*1.77)
+        let point=SIMD2(24_000.0-Double(i)*132,8000.0-Double(i)*784)
+        let uv=map.pixel(world:point),roundtrip=map.world(pixel:uv)
+        rows.append([engine.rpmFraction,engine.manifoldIn,engine.manifoldFraction,engine.power,
+            engine.fuelFlow,engine.tit,engine.oilPressure,engine.oilTemp,uv.x,uv.y,roundtrip.x,roundtrip.y])
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-mfd-rgba" {
+    let supplied=CommandLine.arguments[2]=="fixture"
+    let f=FlightInstruments(positionY:1750,groundY:0,speedMPS:52,climbMPS:1,
+        yaw:0,pitch:0,roll:0,throttle:0.76,rpm:2300,baseLoad:1,load:1,flaps:0)
+    guard let rgba=CirrusMFD.render(f,map:.init(position:.zero,heading:f.headingDegrees),elevation:{ p in
+        supplied && abs(p.x)<15_000 && abs(p.y)<24_000 ? 300+0.1*abs(p.x) : nil
+    }) else {exit(2)}
+    FileHandle.standardOutput.write(Data(rgba));exit(0)
+}

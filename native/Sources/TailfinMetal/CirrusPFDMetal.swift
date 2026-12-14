@@ -5,22 +5,32 @@ import TailfinCore
 /// Each refresh uploads to an immutable generation, so queued GPU work never reads overwritten bytes.
 @MainActor struct CirrusPFDMetal {
     private var schedule=CirrusAvionics()
-    private var texture:MTLTexture?
-    mutating func update(gpu:MTLDevice,dt:Double,cockpit:Bool,instruments:FlightInstruments)->MTLTexture? {
+    private var pfd:MTLTexture?,mfd:MTLTexture?
+    mutating func update(gpu:MTLDevice,dt:Double,cockpit:Bool,instruments:FlightInstruments,
+                         position:SIMD2<Double>,primary:Bool,multi:Bool,
+                         elevation:(SIMD2<Double>)->Double?)->(pfd:MTLTexture?,mfd:MTLTexture?) {
+        guard primary || multi else {return (nil,nil)}
         let refresh=schedule.update(dt:dt,cockpit:cockpit,roll:instruments.rollDegrees,
             pitch:instruments.pitchDegrees,station:nil,radio:nil)
-        guard refresh.pfd || texture==nil else {return texture}
-        guard let pixels=CirrusPFD.render(.init(instruments,ocean:false)) else {return nil}
+        if primary && (refresh.pfd || pfd==nil),let pixels=CirrusPFD.render(.init(instruments,ocean:false)) {
+            pfd=Self.upload(pixels,gpu:gpu) ?? pfd
+        }
+        if multi && (refresh.mfd || mfd==nil),
+           let pixels=CirrusMFD.render(instruments,map:.init(position:position,heading:instruments.headingDegrees),elevation:elevation) {
+            mfd=Self.upload(pixels,gpu:gpu) ?? mfd
+        }
+        return (pfd,mfd)
+    }
+    private static func upload(_ pixels:[UInt8],gpu:MTLDevice)->MTLTexture? {
         let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm_srgb,
             width:CirrusPFD.width,height:CirrusPFD.height,mipmapped:false)
         d.usage = .shaderRead
         d.storageMode = .shared
-        guard let updated=gpu.makeTexture(descriptor:d) else {return texture}
+        guard let updated=gpu.makeTexture(descriptor:d) else {return nil}
         pixels.withUnsafeBytes { bytes in
             updated.replace(region:MTLRegionMake2D(0,0,d.width,d.height),mipmapLevel:0,
                 withBytes:bytes.baseAddress!,bytesPerRow:4*d.width)
         }
-        texture=updated
         return updated
     }
 }
