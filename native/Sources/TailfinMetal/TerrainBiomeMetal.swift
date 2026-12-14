@@ -1,7 +1,7 @@
 // Original Tailfin land-only material and topographic response for the opt-in HDR surface.
 enum TerrainBiomeMetal {
     static let source="""
-    struct TerrainBiomeUniform {float4 sun,sky,horizon,flash;};
+    struct TerrainBiomeUniform {float4 sun,sky,horizon,flash,thermal;};
     float tbHash(float2 p) {
         float2 q=p-floor(p/512.f)*512.f;
         float3 a=fract(q.xyx*.1031f);
@@ -78,6 +78,33 @@ enum TerrainBiomeMetal {
         float3 delta=p-u.flash.xyz;
         float3 flash=albedo*tbColor(0xb8d4ff)*(u.flash.w/(dot(delta,delta)/40000000.f+1.f))*(.32f+.68f*slope);
         return (diffuse+ambient+spec*u.sun.xyz*shadow+flash)*mix(1.f,micro,.78f);
+    }
+    float3 thermalBasin(float2 p,float3 rgb,float3 lit,float3 view,float3 illumination,float footprint,float elapsed,float wind) {
+        float range=length(p),near=1.f-smoothstep(3.f,17.f,footprint);
+        float luma=dot(rgb,float3(.213f,.715f,.072f)),micro=tbFbm(p*.77f)-.5f;
+        float pool=smoothstep(-.025f,.24f,(rgb.y-rgb.x)/max(rgb.y,.035f))*(1.f-smoothstep(51.f,66.f,range));
+        float edge=clamp(luma*1.24f+range*.0087f-.124f+micro*.036f,0.f,1.f);
+        float3 depth=mix(float3(.001,.05,.212),float3(.003,.422,.46),smoothstep(.268f,.69f,edge));
+        float3 blue=mix(depth,float3(.289,.57,.185),smoothstep(.585f,1.f,edge))*illumination+lit*.12f;
+        float warmth=(rgb.x-rgb.z)/(luma+.08f);
+        float cover=smoothstep(-.009f,.196f,warmth+micro*.058f)*(1.f-smoothstep(74.f,157.f,range));
+        float3 ochre=mix(float3(.569,.112,.011),float3(.95,.342,.026),smoothstep(.22f,.62f,luma));
+        float rim=smoothstep(.41f,.67f,luma)*(1.f-smoothstep(48.f,63.f,range));
+        float3 mat=mix(ochre,float3(.86,.552,.076),rim)*illumination*(luma*1.31f+.31f+micro*.24f);
+        float3 water=mix(mix(lit,mat,cover*.88f),blue,pool);
+        float2 breeze=float2(.84,.54)*clamp(wind,.35f,2.2f),ray=view.xz/max(view.y,.16f);
+        float mist=0.f;
+        for(uint i=0;i<3;++i) {
+            float h=i==0u ? 3.f : i==1u ? 10.f : 19.f;
+            float2 q=p+ray*h-breeze*(h*1.9f),drift=q-breeze*(elapsed*(1.7f+h*.048f));
+            float curl=tbFbm(drift*.043f+h*2.5f),billows=tbFbm(drift*.103f+curl*2.8f+h*19.f);
+            float flecks=tbNoise(drift*.68f+billows*4.f);
+            float density=smoothstep(.43f,.75f,curl*.53f+billows*.37f+flecks*.1f);
+            float heat=1.f-smoothstep(12.f,55.f+h*.8f,length(q));
+            float vent=1.f-smoothstep(10.f,46.f+h*.6f,length(q-float2(102,-134)));
+            mist+=density*(heat*.075f+vent*.34f)*(1.18f-h*.029f);
+        }
+        return mix(lit,mix(water,illumination*float3(.69,.795,.81),mist),near);
     }
     #define TERRAIN_BIOME_ARGS ,constant TerrainBiomeUniform &biomeSky [[buffer(13)]]
     """
