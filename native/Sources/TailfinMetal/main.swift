@@ -26,7 +26,7 @@ private enum Scene {
     static let shader = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; };
+    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; };
     struct Surface { float4 position [[position]]; float3 world; };
     float elevation(float2 p) {
         return 1900 + 710*sin(p.x/1750)*cos(p.y/2400)
@@ -53,14 +53,59 @@ private enum Scene {
                               (z-10.0f)*1.0002f,z);
         return {position,world};
     }
-    fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]]) {
+
+    float3 clouds(float3 ray, float maxDistance, float3 background, constant Pose &p,
+                  texture3d<half, access::sample> noise) {
+        if (p.fog.z <= 0) return background;
+        float lo=0, hi=min(maxDistance,24000.0f);
+        if (abs(ray.y) < 0.0001f) {
+            if (p.eye.y < p.fog.x || p.eye.y > p.fog.y) return background;
+        } else {
+            float a=(p.fog.x-p.eye.y)/ray.y, b=(p.fog.y-p.eye.y)/ray.y;
+            lo=max(0.0f,min(a,b)); hi=min(hi,max(a,b));
+        }
+        if (hi <= lo) return background;
+        constexpr sampler tile(coord::normalized,address::repeat,filter::linear);
+        const float step=(hi-lo)/16;
+        float3 scattered=float3(0);
+        float transmittance=1;
+        for (int i=0;i<16 && transmittance>0.015f;++i) {
+            float3 q=p.eye.xyz+ray*(lo+(float(i)+0.5f)*step);
+            float height=(q.y-p.fog.x)/(p.fog.y-p.fog.x);
+            float edge=smoothstep(0.0f,0.15f,height)*(1-smoothstep(0.70f,1.0f,height));
+            q.xz-=p.wind.xy*p.wind.z;
+            float billow=float(noise.sample(tile,q*0.000077f).r);
+            float detail=float(noise.sample(tile,q*0.00024f).r);
+            float d=smoothstep(0.34f,0.62f,billow*0.81f+detail*0.19f+p.fog.w*0.22f)*edge;
+            float opacity=1-exp(-d*p.fog.z*step*0.11f);
+            float illumination=clamp(0.34f+0.55f*height+0.19f*p.sun.w-p.wind.w*0.24f,0.12f,1.0f);
+            scattered+=transmittance*opacity*float3(illumination*0.94f,illumination*0.97f,illumination);
+            transmittance*=1-opacity;
+        }
+        return scattered+transmittance*background;
+    }
+    struct SkyVertex { float4 position [[position]]; float2 ndc; };
+    vertex SkyVertex skyVertex(uint id [[vertex_id]]) {
+        float2 xy=float2((id<<1)&2,id&2)*2-1;
+        return {float4(xy,0,1),xy};
+    }
+    fragment half4 skyFragment(SkyVertex s [[stage_in]],constant Pose &p [[buffer(0)]],
+                               texture3d<half, access::sample> noise [[texture(0)]]) {
+        float3 ray=normalize(p.forward.xyz+p.right.xyz*s.ndc.x/p.lens.x+p.up.xyz*s.ndc.y/p.lens.y);
+        float3 sky=mix(float3(.65,.77,.88),float3(.25,.48,.75),smoothstep(0.0f,.8f,ray.y))*p.lens.w;
+        return half4(half3(clouds(ray,24000,sky,p,noise)),1);
+    }
+    fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
+                             texture3d<half, access::sample> noise [[texture(0)]]) {
         float3 n=normalize(cross(dfdx(s.world),dfdy(s.world)));
         n*= n.y < 0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(n,p.sun.xyz)*p.sun.w);
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),
                          smoothstep(1600.0f,2800.0f,s.world.y));
         float f=1-exp(-length(s.world-p.eye.xyz)*p.lens.z);
-        return half4(half3(mix(grass*light,p.lens.www*float3(.45,.62,.79),f)),1);
+        float3 distance=s.world-p.eye.xyz;
+        float3 background=mix(grass*light,p.lens.www*float3(.45,.62,.79),f);
+        return half4(half3(clouds(normalize(distance),length(distance),background,p,noise)),1);
     }
     """
 }
@@ -68,9 +113,12 @@ private enum Scene {
 @MainActor
 private final class FlightView: MTKView, MTKViewDelegate {
     private struct Uniforms {
-        var eye, forward, right, up, lens, grid, sun: SIMD4<Float>
+        var eye, forward, right, up, lens, grid, sun, fog, wind: SIMD4<Float>
     }
     private var pipeline: MTLRenderPipelineState?
+    private var skyPipeline: MTLRenderPipelineState?
+    private var skyDepth: MTLDepthStencilState?
+    private var cloudTexture: MTLTexture?
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
@@ -104,6 +152,27 @@ private final class FlightView: MTKView, MTKViewDelegate {
         descriptor.colorAttachments[0].pixelFormat = colorPixelFormat
         descriptor.depthAttachmentPixelFormat = depthStencilPixelFormat
         pipeline = try gpu.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.vertexFunction = lib.makeFunction(name:"skyVertex")
+        descriptor.fragmentFunction = lib.makeFunction(name:"skyFragment")
+        skyPipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
+        let skyState=MTLDepthStencilDescriptor()
+        skyState.depthCompareFunction = .always
+        skyState.isDepthWriteEnabled = false
+        skyDepth = gpu.makeDepthStencilState(descriptor:skyState)
+        let size=32
+        let spec=MTLTextureDescriptor()
+        spec.textureType = .type3D
+        spec.pixelFormat = .r16Float
+        spec.width=size;spec.height=size;spec.depth=size
+        spec.storageMode = .shared
+        spec.usage = .shaderRead
+        guard let texture=gpu.makeTexture(descriptor:spec) else { throw NSError(domain:"TailfinMetal",code:4) }
+        let noise = CloudNoise.worley(size:size,period:6,seed:42).map(Float16.init)
+        noise.withUnsafeBytes {
+            texture.replace(region:MTLRegionMake3D(0,0,0,size,size,size),mipmapLevel:0,slice:0,
+                            withBytes:$0.baseAddress!,bytesPerRow:size*2,bytesPerImage:size*size*2)
+        }
+        cloudTexture=texture
         let ds = MTLDepthStencilDescriptor()
         ds.depthCompareFunction = .less
         ds.isDepthWriteEnabled = true
@@ -145,7 +214,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard let samples, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
+        guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let dt = min(0.05, max(0, now - (last ?? now)))
@@ -184,9 +253,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         Float(style.sunVisibility*style.sunIntensityScale*max(0,daylight.direction.y)))
         let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
-            up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun)
+            up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
+            fog:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.densityMultiplier*style.extinctionSigma),Float(style.coverageBias)),
+            wind:SIMD4(Float(style.windX),Float(style.windZ),Float(elapsed),Float(style.stormDarkening)))
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
+        encoder.setRenderPipelineState(skyPipeline)
+        encoder.setDepthStencilState(skyDepth)
+        encoder.setFragmentTexture(cloudTexture,index:0)
+        encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depth)
         encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)

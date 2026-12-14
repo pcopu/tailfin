@@ -13,9 +13,9 @@ On macOS with Xcode and a Metal device, run from the repository root:
 swift run --package-path native TailfinMetal
 ```
 
-A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather, T day/night, 1/2 development chase/cockpit, drag look and scroll to zoom the chase view.
+A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather, T day/night, 1/2 development chase/cockpit, drag look and scroll to zoom.
 The developing Metal view uses an original procedural landscape and adjustable
-haze, not Tailfin's streamed Earth or volumetric clouds. It flies the upstream light-cruise tuning. Both upstream
+haze and a developmental 16-step volumetric cloud pass. It is not Tailfin's streamed Earth or its full browser cloud pipeline. It flies the upstream light-cruise tuning. Both upstream
 fixed-wing profiles are available in Swift; there is no aircraft picker yet. The app has not yet
 been compiled against the Apple SDK or exercised on an Apple GPU.
 
@@ -28,7 +28,7 @@ type checking, MSL compilation, and rendering remain separate checks.
 
 - 67 time-step, weather, turbulence and throttle-offset values compared with
   the pinned TypeScript source.
-- 124 weather/style and daylight preset values matched exactly. The view uses their\n  extinction and sunlight inputs, not the original cloud renderer yet.\n- 3,360 lateral readings matched exactly across 480 sequential steps.
+- 124 weather/daylight preset parameters matched exactly. 41,867 stored Worley\n  noise samples matched the upstream Float32 voxel bits exactly before GPU\n  texture conversion. The development pass uses a simplified integrator.\n- 3,360 lateral readings matched exactly across 480 sequential steps.
 - 3,600 propulsion readings matched exactly across 720 sequential steps.
 - 532 altitude/atmosphere values and 378 altitude modes matched exactly.
 - The integrated Swift flight advanced 1,200 steps with manual override,
