@@ -621,6 +621,33 @@ if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-sponsor-art
     }
     exit(1)
 }
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-cloud-surface-transmission"] {
+    struct Probe:Encodable {
+        let p,wind,eye,sun,n,f:[Double]
+        let base:Double,enabled:Bool,light:Double,nearCalls,farCalls:Int
+    }
+    var probes=[Probe]()
+    let eye=SIMD2(1100.0,-1500),wind=SIMD2(620.0,-300),base=1500.0
+    let near=CloudCascade(layout:.near,focus:eye+wind,cloudBase:base,cloudTop:4300)
+    let far=CloudCascade(layout:.far,focus:eye+wind,cloudBase:base,cloudTop:4300)
+    func map(_ c:CloudCascade)->[Double] {[c.center.x,c.center.y,c.layout.span,c.base,c.height]}
+    for x in [-124_000.0,-106_000,-18_600,-13_900,-11_500,10,11_500,13_900,18_600,106_000,124_000] {
+        for sunY in [-0.05,0,0.01,0.038,0.6] {for y in [0.0,700,1590,3200] {for enabled in [true,false] {
+            let p=SIMD3(x,y,1100),sun=SIMD3(0.38,sunY,-0.51)
+            var nc=0,fc=0,light=1.0
+            func sample(_ v:SIMD3<Double>)->SIMD4<Double> {
+                func clamp(_ u:Double)->Double {min(1,max(0,u))}
+                return SIMD4(clamp(0.14+0.65*v.x),clamp(0.18+0.5*v.y),0.33,clamp(0.2+0.7*v.z))
+            }
+            if enabled,let q=CloudSurfaceTransmission.projection(surface:p,eye:eye,wind:wind,base:base,sun:sun,near:near,far:far) {
+                light=CloudSurfaceTransmission.blend(q,near:{nc+=1;return sample($0)},far:{fc+=1;return sample($0)})
+            }
+            probes.append(Probe(p:[x,y,1100],wind:[wind.x,wind.y],eye:[eye.x,eye.y],sun:[sun.x,sun.y,sun.z],
+                n:map(near),f:map(far),base:base,enabled:enabled,light:light,nearCalls:nc,farCalls:fc))
+        }}}
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(probes));exit(0)
+}
 if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-cirrus-generated-paint" {
     do {
         let a=CommandLine.arguments
