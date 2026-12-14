@@ -571,3 +571,17 @@ assert.equal(tour[0][3],0);
 assert(new Set(tour.map(row=>row[3])).size>=4);
 console.log('Swiss tour: '+tour.length+' trace rows; waypoints '+[...new Set(tour.map(row=>row[3]))].join(', ')+
     '; max observed difference '+close(tour.flat(),originalTour.flat(),1e-7));
+
+const expectedDepartures=[];
+for(const profile of [originalFlight.LIGHT_CRUISE,originalFlight.HEAVY_CRUISE]) {
+  for(const region of ['swiss-alps','norwegian-fjords','sf-bay']) {
+    for(const high of [false,true]) {
+      const elevation=(x,z)=>(high?5820:2720)+0.01*x-0.008*z;
+      const model=originalFlight.createFixedWingModel(profile,{sampleElevation:elevation,initialTargetAltM:5000,initialRegion:region});
+      const p=model.pose;
+      expectedDepartures.push(p.x,p.y,p.z,p.vx,p.vy,p.vz,model.getAltitudeState().effectiveTargetAltM,
+                              (p.y-elevation(p.x,p.z))/0.3048);
+    }
+  }
+}
+console.log('12 regional departures on low/high terrain, delta '+close(run('--regional-departures').flat(),expectedDepartures,1e-8));

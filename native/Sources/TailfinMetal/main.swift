@@ -257,10 +257,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         initialMesh=mesh
         let spawn = terrain?.spawn ?? .zero
         heroPosition=spawn
-        let base = max(5000,(mesh?.height(at:spawn) ?? 0)+220)
-        var start = FixedWing(tuning:profile.tuning,position:SIMD3(spawn.x,base,spawn.y),
-                              yaw:terrain?.yaw ?? 0,altitude:5000)
-        if let terrain, !terrain.route.isEmpty { start.setRoute(terrain.route,startIndex:0) }
+        let start=FixedWing.departure(tuning:profile.tuning,point:spawn,yaw:terrain?.yaw ?? 0,
+                                      altitude:5000,waypoints:terrain?.route ?? [],
+                                      elevation:{ mesh?.height(at:$0) ?? (mesh == nil ? Scene.height($0.x,$0.y) : 0) },
+                                      regionalMax:{ mesh?.maximum(near:$0,radius:$1) })
         flight=start;startingFlight=start
         startingWeather=useOriginalClouds ? .goldenCumulus : .skyClear
         super.init(frame: .zero, device: gpu)

@@ -704,3 +704,21 @@ if CommandLine.arguments.contains("--keyboard-workflow") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
 }
+
+if CommandLine.arguments.contains("--regional-departures") {
+    var result=[[Double]]()
+    for profile in FlightAirframe.allCases {
+        for region in FlightRegion.allCases {
+            for high in [false,true] {
+                let elevation: (SIMD2<Double>)->Double = { point in
+                    (high ? 5820 : 2720)+0.01*point.x-0.008*point.y
+                }
+                let flight=FixedWing.departure(tuning:profile.tuning,point:region.spawn,yaw:region.yaw,
+                                               altitude:5000,waypoints:region.route,elevation:elevation,regionalMax:{_,_ in nil})
+                let p=flight.position,v=flight.velocity
+                result.append([p.x,p.y,p.z,v.x,v.y,v.z,flight.effectiveAltitude,flight.instruments.heightFeet])
+            }
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(result))
+}

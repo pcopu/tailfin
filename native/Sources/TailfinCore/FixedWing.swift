@@ -70,6 +70,21 @@ public struct FixedWing: Sendable {
         syncVelocity()
     }
 
+    /// A fresh scenic departure starts at the regional minimum safe altitude, not below it.
+    public static func departure(tuning:FixedWingTuning, point:SIMD2<Double>, yaw:Double,
+                                 altitude:Double, waypoints:[ScenicRoute.Waypoint],
+                                 elevation:(SIMD2<Double>)->Double,
+                                 regionalMax:@escaping (SIMD2<Double>,Double)->Double?) -> FixedWing {
+        var flight=FixedWing(tuning:tuning,position:SIMD3(point.x,0,point.y),yaw:yaw,altitude:altitude)
+        flight.groundHeight=max(0,elevation(point))
+        flight.refreshAltitude { x,z,heading in
+            TerrainLookahead.peak(at:SIMD2(x,z),yaw:heading,elevation:elevation,regionalMax:regionalMax)
+        }
+        flight.position.y=flight.effectiveAltitude
+        if !waypoints.isEmpty { flight.setRoute(waypoints,startIndex:0) }
+        return flight
+    }
+
     public mutating func setAutopilot(_ enabled: Bool) {
         if enabled && !autopilot {
             if route != nil { route?.selectNearest(position:SIMD2(position.x,position.z),yaw:lateral.trackYaw) }
