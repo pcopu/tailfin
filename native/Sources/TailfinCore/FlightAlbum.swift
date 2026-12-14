@@ -1,0 +1,120 @@
+// Local analogue of Felix Yang's MIT Tailfin flight-album metadata.
+import Foundation
+
+public struct FlightAlbum:Sendable {
+    public struct Frame:Codable,Sendable,Equatable {
+        public let lat,lon:Double?
+        public let altM,headingDeg:Double
+        public let aircraft,weather,daylight:String
+        public let shotId:Int
+        public init(location:SIMD2<Double>?,altM:Double,headingDeg:Double,aircraft:FlightAirframe,
+                    weather:Weather,daylight:Daylight,shot:FlightCameraMode) {
+            self.lat=location?.x;self.lon=location?.y;self.altM=altM;self.headingDeg=headingDeg
+            self.aircraft=aircraft.rawValue;self.weather=weather.rawValue;self.daylight=daylight.rawValue;self.shotId=shot.rawValue
+        }
+        var valid:Bool {
+            (lat == nil)==(lon == nil) && (lat.map {(-90...90).contains($0)} ?? true)
+                && (lon.map {(-180...180).contains($0)} ?? true)
+                && altM.isFinite && (0...360).contains(headingDeg)
+                && FlightAirframe(rawValue:aircraft) != nil && Weather(rawValue:weather) != nil
+                && Daylight(rawValue:daylight) != nil && FlightCameraMode(rawValue:shotId) != nil
+        }
+    }
+    public struct Photo:Codable,Sendable,Equatable {
+        public let id:UUID
+        public let captured:Double
+        public let width,height:Int
+        public let frame:Frame
+        let version:Int
+    }
+    public enum Issue:Error {case badFrame,badImage,badRecord,unsafeFolder}
+    public let directory:URL
+    public init(directory:URL) throws {
+        guard directory.isFileURL else {throw Issue.unsafeFolder}
+        let d=directory.standardizedFileURL.resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at:d,withIntermediateDirectories:true)
+        guard (try d.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else {throw Issue.unsafeFolder}
+        self.directory=d
+    }
+    public func save(original:Data,thumbnail:Data,frame:Frame,captured:Date=Date()) throws -> Photo {
+        guard frame.valid,captured.timeIntervalSince1970.isFinite else {throw Issue.badFrame}
+        let size=try Self.png(original,maxSide:4096,maxBytes:64*1024*1024)
+        _=try Self.png(thumbnail,maxSide:560,maxBytes:2*1024*1024)
+        let p=Photo(id:UUID(),captured:captured.timeIntervalSince1970*1000,width:size.x,height:size.y,frame:frame,version:1)
+        let scratch=directory.appendingPathComponent(".pending-"+p.id.uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:scratch,withIntermediateDirectories:false)
+        defer {try? FileManager.default.removeItem(at:scratch)}
+        try JSONEncoder().encode(p).write(to:scratch.appendingPathComponent("photo.json"),options:.withoutOverwriting)
+        try original.write(to:scratch.appendingPathComponent("original.png"),options:.withoutOverwriting)
+        try thumbnail.write(to:scratch.appendingPathComponent("thumbnail.png"),options:.withoutOverwriting)
+        try FileManager.default.moveItem(at:scratch,to:path(p.id))
+        return p
+    }
+    public func list() throws -> [Photo] {
+        try FileManager.default.contentsOfDirectory(atPath:directory.path).compactMap { name in
+            guard let id=UUID(uuidString:name),id.uuidString==name else {return nil}
+            return try? photo(id)
+        }.sorted { $0.captured==$1.captured ? $0.id.uuidString<$1.id.uuidString : $0.captured>$1.captured }
+    }
+    public func photo(_ id:UUID)throws -> Photo {
+        let base=try verified(id)
+        let d=try Self.read(base.appendingPathComponent("photo.json"),max:16_384)
+        let p=try JSONDecoder().decode(Photo.self,from:d)
+        guard p.id==id,p.version==1,p.frame.valid,p.captured.isFinite,(1...4096).contains(p.width),
+              (1...4096).contains(p.height) else {throw Issue.badRecord}
+        return p
+    }
+    public func image(_ id:UUID,thumbnail:Bool=false)throws -> Data {
+        let p=try photo(id),base=try verified(id)
+        let limit=thumbnail ? 2*1024*1024 : 64*1024*1024
+        let bytes=try Self.read(base.appendingPathComponent(thumbnail ? "thumbnail.png" : "original.png"),max:limit)
+        let size=try Self.png(bytes,maxSide:thumbnail ? 560 : 4096,maxBytes:limit)
+        guard thumbnail || size==SIMD2(p.width,p.height) else {throw Issue.badImage}
+        return bytes
+    }
+    public func remove(_ id:UUID) throws {
+        _=try photo(id)
+        let base=try verified(id)
+        let expected=["photo.json","original.png","thumbnail.png"]
+        guard Set(try FileManager.default.contentsOfDirectory(atPath:base.path))==Set(expected)
+        else {throw Issue.unsafeFolder}
+        for name in expected {
+            let meta=try base.appendingPathComponent(name).resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+            guard meta.isRegularFile==true,meta.isSymbolicLink != true else {throw Issue.unsafeFolder}
+        }
+        let dst=directory.appendingPathComponent(".removed-"+UUID().uuidString,isDirectory:true)
+        try FileManager.default.moveItem(at:base,to:dst)
+        for name in expected {try FileManager.default.removeItem(at:dst.appendingPathComponent(name))}
+        try FileManager.default.removeItem(at:dst)
+    }
+    private func path(_ id:UUID)->URL {directory.appendingPathComponent(id.uuidString,isDirectory:true)}
+    private func verified(_ id:UUID)throws -> URL {
+        let d=path(id)
+        let v=try d.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        guard d.resolvingSymlinksInPath().path==d.path,v.isDirectory==true,v.isSymbolicLink != true
+        else {throw Issue.unsafeFolder}
+        return d
+    }
+    private static func read(_ url:URL,max:Int)throws -> Data {
+        let info=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,let size=info.fileSize,(1...max).contains(size)
+        else {throw Issue.badRecord}
+        let f=try FileHandle(forReadingFrom:url)
+        defer {try? f.close()}
+        let d=try f.read(upToCount:size+1) ?? Data()
+        guard d.count==size else {throw Issue.badRecord}
+        return d
+    }
+    // Bounded container admission; Apple ImageIO supplies actual live encoding/decoding.
+    private static func png(_ data:Data,maxSide:Int,maxBytes:Int)throws -> SIMD2<Int> {
+        guard (45...maxBytes).contains(data.count) else {throw Issue.badImage}
+        let h=Array(data.prefix(24))
+        guard h.prefix(16).elementsEqual([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]),
+              data.suffix(12).elementsEqual([0,0,0,0,73,69,78,68,174,66,96,130])
+        else {throw Issue.badImage}
+        func word(_ start:Int)->Int {(start..<start+4).reduce(0){($0<<8)|Int(h[$1])}}
+        let x=word(16),y=word(20)
+        guard (1...maxSide).contains(x),(1...maxSide).contains(y) else {throw Issue.badImage}
+        return SIMD2(x,y)
+    }
+}

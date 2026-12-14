@@ -1,6 +1,32 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--album-delete" {
+    do {
+        guard let id=UUID(uuidString:CommandLine.arguments[3]) else {throw FlightAlbum.Issue.badRecord}
+        let album=try FlightAlbum(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        try album.remove(id)
+        print(id.uuidString)
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--album-list" {
+    do {
+        let album=try FlightAlbum(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        let format=JSONEncoder();format.outputFormatting=[.prettyPrinted,.sortedKeys]
+        FileHandle.standardOutput.write(try format.encode(album.list()))
+        print("")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.dropFirst().elementsEqual(["--list-destinations"]) {
     for region in FlightRegion.allCases {
         print("\(region.rawValue) | \(region.label) | \(region.icao) | \(region.route.count) tour waypoints | local terrain required")
@@ -281,9 +307,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var keys = Set<String>()
     private var paused=false, showControls=true
     private let geoAnchor:GeoAnchor?
+    private let album:FlightAlbum?
+    private var photographRequested=false,photographInFlight=false
+    private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ copy location code (local real-world terrain only)")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ copy location code (local real-world terrain only)\nWith album enabled: K photo · O open folder · V revisit latest")
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -299,9 +328,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil) throws {
         self.terrainStream=terrainStream
         geoAnchor=terrain?.anchor
+        self.album=album
         self.profile=profile
         let mesh = terrain?.mesh
         self.mesh = mesh
@@ -315,6 +345,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         flight=start;startingFlight=start
         startingWeather=useOriginalClouds ? .goldenCumulus : .skyClear
         super.init(frame: .zero, device: gpu)
+        framebufferOnly=(album==nil)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
         queue = gpu.makeCommandQueue()
@@ -421,6 +452,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
         if !event.isARepeat {
+            if event.keyCode==40,album != nil,!photographInFlight {
+                photographRequested=true
+                return
+            }
+            if event.keyCode==9,let album {
+                revisitLatest(album)
+                return
+            }
+            if event.keyCode==31,let album {
+                NSWorkspace.shared.open(album.directory)
+                return
+            }
             // J copies only the current location code; no image or network action.
             if event.keyCode==38,let anchor=geoAnchor,
                let point=anchor.coordinates(at:SIMD2(flight.position.x,flight.position.z)),
@@ -460,6 +503,28 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // The flight axes intentionally accept either physical Shift/Ctrl.
         if event.modifierFlags.contains(.shift) {keys.insert("ShiftLeft")} else {keys.remove("ShiftLeft")}
         if event.modifierFlags.contains(.control) {keys.insert("ControlLeft")} else {keys.remove("ControlLeft")}
+    }
+
+    private func revisitLatest(_ album:FlightAlbum) {
+        guard let photo=(try? album.list())?.first,
+              photo.frame.aircraft==profile.rawValue,
+              let anchor=geoAnchor,let mesh,
+              let lat=photo.frame.lat,let lon=photo.frame.lon,
+              let point=anchor.world(latitude:lat,longitude:lon),
+              let ground=mesh.height(at:point),
+              let nextWeather=Weather(rawValue:photo.frame.weather),
+              let nextDaylight=Daylight(rawValue:photo.frame.daylight),
+              let nextCamera=FlightCameraMode(rawValue:photo.frame.shotId)
+        else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return}
+        resetGeneration+=1
+        let height=max(ground+65,photo.frame.altM)
+        flight=FixedWing(tuning:profile.tuning,position:SIMD3(point.x,height,point.y),
+                         yaw:-photo.frame.headingDeg * .pi/180,altitude:photo.frame.altM)
+        weather=nextWeather;daylight=nextDaylight
+        camera.select(nextCamera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
+        exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=nil
+        keys.removeAll();weatherTravel = .zero;terrainIssue=false;nextStreamRequest=0
+        photoStatus="\nRevisited latest photo location · camera mode restored"
     }
 
     private func resetFlight() {
@@ -592,6 +657,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
             cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)))
+        if photographRequested {pass.colorAttachments[0].storeAction = .store}
         pass.depthAttachment.clearDepth = 0
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
@@ -624,6 +690,27 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:aircraftCount)
         }
         encoder.endEncoding()
+        if photographRequested,let album {
+            photographRequested=false
+            let location=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))
+            let frame=FlightAlbum.Frame(location:location,altM:flight.position.y,headingDeg:flight.instruments.headingDegrees,
+                                        aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode)
+            photographInFlight=true
+            do {
+                try FlightPhotoMetal.enqueue(command:command,texture:drawable.texture,album:album,frame:frame) { [weak self] result in
+                    Task { @MainActor in
+                        guard let self else {return}
+                        self.photographInFlight=false
+                        switch result {
+                        case .success: self.photoStatus="\nPhoto saved · O opens album"
+                        case .failure(let error): self.photoStatus="\nPhoto failed: "+error.localizedDescription
+                        }
+                    }
+                }
+            } catch {
+                photographInFlight=false;photoStatus="\nPhoto unavailable at this drawable size"
+            }
+        }
         command.present(drawable)
         command.commit()
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
@@ -639,7 +726,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } ?? ""
         let d=flight.instruments
         let warning=(d.stallWarning ? " · STALL" : "")+(paused ? " · PAUSED" : "")
-        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)"
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)"
     }
 }
 
@@ -658,12 +745,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var destinationRoot:URL?, destinationID:String?
-            var aircraft: AirframeMesh?
+            var aircraft: AirframeMesh?,album:FlightAlbum?
             var profile: FlightAirframe?
             var originalClouds: Bool?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--album" where album == nil:
+                    album=try FlightAlbum(directory:URL(fileURLWithPath:args[i+1],isDirectory:true))
                 case "--cloud-field" where originalClouds == nil:
                     switch args[i+1] {
                     case "development": originalClouds=false
@@ -719,7 +808,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 stream=input.stream
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
-                useOriginalClouds:originalClouds ?? false,terrainStream:stream)
+                useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album)
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)

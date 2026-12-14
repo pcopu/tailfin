@@ -750,3 +750,36 @@ if CommandLine.arguments.contains("--retina-scene-sizing") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
 }
+
+if CommandLine.arguments.contains("--photo-album") {
+    let dir=FileManager.default.temporaryDirectory.appendingPathComponent("tailfin-album-"+UUID().uuidString,isDirectory:true)
+    defer {try? FileManager.default.removeItem(at:dir)}
+    let album=try FlightAlbum(directory:dir)
+    let pixel=Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=")!
+    let frame=FlightAlbum.Frame(location:SIMD2(46.58,7.98),altM:6000,headingDeg:335,
+                                aircraft:.light,weather:.goldenCumulus,daylight:.midday,shot:.formation)
+    let a=try album.save(original:pixel,thumbnail:pixel,frame:frame,captured:Date(timeIntervalSince1970:100))
+    let b=try album.save(original:pixel,thumbnail:pixel,frame:frame,captured:Date(timeIntervalSince1970:200))
+    let pending=dir.appendingPathComponent(".pending-interrupted")
+    try FileManager.default.createDirectory(at:pending,withIntermediateDirectories:false)
+    let ordered=try FlightAlbum(directory:dir).list()
+    let sameOriginal=(try album.image(a.id))==pixel
+    let sameThumbnail=(try album.image(a.id,thumbnail:true))==pixel
+    precondition(ordered==[b,a] && sameOriginal && sameThumbnail)
+    do { _=try album.save(original:Data(),thumbnail:pixel,frame:frame); preconditionFailure("bad image accepted") }
+    catch FlightAlbum.Issue.badImage {}
+    let fake=UUID()
+    try FileManager.default.createSymbolicLink(at:dir.appendingPathComponent(fake.uuidString),
+                                               withDestinationURL:dir.appendingPathComponent(a.id.uuidString))
+    do {_=try album.photo(fake);preconditionFailure("symlink accepted")} catch FlightAlbum.Issue.unsafeFolder {}
+    let unexpected=dir.appendingPathComponent(b.id.uuidString).appendingPathComponent("keep.txt")
+    try Data([7]).write(to:unexpected)
+    do {try album.remove(b.id);preconditionFailure("a non-album file would be removed")} catch FlightAlbum.Issue.unsafeFolder {}
+    let preserved=try Data(contentsOf:unexpected)
+    precondition(preserved==Data([7]))
+    try FileManager.default.removeItem(at:unexpected)
+    try album.remove(b.id)
+    let remainder=try album.list()
+    precondition(remainder==[a])
+    print("Photo album: save/reopen, newest-first, original+thumbnail bytes, incomplete record, unsafe symlink, invalid image and remove verified.")
+}
