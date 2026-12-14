@@ -3,6 +3,7 @@ import TailfinCore
 
 /// App launch routing for caller-supplied terrain; never fetches a remote source.
 enum LocalDestinations {
+    private struct Header:Decodable {let region:String;let latitude,longitude:Double;let zoom:Int;let spacing:Double?}
     struct Selection {
         let region:FlightRegion
         let directory:URL
@@ -46,8 +47,17 @@ enum LocalDestinations {
         let local=contents.contains("terrain.json"), rolling=contents.contains("stream.json")
         guard local != rolling else {throw Issue.layout}
         let manifest=child.appendingPathComponent(local ? "terrain.json" : "stream.json")
-        let info=try manifest.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
-        guard info.isRegularFile==true,info.isSymbolicLink != true else {throw Issue.layout}
+        let info=try manifest.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,let bytes=info.fileSize,(1...16_384).contains(bytes)
+        else {throw Issue.layout}
+        let f=try FileHandle(forReadingFrom:manifest)
+        defer {try? f.close()}
+        let data=try f.read(upToCount:bytes+1) ?? Data()
+        guard data.count==bytes else {throw Issue.layout}
+        let header=try JSONDecoder().decode(Header.self,from:data)
+        guard header.region==region.rawValue,abs(header.latitude-region.reference.x)<1e-9,
+              abs(header.longitude-region.reference.y)<1e-9,(0...22).contains(header.zoom),
+              (20...1000).contains(header.spacing ?? 125) else {throw Issue.region}
         return Selection(region:region,directory:child,rolling:rolling)
     }
 }

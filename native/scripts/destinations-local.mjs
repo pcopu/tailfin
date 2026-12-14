@@ -57,6 +57,21 @@ try {
   symlinkSync(join(other,'tiles'),join(swiss,'tiles'),'dir');
   writeFileSync(manifest,config);
   rejected('swiss-alps'); // no terrain directory symlink imports
+  rmSync(manifest);
+  rmSync(join(swiss,'tiles'));
+  mkdirSync(join(swiss,'tiles'));
+  writeFileSync(manifest,config);
+  const inventory=run('--flight-hub-inventory',root);
+  assert.equal(inventory.status,0,inventory.stderr);
+  const rows=JSON.parse(inventory.stdout);
+  assert.deepEqual(rows.map(r=>r.id),regions.map(r=>r[0]));
+  assert.deepEqual(rows.map(r=>r.tourWaypoints),[8,0,0]);
+  assert.equal(rows[0].terrain,'rolling');
+  assert(!Object.hasOwn(rows[1],'terrain'));
+  assert(!Object.hasOwn(rows[2],'terrain')); // valid format, wrong geographic region
+  rmSync(join(other,'stream.json'));
+  writeFileSync(join(other,'terrain.json'),JSON.stringify({latitude:37.82,longitude:-122.46,zoom:0,spacing:450,region:'sf-bay',tiles:[{x:0,y:0}]}));
+  assert.equal(JSON.parse(run('--flight-hub-inventory',root).stdout)[2].terrain,'fixed');
   const dateLine=join(root,'date-line');
   mkdirSync(join(dateLine,'tiles','0'),{recursive:true});
   writeFileSync(join(dateLine,'tiles','0','0-0.rgb'),tile);

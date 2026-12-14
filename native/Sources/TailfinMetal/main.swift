@@ -1,6 +1,19 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--flight-hub-inventory" {
+    do {
+        let root=URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)
+        let items=LocalFlightHub.inventory(root)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(items))
+        print("")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--inspect-airframe-rig" {
     do {
         guard let profile=FlightAirframe(rawValue:CommandLine.arguments[3]) else {throw AirframeMesh.Issue.geometry}
@@ -974,7 +987,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             guard args.count%2==0, args.count<=26 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
-            var destinationRoot:URL?, destinationID:String?
+            var destinationRoot:URL?,destinationID:String?,hubRoot:URL?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
@@ -1009,6 +1022,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                         throw NSError(domain:"TailfinMetal: --aircraft accepts light or heavy",code:3)
                     }
                     profile=parsed
+                case "--flight-hub" where hubRoot == nil:
+                    hubRoot=URL(fileURLWithPath:args[i+1],isDirectory:true)
                 case "--destination-root" where destinationRoot == nil:
                     destinationRoot=URL(fileURLWithPath:args[i+1],isDirectory:true)
                 case "--destination" where destinationID == nil:
@@ -1034,6 +1049,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     aircraft=try AirframeMesh.read(file:url)
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
+            }
+            if let hubRoot {
+                guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,
+                      geographicStart==nil,photoID==nil else {throw LocalDestinations.Issue.layout}
+                let items=LocalFlightHub.inventory(hubRoot)
+                guard items.contains(where:{$0.terrain != nil}) else {throw LocalDestinations.Issue.layout}
+                guard let selection=LocalFlightHub.choose(hubRoot,defaultAircraft:profile) else {
+                    NSApp.terminate(nil)
+                    return
+                }
+                destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
             if geographicStart != nil && streamDirectory == nil {throw TerrainStream.Issue.configuration}
             if let directory=streamDirectory {
