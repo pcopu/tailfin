@@ -12,7 +12,7 @@ const keys=[
  'sky.reduce','sky.soften','sky.clear','time.dawn','time.midday','time.sunset','time.dusk','time.night','weather.sky-clear',
  'weather.golden-cumulus','weather.clear-alpine','weather.overcast-rain','weather.thunderstorm','weather.imc-storm',
  'radio.effects','radio.music','radio.mix','graphics.rendering','tabs.hangar','hangar.span','hangar.speed',
- 'hangar.switch','studio.paint','studio.hide','studio.edit','studio.airline','studio.factory','studio.limit','studio.invalid','studio.cancel','flight.rate','graphics.layers','layers.aircraft','layers.clouds','layers.terrain','layers.weatherFx','graphics.title','graphics.frame','quality.auto','quality.performance','quality.balanced','quality.high','quality.ultra',
+ 'hangar.switch','studio.paint','studio.hide','studio.edit','studio.airline','studio.factory','studio.limit','studio.invalid','studio.cancel','flight.rate','graphics.layers','layers.aircraft','layers.clouds','layers.terrain','layers.weatherFx','layers.ocean','graphics.title','graphics.frame','quality.auto','quality.performance','quality.balanced','quality.high','quality.ultra',
 ];
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=tag=>execFileSync('git',['show',pin+':src/i18n/messages/'+tag.toLowerCase()+'.ts'],{encoding:'utf8'});

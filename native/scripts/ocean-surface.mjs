@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const get=path=>execFileSync('git',['show',pin+':'+path],{encoding:'utf8'});
+const s=get('src/world/terrain/ocean-shader.ts');
+const expr=s.slice(s.indexOf('export function classifyCoast('),s.indexOf('export function shadeWater('));
+const smooth=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
+const f=x=>x instanceof N?x:new N(x);
+class N{constructor(v){this.v=v} add(x){return f(this.v+f(x).v)} sub(x){return f(this.v-f(x).v)} mul(x){return f(this.v*f(x).v)}
+ div(x){return f(this.v/f(x).v)} oneMinus(){return f(1-this.v)} toVar(){return this}}
+const coast=new Function('float','smoothstep','min','max',
+  stripTypeScriptTypes(expr).replace('export ','')+';return classifyCoast;')(f,(a,b,x)=>f(smooth(a.v,b.v,x.v)),
+  (...x)=>f(Math.min(...x.map(v=>v.v))),(...x)=>f(Math.max(...x.map(v=>v.v))));
+const cs=c=>({r:f(c[0]),g:f(c[1]),b:f(c[2])});
+const waves=JSON.parse(s.match(/const WAVES = (\[[\s\S]+?\]) as const;/)[1].replace(/,\s*\]/g,']'));
+for(const needle of ['Math.sqrt(9.81 * k)','float(0.16 * wavelength)','float(0.54 * wavelength)',
+  'pow(ndv.oneMinus(), float(5)).mul(0.96).add(0.0204)']) assert(s.includes(needle));
+assert(get('src/world/terrain/terrain-shader.ts').includes('mix(uLandVisible, uWaterVisible, waterMask).lessThan(0.5)'));
+const rows=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--ocean-source']));
+assert.equal(rows.length,256);
+for(const [h,land,cover,trop,r,g,b,rr,rg,rb,sea,ev,x,z,time,foot,cos,wx,wz,fresnel,...flags] of rows){
+  const actual=coast({x:f(h),w:f(land)},cs([r,g,b]),cs([rr,rg,rb]),f(cover),f(trop));
+  assert(Math.abs(sea-actual.sea.v)<1e-13);assert(Math.abs(ev-actual.waterEvidence.v)<1e-13);
+  const slope=[0,0];
+  for(const [w,a,amp] of waves) {
+    const d=[Math.cos(a),Math.sin(a)],k=2*Math.PI/w;
+    const strength=Math.cos((x*d[0]+z*d[1])*k-time*Math.sqrt(9.81*k))*amp*(1-smooth(0.16*w,0.54*w,foot));
+    for(let j=0;j<2;j++)slope[j]+=d[j]*strength;
+  }
+  assert(Math.abs(wx-slope[0])<1e-12);assert(Math.abs(wz-slope[1])<1e-12);
+  assert(Math.abs(fresnel-(1-Math.max(.025,cos))**5*.96-.0204)<1e-13);
+  assert.deepEqual(flags,[0,sea>=.5?1:0,1-sea>=.5?1:0,1]);
+}
+const folder=mkdtempSync(join(tmpdir(),'tailfin-local-coast-'));
+try {
+  const zoom=8;
+  const y=128,x=128;
+  writeFileSync(join(folder,'surface.json'),JSON.stringify({latitude:-0.7,longitude:0.7,spacing:450,baseDEM:zoom,baseColor:zoom}));
+  for(const layer of ['elevation','imagery']) {
+    const d=join(folder,layer,String(zoom));mkdirSync(d,{recursive:true});
+    const data=Buffer.alloc(256*256*3);
+    for(let iy=0;iy<256;iy++)for(let ix=0;ix<256;ix++) {
+      const h=-18+Math.max(0,ix-100)*1.14,encoded=Math.round((32768+h)*256);
+      data.set(layer==='elevation'?[encoded>>16,(encoded>>8)&255,encoded&255]:
+        h<2?[21,72,100]:[93,84,57],(iy*256+ix)*3);
+    }
+    writeFileSync(join(d,`${x}-${y}.rgb`),data);
+  }
+  const shell='native/.build/debug/TailfinMetal';
+  const result=JSON.parse(execFileSync(shell,['--inspect-ocean-surface',folder]));
+  assert.equal(result.covered,129**2);assert.equal(result.land+result.water,result.covered);
+  assert(result.water>3000&&result.land>3000);
+  assert(result.seaMinimum<.001 && result.seaMaximum>.99);
+  rmSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`));
+  assert.notEqual(spawnSync(shell,['--inspect-ocean-surface',folder]).status,0);
+  console.log(`Coast: ${rows.length} pinned spectral/swell/visibility/Fresnel examples, real local tile pipeline synthetic coastal pair ${result.land} land / ${result.water} water; missing imagery rejected.`);
+} finally {rmSync(folder,{recursive:true,force:true});}

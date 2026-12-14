@@ -1158,6 +1158,26 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--ocean-source") {
+    var rows=[[Double]]()
+    for i in 0..<256 {
+        let h=Double(i%64)*3-28,land=Double(i%23)/22,cover=Double(i%3)/2,tropical=Double(i%11)/10
+        let photo=SIMD3(Double(i*211%241),Double(i*173%199),Double(i*331%263))/409.0
+        let ref=SIMD3(Double(i*107%201),Double(i*269%261),Double(i*241%279))/481.0
+        let m=OceanSurface.classify(height:h,land:land,photo:photo,reference:ref,imagery:cover,tropical:tropical)
+        let position=SIMD2(Double(i)*25-1687,Double(i)*(-78)+3001),time=Double(i)*0.41,footprint=Double(i%107)*1.72
+        let slope=OceanSurface.swell(at:position,seconds:time,footprint:footprint)
+        let ndv=Double(i%47)/46
+        let toggles=[false,true].flatMap {land in [false,true].map {ocean in
+            OceanSurface.visible(mask:m.x,land:land,ocean:ocean) ? 1.0 : 0.0
+        }}
+        let inputs=[h,land,cover,tropical,photo.x,photo.y,photo.z,ref.x,ref.y,ref.z]
+        let wave=[position.x,position.y,time,footprint,ndv,slope.x,slope.y]
+        rows.append(inputs+[m.x,m.y]+wave+[OceanSurface.fresnel(cosine:ndv)]+toggles)
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
 if CommandLine.arguments.contains("--flight-layers-source") {
     struct Row:Encodable {
         let weather:String,coverage:Double,mask:Int,plan:FlightLayers.Plan

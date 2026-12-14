@@ -18,6 +18,7 @@ import TailfinCore
     private let aircraft=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let clouds=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let terrain=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private let ocean=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let weatherFx=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private var labels:[(NSTextField,String)]=[],choices:[(NSPopUpButton,[String])]=[]
     private var toggleLabels:[(NSButton,String)]=[]
@@ -29,10 +30,11 @@ import TailfinCore
     private let hasAlbum:Bool
     private let rendering:String
     private let quality:FlightQuality.Controller?
+    private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
 
-    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil) {
-        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality
+    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false) {
+        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
         azimuth=NSSlider(value:draft.sun.y,minValue:0,maxValue:359,target:nil,action:nil)
@@ -173,6 +175,7 @@ import TailfinCore
         var renderingControls:[NSView]=[hud,row("graphics.rendering",NSTextField(labelWithString:rendering)),
                                         label("graphics.layers"),aircraft,clouds,terrain,weatherFx]
         if tileCache != nil {renderingControls.append(NSButton(title:"Map cache…",target:self,action:#selector(manageCache)))}
+        if localOcean {toggle(ocean,"layers.ocean",original.layers.ocean);renderingControls.append(ocean)}
         if let quality {
             let options=FlightQuality.Preference.allCases,active=original.flight.quality ?? .balanced
             choose(qualityMenu,options.map {"quality."+$0.rawValue},options.firstIndex(of:active) ?? 2)
@@ -214,6 +217,7 @@ import TailfinCore
         next.hud=hud.state == .on
         next.layers.aircraft=aircraft.state == .on;next.layers.clouds=clouds.state == .on
         next.layers.terrain=terrain.state == .on;next.layers.weatherEffects=weatherFx.state == .on
+        if localOcean {next.layers.ocean=ocean.state == .on}
         if original.effects != nil {next.effects=effects.doubleValue;next.music=music.doubleValue}
         return .apply(next)
     }

@@ -124,6 +124,31 @@ if ["--hangar-inventory","--hangar-board"].contains(CommandLine.arguments.dropFi
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--inspect-ocean-surface" {
+    do {
+        struct Result:Encodable {let water,land,covered:Int;let seaMinimum,seaMaximum:Double}
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        let pair=try await input.initial(nil).surface
+        let heights=pair.mesh.heights
+        let pixels=pair.rgba
+        func linear(_ k:UInt8)->Double {
+            let x=Double(k)/255
+            return x<=0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4)
+        }
+        var water=0,seaMinimum=1.0,seaMaximum=0.0
+        for (i,h) in heights.enumerated() {
+            let c=SIMD3(linear(pixels[i*4]),linear(pixels[i*4+1]),linear(pixels[i*4+2]))
+            let sea=OceanSurface.classify(height:Double(h),land:OceanSurface.smooth(-1,1,Double(h)),
+                photo:c,reference:c,imagery:1,tropical:0).x
+            seaMinimum=min(seaMinimum,sea);seaMaximum=max(seaMaximum,sea)
+            if OceanSurface.visible(mask:sea,land:false,ocean:true) {water+=1}
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Result(water:water,land:heights.count-water,
+            covered:heights.count,seaMinimum:seaMinimum,seaMaximum:seaMaximum)))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if ["--tile-cache-usage","--tile-cache-clear"].contains(CommandLine.arguments.dropFirst().first ?? "") {
     do {
         let a=CommandLine.arguments,clearing=a[1]=="--tile-cache-clear"
@@ -496,9 +521,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+renderBody
+        return prefix+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -510,7 +535,7 @@ private enum Scene {
     #define CLOUD_FRAG_INPUTS
     #define CLOUD_ARGS
     #endif
-    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; float4 surface; };
+    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; float4 surface; float4 ocean; float4 waterSun; float4 waterSky; float4 waterHorizon; float4 waterWarm; };
     struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct NodePose { float4 x,y,z,t,nx,ny,nz; };
@@ -537,7 +562,7 @@ private enum Scene {
         float light=.3f+.7f*max(0.0f,dot(normalize(s.normal),p.sun.xyz)*p.sun.w);
         return half4(half3(color.rgb*light),paint.y==-2.f ? half(color.a) : half(1));
     }
-    struct Surface { float4 position [[position]]; float3 world; };
+    struct Surface { float4 position [[position]]; float3 world; float2 coastal; };
     float elevation(float2 p) {
         return 1900 + 710*sin(p.x/1750)*cos(p.y/2400)
             +310*cos((p.x+p.y)/880)+145*sin((p.x-p.y)/410);
@@ -557,12 +582,20 @@ private enum Scene {
             const uint k=ij.y*uint(p.grid.w)+ij.x;
             h = p.surface.x>0.5f ? mix(previous[k],samples[k],p.surface.y) : samples[k];
         }
-        float3 world=float3(xz.x,h,xz.y);
+        float lead=h;
+        float coast=smoothstep(-1.f,1.f,h);
+        #ifdef TAILFIN_LOCAL_OCEAN
+        if(p.surface.x>.5f) {
+            const float2 d=xz-p.eye.xz;
+            lead=max(h,0.f)-dot(d,d)/(2.f*6371000.f);
+        }
+        #endif
+        float3 world=float3(xz.x,lead,xz.y);
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
         float4 position=float4(dot(d,p.right.xyz)*p.lens.x, dot(d,p.up.xyz)*p.lens.y,
                               0.08f,z);
-        return {position,world};
+        return {position,world,float2(h,coast)};
     }
 
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -657,13 +690,31 @@ private enum Scene {
         const float2 uv=((xz-p.grid.xy)/p.grid.z+0.5f)/p.grid.w;
         return mix(previous.sample(rock,uv).rgb,current.sample(rock,uv).rgb,p.surface.y);
     }
+    #ifdef TAILFIN_LOCAL_OCEAN
+    float3 shadeCoastal(Surface s,constant Pose &p,float3 land,float3 photo) {
+        const float footprint=max(.001f,max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz))));
+        const float mask=p.surface.x>.5f ? oceanSea(s.coastal.x,s.coastal.y,photo) : 0.f;
+        if(mix(p.ocean.x,p.ocean.y,mask)<.5f) discard_fragment();
+        if(mask<=.001f) return land;
+        const float3 delta=p.eye.xyz-s.world;
+        const float3 view=delta/max(length(delta),.001f);
+        const float3 sea=oceanColor(s.world.xz,s.coastal.x,view,footprint,p.wind.z,p.ocean.z,p.ocean.w,p.sun.xyz,
+                                    p.waterSun.xyz,p.waterHorizon.xyz,p.waterWarm.xyz,p.waterSky.xyz);
+        return mix(land,sea,mask);
+    }
+    #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
                                 texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]]) {
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w);
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.0f,2800.0f,s.world.y));
-        return half4(half3((p.surface.x>0.5f ? terrainImage(s.world.xz,p,current,previous) : grass)*light),1);
+        const float3 photo=p.surface.x>0.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
+        #ifdef TAILFIN_LOCAL_OCEAN
+        return half4(half3(shadeCoastal(s,p,photo*light,photo)),1);
+        #else
+        return half4(half3(photo*light),1);
+        #endif
     }
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
                              texture3d<half, access::sample> noise [[texture(0)]],
@@ -673,13 +724,20 @@ private enum Scene {
         float light=.38f+.62f*max(0.0f,dot(n,p.sun.xyz)*p.sun.w);
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),
                          smoothstep(1600.0f,2800.0f,s.world.y));
+        const float3 pairedPhoto=p.surface.x>0.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
         if(p.surface.x>0.5f) {
-            const float3 rgb=terrainImage(s.world.xz,p,current,previous);
+            const float3 rgb=pairedPhoto(s.world.xz,p,current,previous);
             grass=select(1.055f*pow(rgb,float3(1.0f/2.4f))-0.055f,12.92f*rgb,rgb<=0.0031308f);
         }
         float f=1-exp(-length(s.world-p.eye.xyz)*p.lens.z);
         float3 distance=s.world-p.eye.xyz;
-        float3 background=mix(grass*light,p.lens.www*float3(.45,.62,.79),f);
+        #ifdef TAILFIN_LOCAL_OCEAN
+        const float3 physical=shadeCoastal(s,p,pairedPhoto*light,pairedPhoto);
+        const float3 lit=select(1.055f*pow(physical,float3(1.0f/2.4f))-0.055f,12.92f*physical,physical<=0.0031308f);
+        #else
+        const float3 lit=grass*light;
+        #endif
+        float3 background=mix(lit,p.lens.www*float3(.45,.62,.79),f);
         return half4(half3(clouds(normalize(distance),length(distance),background,s.position.xy,p,noise CLOUD_ARGS)),1);
     }
     """
@@ -688,7 +746,7 @@ private enum Scene {
 @MainActor
 private final class FlightView: MTKView, MTKViewDelegate {
     private struct Uniforms {
-        var eye, forward, right, up, lens, grid, sun, fog, wind, cloudLayers, cloudStyle, cloudCoverage,surface: SIMD4<Float>
+        var eye, forward, right, up, lens, grid, sun, fog, wind, cloudLayers, cloudStyle, cloudCoverage,surface,ocean,waterSun,waterSky,waterHorizon,waterWarm: SIMD4<Float>
     }
     private struct AircraftPose {
         var origin, forward, right, up: SIMD4<Float>
@@ -748,6 +806,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var paused=false, showControls=true
     private var flightRate=FlightPlaybackRate.standard
     private var layers=FlightLayers()
+    private let localOcean:Bool
     private var invalidateLayerHistory=false
     private let geoAnchor:GeoAnchor?
     private var courseStart:TimedCourse?,course:TimedCourse?
@@ -803,9 +862,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false) throws {
         self.terrainStream=terrainStream
-        self.stormVisual=stormVisual;flashOverride=reducedFlashes
+        self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean
         surfaceInput=worldInput
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
         initialSurface=world;surface=world
@@ -851,7 +910,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let world {samples=world.heights}
         initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
-        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds),options:nil)
+        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean),options:nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"terrain")
         descriptor.fragmentFunction = lib.makeFunction(name:"landscape")
@@ -1039,7 +1098,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
                                          rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
-                                         quality:hdrPolicy.enabled ? renderQuality : nil)
+                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean)
                 do {
                     switch menu.run() {
                     case .cancel: break
@@ -1410,6 +1469,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let sun = SIMD4(Float(light.x),Float(light.y),Float(light.z),
                         Float(style.sunVisibility*style.sunIntensityScale*max(0,light.y)))
         let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
+        let oceanPalette=localOcean ? FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,
+            weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),
+            sunElevation:(flybySun ?? daylight.anglesDegrees).x).palette : nil
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
             fog:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(visible.clouds ? style.densityMultiplier*style.extinctionSigma : 0),Float(style.coverageBias)),
@@ -1418,7 +1480,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
             cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)),
-            surface:SIMD4(surface == nil ? 0 : 1,Float(blend == nil ? 1 : SurfaceTransition.weight(time)),0,0))
+            surface:SIMD4(surface == nil ? 0 : 1,Float(blend == nil ? 1 : SurfaceTransition.weight(time)),0,0),
+            ocean:SIMD4(layers.terrain ? 1 : 0,layers.ocean ? 1 : 0,Float(hypot(style.windX,style.windZ)/45),Float(style.rainWetness)),
+            waterSun:SIMD4(SIMD3<Float>(oceanPalette?.sun ?? .zero),0),waterSky:SIMD4(SIMD3<Float>(oceanPalette?.mid ?? .zero),0),
+            waterHorizon:SIMD4(SIMD3<Float>(oceanPalette?.horizon ?? .zero),0),waterWarm:SIMD4(SIMD3<Float>(oceanPalette?.warm ?? .zero),0))
         let animated:[AirframeAffine]?
         if controlRigEnabled,let animatedAircraft {
             let u=AirframeControls.Input(dt:dt,elapsed:elapsed,rpm:flight.engine.rpm,throttle:flight.engine.throttle,
@@ -1447,7 +1512,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentBytes(&zenith,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
             }
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
-            if visible.terrain {
+            if visible.terrain || (localOcean && layers.ocean) {
             encoder.setRenderPipelineState(land)
             encoder.setDepthStencilState(depth)
             encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
@@ -1621,7 +1686,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 try await openShowcase(args,gpu:gpu)
                 return
             }
-            guard args.count%2==0, args.count<=36 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            guard args.count%2==0, args.count<=38 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
@@ -1632,7 +1697,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var landmarkInput:String?,landmark:LocalLandmarkFlyby?
-            var renderingRequested:Bool?,controlRig=false,stormVisual=false,reducedFlashes:Bool?
+            var renderingRequested:Bool?,controlRig=false,stormVisual=false,localOcean=false,reducedFlashes:Bool?
             var courseConfiguration:TimedCourse.Configuration?,handlingURL:URL?
             var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
@@ -1646,6 +1711,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     handlingURL=url
                 case "--timed-course" where courseConfiguration == nil:
                     courseConfiguration=try TimedCourse.Configuration.read(url)
+                case "--ocean-surface" where !localOcean && args[i+1]=="experimental":
+                    localOcean=true
                 case "--storm-lightning" where !stormVisual && args[i+1]=="experimental":
                     stormVisual=true
                 case "--reduce-flashes" where reducedFlashes == nil && ["true","false"].contains(args[i+1]):
@@ -1837,6 +1904,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
             guard (audioDirectory==nil && radioStation==nil) || enableAudio else {throw FlightAudioMetal.Issue.asset}
+            if localOcean && worldInitial==nil {throw NSError(domain:"Experimental ocean requires paired --world-surface elevation and imagery.",code:3)}
             if stormVisual && renderingRequested != true {throw CloudRenderGraph.Issue.layout}
             if renderingRequested==true {
                 guard originalClouds != false else {throw CloudRenderGraph.Issue.layout}
@@ -1857,7 +1925,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean)
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
                 view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)

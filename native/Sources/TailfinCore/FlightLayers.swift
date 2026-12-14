@@ -1,6 +1,6 @@
 // Visibility dependencies ported from Tailfin's MIT flight-layers, atmosphere and cockpit shutter.
 public struct FlightLayers: Sendable, Equatable {
-    public var aircraft=true,clouds=true,terrain=true,weatherEffects=true
+    public var aircraft=true,clouds=true,terrain=true,ocean=true,weatherEffects=true
     public init() {}
 
     public struct Plan: Sendable, Encodable {
