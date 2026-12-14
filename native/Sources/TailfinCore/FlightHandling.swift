@@ -1,0 +1,63 @@
+// The response and release settings of Felix Yang's MIT Tailfin flight controls.
+import Foundation
+
+public struct FlightHandling:Codable,Sendable,Equatable {
+    public enum Response:String,CaseIterable,Codable,Sendable {
+        case gentle,standard,quick
+        public var scale:Double {
+            switch self {case .gentle:0.7;case .standard:1;case .quick:1.25}
+        }
+    }
+    public var turnResponse:Response
+    public var autoLevel:Bool
+    private let version:Int
+    public init(turnResponse:Response = .standard,autoLevel:Bool=true) {
+        self.turnResponse=turnResponse;self.autoLevel=autoLevel;version=1
+    }
+    public enum Issue:LocalizedError {
+        case invalid
+        public var errorDescription:String? {"Invalid local flight handling preferences."}
+    }
+
+    public init(from decoder:any Decoder)throws {
+        struct Key:CodingKey {
+            let stringValue:String
+            var intValue:Int? {nil}
+            init?(stringValue:String){self.stringValue=stringValue}
+            init?(intValue:Int){return nil}
+        }
+        let any=try decoder.container(keyedBy:Key.self)
+        guard Set(any.allKeys.map(\.stringValue)).isSubset(of:["turnResponse","autoLevel","version"]) else {throw Issue.invalid}
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        if c.contains(.version),try c.decode(Int.self,forKey:.version) != 1 {throw Issue.invalid}
+        self.init(turnResponse:(try? c.decode(Response.self,forKey:.turnResponse)) ?? .standard,
+                  autoLevel:(try? c.decode(Bool.self,forKey:.autoLevel)) ?? true)
+    }
+
+    public static func load(_ file:URL)throws -> Self {
+        let url=try verified(file)
+        guard FileManager.default.fileExists(atPath:url.path) else {return Self()}
+        let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,(1...4096).contains(info.fileSize ?? 0)
+        else {throw Issue.invalid}
+        let handle=try FileHandle(forReadingFrom:url)
+        defer {try? handle.close()}
+        let read=try handle.read(upToCount:4097) ?? Data()
+        guard (1...4096).contains(read.count) else {throw Issue.invalid}
+        return try JSONDecoder().decode(Self.self,from:read)
+    }
+    public func save(_ file:URL)throws {
+        let url=try Self.verified(file)
+        if FileManager.default.fileExists(atPath:url.path) {_=try Self.load(url)}
+        try JSONEncoder().encode(self).write(to:url,options:.atomic)
+    }
+    private static func verified(_ file:URL)throws ->URL {
+        let url=file.standardizedFileURL,parent=url.deletingLastPathComponent()
+        guard url.isFileURL,parent.resolvingSymlinksInPath().path==parent.path,
+              url.resolvingSymlinksInPath().path==url.path,
+              (try parent.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else {throw Issue.invalid}
+        // Foundation's resolvingSymlinks may return the original path for a broken link.
+        if (try? url.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink)==true {throw Issue.invalid}
+        return url
+    }
+}

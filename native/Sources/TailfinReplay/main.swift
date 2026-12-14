@@ -57,7 +57,8 @@ if CommandLine.arguments.count == 1 {
 }
 
 if CommandLine.arguments.contains("--lateral") {
-    // Separate output stream for the lateral replay.
+    // A local handling file drives the same response and release values passed by FlightView.
+    let local = CommandLine.arguments.count==3 ? try FlightHandling.load(URL(fileURLWithPath:CommandLine.arguments[2])) : nil
     var control = LateralControl()
     control.reset(trackYaw: 3.12)
     let tuning = LateralTuning(rate: 45, acceleration: 96, bank: 36, pedal: 7,
@@ -67,8 +68,8 @@ if CommandLine.arguments.contains("--lateral") {
         let track = control.step(dt: i % 11 == 0 ? 0.033 : 1.0 / 60, speedMps: i < 160 ? 41 : 82,
             rollAxis: i < 100 ? 1 : (i < 200 ? -1 : 0), rudderAxis: i % 80 < 20 ? 1 : 0,
             gust: 0.013, autopilotBank: i >= 320 ? -0.15 : nil,
-            tuning: tuning, responseScale: i < 240 ? 1 : 1.25,
-            autoLevel: i >= 280, level: i == 240)
+            tuning: tuning, responseScale: local?.turnResponse.scale ?? (i < 240 ? 1 : 1.25),
+            autoLevel: local?.autoLevel ?? (i >= 280), level: i == 240)
         states.append([track, control.trackYaw, control.yaw, control.bankRight,
                        control.rollRate, control.aileron, control.rudder])
     }

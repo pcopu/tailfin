@@ -20,6 +20,36 @@ if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--i
     }
 }
 
+if ["--landmark-flyby-plan","--landmark-flyby-check"].contains(CommandLine.arguments.dropFirst().first ?? "") {
+    do {
+        let a=CommandLine.arguments,checking=a[1]=="--landmark-flyby-check"
+        guard a.count==(checking ? 6 : 5),let aircraft=FlightAirframe(rawValue:a[4]) else {throw LocalAtlas.Issue.invalid}
+        let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[2]))
+        let flyby=try LocalLandmarkFlyby(a[3],atlas:atlas,aircraft:aircraft)
+        let report:LocalLandmarkFlyby.Report
+        if checking {
+            let input=try LocalSurfaceInput.open(URL(fileURLWithPath:a[5],isDirectory:true))
+            let result=try await input.initial(SIMD2(flyby.frame.lat,flyby.frame.lon))
+            report=flyby.report(try flyby.prepare(anchor:input.anchor,mesh:result.surface.mesh),coverage:"paired-local")
+        } else {report=flyby.report()}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
+if [3,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--handling-local" {
+    do {
+        let a=CommandLine.arguments,url=URL(fileURLWithPath:a[2])
+        var handling=try FlightHandling.load(url)
+        if a.count==5 {
+            guard let mode=FlightHandling.Response(rawValue:a[3]),["true","false"].contains(a[4])
+            else {throw FlightHandling.Issue.invalid}
+            handling=FlightHandling(turnResponse:mode,autoLevel:a[4]=="true")
+            try handling.save(url)
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(handling));print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--album-export-original" {
     do {
         let a=CommandLine.arguments
@@ -654,7 +684,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · B radio · −/= volume")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · Y handling · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · B radio · −/= volume")
+    fileprivate var handling=FlightHandling(),handlingURL:URL?
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -877,6 +908,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let photo=(try? album.list())?.first {
                     _=revisit(photo)
                 } else {photoStatus="\nNo local photo available to revisit"}
+                return
+            }
+            if event.keyCode==16 {
+                let wasPaused=paused;paused=true;keys.removeAll()
+                defer {paused=wasPaused;last=nil}
+                if let selection=FlightHandlingPanel.choose(handling,persistent:handlingURL != nil) {
+                    do {
+                        if let handlingURL {try selection.save(handlingURL)}
+                        handling=selection
+                    } catch {photoStatus="\nHandling not saved: "+error.localizedDescription}
+                }
                 return
             }
             if event.keyCode==34,let album {
@@ -1109,7 +1151,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let waitingForTerrain=(terrainStream != nil || surfaceInput != nil) && mesh?.height(at:nextPoint)==nil
         if !waitingForTerrain,showcase==nil {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axes.roll,
-                          rudder:axes.rudder, throttle:axes.throttle,level:axes.level),
+                          rudder:axes.rudder, throttle:axes.throttle,responseScale:handling.turnResponse.scale,
+                          level:axes.level,autoLevel:handling.autoLevel),
                     ground:{ elevation(SIMD2($0,$1)) },
                     surroundingPeak:{ [mesh] x,z,yaw in
                         TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation,
@@ -1375,12 +1418,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var airframeURL:URL?,finishURL:URL?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
+            var landmarkInput:String?,landmark:LocalLandmarkFlyby?
             var renderingRequested:Bool?,controlRig=false
-            var courseConfiguration:TimedCourse.Configuration?
+            var courseConfiguration:TimedCourse.Configuration?,handlingURL:URL?
             var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--flight-handling" where handlingURL == nil:
+                    handlingURL=url
                 case "--timed-course" where courseConfiguration == nil:
                     courseConfiguration=try TimedCourse.Configuration.read(url)
                 case "--renderer" where renderingRequested == nil:
@@ -1430,6 +1476,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     worldDirectory=url
                 case "--terrain-stream" where terrain == nil && streamDirectory == nil:
                     streamDirectory=url
+                case "--landmark-flyby" where landmarkInput == nil:
+                    landmarkInput=args[i+1]
                 case "--framed-flyby" where geographicStart == nil:
                     guard let frame=FlightPlaceCode.decodeFrame(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     framed=frame;geographicStart=SIMD2(frame.lat,frame.lon)
@@ -1457,7 +1505,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let preferences=try atlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
                 let place:LocalAtlas.Destination
                 let approach:LocalAtlas.Mode
-                if let id=atlasPlace {
+                if let landmarkInput {
+                    guard atlasPlace==nil,atlasMode==nil else {throw LocalAtlas.Issue.invalid}
+                    let selected=try LocalLandmarkFlyby(landmarkInput,atlas:atlas,aircraft:profile ?? .light)
+                    guard let value=atlas.destinations.first(where:{$0.id==selected.id}) else {throw LocalAtlas.Issue.invalid}
+                    place=value;approach = .formation;landmark=selected
+                } else if let id=atlasPlace {
                     guard let value=atlas.destinations.first(where:{$0.id==id}) else {throw LocalAtlas.Issue.invalid}
                     place=value;approach=atlasMode ?? .formation
                 } else {
@@ -1465,15 +1518,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     guard let value=AtlasPicker.choose(atlas,state:preferences,stateFile:atlasState) else {NSApp.terminate(nil);return}
                     (place,approach)=value
                 }
-                if let atlasState {
+                if let atlasState,landmark==nil {
                     // The source remembers a choice when Fly is tapped, not on terrain success.
                     var updated=try AtlasPreferences.load(atlasState)
                     updated.remember(place.id)
                     try updated.write(atlasState)
                 }
-                let frame=try place.frame(profile ?? .light,mode:approach)
+                let frame=try landmark?.frame ?? place.frame(profile ?? .light,mode:approach)
                 framed=frame;geographicStart=SIMD2(frame.lat,frame.lon)
-            } else if atlasPlace != nil || atlasState != nil || atlasMode != nil {throw LocalAtlas.Issue.invalid}
+            } else if atlasPlace != nil || atlasState != nil || atlasMode != nil || landmarkInput != nil {throw LocalAtlas.Issue.invalid}
             if let hubRoot {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,
                       geographicStart==nil,photoID==nil else {throw LocalDestinations.Issue.layout}
@@ -1518,10 +1571,26 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if let framed {
                 guard let terrain,photoID==nil,originalClouds != false,
                       profile==nil || profile==framed.airframe else {throw TerrainStream.Issue.configuration}
-                do {flyby=try PreparedFlyby.make(framed,anchor:terrain.anchor,mesh:terrain.mesh)}
+                do {
+                    if let landmark {flyby=try landmark.prepare(anchor:terrain.anchor,mesh:terrain.mesh)}
+                    else {flyby=try PreparedFlyby.make(framed,anchor:terrain.anchor,mesh:terrain.mesh)}
+                }
                 catch {if atlasFile != nil {throw LocalAtlas.Issue.terrain};throw error}
                 profile=framed.airframe;originalClouds=true
             } else {flyby=nil}
+            if let landmark {
+                let prompt=NSAlert()
+                prompt.messageText="Fly over "+landmark.label+"?"
+                let source=worldInput==nil ? "Local elevation checked; no satellite imagery supplied." : "Local elevation and imagery checked."
+                let altitude=Int(landmark.frame.altM.rounded())
+                prompt.informativeText="\(landmark.region) · Formation view · \(landmark.frame.aircraft) · \(altitude) m\n"+source+"\nNo website is opened."
+                prompt.addButton(withTitle:"Fly formation")
+                prompt.addButton(withTitle:"Cancel")
+                guard prompt.runModal() == .alertFirstButtonReturn else {NSApp.terminate(nil);return}
+                if let atlasState {
+                    var updated=try AtlasPreferences.load(atlasState);updated.remember(landmark.id);try updated.write(atlasState)
+                }
+            }
             let chosenPhoto:FlightAlbum.Photo?
             if let id=photoID {
                 guard let album,let terrain else {throw FlightAlbum.Issue.badFrame}
@@ -1550,6 +1619,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial)
+            if let handlingURL {
+                view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
+            }
             if let courseConfiguration {
                 guard terrain != nil,chosenPhoto == nil else {throw TimedCourse.Issue.invalid}
                 try view.startCourse(courseConfiguration)

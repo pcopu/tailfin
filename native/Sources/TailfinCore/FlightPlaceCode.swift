@@ -103,6 +103,27 @@ public enum FlightPlaceCode {
         return n
     }
 
+    private static func safeLandmarkID(_ value:String)->Bool {
+        value.range(of:#"\A[a-z0-9][a-z0-9-]{0,99}\z"#,options:.regularExpression) != nil
+    }
+
+    public static func landmarkID(_ raw:String)->String? {
+        guard raw.utf16.count<=2048 else {return nil}
+        var input=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        input=input.replacingOccurrences(of:"(?i)^#tailfin\\s+|\\s+#tailfin$",with:"",options:.regularExpression)
+        if safeLandmarkID(input) {return input}
+        guard let f=fields(raw),let id=f["landmark"],safeLandmarkID(id) else {return nil}
+        let conflict=["lat","lon","alt","hdg","aircraft","shot","weather","cloud","sunEl","sunAz",
+                      "yaw","pitch","zoom","targetX","targetZ","fov","elev"]
+        guard conflict.allSatisfy({f[$0]==nil}) else {return nil}
+        return id
+    }
+
+    public static func landmarkCode(_ id:String)->String? {
+        guard safeLandmarkID(id) else {return nil}
+        return "tf:version=1;landmark="+id
+    }
+
     public static func decode(_ raw:String)->SIMD2<Double>? {
         guard let f=fields(raw),f.count==3,let lat=number(f,"lat",-85...85),let lon=number(f,"lon",-180...180) else {return nil}
         return SIMD2(lat,lon)
