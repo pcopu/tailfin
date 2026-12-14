@@ -68,8 +68,7 @@ public struct LocalVectorSurface: Sendable {
             for shape in shapes {
                 guard let height=shape.buildingHeight,let base=shape.buildingBase else {continue}
                 let count=shape.points.reduce(0) {$0+$1.count}
-                guard (3...512).contains(count),
-                      shape.points.allSatisfy({$0.allSatisfy({(0...1).contains($0.x) && (0...1).contains($0.y)})})
+                guard CityTileSeams.owner(shape.points)
                 else {continue}
                 let cost=count*count
                 guard cost<=1_000_000-roofChecks else {continue}
