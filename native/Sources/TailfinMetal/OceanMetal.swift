@@ -70,7 +70,8 @@ enum OceanMetal {
     float3 oceanSRGB(float3 c) {
         return select(pow((c+.055f)/1.055f,float3(2.4f)),c/12.92f,c<=.04045f);
     }
-    float3 oceanColor(float2 xz,float h,float3 view,float footprint,float time,float wind,float wet,float lake,float3 imagery,float3 reference,float3 nearReference,float3 survey,float tropical,
+    struct OceanOptics { float3 body,sky,ray,normal,glint,foamLight;float fresnel,foam; };
+    OceanOptics oceanColor(float2 xz,float h,float3 view,float footprint,float time,float wind,float wet,float lake,float3 imagery,float3 reference,float3 nearReference,float3 survey,float tropical,
                       float3 sunDir,float3 sunColor,float3 horizon,float3 warm,float3 skyColor) {
         const float2 swell=float2(dot(xz,float2(.00057f,.00041f)),dot(xz,float2(-.0012f,.00164f)));
         const float patch=oceanPatch(swell-time*float2(.007f,.002f));
@@ -144,7 +145,11 @@ enum OceanMetal {
         const float surfBand=max(regional,local)*(1-reef)*tropical*(1-surrounding*.75f);
         const float crest=surfBand*smoothstep(.36f,.71f,min(imagery.r,imagery.g))*(1-cloud)*(foamNoise*.35f+.61f);
         const float foam=(caps+crest)*(1-smoothstep(14.f,68.f,footprint));
-        return mix(mix(body,sky,fresnel)+(sun+float3(.029f,.052f,.092f)*moon)*(glint*1.26f/(glint*.34f+1.f)),upLight*.78f,foam);
+        const float3 envRay=normalize(mix(float3(-view.x,view.y,-view.z),reflected,.49f));
+        return {body,sky,envRay,n,(sun+float3(.029f,.052f,.092f)*moon)*(glint*1.26f/(glint*.34f+1.f)),upLight*.78f,fresnel,foam};
+    }
+    float3 oceanComposite(OceanOptics water,float3 environment) {
+        return mix(mix(water.body,environment,water.fresnel)+water.glint,water.foamLight,water.foam);
     }
     """
 }

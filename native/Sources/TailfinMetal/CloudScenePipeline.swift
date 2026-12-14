@@ -61,8 +61,8 @@ import TailfinCore
     /// depth32Float, writes reverse depth, and does NOT composite clouds itself.
     /// No partial command may be committed if encoding throws.
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
-                conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,
-                renderScene:(MTLRenderPassDescriptor,SkyLighting)throws->Void)throws -> Work? {
+                conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,
+                renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
         else {return nil}
@@ -72,14 +72,16 @@ import TailfinCore
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x)
         let flashActive=discharge != nil && (flash?.intensity ?? 0)>0.0005
-        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive)
+        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive,waterReflection:waterReflection)
         func note(_ stage:LiveHDRPolicy.Stage)throws {
             guard order.append(stage) else {throw CloudRenderGraph.Issue.layout}
         }
         let light=env.palette
         let sky=MTLClearColor(red:light.horizon.x,green:light.horizon.y,blue:light.horizon.z,alpha:1)
-        try note(.scene)
-        try renderScene(buffer.pass(clear:sky),light)
+        if !env.enabled || !waterReflection {
+            try note(.scene)
+            try renderScene(buffer.pass(clear:sky),light,nil)
+        }
         if !env.enabled {
             // Do not bake disabled clouds. Reset queues so prior history is
             // invalid on re-enable; present the source scene unchanged.
@@ -105,6 +107,10 @@ import TailfinCore
         else {return nil}
         var graphTicket:UInt64?
         do {
+            if waterReflection {
+                try note(.scene)
+                try renderScene(buffer.pass(clear:sky),light,baked)
+            }
             try note(.depth)
             try depth.encode(command:command,depth:buffer.depth,distance:buffer.distance,lens:SIMD2<Float>(camera.lens),near:Float(camera.near))
             let wind=c.wind-(previousWind ?? c.wind)

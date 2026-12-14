@@ -6,13 +6,13 @@ public struct LiveHDRPolicy:Sendable {
     public enum Stage:String,Sendable {
         case scene,bake,depth,raw,resolve,composite,lightning,display
     }
-    public static func stages(cloudy:Bool,lightning:Bool=false)->[Stage] {
-        cloudy ? [.scene,.bake,.depth,.raw,.resolve,.composite]+(lightning ? [.lightning] : [])+[.display] : (lightning ? [.scene,.depth,.lightning,.display] : [.scene,.display])
+    public static func stages(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false)->[Stage] {
+        cloudy ? (waterReflection ? [.bake,.scene] : [.scene,.bake])+[.depth,.raw,.resolve,.composite]+(lightning ? [.lightning] : [])+[.display] : (lightning ? [.scene,.depth,.lightning,.display] : [.scene,.display])
     }
     public struct PassCursor:Sendable {
         private let required:[Stage]
         private var next=0
-        public init(cloudy:Bool,lightning:Bool=false) {required=LiveHDRPolicy.stages(cloudy:cloudy,lightning:lightning)}
+        public init(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false) {required=LiveHDRPolicy.stages(cloudy:cloudy,lightning:lightning,waterReflection:waterReflection)}
         public var complete:Bool {next==required.count}
         @discardableResult public mutating func append(_ stage:Stage)->Bool {
             guard !complete,required[next]==stage else {return false}

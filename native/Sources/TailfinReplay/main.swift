@@ -1158,6 +1158,47 @@ if CommandLine.arguments.contains("--flap-audio") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(report))
 }
 
+if CommandLine.arguments.contains("--water-reflection-source") {
+    struct Row:Encodable {
+        let origin,ray,camera,clear,tint,lightColor,light,sky,normal:SIMD3<Double>
+        let wind,placement,uv:SIMD2<Double>
+        let enabled:Bool
+        let sigma,density,base,top,span,shore,weight:Double
+        let bands:[WaterReflection.Band];let fields:[Double];let lights:[SIMD4<Double>]
+        let screen,reflectance,shift:SIMD4<Double>
+        let harbor:SIMD3<Double>
+    }
+    var rows=[Row]()
+    for i in 0..<256 {
+        let x=Double(i),base=1100+x*3.0,top=base+2600
+        let origin=SIMD3(x*1920-230900,Double(i%47)-9,x*(-750)+50300)
+        let ray=WaterReflection.direction(view:SIMD3(0.33,Double(i%55)*0.013-0.034,-0.86),normal:SIMD3(0,1,0))
+        let camera=SIMD3(-3000.0+x*550,1700,-2200+x*140)
+        let wind=SIMD2(x*78,-x*146)
+        let far=CloudCascade(layout:.far,focus:SIMD2(camera.x,camera.z)+wind,cloudBase:base,cloudTop:top)
+        let enabled=i%7 != 0,density=0.3+Double(i%13)*0.11,sigma=0.02+Double(i%9)*0.023
+        let fields=[0.2+x*0.002,0.48,0.9],lights=[SIMD4(0.46,0.95,0.74,0.86),SIMD4(0.22,0.52,0.13,0.62),SIMD4(0.79,0.92,0.47,0.32)]
+        let bands=WaterReflection.bands(origin:origin,direction:ray,camera:camera,wind:wind,base:base,top:top,far:far,enabled:enabled)
+        let clear=SIMD3(0.12,0.25,0.45),tint=SIMD3(0.24,0.29,0.46)
+        let color=SIMD3(1.0,0.62,0.21),light=SIMD3(-0.31,0.85,-0.49)
+        let sky=WaterReflection.combine(clear:clear,tint:tint,lightColor:color,direction:ray,lightDirection:light,
+            bands:bands,density:density,sigma:sigma,fields:Array(fields.prefix(bands.count)),lights:Array(lights.prefix(bands.count)))
+        let screen=SIMD4(Double(i%41)*0.064-1.25,Double(i%15)*0.15-1.1,0.0,Double(i%23)*0.1)
+        let reflectance=SIMD4(0.14,0.08,0.05,Double(i%9)/8)
+        let projection=WaterReflection.harborProjection(screen:screen,height:origin.y,active:enabled)
+        let normal=SIMD3(-0.07,0.99,0.12),shore=x*1.8
+        let shift=WaterReflection.harborCoordinates(position:origin,normal:normal,shore:shore)
+        let harbor=WaterReflection.harborBlend(sky:sky,premultiplied:reflectance,weight:projection.weight)
+        rows.append(Row(origin:origin,ray:ray,camera:camera,clear:clear,tint:tint,lightColor:color,light:light,
+            sky:sky,normal:normal,wind:wind,placement:far.center,uv:projection.uv,enabled:enabled,
+            sigma:sigma,density:density,base:base,top:top,span:far.layout.span,shore:shore,weight:projection.weight,
+            bands:bands,fields:fields,lights:lights,screen:screen,reflectance:reflectance,shift:shift,harbor:harbor))
+    }
+    precondition(LiveHDRPolicy.stages(cloudy:true,waterReflection:true).prefix(2)==[.bake,.scene])
+    precondition(LiveHDRPolicy.stages(cloudy:false,waterReflection:true)==[.scene,.display])
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
 if CommandLine.arguments.contains("--ocean-reef-source") {
     struct Row:Encodable {
         let inputs:[Double],tropical,wind,state,sun:Double
