@@ -77,8 +77,8 @@ public struct FixedWing: Sendable {
         }
         autopilot = enabled
     }
-    public mutating func setRoute(_ waypoints: [ScenicRoute.Waypoint]) {
-        route = ScenicRoute(waypoints:waypoints,at:SIMD2(position.x,position.z),yaw:lateral.trackYaw)
+    public mutating func setRoute(_ waypoints: [ScenicRoute.Waypoint], startIndex: Int? = nil) {
+        route = ScenicRoute(waypoints:waypoints,at:SIMD2(position.x,position.z),yaw:lateral.trackYaw,startIndex:startIndex)
         if route == nil { heading = lateral.trackYaw }
     }
     public mutating func setFlaps(_ amount: Double) {

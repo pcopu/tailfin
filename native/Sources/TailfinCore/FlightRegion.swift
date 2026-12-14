@@ -4,6 +4,13 @@ public enum FlightRegion: String, CaseIterable, Sendable {
     case norwegianFjords = "norwegian-fjords"
     case sanFranciscoBay = "sf-bay"
 
+    public var label: String {
+        switch self { case .swissAlps: "Swiss Alps"; case .norwegianFjords: "Norway Fjords"; case .sanFranciscoBay: "SF Bay" }
+    }
+    public var icao: String {
+        switch self { case .swissAlps: "LSZS"; case .norwegianFjords: "ENAL"; case .sanFranciscoBay: "KSFO" }
+    }
+
     public var reference: SIMD2<Double> {
         switch self {
         case .swissAlps: SIMD2(46.58,7.98)

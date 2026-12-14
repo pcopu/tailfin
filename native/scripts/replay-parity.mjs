@@ -541,3 +541,33 @@ for(const id of ids){
   }
 }
 console.log(atmosphereExpected.length+' native flight atmosphere inputs, delta '+close(run('--flight-atmosphere'),atmosphereExpected,1e-12));
+
+const axesFromOriginal=new Function(strip(extract(read('src/simulation/flight-input.ts'),'readManualFlightAxes'))
+  +';return readManualFlightAxes')();
+const keysForWorkflow=['KeyA','ArrowLeft','KeyD','ArrowRight','KeyW','ArrowUp','ShiftLeft','ShiftRight','KeyS','ArrowDown','ControlLeft','ControlRight','KeyQ','KeyE','KeyL'];
+const originalAxes=Array.from({length:1<<keysForWorkflow.length},(_,mask)=>{
+  const a=axesFromOriginal(new Set(keysForWorkflow.filter((_,i)=>mask&(1<<i))));
+  return [a.rollAxis,a.throttleAxis,a.rudderAxis,+a.level];
+});
+assert.deepEqual(run('--keyboard-workflow'),originalAxes);
+console.log(originalAxes.length+' manual keyboard combinations match original browser input.');
+
+const swissTour=originalFlight.createFixedWingModel(originalFlight.LIGHT_CRUISE,{
+  sampleElevation:()=>2500,initialTargetAltM:5000,initialRegion:'swiss-alps',initialAutopilot:true,
+});
+const originalTour=[];
+for(let i=0;i<24000;i++) {
+  if(i===2400)swissTour.setAutopilot(false);
+  if(i===2500)swissTour.setAutopilot(true);
+  swissTour.step({dt:0.05,elapsed:i/20,weather:'sky-clear',inCloud:0,
+    rollAxis:i>=2400&&i<2500?0.2:0,rudderAxis:0,throttleAxis:0,level:false,turnResponse:'standard',autoLevel:true});
+  if(i%20===0) {
+    const p=swissTour.pose;
+    originalTour.push([p.x,p.y,p.z,swissTour.telemetry.tourWaypointIndex,+swissTour.autopilot]);
+  }
+}
+const tour=run('--tour-workflow');
+assert.equal(tour[0][3],0);
+assert(new Set(tour.map(row=>row[3])).size>=4);
+console.log('Swiss tour: '+tour.length+' trace rows; waypoints '+[...new Set(tour.map(row=>row[3]))].join(', ')+
+    '; max observed difference '+close(tour.flat(),originalTour.flat(),1e-7));

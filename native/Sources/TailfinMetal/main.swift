@@ -1,6 +1,13 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.dropFirst().elementsEqual(["--list-destinations"]) {
+    for region in FlightRegion.allCases {
+        print("\(region.rawValue) | \(region.label) | \(region.icao) | \(region.route.count) tour waypoints | local terrain required")
+    }
+    exit(0)
+}
+
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terrain" {
     do {
         let terrain = try OfflineTerrain.load(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
@@ -215,11 +222,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
     private var mesh: GroundMesh?
+    private let initialMesh:GroundMesh?
+    private var initialSamples:MTLBuffer?
+    private var resetGeneration=0
     private let terrainStream:TerrainStream?
     private var streamTask:Task<Void,Never>?
     private var terrainIssue=false
     private var nextStreamRequest=0.0
-    private var keys = Set<UInt16>()
+    private var keys = Set<String>()
+    private var paused=false, showControls=true
+    private let startingFlight:FixedWing
+    private let startingWeather:Weather
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls")
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -240,13 +254,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.profile=profile
         let mesh = terrain?.mesh
         self.mesh = mesh
+        initialMesh=mesh
         let spawn = terrain?.spawn ?? .zero
         heroPosition=spawn
         let base = max(5000,(mesh?.height(at:spawn) ?? 0)+220)
         var start = FixedWing(tuning:profile.tuning,position:SIMD3(spawn.x,base,spawn.y),
                               yaw:terrain?.yaw ?? 0,altitude:5000)
-        if let terrain, !terrain.route.isEmpty { start.setRoute(terrain.route) }
-        flight = start
+        if let terrain, !terrain.route.isEmpty { start.setRoute(terrain.route,startIndex:0) }
+        flight=start;startingFlight=start
+        startingWeather=useOriginalClouds ? .goldenCumulus : .skyClear
         super.init(frame: .zero, device: gpu)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
@@ -255,6 +271,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         samples = heights.withUnsafeBytes {
             gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
         }
+        initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
         let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds),options:nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -339,42 +356,67 @@ private final class FlightView: MTKView, MTKViewDelegate {
         addSubview(hud)
         NSLayoutConstraint.activate([hud.leadingAnchor.constraint(equalTo:leadingAnchor,constant:16),
                                      hud.topAnchor.constraint(equalTo:topAnchor,constant:16)])
+        controls.font = .monospacedSystemFont(ofSize:12,weight:.regular)
+        controls.textColor = .white
+        controls.translatesAutoresizingMaskIntoConstraints=false
+        self.addSubview(controls)
+        NSLayoutConstraint.activate([controls.leadingAnchor.constraint(equalTo:leadingAnchor,constant:16),
+                                      controls.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-16)])
         preferredFramesPerSecond = 60
         delegate = self
     }
 
     required init(coder: NSCoder) { fatalError("Use init(gpu:)") }
     override func keyDown(with event: NSEvent) {
-        keys.insert(event.keyCode)
-        guard !event.isARepeat else { return }
-        switch event.keyCode {
-        case 18: camera.select(.chase)
-        case 19: camera.select(.cockpit,cockpitPitchDegrees:profile.cockpitPitchDegrees); exterior = ExteriorCamera(); cockpitCamera = CockpitCamera()
-        case 20: camera.select(.wing)
-        case 21: camera.select(.airToAir)
-        case 23: camera.select(.valley)
-        case 22, 26:
-            camera.select(event.keyCode == 22 ? .survey : .formation)
-            survey=SurveyCamera()
-            surveySubject=flight.route.map { .init(point:$0.current.point) }
-        case 33: flight.selectAltitude(flight.selectedAltitude-1000)
-        case 30: flight.selectAltitude(flight.selectedAltitude+1000)
-        case 35: flight.setAutopilot(!flight.autopilot)
-        case 5: flight.setFlaps(flight.flapsTarget >= 1 ? 0 : flight.flapsTarget + 0.5)
-        case 17:
-            let a = Daylight.allCases
-            daylight = a[(a.firstIndex(of:daylight)! + 1) % a.count]
-        case 46:
-            let a = Weather.allCases
-            weather = a[(a.firstIndex(of:weather)! + 1) % a.count]
-        default: break
+        if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
+        if !event.isARepeat {
+            if event.keyCode==33 {flight.selectAltitude(flight.selectedAltitude-1000);return}
+            if event.keyCode==30 {flight.selectAltitude(flight.selectedAltitude+1000);return}
         }
+        guard let key=FlightKeyboardMetal.browser[event.keyCode] else {super.keyDown(with:event);return}
+        keys.insert(key)
+        guard !event.isARepeat, let action=FlightKeyboard.discrete(key) else {return}
+        switch action {
+        case .camera(let mode):
+            camera.select(mode,cockpitPitchDegrees:profile.cockpitPitchDegrees)
+            exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
+            surveySubject=flight.route.map { .init(point:$0.current.point) }
+        case .autopilot: flight.setAutopilot(!flight.autopilot)
+        case .flaps: flight.setFlaps(FlightKeyboard.nextFlaps(flight.flapsTarget))
+        case .daylight:
+            let a=Daylight.allCases; daylight=a[(a.firstIndex(of:daylight)!+1)%a.count]
+        case .weather:
+            let a=Weather.allCases; weather=a[(a.firstIndex(of:weather)!+1)%a.count]
+        case .pause: paused.toggle(); keys.removeAll()
+        case .hud: hud.isHidden.toggle()
+        case .controls: showControls.toggle();controls.isHidden = !showControls
+        case .showControls: showControls=true;controls.isHidden=false
+        case .fullscreen: window?.toggleFullScreen(nil)
+        case .reset:
+            resetFlight()
+        }
+    }
+
+    override func flagsChanged(with event:NSEvent) {
+        // The flight axes intentionally accept either physical Shift/Ctrl.
+        if event.modifierFlags.contains(.shift) {keys.insert("ShiftLeft")} else {keys.remove("ShiftLeft")}
+        if event.modifierFlags.contains(.control) {keys.insert("ControlLeft")} else {keys.remove("ControlLeft")}
+    }
+
+    private func resetFlight() {
+        flight=startingFlight;weather=startingWeather;daylight = .midday
+        resetGeneration+=1;mesh=initialMesh;samples=initialSamples
+        terrainIssue=false;nextStreamRequest=0
+        paused=false;elapsed=0;weatherTravel = .zero
+        camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
+        survey=SurveyCamera();surveySubject=nil
+        keys.removeAll()
     }
     override func mouseDragged(with event: NSEvent) {
         camera.drag(horizontal:event.deltaX,vertical:event.deltaY,subjectFOV:surveySubject?.fov ?? 26)
     }
     override func scrollWheel(with event: NSEvent) { camera.scroll(event.scrollingDeltaY,subjectFOV:surveySubject?.fov ?? 26) }
-    override func keyUp(with event: NSEvent) { keys.remove(event.keyCode) }
+    override func keyUp(with event: NSEvent) { if let key=FlightKeyboardMetal.browser[event.keyCode] {keys.remove(key)} }
     override func resignFirstResponder() -> Bool { keys.removeAll(); return super.resignFirstResponder() }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
@@ -384,11 +426,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let d=p-center
         guard max(abs(d.x),abs(d.y))>=span*0.23 else { return }
         nextStreamRequest=now+1.5
+        let generation=resetGeneration
         streamTask=Task { [weak self] in
             defer { self?.streamTask=nil }
             do {
                 let window=try await terrainStream.update(around:p)
-                guard let self,let gpu=self.device else { return }
+                guard let self,self.resetGeneration==generation,let gpu=self.device else { return }
                 let here=SIMD2(self.flight.position.x,self.flight.position.z)
                 guard let height=window.mesh.height(at:here),
                       let previous=self.mesh?.height(at:here),abs(height-previous)<1e-6 else {
@@ -403,7 +446,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     self.samples=buffer
                     self.terrainIssue=false
                 } else { self.terrainIssue=true }
-            } catch { self?.terrainIssue=true }
+            } catch { if let self,self.resetGeneration==generation { self.terrainIssue=true } }
         }
     }
 
@@ -411,12 +454,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let dt = min(0.05, max(0, now - (last ?? now)))
-        last = now
-        elapsed += dt
-        func axis(_ positive: UInt16,_ negative: UInt16) -> Double {
-            (keys.contains(positive) ? 1 : 0) - (keys.contains(negative) ? 1 : 0)
-        }
+        let dt=paused ? 0 : min(0.05,max(0,now-(last ?? now)))
+        last=now;elapsed+=dt
+        let axes=FlightKeyboard.axes(keys)
         let style=weather.style
         let coverage=style.densityMultiplier>0 ? min(0.98,max(0.06,0.51*style.coverageScale+style.coverageBias)) : 0
         let inCloud: Double
@@ -439,8 +479,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let nextPoint=point+travel*max(0.1,dt)
         let waitingForTerrain=terrainStream != nil && mesh?.height(at:nextPoint)==nil
         if !waitingForTerrain {
-        flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axis(2,0),
-                          rudder:axis(14,12),throttle:axis(13,1),level:keys.contains(37)),
+        flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axes.roll,
+                          rudder:axes.rudder, throttle:axes.throttle,level:axes.level),
                     ground:{ elevation(SIMD2($0,$1)) },
                     surroundingPeak:{ [mesh] x,z,yaw in
                         TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation,
@@ -531,10 +571,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let coverage=waitingForTerrain ? "\nFlight paused: no local tiles ahead" :
             (terrainIssue ? "\nNext terrain window unavailable; keeping last mesh" :
             (outside ? "\nOutside local terrain coverage" : ""))
-        let waypoint = flight.route.map { " · next "+$0.current.name } ?? ""
+        let waypoint = flight.route.map { route in
+            let delta=route.current.point-SIMD2(flight.position.x,flight.position.z)
+            let bearing=(atan2(delta.x,-delta.y)*180 / .pi+360).truncatingRemainder(dividingBy:360)
+            let distance=String(format:"%.1f",hypot(delta.x,delta.y)/1852)
+            let track=String(format:"%03d",Int(bearing.rounded())%360)
+            return " · \(route.index+1)/\(route.waypoints.count) \(route.current.name) \(distance) nm \(track)°"
+        } ?? ""
         let d=flight.instruments
-        let warning=d.stallWarning ? " · STALL" : ""
-        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · [/] altitude · M/T weather/daylight · 1–7 camera\(coverage)"
+        let warning=(d.stallWarning ? " · STALL" : "")+(paused ? " · PAUSED" : "")
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)"
     }
 }
 

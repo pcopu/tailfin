@@ -680,3 +680,27 @@ if CommandLine.arguments.contains("--flight-atmosphere") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(out))
 }
+
+if CommandLine.arguments.contains("--tour-workflow") {
+    let region=FlightRegion.swissAlps
+    var flight=FixedWing(tuning:FlightAirframe.light.tuning,position:SIMD3(region.spawn.x,5000,region.spawn.y),yaw:region.yaw,altitude:5000)
+    flight.setRoute(region.route,startIndex:0)
+    var trace=[[Double]]()
+    for i in 0..<24000 {
+        if i==2400 {flight.setAutopilot(false)}
+        if i==2500 {flight.setAutopilot(true)}
+        flight.step(.init(dt:0.05,elapsed:Double(i)/20,weather:.skyClear,roll:i>=2400 && i<2500 ? 0.2 : 0),
+                    ground:{_,_ in 2500},surroundingPeak:{_,_,_ in 2500})
+        if i%20==0 {let p=flight.position;trace.append([p.x,p.y,p.z,Double(flight.route?.index ?? -1),flight.autopilot ? 1 : 0])}
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(trace))
+}
+
+if CommandLine.arguments.contains("--keyboard-workflow") {
+    let keys=["KeyA","ArrowLeft","KeyD","ArrowRight","KeyW","ArrowUp","ShiftLeft","ShiftRight","KeyS","ArrowDown","ControlLeft","ControlRight","KeyQ","KeyE","KeyL"]
+    let rows=(0..<(1<<keys.count)).map { mask -> [Int] in
+        let a=FlightKeyboard.axes(Set(keys.enumerated().compactMap { (mask & (1 << $0.offset)) != 0 ? $0.element : nil }))
+        return [Int(a.roll),Int(a.throttle),Int(a.rudder),a.level ? 1 : 0]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}

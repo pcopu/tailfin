@@ -13,7 +13,9 @@ On macOS with Xcode and a Metal device, run from the repository root:
 swift run --package-path native TailfinMetal
 ```
 
-A/D bank, W/S throttle, Q/E rudder, L level, G flaps, P autopilot, M weather, T day/night, [/] selected altitude, 1 chase, 2 development cockpit, 3 wing, 4 air-to-air, 5 valley, 6 survey, 7 formation, drag look and scroll to zoom.
+A/D or left/right arrows bank; W/S, up/down arrows, or Shift/Ctrl change throttle. Q/E rudder, L level, G flaps, P autopilot, M weather, T daylight, and [/] selected altitude. 1 chase, 2 development cockpit, 3 wing, 4 air-to-air, 5 valley, 6 survey, and 7 formation. Drag to look and scroll to zoom. Space pauses, R restarts, H toggles the HUD, C toggles the key guide, Esc shows the guide, and F toggles fullscreen. Radio and Flight Hub are not wired into the native window.
+
+Run `swift run --package-path native TailfinMetal --list-destinations` to list the Swiss Alps, Norway Fjords and SF Bay local terrain presets. Swiss starts at Brienz; the HUD gives the active leg, distance and bearing. Toggle autopilot back on to rejoin the route using the original distance-and-heading selection. Reset returns to the original spawn and terrain window. The portable replay matches all 32,768 manual key combinations and the original Swiss tour through all eight waypoints over a 24,000-step synthetic-terrain flight (including manual flight and re-engagement; max trajectory difference 3.64e-12 m). AppKit input and rendering still need an Apple-native run.
 The developing Metal view uses an original procedural landscape and adjustable
 haze and a developmental 16-step volumetric cloud pass. It is not Tailfin's streamed Earth or its full browser cloud pipeline. The default is the upstream light-cruise tuning. Launch with `--aircraft heavy`
 for the original heavy-cruise dynamics, exterior camera scaling, cabin window

@@ -22,11 +22,12 @@ public struct ScenicRoute: Sendable {
     public private(set) var index=0
     public var current: Waypoint { waypoints[index] }
 
-    public init?(waypoints: [Waypoint], at position: SIMD2<Double>, yaw: Double) {
-        guard !waypoints.isEmpty,
+    public init?(waypoints: [Waypoint], at position: SIMD2<Double>, yaw: Double, startIndex: Int? = nil) {
+        guard startIndex.map(waypoints.indices.contains) ?? true, !waypoints.isEmpty,
               waypoints.allSatisfy({ $0.point.x.isFinite && $0.point.y.isFinite }) else { return nil }
         self.waypoints=waypoints
-        selectNearest(position:position,yaw:yaw)
+        if let startIndex { index=startIndex }
+        else { selectNearest(position:position,yaw:yaw) }
     }
 
     public mutating func selectNearest(position: SIMD2<Double>, yaw: Double) {
