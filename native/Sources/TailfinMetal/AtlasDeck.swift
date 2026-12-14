@@ -2,6 +2,13 @@ import Foundation
 import TailfinCore
 
 enum AtlasDeck {
+    static func preflight(_ frame:FlightPlaceCode.Frame,surface:URL) async throws -> PreparedFlyby {
+        do {
+            let input=try LocalSurfaceInput.open(surface)
+            let window=try await input.initial(SIMD2(frame.lat,frame.lon))
+            return try PreparedFlyby.make(frame,anchor:input.anchor,mesh:window.surface.mesh)
+        } catch {throw LocalAtlas.Issue.terrain}
+    }
     static func preflight(_ frame:FlightPlaceCode.Frame,terrain:URL) async throws -> PreparedFlyby {
         do {
             let input=try TerrainStreamInput.open(directory:terrain,geographicStart:SIMD2(frame.lat,frame.lon))

@@ -35,13 +35,26 @@ public actor SurfaceStream {
         (self.anchor,self.spacing,self.count,self.capacity,self.source)=(anchor,spacing,count,budget,source)
     }
     public func cancelPending() {generation &+= 1}
-    public func request(at point:SIMD2<Double>,base:Level,detail:Level?=nil)async throws -> Result {
+    private func footprint(_ point:SIMD2<Double>)throws -> (SIMD2<Double>,SIMD2<Double>) {
         guard point.x.isFinite,point.y.isFinite else {throw Issue.invalid}
-        generation &+= 1
-        let ticket=generation
         let step=Double(count/4)*spacing
         let c=SIMD2((point.x/step).rounded(),(point.y/step).rounded())*step
-        let span=Double(count-1)*spacing*0.5,origin=c-SIMD2(repeating:span),end=c+SIMD2(repeating:span)
+        let span=Double(count-1)*spacing*0.5
+        return (c-SIMD2(repeating:span),c+SIMD2(repeating:span))
+    }
+    private func keys(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level)throws -> [Key] {
+        let dem=try TerrainStream.addresses(anchor:anchor,zoom:level.dem,min:origin,max:end,limit:capacity/2)
+        let rgb=try TerrainStream.addresses(anchor:anchor,zoom:level.color,min:origin,max:end,limit:capacity/2)
+        return dem.map{Key(address:$0,layer:.elevation)}+rgb.map{Key(address:$0,layer:.imagery)}
+    }
+    public func plan(at point:SIMD2<Double>,level:Level)throws -> [Key] {
+        let (origin,end)=try footprint(point)
+        return try keys(origin:origin,end:end,level:level)
+    }
+    public func request(at point:SIMD2<Double>,base:Level,detail:Level?=nil)async throws -> Result {
+        let (origin,end)=try footprint(point)
+        generation &+= 1
+        let ticket=generation
         let levels=detail.map {$0==base ? [base] : [$0,base]} ?? [base]
         for (rank,level) in levels.enumerated() {
             do {
@@ -65,10 +78,8 @@ public actor SurfaceStream {
         guard generation==ticket else {throw Issue.stale}
     }
     private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64)async throws -> Snapshot {
-        let dem=try TerrainStream.addresses(anchor:anchor,zoom:level.dem,min:origin,max:end,limit:capacity/2)
-        let rgb=try TerrainStream.addresses(anchor:anchor,zoom:level.color,min:origin,max:end,limit:capacity/2)
         var heights=[EarthElevation.Key:TerrariumTile](),image=[TerrainStream.Address:Data]()
-        for key in dem.map({Key(address:$0,layer:.elevation)})+rgb.map({Key(address:$0,layer:.imagery)}) {
+        for key in try keys(origin:origin,end:end,level:level) {
             try check(ticket)
             let bytes:Data
             if let hit=cache[key] {bytes=hit}

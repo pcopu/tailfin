@@ -45,5 +45,11 @@ try {
   assert.deepEqual(JSON.parse(high.stdout),{status:'detail',elevationZoom:1,imageryZoom:1,count:129,elevation:2048,rgba:[180,90,210,255]});
   rmSync(join(directory,'imagery'),{recursive:true});
   assert.equal(check().status,1);
+  const planOut=requireSpawn.spawnSync('swift',['run','--package-path','native','TailfinMetal','--plan-world-surface',directory,'2,179.999'],{cwd:root,encoding:'utf8'});
+  assert.equal(planOut.status,0,planOut.stderr);
+  const plan=JSON.parse(planOut.stdout);
+  assert.deepEqual(plan.base,['elevation/0/0-0.rgb','imagery/0/0-0.rgb']);
+  assert.equal(plan.detail.length,4);
+  assert(plan.detail.includes('imagery/1/0-0.rgb')&&plan.detail.includes('imagery/1/1-0.rgb'));
   console.log('Local RGB seam fixture: detail image absent → real paired base; complete detail → elevation and image at z1; no images → refusal.');
 } finally {rmSync(directory,{recursive:true,force:true});}

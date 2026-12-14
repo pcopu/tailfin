@@ -38,6 +38,17 @@ struct LocalSurfaceInput:Sendable {
         return Self(anchor:anchor,stream:stream,base:base,detail:detail)
     }
 
+    func origin(_ position:SIMD2<Double>?)throws -> SIMD2<Double> {
+        guard let coordinates=position ?? anchor.coordinates(at:anchor.center),
+              let point=anchor.world(latitude:coordinates.x,longitude:coordinates.y)
+        else {throw SurfaceStream.Issue.invalid}
+        return point
+    }
+
+    func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {
+        try await stream.request(at:origin(position),base:base,detail:checkDetail ? detail : nil)
+    }
+
     private static func read(_ file:URL,cap:Int)throws -> Data {
         let info=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard info.isRegularFile==true,info.isSymbolicLink != true,

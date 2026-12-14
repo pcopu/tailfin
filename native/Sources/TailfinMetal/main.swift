@@ -29,7 +29,7 @@ if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--atlas-search" 
     }
 }
 
-if [6,7].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--atlas-check" {
+if [6,7].contains(CommandLine.arguments.count) && ["--atlas-check","--atlas-world-check"].contains(CommandLine.arguments[1]) {
     do {
         let a=try LocalAtlas(file:URL(fileURLWithPath:CommandLine.arguments[2]))
         guard let place=a.destinations.first(where:{$0.id==CommandLine.arguments[4]}),
@@ -37,7 +37,9 @@ if [6,7].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--a
         let rawMode=CommandLine.arguments.count==7 ? CommandLine.arguments[6] : "formation"
         guard let mode=LocalAtlas.Mode(rawValue:rawMode) else {throw LocalAtlas.Issue.invalid}
         let frame=try place.frame(profile,mode:mode)
-        let prepared=try await AtlasDeck.preflight(frame,terrain:URL(fileURLWithPath:CommandLine.arguments[3],isDirectory:true))
+        let directory=URL(fileURLWithPath:CommandLine.arguments[3],isDirectory:true)
+        let prepared=CommandLine.arguments[1]=="--atlas-world-check" ? try await AtlasDeck.preflight(frame,surface:directory)
+            : try await AtlasDeck.preflight(frame,terrain:directory)
         FileHandle.standardOutput.write(try JSONEncoder().encode(prepared.report(frame)))
         print("")
         exit(0)
@@ -57,6 +59,25 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--flight-hub-inv
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
         exit(1)
+    }
+}
+
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-world-surface" {
+    struct Plan:Encodable {let base:[String];let detail:[String]?}
+    do {
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        guard let coordinates=TerrainStart.parse(CommandLine.arguments[3]) else {throw SurfaceStream.Issue.invalid}
+        let point=try input.origin(coordinates)
+        func files(_ level:SurfaceStream.Level) async throws -> [String] {
+            try await input.stream.plan(at:point,level:level).map { key in
+                "\(key.layer.rawValue)/\(key.address.zoom)/\(key.address.x)-\(key.address.y).rgb"
+            }
+        }
+        let base=try await files(input.base),detail:[String]?
+        if let tier=input.detail {detail=try? await files(tier)} else {detail=nil}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Plan(base:base,detail:detail)));print("");exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
     }
 }
 
@@ -1196,20 +1217,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
             }
-            if let worldDirectory {
-                guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
-                      atlasFile==nil,framed==nil,photoID==nil else {throw SurfaceStream.Issue.invalid}
-                let input=try LocalSurfaceInput.open(worldDirectory)
-                guard let location=geographicStart ?? input.anchor.coordinates(at:input.anchor.center)
-                else {throw SurfaceStream.Issue.invalid}
-                guard let point=input.anchor.world(latitude:location.x,longitude:location.y)
-                else {throw SurfaceStream.Issue.invalid}
-                let result=try await input.stream.request(at:point,base:input.base)
-                terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:result.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
-                worldInput=input;worldInitial=result.surface
-            }
             if let atlasFile {
-                guard streamDirectory != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
+                guard streamDirectory != nil || worldDirectory != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       geographicStart==nil,photoID==nil else {throw LocalAtlas.Issue.invalid}
                 let atlas=try LocalAtlas(file:atlasFile)
                 let preferences=try atlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
@@ -1242,6 +1251,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
+            }
+            if let worldDirectory {
+                guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
+                      photoID==nil else {throw SurfaceStream.Issue.invalid}
+                let input=try LocalSurfaceInput.open(worldDirectory)
+                let point=try input.origin(geographicStart)
+                let result:SurfaceStream.Result
+                do {result=try await input.initial(geographicStart)}
+                catch {if atlasFile != nil {throw LocalAtlas.Issue.terrain};throw error}
+                terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:result.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
+                worldInput=input;worldInitial=result.surface
             }
             if geographicStart != nil && streamDirectory == nil && worldDirectory == nil {throw TerrainStream.Issue.configuration}
             if let directory=streamDirectory {

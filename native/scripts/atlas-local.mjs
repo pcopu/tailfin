@@ -59,5 +59,14 @@ try {
     assert.equal(flight.frame.sunElevation,p.direct.sunElevation);
     assert.equal(flight.frame.view.target?.fov,mode==='survey'?p.direct.target.fov:undefined);
   }
+  const paired=join(root,'world');
+  mkdirSync(join(paired,'elevation','0'),{recursive:true});
+  mkdirSync(join(paired,'imagery','0'),{recursive:true});
+  writeFileSync(join(paired,'surface.json'),JSON.stringify({latitude:p.launch.lat,longitude:p.launch.lon,
+    spacing:450,baseDEM:0,baseColor:0}));
+  writeFileSync(join(paired,'elevation','0','0-0.rgb'),tile);
+  assert.match(run('--atlas-world-check',file,paired,p.id,'heavy').stderr,/needs local terrain coverage/);
+  writeFileSync(join(paired,'imagery','0','0-0.rgb'),tile);
+  assert.deepEqual(result('--atlas-world-check',file,paired,p.id,'heavy'),result('--atlas-check',file,terrain,p.id,'heavy'));
   console.log(`322 pinned destinations × 13 locales, ${assertions} exact ranking/filter lists; Lofoten launch and terrain refusal verified, no generated catalog stored.`);
 } finally {rmSync(root,{recursive:true,force:true});}
