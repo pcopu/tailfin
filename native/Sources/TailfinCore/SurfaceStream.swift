@@ -34,6 +34,10 @@ public actor SurfaceStream {
         guard (20...1000).contains(spacing),(9...129).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
         (self.anchor,self.spacing,self.count,self.capacity,self.source)=(anchor,spacing,count,budget,source)
     }
+    /// A transaction can stage different coverage without replacing an actor's admitted snapshot.
+    public func stagingFork()throws->SurfaceStream {
+        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,source:source)
+    }
     public func cancelPending() {generation &+= 1}
     private func footprint(_ point:SIMD2<Double>)throws -> (SIMD2<Double>,SIMD2<Double>) {
         guard point.x.isFinite,point.y.isFinite else {throw Issue.invalid}

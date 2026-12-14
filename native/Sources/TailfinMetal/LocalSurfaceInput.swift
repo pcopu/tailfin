@@ -72,6 +72,11 @@ struct LocalSurfaceInput:Sendable {
         return point
     }
 
+    func stagingFork()async throws->Self {
+        let independent=try await stream.stagingFork()
+        return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache)
+    }
+
     func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {
         try await stream.request(at:origin(position),base:base,detail:checkDetail ? detail : nil)
     }

@@ -406,6 +406,35 @@ if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-live-atlas"
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if [6,7].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-atlas-handoff" {
+    struct Report:Encodable {
+        let oldRemained:Bool,isolated:Bool,replaced:Bool
+        let beforeHeight,afterHeight:Double?
+        let destination:PreparedFlyby.Report?
+    }
+    do {
+        let a=CommandLine.arguments,input=try LocalSurfaceInput.open(URL(fileURLWithPath:a[2],isDirectory:true))
+        guard let start=TerrainStart.parse(a[3]),let frame=FlightPlaceCode.decodeFrame(a[4]),
+              let profile=FlightAirframe(rawValue:a[5]) else {throw LocalAtlas.Issue.invalid}
+        let old=try await input.initial(start).surface,point=try input.origin(start)
+        let staged:LiveAtlasPreflight.Move?
+        if a.last=="--cancelled" {
+            let check=Task {
+                withUnsafeCurrentTask {$0?.cancel()}
+                return try await LiveAtlasPreflight.stage(frame,profile:profile,from:input)
+            }
+            staged=try? await check.value
+        } else {staged=try? await LiveAtlasPreflight.stage(frame,profile:profile,from:input)}
+        let still=await input.stream.current
+        let unchanged=still?.mesh.origin==old.mesh.origin && still?.rgba==old.rgba
+        let destinationPoint=try input.origin(SIMD2(frame.lat,frame.lon))
+        let report=Report(oldRemained:unchanged,isolated:staged.map {$0.staged.stream !== input.stream} ?? true,
+            replaced:staged != nil,beforeHeight:old.mesh.height(at:point),afterHeight:staged?.terrain.surface.mesh.height(at:destinationPoint),
+            destination:staged?.destination.report(frame))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--inspect-airframe-optics" {
     do {
         let a=CommandLine.arguments
@@ -969,11 +998,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
-    private let surfaceInput:LocalSurfaceInput?
+    private var surfaceInput:LocalSurfaceInput?
     private var initialSurface:SurfaceMetal?
     private let terrainPlaceholder:MTLTexture
     private var surface:SurfaceMetal?,oldSurface:SurfaceMetal?,surfaceBlend:SurfaceTransition?,surfaceStart=0.0
     private var worldTask:Task<Void,Never>?,worldStatus=""
+    private var atlasTask:Task<Void,Never>?,atlasSequence=0
     private var mesh: GroundMesh?
     private var initialMesh:GroundMesh?
     private var initialSamples:MTLBuffer?
@@ -1396,7 +1426,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
               let plan=try? FlightAlbum.revisit(photo,anchor:anchor,mesh:mesh,aircraft:profile)
         else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
         course=nil;shutter.cancel();thunder=FlightThunder.Clock();lightningCell=nil;flightSound?.clearThunder(stop:true)
-        resetGeneration+=1
+        resetGeneration+=1;atlasTask?.cancel()
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
         weather=plan.weather;daylight=plan.daylight
         flybySun=plan.conditions.map {SIMD2($0.sunElevation,$0.sunAzimuth)}
@@ -1409,29 +1439,56 @@ private final class FlightView: MTKView, MTKViewDelegate {
         return true
     }
 
-    /// Modal caller owns pause/key restoration. No provider is opened or
-    /// terrain buffer replaced; the existing scene survives a no-coverage choice.
+    /// A current-window choice is immediate. Otherwise stage only the existing local source;
+    /// keep the old flight running and swap terrain and pose together on success.
     private func openLiveAtlas()throws {
-        guard let flightAtlas,let anchor=geoAnchor else {throw LocalAtlas.Issue.terrain}
+        guard let flightAtlas,let anchor=surfaceInput?.anchor ?? geoAnchor else {throw LocalAtlas.Issue.terrain}
         let state=try flightAtlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
         guard let (place,mode)=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState) else {return}
         if let file=flightAtlasState {
             // The original remembers a selected place even if the later scene load fails.
             var latest=try AtlasPreferences.load(file);latest.remember(place.id);try latest.write(file)
         }
-        guard let mesh else {throw LocalAtlas.Issue.terrain}
         let frame=try place.frame(profile,mode:mode)
-        let destination=try LiveAtlasPreflight.prepare(frame,profile:profile,anchor:anchor,mesh:mesh)
+        atlasTask?.cancel();atlasTask=nil;atlasSequence+=1
+        if let mesh,let destination=try? LiveAtlasPreflight.prepare(frame,profile:profile,anchor:anchor,mesh:mesh) {
+            installAtlas(destination,label:place.label,mode:mode,admitted:nil)
+            return
+        }
+        guard let input=surfaceInput else {throw LocalAtlas.Issue.terrain}
+        let sequence=atlasSequence,generation=resetGeneration,profile=self.profile,label=place.label
+        photoStatus="\nLoading "+label+" from local terrain · current flight unchanged"
+        atlasTask=Task { [weak self] in
+            defer { if self?.atlasSequence==sequence {self?.atlasTask=nil} }
+            do {
+                let move=try await LiveAtlasPreflight.stage(frame,profile:profile,from:input)
+                guard let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled,let gpu=self.device else {return}
+                let uploaded=try SurfaceMetal(move.terrain.surface,gpu:gpu)
+                self.installAtlas(move.destination,label:label,mode:mode,admitted:(move.staged,uploaded))
+            } catch {
+                if let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled {
+                    self.photoStatus="\nCan't fly to "+label+": local data does not cover the launch and framing target"
+                }
+            }
+        }
+    }
+
+    private func installAtlas(_ destination:PreparedFlyby,label:String,mode:LocalAtlas.Mode,
+                              admitted:(LocalSurfaceInput,SurfaceMetal)?) {
         course=nil;courseStart=nil;shutter.cancel();precipitation.resetMotion()
         rainWeather=nil;rainLocalCloud=0;thunder=FlightThunder.Clock();lightningCell=nil
         flightSound?.clearThunder(stop:true)
         worldTask?.cancel();streamTask?.cancel();resetGeneration+=1
+        if let (provider,installed)=admitted {
+            surfaceInput=provider;surface=installed;mesh=installed.snapshot.mesh;samples=installed.heights
+            oldSurface=nil;surfaceBlend=nil
+        }
         openingFlyby=destination;initialMesh=mesh;initialSamples=samples;initialSurface=surface
         weatherTravel = .zero;nextStreamRequest=0;terrainIssue=false
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
-        invalidateLayerHistory=true;harborRenderer?.invalidate()
+        invalidateLayerHistory=true;harborRenderer?.invalidate();keys.removeAll()
         applyFlyby(destination)
-        photoStatus="\n"+place.label+" · "+mode.rawValue+" · local terrain"
+        photoStatus="\n"+label+" · "+mode.rawValue+" · local terrain"
     }
 
     private func geographicSubject()->FlightAlbum.Conditions.Subject? {
@@ -1461,7 +1518,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             _=flightSound.changeRadioVolume(0.55)
         }
         flight=startingFlight;weather=startingWeather;daylight = .midday
-        resetGeneration+=1;mesh=initialMesh;samples=initialSamples
+        resetGeneration+=1;atlasTask?.cancel();mesh=initialMesh;samples=initialSamples
         worldTask?.cancel()
         surface=initialSurface;oldSurface=nil;surfaceBlend=nil
         terrainIssue=false;nextStreamRequest=0

@@ -38,6 +38,6 @@ try {
   failure(check('35,-83',valid,'light'));
   assert.equal(report(...check(around,valid,'light')).canonicalCode,valid);
   const main=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
-  assert(main.indexOf('let destination=try LiveAtlasPreflight.prepare')<main.indexOf('openingFlyby=destination'));
+  assert(main.indexOf('let destination=try? LiveAtlasPreflight.prepare')<main.indexOf('openingFlyby=destination'));
   console.log('Live Atlas: both aircraft × all three pinned Lofoten approaches, exact framed restore, rejects uncovered aircraft or subject and profile mismatch without changing the active flight.');
 }finally{rmSync(root,{recursive:true,force:true});}

@@ -13,3 +13,23 @@ enum LiveAtlasPreflight {
         return plan
     }
 }
+
+extension LiveAtlasPreflight {
+    struct Move:Sendable {
+        let destination:PreparedFlyby
+        let terrain:SurfaceStream.Result
+        let staged:LocalSurfaceInput
+    }
+    /// A distant region is staged from the same user-supplied provider in an independent actor.
+    /// No missing data may replace the displayed terrain or change the flight.
+    static func stage(_ frame:FlightPlaceCode.Frame,profile:FlightAirframe,from input:LocalSurfaceInput)async throws->Move {
+        guard frame.airframe==profile else {throw LocalAtlas.Issue.invalid}
+        try Task.checkCancellation()
+        let staged=try await input.stagingFork()
+        let terrain=try await staged.initial(SIMD2(frame.lat,frame.lon),checkDetail:true)
+        try Task.checkCancellation()
+        guard terrain.status != .retained else {throw LocalAtlas.Issue.terrain}
+        let destination=try prepare(frame,profile:profile,anchor:staged.anchor,mesh:terrain.surface.mesh)
+        return Move(destination:destination,terrain:terrain,staged:staged)
+    }
+}
