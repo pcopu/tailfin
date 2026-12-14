@@ -151,3 +151,56 @@ assert(swiftCloud.subarray(0,base.length).equals(Buffer.from(base)));
 assert(swiftCloud.subarray(base.length,base.length+map.length).equals(Buffer.from(map)));
 assert(swiftCloud.subarray(base.length+map.length).equals(Buffer.from(detail)));
 console.log(base.length+' base-noise, '+map.length+' weather-map, '+detail.length+' curl-detail bytes match exactly.');
+
+// Evaluate the actual upstream TSL graph on numbers instead of a GPU builder.
+// The fake node never implements cloud math; it supplies its scalar/vector
+// operations and the decoded repeat-linear UNORM sampler used by the graph.
+class N {
+  constructor(a){ this.v=a; }
+  zip(y,f){const b=node(y).v;return new N(Array.from({length:Math.max(this.v.length,b.length)},(_,i)=>f(this.v[i%this.v.length],b[i%b.length])));}
+  add(v){return this.zip(v,(x,y)=>x+y);}
+  sub(v){return this.zip(v,(x,y)=>x-y);}
+  mul(v){return this.zip(v,(x,y)=>x*y);}
+  div(v){return this.zip(v,(x,y)=>x/y);}
+  oneMinus(){return this.zip(1,(x,y)=>y-x);}
+  toConst(){return this;}
+}
+for(const [name,i] of Object.entries({x:0,y:1,z:2,w:3,r:0,g:1,b:2,a:3}))Object.defineProperty(N.prototype,name,{get(){return node(this.v[i]);}});
+Object.defineProperty(N.prototype,'xz',{get(){return new N([this.v[0],this.v[2]]);}});
+Object.defineProperty(N.prototype,'gba',{get(){return new N(this.v.slice(1));}});
+const node=v=>v instanceof N?v:new N([v]);
+const vector=(...v)=>new N(v.flatMap(x=>node(x).v));
+const unary=fn=>v=>new N(node(v).v.map(fn));
+const mixNode=(a,b,t)=>node(a).add(node(b).sub(a).mul(t));
+const clampNode=(x,a,b)=>node(x).zip(a,Math.max).zip(b,Math.min);
+const smoothNode=(a,b,x)=>{const t=clampNode(node(x).sub(a).div(node(b).sub(a)),0,1);return t.mul(t).mul(node(3).sub(t.mul(2)));};
+const dtNode=(a,b)=>node(node(a).mul(b).v.reduce((x,y)=>x+y,0));
+const sampleTexture=(tex,p)=>{
+  const coords=node(p).v.map(t=>{const q=(t-Math.floor(t))*tex.size-0.5,k=Math.floor(q);return [(k+tex.size)%tex.size,(k+tex.size+1)%tex.size,q-k];});
+  const get=(x,y,z=0)=>new N(Array.from(tex.bytes.subarray(4*((z*tex.size+y)*tex.size+x),4*((z*tex.size+y)*tex.size+x)+4),v=>v/255));
+  const [x,y,z]=coords, layer=k=>mixNode(mixNode(get(x[0],y[0],k),get(x[1],y[0],k),x[2]),mixNode(get(x[0],y[1],k),get(x[1],y[1],k),x[2]),y[2]);
+  return z ? mixNode(layer(z[0]),layer(z[1]),z[2]) : layer(0);
+};
+const originalField=new Function('env',`const {N,node,vector,unary,mixNode,clampNode,smoothNode,dtNode,sampleTexture}=env;
+const float=node, vec2=vector, vec3=vector, vec4=vector, Fn=f=>(...args)=>f(args),
+  cos=unary(Math.cos),sin=unary(Math.sin),length=v=>node(Math.hypot(...node(v).v)),dot=dtNode,clamp=clampNode,
+  max=(a,b)=>node(a).zip(b,Math.max),min=(a,b)=>node(a).zip(b,Math.min),
+  mix=mixNode,pow=(a,b)=>node(a).zip(b,Math.pow),smoothstep=smoothNode,
+  textureLevel=sampleTexture,texture3DLevel=sampleTexture;
+const CLOUD_CLUSTER_SCALE=2.15,CLOUD_GOLDEN_INV=.6180339,CLOUD_ROT37_COS=.7986355,CLOUD_ROT37_SIN=.601815,
+  CLOUD_ROT58_COS=.5299193,CLOUD_ROT58_SIN=-.8480481,INV_WEATHER_WORLD_SPAN=1/64000;
+`+strip(noImports(read('src/atmosphere/cloud-density-shader.ts')))+';return createCloudField')
+  ({N,node,vector,unary,mixNode,clampNode,smoothNode,dtNode,sampleTexture});
+const fieldExpected=[];
+for(const id of ids){
+  const s=generated.styles[id];
+  for(let i=0;i<48;i++){
+    const field=originalField({uCloudBase:node(s[0]),uCloudTop:node(s[1]),uStormDarkening:node(s[7]),
+      uOvercastMix:node(s[6]),uHeroClearance:node(s[15]),uImcCoreStrength:node(s[18]),
+      uHeroClearPos:vector(1000,-700),uCloudCoverage:node(0.05+0.88*(i%13)/12),
+      noise3DTexture:{bytes:base,size:96},weatherTexture:{bytes:map,size:256}});
+    fieldExpected.push(...field(vector(i*1919-34100,1700+i*937%14900,i*(-1711)+27800)).v);
+  }
+}
+const fieldActual=JSON.parse(execFileSync('swift',['run','-c','release','--package-path','native','TailfinReplay','--cloud-field'],{cwd:root,encoding:'utf8'}));
+console.log(fieldExpected.length+' cloud field components, delta '+close(fieldActual,fieldExpected,1e-11));

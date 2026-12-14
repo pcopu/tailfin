@@ -233,3 +233,16 @@ if CommandLine.arguments.contains("--cloud-texture-bytes") {
     FileHandle.standardOutput.write(Data(CloudTextures.weatherRGBA()))
     FileHandle.standardOutput.write(Data(CloudTextures.detailRGBA()))
 }
+
+if CommandLine.arguments.contains("--cloud-field") {
+    let field=CloudField()
+    let values=Weather.allCases.flatMap { weather in
+        (0..<48).flatMap { i -> [Double] in
+            let n=Double(i)
+            let p=SIMD3(n*1919-34100,1700+Double(i*937%14900),n*(-1711)+27800)
+            let result=field.sample(p,style:weather.style,coverage:0.05+0.88*Double(i%13)/12,hero:SIMD2(1000,-700))
+            return [result.x,result.y,result.z,result.w]
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(values))
+}
