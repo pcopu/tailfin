@@ -1,6 +1,35 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--course-replay" {
+    struct Replay:Decodable {
+        struct Sample:Decodable {let dt:Double;let position:TimedCourse.Position}
+        let course:TimedCourse.Configuration
+        let start:TimedCourse.Position
+        let samples:[Sample]
+    }
+    do {
+        let url=URL(fileURLWithPath:CommandLine.arguments[2])
+        let info=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,(1...524288).contains(info.fileSize ?? 0) else {throw TimedCourse.Issue.invalid}
+        let reader=try FileHandle(forReadingFrom:url)
+        defer {try? reader.close()}
+        let data=try reader.read(upToCount:524289) ?? Data()
+        guard data.count<=524288 else {throw TimedCourse.Issue.invalid}
+        let input=try JSONDecoder().decode(Replay.self,from:data)
+        guard input.samples.count<=4096 else {throw TimedCourse.Issue.invalid}
+        var course=try TimedCourse(configuration:input.course,start:input.start)
+        var report=[course.status]
+        for sample in input.samples {
+            try course.step(seconds:sample.dt,position:sample.position)
+            report.append(course.status)
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));print("");exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--showcase-plan" {
     struct Report:Encodable {let initialShot,fps:Int;let duration:Double;let frames:[ShowcasePlan.Frame]}
     do {
@@ -534,6 +563,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var keys = Set<String>()
     private var paused=false, showControls=true
     private let geoAnchor:GeoAnchor?
+    private var courseStart:TimedCourse?,course:TimedCourse?
+    fileprivate func startCourse(_ configuration:TimedCourse.Configuration)throws {
+        guard let position=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z)) else {throw TimedCourse.Issue.invalid}
+        let opening=try TimedCourse(configuration:configuration,start:.init(lat:position.x,lon:position.y))
+        courseStart=opening;course=opening
+    }
     private let openingFlyby:PreparedFlyby?
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let flightSound:FlightAudioMetal?
@@ -787,7 +822,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case .showControls: showControls=true;controls.isHidden=false
         case .fullscreen: window?.toggleFullScreen(nil)
         case .reset:
-            resetFlight()
+            resetFlight();course=courseStart
         }
     }
 
@@ -803,6 +838,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let anchor=geoAnchor,let mesh,
               let plan=try? FlightAlbum.revisit(photo,anchor:anchor,mesh:mesh,aircraft:profile)
         else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
+        course=nil
         resetGeneration+=1
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
         weather=plan.weather;daylight=plan.daylight
@@ -961,6 +997,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                 return a ?? b
                             })
                     })
+        }
+        if dt>0,!waitingForTerrain,course?.status.phase=="running",
+           let position=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z)) {
+            do {try course?.step(seconds:dt,position:.init(lat:position.x,lon:position.y))}
+            catch {course=nil}
         }
         let cockpit = camera.mode == .cockpit
         let body=SIMD3<Float>(flight.position)
@@ -1152,7 +1193,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } ?? ""
         let d=flight.instruments
         let warning=(d.stallWarning ? " · STALL" : "")+(paused ? " · PAUSED" : "")
-        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)"
+        let courseHUD=course.map { c in
+            let t=String(format:"%.2f",c.status.elapsedSeconds)
+            return "\nCourse \(c.status.phase) · \(c.status.completed)/\(c.status.total) gates · \(t)s"
+        } ?? ""
+        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
     }
 }
 
@@ -1176,10 +1221,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var renderingRequested:Bool?,controlRig=false
+            var courseConfiguration:TimedCourse.Configuration?
             var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--timed-course" where courseConfiguration == nil:
+                    courseConfiguration=try TimedCourse.Configuration.read(url)
                 case "--renderer" where renderingRequested == nil:
                     guard let requested=LiveHDRPolicy.wantsExperimental(args[i+1]) else {throw CloudRenderGraph.Issue.layout}
                     renderingRequested=requested
@@ -1340,6 +1388,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial)
+            if let courseConfiguration {
+                guard terrain != nil,chosenPhoto == nil else {throw TimedCourse.Issue.invalid}
+                try view.startCourse(courseConfiguration)
+            }
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             if let radioStation,let sound {view.showRadio(sound.selectStation(radioStation))}
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
