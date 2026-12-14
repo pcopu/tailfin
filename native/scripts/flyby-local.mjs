@@ -25,6 +25,7 @@ try {
   assert.equal(accepted.status,0,accepted.stderr);
   const report=JSON.parse(accepted.stdout);
   assert.equal(report.canonicalCode,example);
+  assert.equal(report.liveShareCode,example+';elev=2000');
   assert.deepEqual(report.position,[0,6000,0]);
   assert.equal(report.yaw,-Math.PI);
   assert.deepEqual({

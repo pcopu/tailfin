@@ -330,7 +330,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ copy location code (local real-world terrain only)\nWith album enabled: K photo · O open folder · V revisit latest")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · O open folder · V revisit latest")
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -488,10 +488,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             // J copies only the current location code; no image or network action.
             if event.keyCode==38,let anchor=geoAnchor,
-               let point=anchor.coordinates(at:SIMD2(flight.position.x,flight.position.z)),
-               let code=FlightPlaceCode.encode(point) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(code,forType:.string)
+               let point=anchor.coordinates(at:SIMD2(flight.position.x,flight.position.z)) {
+                let code:String?
+                if event.modifierFlags.contains(.shift) {
+                    code=FlightPlaceCode.share(location:point,altitude:flight.position.y,heading:flight.instruments.headingDegrees,
+                                               airframe:profile,weather:weather,coverage:flybyCoverage ?? 0.51,
+                                               sun:flybySun ?? daylight.anglesDegrees,camera:camera,target:geographicSubject())
+                } else {code=FlightPlaceCode.encode(point)}
+                if let code {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code,forType:.string)
+                }
                 return
             }
             if event.keyCode==33 {flight.selectAltitude(flight.selectedAltitude-1000);return}
@@ -546,6 +553,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
         return true
     }
 
+    private func geographicSubject()->FlightAlbum.Conditions.Subject? {
+        surveySubject.flatMap { subject in
+            geoAnchor?.coordinates(at:subject.point).map {
+                FlightAlbum.Conditions.Subject(location:$0,fov:subject.fov,elevation:subject.elevation)
+            }
+        }
+    }
     private func applyFlyby(_ flyby:PreparedFlyby) {
         flight=FixedWing(tuning:profile.tuning,position:flyby.position,yaw:flyby.yaw,altitude:flyby.position.y)
         weather=flyby.weather;flybyCoverage=flyby.coverage;flybySun=flyby.sun
@@ -722,12 +736,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if photographRequested,let album {
             photographRequested=false
             let location=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))
-            let subject=surveySubject.flatMap { subject in
-                geoAnchor?.coordinates(at:subject.point).map {
-                    FlightAlbum.Conditions.Subject(location:$0,fov:subject.fov,elevation:subject.elevation)
-                }
-            }
-            let conditions=FlightAlbum.Conditions(sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,subject:subject)
+            let conditions=FlightAlbum.Conditions(sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,
+                                                 subject:geographicSubject())
             let frame=FlightAlbum.Frame(location:location,altM:flight.position.y,headingDeg:flight.instruments.headingDegrees,
                                         aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved,conditions:conditions)
             photographInFlight=true

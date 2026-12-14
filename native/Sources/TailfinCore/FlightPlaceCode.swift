@@ -52,6 +52,28 @@ public enum FlightPlaceCode {
         public var airframe:FlightAirframe {aircraft=="sr22t" ? .light : .heavy}
     }
 
+    /// Build a bounded share from actual local flight state, without sending it.
+    public static func share(location:SIMD2<Double>,altitude:Double,heading:Double,airframe:FlightAirframe,
+                             weather:Weather,coverage:Double,sun:SIMD2<Double>,camera:CameraInput,
+                             target:FlightAlbum.Conditions.Subject?=nil)->String? {
+        guard (-85...85).contains(location.x),(-180...180).contains(location.y),altitude.isFinite,
+              (0...360).contains(heading),(0.05...0.95).contains(coverage),
+              (-12...65).contains(sun.x),(0...360).contains(sun.y),camera.saved.valid(for:camera.mode)
+        else {return nil}
+        var fixedTarget:Frame.Orbit.Target?
+        if let target,(camera.mode == .survey || camera.mode == .formation) {
+            guard target.valid,let start=GeoAnchor(latitude:location.x,longitude:location.y),
+                  let p=start.world(latitude:target.latitude,longitude:target.longitude),
+                  hypot(p.x,p.y)<=250_000 else {return nil}
+            fixedTarget=Frame.Orbit.Target(x:p.x,z:p.y,fov:target.fov,elevation:target.elevation)
+        }
+        let orbit=Frame.Orbit(yaw:camera.saved.yaw,pitch:camera.saved.pitch,zoom:camera.saved.zoom,target:fixedTarget)
+        let frame=Frame(lat:location.x,lon:location.y,altM:max(4000,min(12000,altitude)),headingDeg:heading,
+                        aircraft:airframe == .light ? "sr22t" : "a350-1000",shotId:camera.mode.rawValue,weather:weather.rawValue,
+                        cloudCoverage:coverage,sunElevation:sun.x,sunAzimuth:sun.y,view:orbit)
+        return encodeFrame(frame)
+    }
+
     /// Pasted links are data only, not browser or geocoding actions.
     private static func fields(_ raw:String)->[String:String]? {
         guard raw.utf16.count<=2048 else {return nil}
