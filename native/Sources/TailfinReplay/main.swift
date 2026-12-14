@@ -8,7 +8,7 @@ let values = times.map(Atmosphere.flightTimeStep)
     + times.flatMap { t in phases.map { Atmosphere.turbulence(seconds: t, phase: $0) } }
     + climbs.map(Atmosphere.climbThrottleOffset)
     + Weather.allCases.map(\.turbulenceScale)
-if !CommandLine.arguments.contains("--lateral") {
+if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }
 
@@ -29,4 +29,21 @@ if CommandLine.arguments.contains("--lateral") {
                        control.rollRate, control.aileron, control.rudder])
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(states))
+}
+
+if CommandLine.arguments.contains("--render-inputs") {
+    struct Report: Encodable {
+        var styles: [String:[Double]]
+        var light: [String:[Double]]
+        var noise: [UInt32]
+    }
+    let styles=Dictionary(uniqueKeysWithValues:Weather.allCases.map { key in
+        (key.rawValue,Mirror(reflecting:key.style).children.map { $0.value as! Double })
+    })
+    let light=Dictionary(uniqueKeysWithValues:Daylight.allCases.map { key in
+        (key.rawValue,[key.anglesDegrees.x,key.anglesDegrees.y])
+    })
+    let params: [(Int,Int,UInt32)] = [(8,1,0),(12,3,1234),(19,7,4294967295),(32,6,42)]
+    let noise=params.flatMap { CloudNoise.worley(size:$0.0,period:$0.1,seed:$0.2) }.map(\.bitPattern)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Report(styles:styles,light:light,noise:noise)))
 }

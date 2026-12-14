@@ -21,6 +21,12 @@ been compiled against the Apple SDK or exercised on an Apple GPU.
 
 ## Verified in the cloud
 
+Run `node native/scripts/replay-parity.mjs` from the repository root to
+compare the Swift executable with the upstream TypeScript atmosphere,
+lateral control, weather, daylight, and cloud-noise implementations.
+This needs Node 22.22+ with type stripping and Swift 5.9+.
+
+
 `swift run --package-path native TailfinReplay` prints the deterministic
 atmosphere replay; add `-- --lateral` for the lateral replay. The Swift package
 builds on the cloud host, and the macOS source parses for arm64. Native AppKit
