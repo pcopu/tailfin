@@ -123,3 +123,7 @@ Shanghai Tower, Oriental Pearl Tower and Sydney Opera House are wired to local t
 ### Buffered building seams
 
 When OpenMapTiles has the complete buffered footprint on both sides of a seam, the native terrain window draws it once, using a half-open midpoint owner. The offline fixture verifies the complete geometry and outward normals across the boundary against the original geometry builder, and checks that the non-owning tile does not duplicate it. This is not a stitcher for clipped polygon fragments.
+
+### Experimental mapped city shadows
+
+Use `--city-shadows experimental` with local `--world-surface` and vector tiles. The source-height atlas projects admitted building/landmark triangles along the current sun and applies the pinned four taps, receiver heights and feathering to direct terrain and facade light. It is disabled during surface transitions and not supported with experimental curved ocean/cascades. The Dot executed 216 original projection/attenuation states exactly. The Metal pass and appearance are not hardware-verified; this initial version redraws the atlas, and does not implement reflection, city skirt, native cadence caching, curved-Earth city shadows or cloud/bridge water interactions.

@@ -21,7 +21,7 @@ enum VectorFacadeMetal {
     float3 city_srgb(float3 rgb) {
         return select(pow((rgb+.055f)/1.055f,float3(2.4f)),rgb/12.92f,rgb<=.04045f);
     }
-    float3 city_facade(float3 local, float3 normal, float4 m, float2 center, float3 sunDir) {
+    float3 city_facade(float3 local, float3 normal, float4 m, float2 center, float3 sunDir,float shadow) {
         bool tagged=m.x<0.f, equipment=m.z==3.f;
         float seed=tagged ? city_hash(floor(center)):fract(m.x);
         float3 paint=city_paint(tagged ? -m.x-1.f:0.f);
@@ -51,7 +51,7 @@ enum VectorFacadeMetal {
         float3 membrane=mix(city_srgb(city_paint(float(0x686663))),city_srgb(city_paint(float(0xc1bfb5))),fract(seed*54.9f));
         float3 top=mix(stone,membrane,.75f)*(city_noise(local.xz*.11f+seed*34.f)*.68f+.66f);
         float3 face=equipment ? patina*.79f:mix(albedo,top,roof);
-        float bounce=mix(.21f,.96f,relative),direct=max(dot(normal,sunDir),0.f);
+        float bounce=mix(.21f,.96f,relative),direct=max(dot(normal,sunDir),0.f)*shadow;
         float3 lit=face*(float3(.56f,.65f,.77f)*bounce*(roof*.36f+.50f)+float3(1.f,.92f,.79f)*direct);
         if (!equipment) {
             float dusk=1.f-smoothstep(-.126f,.03f,sunDir.y);

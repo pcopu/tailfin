@@ -1584,6 +1584,24 @@ if CommandLine.arguments==[CommandLine.arguments[0],"--check-vector-shore-distan
     } catch {FileHandle.standardError.write(Data("Invalid shoreline fixture.\n".utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst()==["--check-city-shadows"] {
+    struct Input:Decodable {let focus,sun,point,depths:[Double];let visible,caster:Bool}
+    do {
+        let bytes=try FileHandle.standardInput.readToEnd() ?? Data()
+        guard bytes.count<=128*1024 else {exit(1)}
+        let samples=try JSONDecoder().decode([Input].self,from:bytes).map { p -> [Double] in
+            guard p.focus.count==3,p.sun.count==3,p.point.count==3,p.depths.count==4,
+                  let projection=CityShadowProjection(focus:SIMD3(p.focus[0],p.focus[1],p.focus[2]),
+                    sun:SIMD3(p.sun[0],p.sun[1],p.sun[2]),terrainVisible:p.visible,hasCaster:p.caster)
+            else {return []}
+            let pt=SIMD3(p.point[0],p.point[1],p.point[2]),uv=projection.uv(pt)
+            let depths=SIMD4(p.depths[0],p.depths[1],p.depths[2],p.depths[3])
+            return [projection.origin.x,projection.origin.y,projection.origin.z,projection.incline.x,projection.incline.y,
+                uv.x,uv.y,projection.visibility(uv:uv,height:pt.y,depths:depths),projection.active ? 1:0]
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(samples));exit(0)
+    } catch {exit(1)}
+}
 if CommandLine.arguments.contains("--surface-detail-profiles") {
     let altitudes=[1000.0,4500,4500.01,6500,6500.01,15000]
     let widths=[0.0,520,520.01,1070,1070.01,2120,2120.01,3970,3970.01,1e9]
