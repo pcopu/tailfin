@@ -19,6 +19,13 @@ public enum LightningChannel {
     public struct Vertex:Sendable {
         public let corner,profile:SIMD4<Float>
     }
+    public struct Light:Encodable,Sendable {
+        public let intensity,energy:Double
+    }
+    public static func visual(_ flash:FlightThunder.Flash,enabled:Bool,reduced:Bool)->Light {
+        Light(intensity:enabled ? (reduced ? flash.soft : flash.intensity) : 0,
+              energy:enabled && !reduced ? flash.channel : 0)
+    }
     public static let capacity=4200
     private static func magnitude(_ p:SIMD3<Double>)->Double {sqrt(p.x*p.x+p.y*p.y+p.z*p.z)}
     private static func unit(_ p:SIMD3<Double>)->SIMD3<Double> {

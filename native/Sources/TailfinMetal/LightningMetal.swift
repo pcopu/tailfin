@@ -8,8 +8,8 @@ import TailfinCore
         let flash:FlightThunder.Flash
         let reduced,imc:Bool
         let density:(SIMD3<Double>)->Double
-        var intensity:Double {reduced ? flash.soft : flash.intensity}
-        var energy:Double {reduced ? 0 : flash.channel}
+        var intensity:Double {LightningChannel.visual(flash,enabled:true,reduced:reduced).intensity}
+        var energy:Double {LightningChannel.visual(flash,enabled:true,reduced:reduced).energy}
     }
     private struct Uniforms {
         var eyeAndIntensity,rightAndLensX,upAndLensY,forwardAndEnergy,center:SIMD4<Float>

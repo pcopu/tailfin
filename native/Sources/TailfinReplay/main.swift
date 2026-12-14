@@ -154,6 +154,20 @@ if CommandLine.arguments.contains("--lightning-channel") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(runs));exit(0)
 }
 
+if CommandLine.arguments.contains("--lightning-visual-policy") {
+    var rows=[[Double]]()
+    for step in 0..<750 {
+        let t=FlightThunder.flash(Double(step)/144+2)
+        for active in [false,true] {
+            for reduced in [false,true] {
+                let v=LightningChannel.visual(t,enabled:active,reduced:reduced)
+                rows.append([t.intensity,t.channel,t.soft,active ? 1 : 0,reduced ? 1 : 0,v.intensity,v.energy])
+            }
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

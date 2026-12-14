@@ -10,9 +10,10 @@ public struct FlightHandling:Codable,Sendable,Equatable {
     }
     public var turnResponse:Response
     public var autoLevel:Bool
+    public var reduceFlashes:Bool?
     private let version:Int
-    public init(turnResponse:Response = .standard,autoLevel:Bool=true) {
-        self.turnResponse=turnResponse;self.autoLevel=autoLevel;version=1
+    public init(turnResponse:Response = .standard,autoLevel:Bool=true,reduceFlashes:Bool?=nil) {
+        self.turnResponse=turnResponse;self.autoLevel=autoLevel;self.reduceFlashes=reduceFlashes;version=1
     }
     public enum Issue:LocalizedError {
         case invalid
@@ -27,11 +28,12 @@ public struct FlightHandling:Codable,Sendable,Equatable {
             init?(intValue:Int){return nil}
         }
         let any=try decoder.container(keyedBy:Key.self)
-        guard Set(any.allKeys.map(\.stringValue)).isSubset(of:["turnResponse","autoLevel","version"]) else {throw Issue.invalid}
+        guard Set(any.allKeys.map(\.stringValue)).isSubset(of:["turnResponse","autoLevel","reduceFlashes","version"]) else {throw Issue.invalid}
         let c=try decoder.container(keyedBy:CodingKeys.self)
         if c.contains(.version),try c.decode(Int.self,forKey:.version) != 1 {throw Issue.invalid}
         self.init(turnResponse:(try? c.decode(Response.self,forKey:.turnResponse)) ?? .standard,
-                  autoLevel:(try? c.decode(Bool.self,forKey:.autoLevel)) ?? true)
+                  autoLevel:(try? c.decode(Bool.self,forKey:.autoLevel)) ?? true,
+                  reduceFlashes:try? c.decode(Bool.self,forKey:.reduceFlashes))
     }
 
     public static func load(_ file:URL)throws -> Self {

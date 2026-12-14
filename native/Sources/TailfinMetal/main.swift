@@ -36,14 +36,22 @@ if ["--landmark-flyby-plan","--landmark-flyby-check"].contains(CommandLine.argum
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
-if [3,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--handling-local" {
+if [3,5,6].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--handling-local" {
     do {
         let a=CommandLine.arguments,url=URL(fileURLWithPath:a[2])
         var handling=try FlightHandling.load(url)
-        if a.count==5 {
+        if a.count>=5 {
             guard let mode=FlightHandling.Response(rawValue:a[3]),["true","false"].contains(a[4])
             else {throw FlightHandling.Issue.invalid}
-            handling=FlightHandling(turnResponse:mode,autoLevel:a[4]=="true")
+            handling.turnResponse=mode;handling.autoLevel=a[4]=="true"
+            if a.count==6 {
+                switch a[5] {
+                case "true":handling.reduceFlashes=true
+                case "false":handling.reduceFlashes=false
+                case "auto":handling.reduceFlashes=nil
+                default:throw FlightHandling.Issue.invalid
+                }
+            }
             try handling.save(url)
         }
         FileHandle.standardOutput.write(try JSONEncoder().encode(handling));print("");exit(0)
@@ -680,7 +688,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let flightSound:FlightAudioMetal?
     private var thunder=FlightThunder.Clock()
-    private let stormVisual,reducedFlashes:Bool
+    private let stormVisual:Bool
+    fileprivate var flashOverride:Bool?
+    private var reducedFlashes:Bool {
+        flashOverride ?? handling.reduceFlashes ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
     private var lightningCell:LightningChannel.Cell?
     private let album:FlightAlbum?
     private var photographRequested=false,photographInFlight=false
@@ -704,9 +716,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool=true) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil) throws {
         self.terrainStream=terrainStream
-        self.stormVisual=stormVisual;self.reducedFlashes=reducedFlashes
+        self.stormVisual=stormVisual;flashOverride=reducedFlashes
         surfaceInput=worldInput
         let world=try worldInitial.map {try SurfaceMetal($0,gpu:gpu)}
         initialSurface=world;surface=world
@@ -926,10 +938,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if event.keyCode==16 {
                 let wasPaused=paused;paused=true;keys.removeAll()
                 defer {paused=wasPaused;last=nil}
-                if let selection=FlightHandlingPanel.choose(handling,persistent:handlingURL != nil) {
+                var current=handling
+                if let flashOverride {current.reduceFlashes=flashOverride}
+                if let selection=FlightHandlingPanel.choose(current,persistent:handlingURL != nil,experimentalLightning:stormVisual) {
                     do {
                         if let handlingURL {try selection.save(handlingURL)}
-                        handling=selection
+                        handling=selection;flashOverride=nil
                     } catch {photoStatus="\nHandling not saved: "+error.localizedDescription}
                 }
                 return
@@ -1671,7 +1685,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes)
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
             }
