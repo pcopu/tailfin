@@ -160,3 +160,32 @@ if CommandLine.arguments.contains("--terrain-peak") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(cases))
 }
+
+if CommandLine.arguments.contains("--flight-parity") {
+    let ground:(Double,Double)->Double={ x,z in 2990+0.008*x-0.013*z }
+    let terrainPeak:(Double,Double,Double)->Double={x,z,yaw in
+        TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:{p in ground(p.x,p.y)})
+    }
+    var rows=[[Double]]()
+    for craft in FlightAirframe.allCases {
+        var wing=FixedWing(tuning:craft.tuning,position:SIMD3(0,5000,0),yaw:-1.1,altitude:5000,autopilot:true)
+        for i in 0..<720 {
+            let n=Double(i)
+            if i==170 { wing.setFlaps(1) }
+            if i==460 { wing.setFlaps(0) }
+            if i==332 { wing.setAutopilot(true) }
+            if i==355 { wing.selectAltitude(6000) }
+            let weather:Weather=i<360 ? .skyClear : .thunderstorm
+            wing.step(.init(dt:i%53==0 ? 0 : (i%31==0 ? 0.12 : 1/60),elapsed:n/60,weather:weather,
+                            inCloud:i<360 ? 0 : 0.8,roll:(120..<200).contains(i) ? 0.3 : 0,
+                            rudder:(235..<275).contains(i) ? -0.5 : 0,
+                            throttle:(200..<320).contains(i) ? 0.21 : 0, level:i==300),
+                      ground:ground,surroundingPeak:terrainPeak)
+            let d=wing.instruments
+            rows.append([wing.position.x,wing.position.y,wing.position.z,wing.velocity.x,wing.velocity.y,
+                wing.velocity.z,wing.yaw,wing.pitch,wing.bank,wing.elevator,d.load,d.flaps,d.rpm,
+                d.throttle,d.indicatedKnots,wing.effectiveAltitude])
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows.flatMap { $0 }))
+}

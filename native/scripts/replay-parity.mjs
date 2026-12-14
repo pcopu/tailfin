@@ -95,3 +95,31 @@ const rect={minX:-3200,maxX:3200,minZ:-3200,maxZ:3200};
 const peaks=Array.from({length:160},(_,i)=>peakInDisk(elevation,129,rect,i*313%13000-6500,i*113%9800-4900,i*103%4120));
 assert.deepEqual(run('--terrain-peak'),peaks);
 console.log(peaks.length+' regional elevation-disk lookups match exactly including uncovered cases.');
+
+// Execute the unmodified browser flight model and both original airframes.
+const noImports=source=>source.replace(/^import [^]*?;\s*$/gm,'');
+const originalFlight=new Function(
+  'const METERS_TO_FEET=1/0.3048,CRUISE_ALTITUDE_METERS=12000,CRUISE_ALTITUDE_FT=Math.round(CRUISE_ALTITUDE_METERS*METERS_TO_FEET),CRUISE_ISA_OAT_C=-56;'
+  +strip(defs+'\n'+['config/flight-profiles','config/regions.catalog','simulation/flight-atmosphere','simulation/lateral-control',
+    'simulation/propulsion','simulation/fixed-wing'].map(p=>noImports(read('src/'+p+'.ts'))).join('\n'))
+  +';return {createFixedWingModel,LIGHT_CRUISE,HEAVY_CRUISE}')();
+const terrain=(x,z)=>2990+0.008*x-0.013*z;
+const expectedFlight=[];
+for (const profile of [originalFlight.LIGHT_CRUISE,originalFlight.HEAVY_CRUISE]) {
+  const model=originalFlight.createFixedWingModel(profile,{sampleElevation:terrain,initialTargetAltM:5000,initialAutopilot:true});
+  model.spawn({altM:5000,headingDeg:1.1*180/Math.PI,label:'Replay',exactAltitude:true});
+  for (let i=0;i<720;i++) {
+    if(i===170)model.setFlaps(1);
+    if(i===460)model.setFlaps(0);
+    if(i===332)model.setAutopilot(true);
+    if(i===355)model.setTargetAltitude(6000);
+    model.step({dt:i%53===0?0:i%31===0?0.12:1/60,elapsed:i/60,weather:i<360?'sky-clear':'thunderstorm',
+      inCloud:i<360?0:0.8,rollAxis:i>=120&&i<200?0.3:0,rudderAxis:i>=235&&i<275?-0.5:0,
+      throttleAxis:i>=200&&i<320?0.21:0,level:i===300,turnResponse:'standard',autoLevel:true});
+    const p=model.pose,d=model.telemetry;
+    expectedFlight.push(p.x,p.y,p.z,p.vx,p.vy,p.vz,p.yawRad,p.pitchRad,p.bankRightRad,model.elevator,
+      d.gLoad,d.flaps,d.rpm,d.throttle,d.iasKt,model.getAltitudeState().effectiveTargetAltM);
+  }
+}
+const observedFlight=run('--flight-parity');
+console.log(expectedFlight.length+' integrated flight trajectory values, delta '+close(observedFlight,expectedFlight,1e-8));

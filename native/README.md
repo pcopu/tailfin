@@ -26,7 +26,7 @@ been compiled against the Apple SDK or exercised on an Apple GPU.
 
 Run `node native/scripts/replay-parity.mjs` from the repository root to
 compare the Swift executable with the upstream TypeScript atmosphere,
-lateral control, weather, daylight, cloud noise, instruments and terrain lookahead.
+lateral control, weather, daylight, cloud noise, instruments, terrain lookahead and integrated flights.
 This needs Node 22.22+ with type stripping and Swift 5.9+.
 
 
@@ -43,9 +43,11 @@ type checking, MSL compilation, and rendering remain separate checks.
 - 3,360 lateral readings matched exactly across 480 sequential steps.
 - 3,600 propulsion readings matched exactly across 720 sequential steps.
 - 532 altitude/atmosphere values and 378 altitude modes matched exactly.
-- The integrated Swift flight advanced 1,200 steps with manual override,
-  autopilot reengagement, terrain clearance and flap deployment. This is not
-  full upstream trajectory parity.
+- In direct Swift versus TypeScript replays, 23,040 trajectory and instrument
+  values across two 720-step flights matched within 4.55e-13. The fixtures
+  exercise both aircraft with heading-hold autopilot, manual override, flap
+  deployment, altitude changes, weather, variable time steps and synthetic
+  terrain. This does not validate world streaming, route changes or rendering.
 
 Native replay checks 1,632 instrument and terrain-lookahead values against the
 browser implementation. Run `swift run --package-path native TailfinReplay --exterior`
