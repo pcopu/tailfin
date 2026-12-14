@@ -99,3 +99,7 @@ The complete local terrain path stages the original Space Needle, including its 
 ### CN Tower and Tokyo Skytree
 
 The complete local terrain path includes the original shaft and decks of CN Tower and the tripod lattice, observation structures and spire of Tokyo Skytree. Executed source comparisons matched positions and tags for all 40,332 expanded vertices. CN Tower normals matched exactly; Skytree has 144 near-zero normal-component rounding differences (maximum 1.62e-17). Apple GPU rendering is unverified.
+
+### Taipei 101 and Two IFC
+
+Locally admitted terrain now stages the original Taipei 101 tiers and Two IFC profile and fins. The executed upstream oracle matched all 15,012 expanded Float32 positions, normals and tags. Synthetic terrain verified exact representable +100 m ground placement and missing-coverage refusal for both landmarks and Tokyo Skytree. Apple GPU rendering remains unverified.

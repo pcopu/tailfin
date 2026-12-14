@@ -1,11 +1,13 @@
 import Foundation
 
 public enum CityLandmark:String,CaseIterable,Sendable {
-    case eiffel,needle,cnTower,skytree,khufu,khafre,menkaure,giA,giB,giC,giiiA,giiiB,giiiC
+    case eiffel,needle,taipei,ifc,cnTower,skytree,khufu,khafre,menkaure,giA,giB,giC,giiiA,giiiB,giiiC
 
     private var parameters:(Double,Double,Double,Double,Double,Double) {
         switch self {
         case .eiffel: return (48.85826,2.2945,83,0,0,0)
+        case .taipei: return (25.033668,121.56481,41,0,0,0)
+        case .ifc: return (22.285299,114.159276,41,0,0,0)
         case .needle: return (47.620504,-122.349308,33,0,0,0)
         case .cnTower: return (43.642589,-79.387086,35,0,0,0)
         case .skytree: return (35.710045,139.810719,39,0,0,0)
@@ -22,10 +24,11 @@ public enum CityLandmark:String,CaseIterable,Sendable {
     }
     public var coordinates:SIMD2<Double> {SIMD2(parameters.0,parameters.1)}
     public var exclusionRadius:Double {parameters.2}
-    private var boundsPadding:Double {self == .eiffel ? 128:self == .needle || self == .cnTower || self == .skytree ? 66:parameters.3*0.56+8}
+    private var boundsPadding:Double {self == .eiffel ? 128:self == .taipei || self == .ifc || self == .needle || self == .cnTower || self == .skytree ? 66:parameters.3*0.56+8}
     private typealias Point=SIMD3<Double>
 
     public func localMesh()->[VectorBuildingMesh.Vertex] {
+        if self == .taipei || self == .ifc {return AsianSkyline.make(self)}
         if self == .needle {return SpaceNeedleMesh.make()}
         if self == .cnTower || self == .skytree {return ObservationTowers.make(self)}
         if self != .eiffel {
