@@ -1,6 +1,6 @@
 import Foundation
 
-/// Static triangle subset of glTF 2 GLB. No external URLs, embedded scripts,
+/// Embedded static triangle and vertex-color subset of glTF 2 GLB. No external URLs, embedded scripts,
 /// textures, Draco, skinning or animation are interpreted by this reader.
 public struct AirframeMesh: Sendable {
     public struct Vertex: Sendable {
@@ -50,9 +50,25 @@ public struct AirframeMesh: Sendable {
     private struct Transform {
         let translation, scale: SIMD3<Double>
         let rotation: SIMD4<Double>
+        let basis:[SIMD3<Double>]?
+        let flipped:Bool
 
         init(_ node: Document.Node) throws {
-            guard node.skin == nil, node.matrix == nil else { throw Issue.geometry }
+            guard node.skin == nil else {throw Issue.geometry}
+            if let matrix=node.matrix {
+                guard node.translation==nil,node.rotation==nil,node.scale==nil,matrix.count==16,
+                      matrix.allSatisfy({$0.isFinite && abs($0)<100_000}),
+                      matrix[3]==0,matrix[7]==0,matrix[11]==0,matrix[15]==1
+                else {throw Issue.geometry}
+                let a=SIMD3(matrix[0],matrix[1],matrix[2]),b=SIMD3(matrix[4],matrix[5],matrix[6])
+                let c=SIMD3(matrix[8],matrix[9],matrix[10])
+                let det=a.x*(b.y*c.z-b.z*c.y)+a.y*(b.z*c.x-b.x*c.z)+a.z*(b.x*c.y-b.y*c.x)
+                guard abs(det)>1e-12 else {throw Issue.geometry}
+                flipped=det<0;basis=[a,b,c];scale = .one
+                translation=SIMD3(matrix[12],matrix[13],matrix[14]);rotation=SIMD4(0,0,0,1)
+                return
+            }
+            basis=nil
             func vector(_ input: [Double]?,_ fallback: SIMD3<Double>) throws -> SIMD3<Double> {
                 guard let input else { return fallback }
                 guard input.count==3 && input.allSatisfy({$0.isFinite}) else { throw Issue.geometry }
@@ -60,7 +76,8 @@ public struct AirframeMesh: Sendable {
             }
             translation=try vector(node.translation,.zero)
             scale=try vector(node.scale,.one)
-            guard scale.x>0 && scale.y>0 && scale.z>0 else { throw Issue.geometry }
+            guard [scale.x,scale.y,scale.z].allSatisfy({abs($0)>1e-8 && abs($0)<100_000}) else {throw Issue.geometry}
+            flipped=(scale.x*scale.y*scale.z)<0
             let q=node.rotation ?? [0,0,0,1]
             guard q.count==4 && q.allSatisfy({$0.isFinite}) else { throw Issue.geometry }
             let length=sqrt(q.reduce(0){$0+$1*$1})
@@ -76,8 +93,16 @@ public struct AirframeMesh: Sendable {
             let c=cross(q,v)*2
             return v+c*rotation.w+cross(q,c)
         }
-        func position(_ v: SIMD3<Double>) -> SIMD3<Double> { rotate(v*scale)+translation }
-        func normal(_ v: SIMD3<Double>) -> SIMD3<Double> { rotate(v/scale) }
+        func position(_ v: SIMD3<Double>) -> SIMD3<Double> {
+            guard let basis else {return rotate(v*scale)+translation}
+            return basis[0]*v.x+basis[1]*v.y+basis[2]*v.z+translation
+        }
+        func normal(_ v: SIMD3<Double>) -> SIMD3<Double> {
+            guard let b=basis else {return rotate(v/scale)}
+            let x=cross(b[1],b[2]),y=cross(b[2],b[0]),z=cross(b[0],b[1])
+            let det=b[0].x*x.x+b[0].y*x.y+b[0].z*x.z
+            return (x*v.x+y*v.y+z*v.z)/det
+        }
     }
 
     public init(data: Data) throws {
@@ -102,15 +127,16 @@ public struct AirframeMesh: Sendable {
             return array[index]
         }
         struct Slice { let start,stride,count,component: Int }
-        func access(_ i: Int, type: String, dimensions: Int, kinds: [Int]) throws -> Slice {
+        func access(_ i: Int, type: String, dimensions: Int, kinds: [Int], normalized:Bool=false) throws -> Slice {
             let a=try at(d.accessors,i)
             guard a.type==type, kinds.contains(a.componentType),
-                  (1...500_000).contains(a.count), a.sparse==nil, a.normalized != true,
+                  (1...500_000).contains(a.count), a.sparse==nil, (a.normalized ?? false)==normalized,
                   let vi=a.bufferView else { throw Issue.geometry }
             let v=try at(d.bufferViews,vi)
             let width=(a.componentType==5121 ? 1 : (a.componentType==5123 ? 2 : 4))*dimensions
             let step=v.byteStride ?? width, offset=a.byteOffset ?? 0, base=v.byteOffset ?? 0
-            guard v.buffer==0, (0...binLength).contains(base), (0...(binLength-base)).contains(v.byteLength),
+            let declared=d.buffers[0].byteLength
+            guard v.buffer==0, (0...declared).contains(base), (0...(declared-base)).contains(v.byteLength),
                   (0...v.byteLength).contains(offset), step>=width, step<=252,
                   (a.count-1)*step+width<=v.byteLength-offset else { throw Issue.geometry }
             return Slice(start:bin+base+offset,stride:step,count:a.count,component:a.componentType)
@@ -135,12 +161,25 @@ public struct AirframeMesh: Sendable {
                     let positions=try access(a,type:"VEC3",dimensions:3,kinds:[5126])
                     let normals=try access(b,type:"VEC3",dimensions:3,kinds:[5126])
                     let index=try part.indices.map { try access($0,type:"SCALAR",dimensions:1,kinds:[5121,5123,5125]) }
+                    let paint:(slice:Slice,dimensions:Int)?
+                    if let color=part.attributes["COLOR_0"] {
+                        let a=try at(d.accessors,color)
+                        let dimensions=a.type=="VEC3" ? 3 : a.type=="VEC4" ? 4 : 0
+                        guard dimensions>0 else {throw Issue.geometry}
+                        let slice=try access(color,type:a.type,dimensions:dimensions,kinds:[5121,5123,5126],
+                                             normalized:a.componentType != 5126)
+                        guard slice.count==positions.count else {throw Issue.geometry}
+                        paint=(slice,dimensions)
+                    } else {paint=nil}
                     let count=index?.count ?? positions.count
                     guard positions.count==normals.count, count%3==0, out.count+count<=750_000 else { throw Issue.limits }
                     let factor=try part.material.map { try at(d.materials ?? [],$0).pbrMetallicRoughness?.baseColorFactor ?? [1,1,1,1] } ?? [1,1,1,1]
-                    guard factor.count==4, factor.allSatisfy({$0.isFinite}) else { throw Issue.geometry }
+                    guard factor.count==4, factor.allSatisfy({(0...1).contains($0)}) else { throw Issue.geometry }
                     let color=SIMD4(factor[0],factor[1],factor[2],factor[3])
-                    for j in 0..<count {
+                    let mirrored=chain.reduce(false) { $0 != $1.flipped }
+                    for vertex in 0..<count {
+                        let slot=vertex%3
+                        let j=mirrored && slot != 0 ? vertex+3-2*slot : vertex
                         let k = index.map { Int(word($0.start+$0.stride*j,$0.component==5121 ? 1 : ($0.component==5123 ? 2 : 4))) } ?? j
                         guard k<positions.count else { throw Issue.geometry }
                         var p=vector(positions,k), n=vector(normals,k)
@@ -148,7 +187,18 @@ public struct AirframeMesh: Sendable {
                         let length=sqrt(n.x*n.x+n.y*n.y+n.z*n.z)
                         guard length.isFinite, length>0, [p.x,p.y,p.z].allSatisfy({$0.isFinite && abs($0)<100_000})
                         else { throw Issue.geometry }
-                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:color))
+                        var shaded=color
+                        if let paint {
+                            let s=paint.slice,w=s.component==5121 ? 1 : s.component==5123 ? 2 : 4
+                            let start=s.start+s.stride*k
+                            for c in 0..<paint.dimensions {
+                                let raw=word(start+c*w,w)
+                                let component=w==4 ? Float(bitPattern:raw) : Float(raw)/(w==1 ? 255 : 65535)
+                                guard (0...1).contains(component) else {throw Issue.geometry}
+                                shaded[c]*=component
+                            }
+                        }
+                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded))
                     }
                 }
             }

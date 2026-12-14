@@ -931,3 +931,12 @@ if CommandLine.arguments.contains("--live-hdr-plan") {
     }
     print("HDR: legacy by default, explicit opt-in, unavailable fallback, one frame in flight, stale completion ignored, failure fallback, ordered clear and cloudy passes.")
 }
+
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--airframe-vertices" {
+    let model=try AirframeMesh(data:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2])))
+    let vertices=model.vertices.map {
+        [$0.position.x,$0.position.y,$0.position.z,$0.normal.x,$0.normal.y,$0.normal.z,
+         $0.color.x,$0.color.y,$0.color.z,$0.color.w]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(vertices))
+}
