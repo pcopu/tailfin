@@ -25,7 +25,7 @@ public enum Fleet {
     )
 }
 
-public enum FlightAirframe: String, CaseIterable, Sendable {
+public enum FlightAirframe: String, CaseIterable, Codable, Sendable {
     case light, heavy
 
     public var tuning: FixedWingTuning {

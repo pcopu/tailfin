@@ -22,6 +22,23 @@ public struct AirframeMesh: Sendable {
         public let decal:Bool
         let node:Int
     }
+    public struct LocalPaint:Decodable,Sendable {
+        public struct Finish:Codable,Sendable {
+            let livery:String
+            let airline,github,x:AircraftFinish.Mark
+        }
+        public let aircraft,source:String
+        public let finish:Finish
+        public let bound,unbound:[String]
+        public func forAircraft(_ profile:FlightAirframe)throws ->AircraftFinish {
+            try AircraftFinish(aircraft:profile,data:JSONEncoder().encode(finish))
+        }
+    }
+    private struct LocalAssetEnvelope:Decodable {
+        struct Extras:Decodable {let tailfinLocalFinish:LocalPaint?}
+        let extras:Extras?
+    }
+    public let sealedPaint:LocalPaint?
     public let vertices:[Vertex]
     public let paints:[Paint]
     public let appliedFinishAccents:Int
@@ -184,7 +201,9 @@ public struct AirframeMesh: Sendable {
               binHeader+8<=data.count, word(binHeader+4)==0x004E4942 else { throw Issue.format }
         let binLength=Int(word(binHeader)), bin=binHeader+8
         guard binLength == data.count-bin else { throw Issue.format }
-        let d=try JSONDecoder().decode(Document.self,from:Data(data[20..<binHeader]))
+        let header=Data(data[20..<binHeader])
+        let d=try JSONDecoder().decode(Document.self,from:header)
+        sealedPaint=(try? JSONDecoder().decode(LocalAssetEnvelope.self,from:header))?.extras?.tailfinLocalFinish
         if d.extensionsRequired?.contains("KHR_draco_mesh_compression")==true { throw Issue.compression }
         guard d.extensionsRequired?.isEmpty != false, d.buffers.count==1, d.buffers[0].uri==nil,
               (0...binLength).contains(d.buffers[0].byteLength), d.nodes.count<=2048 else { throw Issue.format }

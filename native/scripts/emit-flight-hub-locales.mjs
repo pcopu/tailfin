@@ -11,7 +11,8 @@ const keys=[
  'camera.valley','camera.survey','camera.formation','sky.weather','sky.time','sky.elevation','sky.direction','sky.cover',
  'sky.reduce','sky.soften','sky.clear','time.dawn','time.midday','time.sunset','time.dusk','time.night','weather.sky-clear',
  'weather.golden-cumulus','weather.clear-alpine','weather.overcast-rain','weather.thunderstorm','weather.imc-storm',
- 'radio.effects','radio.music','radio.mix','graphics.rendering',
+ 'radio.effects','radio.music','radio.mix','graphics.rendering','tabs.hangar','hangar.span','hangar.speed',
+ 'hangar.switch','studio.paint','studio.hide',
 ];
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=tag=>execFileSync('git',['show',pin+':src/i18n/messages/'+tag.toLowerCase()+'.ts'],{encoding:'utf8'});

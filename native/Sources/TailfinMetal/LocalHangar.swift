@@ -1,0 +1,111 @@
+import Foundation
+import TailfinCore
+
+struct LocalHangar {
+    static let source="522c6550e0181cd64bef41434d4a724f6037a105"
+    struct Choice:Encodable {
+        let id:String,aircraft:FlightAirframe,finish:AircraftFinish
+        let bound,unbound:[String]
+        fileprivate let bytes:Int?,path:URL
+        enum CodingKeys:String,CodingKey {case id,aircraft,finish,bound,unbound}
+        var label:String {
+            if id=="stock" {return "Factory · local stock GLB"}
+            let title=AircraftFinish.Scheme(rawValue:finish.livery)?.name ?? finish.livery
+            return title+" · "+(finish.airline.visible ? finish.airline.text : "No airline mark")+" · "+String(id.prefix(8))
+        }
+    }
+    struct Aircraft:Encodable {
+        let id,name,tag:String
+        let profile:FlightAirframe
+        let wingspan,cruise:Double
+        let choices:[Choice]
+        let selected:String?
+    }
+    struct Board {
+        let aircraft:AirframeMesh,choice:Choice
+    }
+    enum Issue:LocalizedError {
+        case directory,unavailable,integrity
+        var errorDescription:String? {
+            switch self {
+            case .directory:"Choose a regular local Hangar directory without symlinks."
+            case .unavailable:"No matching local Hangar model. Prepare the paint variant or select the stock GLB explicitly."
+            case .integrity:"The local aircraft or paint-package manifest failed its integrity check."
+            }
+        }
+    }
+
+    private struct Metadata:Decodable {
+        let schema,bytes:Int
+        let source,aircraft,digest:String
+        let bound,unbound:[String]
+    }
+    private let root:URL
+    init(root:URL)throws {
+        let u=root.standardizedFileURL
+        guard u.isFileURL,u.resolvingSymlinksInPath().path==u.path,
+              (try u.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else {throw Issue.directory}
+        self.root=u
+    }
+    private func choices(_ profile:FlightAirframe)throws -> [Choice] {
+        let plane=HangarFinishes.id(profile),path=root.appendingPathComponent(plane,isDirectory:true)
+        guard FileManager.default.fileExists(atPath:path.path) else {return []}
+        guard path.resolvingSymlinksInPath().path==path.path,
+              (try path.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else {throw Issue.directory}
+        let names=try FileManager.default.contentsOfDirectory(atPath:path.path)
+        guard names.count<=128 else {throw Issue.directory}
+        var choices=[Choice]()
+        let stock=path.appendingPathComponent("stock.glb")
+        if let props=try? stock.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+           props.isRegularFile==true,props.isSymbolicLink != true,stock.resolvingSymlinksInPath().path==stock.path {
+            choices.append(Choice(id:"stock",aircraft:profile,finish:.factory(profile),bound:[],unbound:[],
+                                  bytes:nil,path:stock))
+        }
+        let maps:Set<String>=profile == .light ? ["Mat_FuselagePaint","GitHub_livery","X_livery"] : ["Skin","Wing","Fin"]
+        let required:Set<String>=profile == .light ? ["Mat_FuselagePaint"] : maps
+        for name in names.sorted() {
+            guard name.range(of:#"\A[a-f0-9]{64}\.json\z"#,options:.regularExpression) != nil else {continue}
+            let id=String(name.dropLast(5))
+            let model=path.appendingPathComponent(id+".glb")
+            let record=path.appendingPathComponent(name)
+            guard let bytes=try? HangarFinishes.read(record,cap:16384),
+                  let m=try? JSONDecoder().decode(Metadata.self,from:bytes),
+                  let fields=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+                  let draft=fields["finish"] as? [String:Any],let raw=try? JSONSerialization.data(withJSONObject:draft),
+                  let type=draft["livery"] as? String,AircraftFinish.schemes(profile).contains(where:{$0.rawValue==type}),
+                  m.schema==1,m.source==Self.source,m.aircraft==plane,m.digest==id,
+                  required.isSubset(of:Set(m.bound)),Set(m.bound).union(m.unbound)==maps,
+                  Set(m.bound).isDisjoint(with:m.unbound),m.bound.count+m.unbound.count==maps.count,
+                  model.resolvingSymlinksInPath().path==model.path,
+                  let props=try? model.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey]),
+                  props.isRegularFile==true,props.isSymbolicLink != true,props.fileSize==m.bytes,
+                  (28...32*1024*1024).contains(m.bytes) else {continue}
+            let finish=AircraftFinish(aircraft:profile,data:raw)
+            choices.append(Choice(id:id,aircraft:profile,finish:finish,bound:m.bound,unbound:m.unbound,bytes:m.bytes,path:model))
+        }
+        return choices
+    }
+    func inventory(_ state:HangarFinishes)throws -> [Aircraft] {
+        try HangarFinishes.aircraft.map { profile in
+            let light=profile == .light,id=HangarFinishes.id(profile)
+            let list=try choices(profile),desired=state.finish(profile)
+            return Aircraft(id:id,name:light ? "Cirrus SR22T G7" : "Airbus A350-1000",tag:light ? "N227SR" : "N350FX",
+                profile:profile,wingspan:light ? 11.67 : 64.75,cruise:profile.tuning.propulsion.clean.cruise,
+                choices:list,selected:list.first(where:{$0.finish.matching(desired)})?.id)
+        }
+    }
+    func board(profile:FlightAirframe,id:String)throws -> Board {
+        guard let choice=try choices(profile).first(where:{$0.id==id}) else {throw Issue.unavailable}
+        let image=try HangarFinishes.read(choice.path,cap:32*1024*1024)
+        if let bytes=choice.bytes {
+            guard image.count==bytes,LocalDigest.sha256(image)==choice.id else {throw Issue.integrity}
+        }
+        let parsed=try AirframeMesh(data:image)
+        if choice.bytes != nil {
+            guard let stamp=parsed.sealedPaint,stamp.source==Self.source,stamp.aircraft==HangarFinishes.id(profile),
+                  stamp.bound==choice.bound,stamp.unbound==choice.unbound,
+                  try stamp.forAircraft(profile).matching(choice.finish) else {throw Issue.integrity}
+        }
+        return Board(aircraft:parsed,choice:choice)
+    }
+}

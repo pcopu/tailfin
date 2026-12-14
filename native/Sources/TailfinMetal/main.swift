@@ -71,6 +71,25 @@ if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--f
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if ["--hangar-inventory","--hangar-board"].contains(CommandLine.arguments.dropFirst().first ?? "") {
+    do {
+        let a=CommandLine.arguments,boarding=a[1]=="--hangar-board"
+        guard (boarding ? [5,6] : [3,4]).contains(a.count) else {throw LocalHangar.Issue.unavailable}
+        let hangar=try LocalHangar(root:URL(fileURLWithPath:a[2],isDirectory:true))
+        let stateURL=a.count==(boarding ? 6 : 4) ? URL(fileURLWithPath:a.last!) : nil
+        var state=try stateURL.map(HangarFinishes.load) ?? HangarFinishes()
+        if boarding {
+            guard let model=FlightAirframe(rawValue:a[3]) else {throw LocalHangar.Issue.unavailable}
+            let board=try hangar.board(profile:model,id:a[4])
+            if let stateURL {try state.saveFinish(board.choice.finish,for:model);try state.save(stateURL)}
+            FileHandle.standardOutput.write(try JSONEncoder().encode(board.choice))
+        } else {
+            FileHandle.standardOutput.write(try JSONEncoder().encode(hangar.inventory(state)))
+        }
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--album-export-original" {
     do {
         let a=CommandLine.arguments
@@ -1535,6 +1554,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var airframeURL:URL?,finishURL:URL?
+            var hangarURL:URL?,hangarState:URL?,hangarChoice:LocalHangar.Choice?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var landmarkInput:String?,landmark:LocalLandmarkFlyby?
@@ -1544,6 +1564,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--hangar" where hangarURL == nil:
+                    hangarURL=url
+                case "--hangar-state" where hangarState == nil:
+                    hangarState=url
                 case "--flight-handling" where handlingURL == nil:
                     handlingURL=url
                 case "--timed-course" where courseConfiguration == nil:
@@ -1621,6 +1645,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
             }
+            if let hangarURL {
+                guard hubRoot==nil,airframeURL==nil,finishURL==nil,photoID==nil else {throw LocalHangar.Issue.unavailable}
+                let hangar=try LocalHangar(root:hangarURL)
+                let saved=try hangarState.map(HangarFinishes.load) ?? HangarFinishes()
+                let language=try handlingURL.map(FlightHandling.load)?.language
+                let locale=FlightLanguage.choose(language,preferred:Locale.preferredLanguages)
+                let inventory=try hangar.inventory(saved)
+                guard inventory.contains(where:{!$0.choices.isEmpty}) else {throw LocalHangar.Issue.unavailable}
+                guard let pick=LocalHangarPicker.select(inventory,profile:profile,locale:locale)
+                else {NSApp.terminate(nil);return}
+                let local=try hangar.board(profile:pick.aircraft,id:pick.id)
+                aircraft=local.aircraft;profile=pick.aircraft;hangarChoice=local.choice
+            } else if hangarState != nil {throw LocalHangar.Issue.directory}
             if let atlasFile {
                 guard streamDirectory != nil || worldDirectory != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       geographicStart==nil,photoID==nil else {throw LocalAtlas.Issue.invalid}
@@ -1753,6 +1790,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             if let chosenPhoto,!view.revisit(chosenPhoto) {throw FlightAlbum.Issue.badFrame}
             if let radioStation,let sound {view.showRadio(sound.selectStation(radioStation))}
+            if let hangarState,let hangarChoice {
+                var saved=try HangarFinishes.load(hangarState)
+                try saved.saveFinish(hangarChoice.finish,for:hangarChoice.aircraft)
+                try saved.save(hangarState)
+            }
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)

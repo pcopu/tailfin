@@ -34,7 +34,7 @@ export function encodeGLB(doc,bytes) {
   chunk.writeUInt32LE(bin.length,0);chunk.writeUInt32LE(0x004e4942,4);
   return Buffer.concat([head,json,chunk,bin]);
 }
-export function apply({directory,input,output,projectWing=false}) {
+export function apply({directory,input,output,projectWing=false,embedFinish=false}) {
   const folder=resolve(directory),out=resolve(output),parent=dirname(out);
   if(realpathSync(folder)!==folder||!lstatSync(folder).isDirectory()||realpathSync(parent)!==parent)
     throw Error('Expected local directories, not symlinks.');
@@ -90,13 +90,20 @@ export function apply({directory,input,output,projectWing=false}) {
   const total=length;
   if(total>maximum)throw Error('Combined textures exceed the native GLB budget.');
   doc.buffers[0].byteLength=total;
+  const unbound=Object.keys(spec).filter(name=>!bound.has(name));
+  if(embedFinish){
+    if(doc.extras!==undefined&&(!doc.extras||typeof doc.extras!=='object'||Array.isArray(doc.extras)))
+      throw Error('Cannot safely add a Hangar seal to this GLB metadata.');
+    doc.extras={...doc.extras,tailfinLocalFinish:{source:upstream,aircraft:manifest.aircraft,
+      finish:manifest.finish,bound:[...bound],unbound}};
+  }
   const result=encodeGLB(doc,Buffer.concat(chunks,total));
   const stage=mkdtempSync(join(parent,'.tailfin-livery-'));
   try {
     const candidate=join(stage,'plane.glb');writeFileSync(candidate,result,{flag:'wx',mode:0o600});
     linkSync(candidate,out); // no replacement even if a competing process creates the destination
   } finally {rmSync(stage,{recursive:true,force:true});}
-  return {aircraft:manifest.aircraft,bound:[...bound],unbound:Object.keys(spec).filter(name=>!bound.has(name)),bytes:result.length,projection};
+  return {aircraft:manifest.aircraft,bound:[...bound],unbound,bytes:result.length,projection};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const [directory,input,output,mode]=process.argv.slice(2);

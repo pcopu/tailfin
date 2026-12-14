@@ -1,7 +1,7 @@
 // Livery catalog and finish normalization ported from Felix Yang's MIT Tailfin.
 import Foundation
 
-public struct AircraftFinish: Encodable, Sendable {
+public struct AircraftFinish: Encodable, Sendable, Equatable {
     public enum Scheme:String,CaseIterable,Sendable {
         case cobalt,midnight,glacier,meridian
         public var name:String {
@@ -16,7 +16,7 @@ public struct AircraftFinish: Encodable, Sendable {
             }
         }
     }
-    public struct Mark:Encodable,Sendable {
+    public struct Mark:Codable,Sendable,Equatable {
         public let visible:Bool,text:String
     }
     private struct Raw:Decodable {
@@ -56,9 +56,18 @@ public struct AircraftFinish: Encodable, Sendable {
         guard data.count<=16_384,(try? JSONSerialization.jsonObject(with:data,options:.fragmentsAllowed)) != nil else {throw Issue.input}
         return Self(aircraft:aircraft,data:data)
     }
+    public static func schemes(_ aircraft:FlightAirframe)->[Scheme] {
+        [aircraft == .light ? .cobalt : .midnight,.glacier,.meridian]
+    }
+    public static func factory(_ aircraft:FlightAirframe)->Self {
+        Self(aircraft:aircraft,data:Data("{}".utf8))
+    }
+    public func matching(_ value:AircraftFinish)->Bool {
+        livery==value.livery && airline==value.airline && github==value.github && x==value.x
+    }
     public init(aircraft:FlightAirframe,data:Data) {
         let raw=try? JSONDecoder().decode(Raw.self,from:data)
-        let allowed:[Scheme]=[aircraft == .light ? .cobalt : .midnight,.glacier,.meridian]
+        let allowed=Self.schemes(aircraft)
         let parsed=raw?.livery.flatMap(Scheme.init(rawValue:))
         scheme=allowed.first(where:{$0==parsed}) ?? allowed[0]
         livery=scheme.rawValue
