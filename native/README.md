@@ -22,6 +22,16 @@ These flags select the flight profile and a simple original preview silhouette.
 The app does not bundle the original aircraft models. The app has not yet
 been compiled against the Apple SDK or exercised on an Apple GPU.
 
+To try the original density graph on Apple Metal, using the same simplified
+lighting and integrator, build the opt-in preview in release mode:
+
+```sh
+swift run -c release --package-path native TailfinMetal --cloud-field original
+```
+
+Default launch retains the existing development clouds. Neither path has been
+run on Apple hardware for this port.
+
 ## Verified in the cloud
 
 Run `node native/scripts/replay-parity.mjs` from the repository root to
@@ -43,8 +53,9 @@ type checking, MSL compilation, and rendering remain separate checks.
   volume, 64³ RGBA curl-detail volume and 256² RGBA weather map with all
   4,849,664 bytes matching the
   original. A CPU implementation of the original cloud-field graph matched
-  1,152 field values across all six weather presets; the development Metal
-  pass does not consume the original textures or graph yet. `swift build -c release
+  1,152 field values across all six weather presets. The optional Metal path
+  uses this graph and original base/weather textures but keeps the development
+  16-step integrator rather than the browser’s temporal render pipeline. `swift build -c release
   --package-path native` followed by `python3 native/scripts/check-cloud-field-msl.py`
   checks the generated Metal expressions via portable Clang. Apple shader
   compilation and GPU filtering are still unverified.

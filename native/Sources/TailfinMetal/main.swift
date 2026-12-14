@@ -25,10 +25,21 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static let shader = """
-    #include <metal_stdlib>
-    using namespace metal;
-    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; };
+    static func shader(useOriginalClouds:Bool)->String {
+        let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
+        return prefix+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n" : "")+renderBody
+    }
+    private static let renderBody = """
+    #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
+    #define CLOUD_FN_INPUTS , texture3d<float, access::sample> originalBase, texture2d<float, access::sample> originalWeather
+    #define CLOUD_FRAG_INPUTS , texture3d<float, access::sample> originalBase [[texture(1)]], texture2d<float, access::sample> originalWeather [[texture(2)]]
+    #define CLOUD_ARGS , originalBase, originalWeather
+    #else
+    #define CLOUD_FN_INPUTS
+    #define CLOUD_FRAG_INPUTS
+    #define CLOUD_ARGS
+    #endif
+    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; };
     struct ModelVertex { float3 position; float3 normal; float4 color; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; };
@@ -74,13 +85,14 @@ private enum Scene {
     }
 
     float3 clouds(float3 ray, float maxDistance, float3 background, constant Pose &p,
-                  texture3d<half, access::sample> noise) {
+                  texture3d<half, access::sample> noise CLOUD_FN_INPUTS) {
         if (p.fog.z <= 0) return background;
         float lo=0, hi=min(maxDistance,24000.0f);
+        const float base = p.cloudCoverage.y;
         if (abs(ray.y) < 0.0001f) {
-            if (p.eye.y < p.fog.x || p.eye.y > p.fog.y) return background;
+            if (p.eye.y < base || p.eye.y > p.fog.y) return background;
         } else {
-            float a=(p.fog.x-p.eye.y)/ray.y, b=(p.fog.y-p.eye.y)/ray.y;
+            float a=(base-p.eye.y)/ray.y, b=(p.fog.y-p.eye.y)/ray.y;
             lo=max(0.0f,min(a,b)); hi=min(hi,max(a,b));
         }
         if (hi <= lo) return background;
@@ -91,11 +103,17 @@ private enum Scene {
         for (int i=0;i<16 && transmittance>0.015f;++i) {
             float3 q=p.eye.xyz+ray*(lo+(float(i)+0.5f)*step);
             float height=(q.y-p.fog.x)/(p.fog.y-p.fog.x);
+            #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
+            q.xz-=p.wind.xy;
+            const CloudFieldUniforms field = {p.cloudLayers,p.cloudStyle,p.cloudCoverage};
+            const float d=originalCloudField(q,field,originalBase,originalWeather).a;
+            #else
             float edge=smoothstep(0.0f,0.15f,height)*(1-smoothstep(0.70f,1.0f,height));
             q.xz-=p.wind.xy*p.wind.z;
             float billow=float(noise.sample(tile,q*0.000077f).r);
             float detail=float(noise.sample(tile,q*0.00024f).r);
             float d=smoothstep(0.34f,0.62f,billow*0.81f+detail*0.19f+p.fog.w*0.22f)*edge;
+            #endif
             float opacity=1-exp(-d*p.fog.z*step*0.11f);
             float illumination=clamp(0.34f+0.55f*height+0.19f*p.sun.w-p.wind.w*0.24f,0.12f,1.0f);
             scattered+=transmittance*opacity*float3(illumination*0.94f,illumination*0.97f,illumination);
@@ -109,13 +127,13 @@ private enum Scene {
         return {float4(xy,0,1),xy};
     }
     fragment half4 skyFragment(SkyVertex s [[stage_in]],constant Pose &p [[buffer(0)]],
-                               texture3d<half, access::sample> noise [[texture(0)]]) {
+                               texture3d<half, access::sample> noise [[texture(0)]] CLOUD_FRAG_INPUTS) {
         float3 ray=normalize(p.forward.xyz+p.right.xyz*s.ndc.x/p.lens.x+p.up.xyz*s.ndc.y/p.lens.y);
         float3 sky=mix(float3(.65,.77,.88),float3(.25,.48,.75),smoothstep(0.0f,.8f,ray.y))*p.lens.w;
-        return half4(half3(clouds(ray,24000,sky,p,noise)),1);
+        return half4(half3(clouds(ray,24000,sky,p,noise CLOUD_ARGS)),1);
     }
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]],
-                             texture3d<half, access::sample> noise [[texture(0)]]) {
+                             texture3d<half, access::sample> noise [[texture(0)]] CLOUD_FRAG_INPUTS) {
         float3 n=normalize(cross(dfdx(s.world),dfdy(s.world)));
         n*= n.y < 0 ? -1 : 1;
         float light=.38f+.62f*max(0.0f,dot(n,p.sun.xyz)*p.sun.w);
@@ -124,7 +142,7 @@ private enum Scene {
         float f=1-exp(-length(s.world-p.eye.xyz)*p.lens.z);
         float3 distance=s.world-p.eye.xyz;
         float3 background=mix(grass*light,p.lens.www*float3(.45,.62,.79),f);
-        return half4(half3(clouds(normalize(distance),length(distance),background,p,noise)),1);
+        return half4(half3(clouds(normalize(distance),length(distance),background,p,noise CLOUD_ARGS)),1);
     }
     """
 }
@@ -132,7 +150,7 @@ private enum Scene {
 @MainActor
 private final class FlightView: MTKView, MTKViewDelegate {
     private struct Uniforms {
-        var eye, forward, right, up, lens, grid, sun, fog, wind: SIMD4<Float>
+        var eye, forward, right, up, lens, grid, sun, fog, wind, cloudLayers, cloudStyle, cloudCoverage: SIMD4<Float>
     }
     private struct AircraftPose {
         var origin, forward, right, up: SIMD4<Float>
@@ -144,6 +162,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var skyPipeline: MTLRenderPipelineState?
     private var skyDepth: MTLDepthStencilState?
     private var cloudTexture: MTLTexture?
+    private var baseTexture, weatherTexture: MTLTexture?
+    private var originalCloudField: CloudField?
+    private var weatherTravel=SIMD2<Double>.zero
+    private let heroPosition:SIMD2<Double>
     private let cloudVolume = CloudVolume()
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
@@ -164,11 +186,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let profile: FlightAirframe
     override var acceptsFirstResponder: Bool { true }
 
-    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light) throws {
+    init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false) throws {
         self.profile=profile
         let mesh = terrain?.mesh
         self.mesh = mesh
         let spawn = terrain?.spawn ?? .zero
+        heroPosition=spawn
         let base = max(5000,(mesh?.height(at:spawn) ?? 0)+220)
         var start = FixedWing(tuning:profile.tuning,position:SIMD3(spawn.x,base,spawn.y),
                               yaw:terrain?.yaw ?? 0,altitude:5000)
@@ -183,7 +206,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
         }
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
-        let lib = try gpu.makeLibrary(source: Scene.shader, options: nil)
+        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds),options:nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"terrain")
         descriptor.fragmentFunction = lib.makeFunction(name:"landscape")
@@ -222,6 +245,26 @@ private final class FlightView: MTKView, MTKViewDelegate {
                             withBytes:$0.baseAddress!,bytesPerRow:size*2,bytesPerImage:size*size*2)
         }
         cloudTexture=texture
+        if useOriginalClouds {
+            let base=CloudTextures.baseRGBA(), map=CloudTextures.weatherRGBA()
+            originalCloudField=CloudField(base:base,weather:map)
+            let d=MTLTextureDescriptor()
+            d.textureType = .type3D; d.pixelFormat = .rgba8Unorm
+            d.width=96; d.height=96; d.depth=96; d.storageMode = .shared; d.usage = .shaderRead
+            let m=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:256,height:256,mipmapped:false)
+            m.storageMode = .shared; m.usage = .shaderRead
+            guard let b=gpu.makeTexture(descriptor:d),let w=gpu.makeTexture(descriptor:m) else { throw NSError(domain:"TailfinMetal",code:6) }
+            base.withUnsafeBytes {
+                b.replace(region:MTLRegionMake3D(0,0,0,96,96,96),mipmapLevel:0,slice:0,
+                          withBytes:$0.baseAddress!,bytesPerRow:96*4,bytesPerImage:96*96*4)
+            }
+            map.withUnsafeBytes {
+                w.replace(region:MTLRegionMake2D(0,0,256,256),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:256*4)
+            }
+            baseTexture=b
+            weatherTexture=w
+            weather = .goldenCumulus
+        }
         let ds = MTLDepthStencilDescriptor()
         ds.depthCompareFunction = .greater
         ds.isDepthWriteEnabled = true
@@ -281,7 +324,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func axis(_ positive: UInt16,_ negative: UInt16) -> Double {
             (keys.contains(positive) ? 1 : 0) - (keys.contains(negative) ? 1 : 0)
         }
-        let inCloud = cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather)
+        let style=weather.style
+        let coverage=style.densityMultiplier>0 ? min(0.98,max(0.06,0.51*style.coverageScale+style.coverageBias)) : 0
+        let inCloud: Double
+        if let originalCloudField {
+            weatherTravel+=SIMD2(style.windX,style.windZ)*dt
+            let sample=flight.position-SIMD3(weatherTravel.x,0,weatherTravel.y)
+            inCloud=coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:heroPosition).w : 0
+        } else {
+            inCloud=cloudVolume.density(at:flight.position,elapsed:elapsed,weather:weather)
+        }
         let elevation: (SIMD2<Double>) -> Double = { [mesh] p in
             mesh?.height(at:p) ?? (mesh == nil ? Scene.height(p.x,p.y) : 0)
         }
@@ -325,7 +377,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
             fov=Float(pose.fovDegrees)
         }
         let projection: Float = 1/tan(fov*Float.pi/360)
-        let style = weather.style
         let haze = Float(style.aerialExtinction)
         let tint = Float(max(0.18,0.5+0.5*daylight.direction.y) * (1-style.stormDarkening*0.4))
         let sun = SIMD4(Float(daylight.direction.x),Float(daylight.direction.y),Float(daylight.direction.z),
@@ -334,13 +385,21 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
             fog:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.densityMultiplier*style.extinctionSigma),Float(style.coverageBias)),
-            wind:SIMD4(Float(style.windX),Float(style.windZ),Float(elapsed),Float(style.stormDarkening)))
+            wind:SIMD4(Float(originalCloudField == nil ? style.windX : weatherTravel.x),
+                       Float(originalCloudField == nil ? style.windZ : weatherTravel.y),Float(elapsed),Float(style.stormDarkening)),
+            cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
+            cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
+            cloudCoverage:SIMD4(Float(coverage),Float(style.cloudBase-(originalCloudField == nil ? 0 : 320)),0,0))
         pass.depthAttachment.clearDepth = 0
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setRenderPipelineState(skyPipeline)
         encoder.setDepthStencilState(skyDepth)
         encoder.setFragmentTexture(cloudTexture,index:0)
+        if let baseTexture,let weatherTexture {
+            encoder.setFragmentTexture(baseTexture,index:1)
+            encoder.setFragmentTexture(weatherTexture,index:2)
+        }
         encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
         encoder.setRenderPipelineState(pipeline)
@@ -379,13 +438,20 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.count%2==0, args.count<=6 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --airframe GLB or --aircraft light|heavy",code:3) }
+            guard args.count%2==0, args.count<=8 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
             var aircraft: AirframeMesh?
             var profile: FlightAirframe?
+            var originalClouds: Bool?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--cloud-field" where originalClouds == nil:
+                    switch args[i+1] {
+                    case "development": originalClouds=false
+                    case "original": originalClouds=true
+                    default: throw NSError(domain:"TailfinMetal: --cloud-field accepts development or original",code:3)
+                    }
                 case "--aircraft" where profile == nil:
                     guard let parsed=FlightAirframe(rawValue:args[i+1]) else {
                         throw NSError(domain:"TailfinMetal: --aircraft accepts light or heavy",code:3)
@@ -406,7 +472,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
             }
-            let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light)
+            let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,useOriginalClouds:originalClouds ?? false)
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                backing:.buffered,defer:false)

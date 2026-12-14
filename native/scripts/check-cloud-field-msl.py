@@ -102,3 +102,15 @@ actual = struct.unpack("<1152f", data)
 delta = max(abs(a-b) for a,b in zip(actual,expected))
 assert all(math.isfinite(x) for x in actual) and delta < 5e-5, delta
 print(f"{len(actual)} generated Metal-expression components checked by portable clang; max delta {delta:.8g}. Not Apple MSL/GPU.")
+
+# Check both preprocessed fragment contracts without a Metal compiler.
+render = (ROOT / "native/Sources/TailfinMetal/main.swift").read_text().split('private static let renderBody = """')[1].split('"""')[0]
+for opt_in in (False, True):
+    pre = ("#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+generated.decode().split('"""')[1]+"\n" if opt_in else "")+render
+    code = subprocess.check_output(["clang++", "-E", "-P", "-x", "c++", "-"],input=pre,text=True)
+    assert "CLOUD_" not in code
+    assert code.count("[[texture(0)]]") == 2
+    assert code.count("[[texture(1)]]") == code.count("[[texture(2)]]") == (2 if opt_in else 0)
+    assert code.count("originalCloudField(") == (2 if opt_in else 0)
+    assert ("float billow=float(noise.sample(" in code) != opt_in
+    print("Preprocessed", "original" if opt_in else "development", "shader binding contract.")
