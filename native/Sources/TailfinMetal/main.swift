@@ -26,7 +26,7 @@ private enum Scene {
     static let shader = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; };
+    struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; };
     struct Surface { float4 position [[position]]; float3 world; };
     float elevation(float2 p) {
         return 1900 + 710*sin(p.x/1750)*cos(p.y/2400)
@@ -56,7 +56,7 @@ private enum Scene {
     fragment half4 landscape(Surface s [[stage_in]], constant Pose &p [[buffer(0)]]) {
         float3 n=normalize(cross(dfdx(s.world),dfdy(s.world)));
         n*= n.y < 0 ? -1 : 1;
-        float light=.38f+.62f*max(0.0f,dot(n,normalize(float3(.4,.8,-.3))));
+        float light=.38f+.62f*max(0.0f,dot(n,p.sun.xyz)*p.sun.w);
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),
                          smoothstep(1600.0f,2800.0f,s.world.y));
         float f=1-exp(-length(s.world-p.eye.xyz)*p.lens.z);
@@ -68,7 +68,7 @@ private enum Scene {
 @MainActor
 private final class FlightView: MTKView, MTKViewDelegate {
     private struct Uniforms {
-        var eye, forward, right, up, lens, grid: SIMD4<Float>
+        var eye, forward, right, up, lens, grid, sun: SIMD4<Float>
     }
     private var pipeline: MTLRenderPipelineState?
     private var depth: MTLDepthStencilState?
@@ -79,6 +79,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
+    private var daylight = Daylight.midday
     private var camera = CameraInput()
     private let hud = NSTextField(labelWithString: "")
     private var flight: FixedWing
@@ -126,6 +127,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case 19: camera.select(.cockpit,cockpitPitchDegrees:-4.5)
         case 35: flight.setAutopilot(!flight.autopilot)
         case 5: flight.setFlaps(flight.flapsTarget >= 1 ? 0 : flight.flapsTarget + 0.5)
+        case 17:
+            let a = Daylight.allCases
+            daylight = a[(a.firstIndex(of:daylight)! + 1) % a.count]
         case 46:
             let a = Weather.allCases
             weather = a[(a.firstIndex(of:weather)! + 1) % a.count]
@@ -173,11 +177,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let eye=cockpit ? body+up*1.2 : body-forward*Float(14.2*camera.zoom)-right*5.6+up*3.05
         let aspect=Float(drawableSize.width/max(1,drawableSize.height))
         let projection: Float = 1/tan((cockpit ? 60 : 46)*Float.pi/360)
-        let haze: Float=0.000025+Float(weather.turbulenceScale)*0.00004
-        let tint: Float=weather == .imcStorm ? 0.66 : 1
+        let style = weather.style
+        let haze = Float(style.aerialExtinction)
+        let tint = Float(max(0.18,0.5+0.5*daylight.direction.y) * (1-style.stormDarkening*0.4))
+        let sun = SIMD4(Float(daylight.direction.x),Float(daylight.direction.y),Float(daylight.direction.z),
+                        Float(style.sunVisibility*style.sunIntensityScale*max(0,daylight.direction.y)))
         let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
-            up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid)
+            up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun)
         pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
         guard let encoder=command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder.setRenderPipelineState(pipeline)
@@ -191,7 +198,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         command.commit()
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
         let coverage = outside ? "\nOutside local terrain coverage" : ""
-        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather · 1/2 cameras · drag look\(coverage)"
+        hud.stringValue="\(Int(flight.position.y)) m  ·  \(Int(flight.engine.speedMps*1.94384449)) kt  ·  AP \(flight.autopilot ? "ON" : "OFF")  ·  \(weather.rawValue)\nA/D bank · W/S throttle · Q/E rudder · G flaps · P autopilot · M weather · T day/night · 1/2 cameras · drag look\(coverage)"
     }
 }
 
