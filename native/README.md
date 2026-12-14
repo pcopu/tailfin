@@ -60,7 +60,9 @@ type checking, MSL compilation, and rendering remain separate checks.
   checks the generated Metal expressions via portable Clang. Apple shader
   compilation and GPU filtering are still unverified. The CPU checks cover
   154 exact cloud interval endpoints, 16,384 exact blue-noise bytes, and 16
-  exact subpixel offsets; temporal jitter/history are not enabled.
+  exact subpixel offsets. Near/far field and lighting bake kernels are staged
+  but not dispatched; 2,184 values independently checked their CPU layouts
+  and optical-path math. Temporal jitter/history are not enabled.
 - 3,360 lateral readings matched exactly across 480 sequential steps.
 - 3,600 propulsion readings matched exactly across 720 sequential steps.
 - 532 altitude/atmosphere values and 378 altitude modes matched exactly.

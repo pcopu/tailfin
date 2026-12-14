@@ -263,3 +263,20 @@ if CommandLine.arguments.contains("--cloud-layer") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
 }
+
+if CommandLine.arguments.contains("--cloud-cache-geometry") {
+    var rows=[Double]()
+    for l:CloudCascade.Layout in [.near,.far] {
+        for i in 0..<91 {
+            let f=Double(i)
+            let c=CloudCascade(layout:l,focus:SIMD2(f*1021-52200,54200-f*2231),cloudBase:2500,cloudTop:8600)
+            let voxel=c.voxel(SIMD3(Int32(i*11%l.side),Int32(i*29%l.side),Int32(i*5%l.layers)))
+            let p=c.position(voxel), uv=c.coordinate(p)
+            let t=c.transmittance(at:voxel,light:SIMD3(0.61,f/95-0.47,-0.63),sigma:0.027) {
+                (sin($0.x*1.9+1.3)+cos($0.y*4.8-1.1)+sin($0.z*3.4+0.7)+3)/6
+            }
+            rows += [c.center.x,c.center.y,p.x,p.y,p.z,uv.x,uv.y,uv.z,t.x,t.y,t.z,t.w]
+        }
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}

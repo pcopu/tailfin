@@ -227,3 +227,28 @@ const intersect=new Function('env',`const {node,vector,unary}=env,Fn=f=>(...args
 const intervals=[-40,100,2400,3200,6500,10000,15000].flatMap(y=>[-1,-.93,-.15,-.013,-.000001,0,.000001,.013,.15,.93,1]
   .flatMap(d=>intersect(node(y),node(d),node(2400),node(6500)).v));
 console.log(intervals.length+' cloud-layer interval endpoints, delta '+close(run('--cloud-layer'),intervals,1e-9));
+
+const cascadeExpected=[];
+for(const [side,layers,spacing] of [[256,56,160],[208,32,1200]]){
+  const span=side*spacing,baseAltitude=2100,height=6780;
+  for(let i=0;i<91;i++){
+    const snap=spacing*16,cx=Math.round((i*1021-52200)/snap)*snap,cz=Math.round((54200-i*2231)/snap)*snap;
+    const start=[(i*11%side+.5)/side,(i*29%side+.5)/side,(i*5%layers+.5)/layers];
+    const [x,y,z]=[(start[0]-.5)*span+cx,start[2]*height+baseAltitude,(start[1]-.5)*span+cz];
+    const density=([x,y,z])=>(Math.sin(x*1.9+1.3)+Math.cos(y*4.8-1.1)+Math.sin(z*3.4+.7)+3)/6;
+    const dir=[.61/span,-.63/span,(i/95-.47)/height];
+    let sun=0,sky=0,distance=180,step=84;
+    for(let j=0;j<18;j++){
+      const t=distance+step*.5, uv=start.map((x,k)=>x+dir[k]*t);
+      const edge=Math.max(Math.abs(uv[0]-.5),Math.abs(uv[1]-.5));
+      const inside=1-smoothNode(.47,.5,node(edge)).v[0];
+      sun+=density([uv[0],uv[1],uv[2]+t*t*(.5/6371000)/height])*step*inside;
+      if(j<11)sky+=density([start[0],start[1],start[2]+t/height])*step;
+      distance+=step;step*=1.262;
+    }
+    const tau=sun*.027,up=sky*.027;
+    cascadeExpected.push(cx,cz,x,y,z,(x-cx)/span+.5,(z-cz)/span+.5,(y-baseAltitude)/height,
+      Math.exp(-.66*tau),Math.exp(-.103*tau),Math.exp(-.076*up),Math.exp(-.022*tau));
+  }
+}
+console.log(cascadeExpected.length+' cloud cascade geometry and light values, delta '+close(run('--cloud-cache-geometry'),cascadeExpected,1e-12));

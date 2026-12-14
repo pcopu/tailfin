@@ -114,3 +114,10 @@ for opt_in in (False, True):
     assert code.count("originalCloudField(") == (2 if opt_in else 0)
     assert ("float billow=float(noise.sample(" in code) != opt_in
     print("Preprocessed", "original" if opt_in else "development", "shader binding contract.")
+
+cache = (ROOT / "native/Sources/TailfinMetal/CloudCacheMetal.swift").read_text().split('"""')[1]
+assert cache.count("[[thread_position_in_grid]]") == 2
+assert cache.count("access::write") == 2
+assert "originalCloudField(tailfinVoxelPosition(tailfinVoxelCenter(i,c),c)" in cache
+assert "address::clamp_to_edge" in cache and "sampleIndex<18" in cache and "sampleIndex<11" in cache
+print("Cloud field/light cache staging contracts inspected; no GPU dispatch.")
