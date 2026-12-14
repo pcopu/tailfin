@@ -64,13 +64,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice) throws {
-        let propulsion = PropulsionProfile(clean: .init(min:110,cruise:180,max:260),
-            fullFlaps: .init(min:90,cruise:135,max:175),
-            rpm: .init(initial:1600,minimum:700,maximum:2800,base:800,throttleGain:1400,climbGain:300,speedGain:1.7),
-            idle:0.24,throttleRange:0.75,speedResponse:1.9)
-        let tuning = FixedWingTuning(propulsion:propulsion,lateral:.init(rate:45,acceleration:96,bank:36,pedal:7,
-            autopilot:21,ramp:0.8,gain:3.4,lag:0.3),pitch:.path(trim:0),turbulence:1)
-        flight = FixedWing(tuning:tuning,position: SIMD3(0,5000,0),yaw:0,altitude:5000)
+        flight = FixedWing(tuning:Fleet.lightCruise,position: SIMD3(0,5000,0),yaw:0,altitude:5000)
         super.init(frame: .zero, device: gpu)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
