@@ -35,6 +35,23 @@ if CommandLine.arguments.contains("--showcase-export-policy") {
     exit(0)
 }
 
+if CommandLine.arguments.count==8 && CommandLine.arguments[1]=="--photo-collage-swap" {
+    guard let index=Int(CommandLine.arguments[2]),let choice=UUID(uuidString:CommandLine.arguments[3])
+    else {throw PhotoCollage.Issue.input}
+    let selection=try CommandLine.arguments.dropFirst(4).map { raw in
+        guard let id=UUID(uuidString:raw) else {throw PhotoCollage.Issue.input};return id
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(PhotoCollage.place(selection,index:index,choice:choice)))
+    exit(0)
+}
+
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--photo-export-name" {
+    guard let timestamp=Double(CommandLine.arguments[2]),["photo","collage"].contains(CommandLine.arguments[3])
+    else {throw PhotoCollage.Issue.input}
+    print(try PhotoCollage.suggestedName(milliseconds:timestamp,collage:CommandLine.arguments[3]=="collage"))
+    exit(0)
+}
+
 if CommandLine.arguments.count == 1 {
     FileHandle.standardOutput.write(try JSONEncoder().encode(values))
 }

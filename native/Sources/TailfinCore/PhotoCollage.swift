@@ -44,6 +44,18 @@ public struct PhotoCollage {
         return next
     }
 
+    public static func suggestedName(milliseconds:Double,collage:Bool)throws -> String {
+        guard milliseconds.isFinite,(-62_135_596_800_000...253_402_300_799_999).contains(milliseconds) else {throw Issue.input}
+        let ms=Int64(milliseconds.rounded(.towardZero))
+        let fraction=Int((ms%1000+1000)%1000)
+        let formatter=ISO8601DateFormatter()
+        formatter.formatOptions=[.withInternetDateTime]
+        let iso=formatter.string(from:Date(timeIntervalSince1970:Double(ms-Int64(fraction))/1000))
+        guard iso.hasSuffix("Z") else {throw Issue.input}
+        let stem=iso.dropLast().replacingOccurrences(of:":",with:"-")+String(format:"-%03dZ",fraction)
+        return "Tailfin "+stem+(collage ? " Collage.jpg" : ".png")
+    }
+
     /// Name admission is separate from image decode. A hard link publishes the
     /// complete staged file on the same volume and fails if the path exists.
     public static func atomicExport(_ data:Data,to destination:URL,extensions:Set<String>)throws {

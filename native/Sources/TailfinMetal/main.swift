@@ -654,7 +654,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · O open folder · V revisit latest\nWith audio enabled: U engine audio · B radio · −/= volume")
+    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · B radio · −/= volume")
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -877,6 +877,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let photo=(try? album.list())?.first {
                     _=revisit(photo)
                 } else {photoStatus="\nNo local photo available to revisit"}
+                return
+            }
+            if event.keyCode==34,let album {
+                let wasPaused=paused
+                paused=true;keys.removeAll()
+                defer {paused=wasPaused;last=nil}
+                do {
+                    if let path=try LocalPhotoHandoff(album:album).run() {photoStatus="\nSaved "+path.lastPathComponent}
+                } catch {photoStatus="\nPhoto export failed: "+error.localizedDescription}
                 return
             }
             if event.keyCode==31,let album {
