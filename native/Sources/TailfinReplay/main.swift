@@ -880,3 +880,8 @@ if CommandLine.arguments.contains("--cabin-radio") {
     struct Report:Encodable {public let catalog:[[String]];public let states:[Entry]}
     FileHandle.standardOutput.write(try JSONEncoder().encode(Report(catalog:catalog,states:states)))
 }
+
+if CommandLine.arguments.contains("--flight-rain-texture") {
+    let pcm=FlightAudio.droplets(sampleRate:8000)
+    FileHandle.standardOutput.write(try JSONEncoder().encode([pcm.left,pcm.right]))
+}

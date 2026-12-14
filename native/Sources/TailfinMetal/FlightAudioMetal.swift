@@ -17,7 +17,7 @@ import TailfinCore
         }
     }
     private let engine:AVAudioEngine
-    private let fan:[Voice],wind:Voice,piston:Voice,cabin:Voice
+    private let fan:[Voice],nacelles:[[Voice]],wind:Voice,piston:Voice,cabin:Voice,glass:Voice
     private let hasPiston,hasCabin:Bool
     private let localAssets:URL?
     private var radio=CabinRadio()
@@ -93,8 +93,18 @@ import TailfinCore
             return loop
         }
         let recordedPiston=try local("piston.mp3",overlap:0.59),recordedCabin=try local("cabin.mp3",overlap:1.12)
+        let droplets=FlightAudio.droplets(sampleRate:48_000)
+        guard let stereo=AVAudioFormat(standardFormatWithSampleRate:48_000,channels:2),
+              let rain=AVAudioPCMBuffer(pcmFormat:stereo,frameCapacity:AVAudioFrameCount(droplets.left.count)),
+              let channels=rain.floatChannelData else {throw Issue.format}
+        rain.frameLength=AVAudioFrameCount(droplets.left.count)
+        for (channel,values) in [droplets.left,droplets.right].enumerated() {
+            values.withUnsafeBufferPointer {channels[channel].update(from:$0.baseAddress!,count:$0.count)}
+        }
         hasPiston=recordedPiston != nil;hasCabin=recordedCabin != nil
-        fan=[make(harmonic),make(harmonic)];wind=make(noise,filter:true)
+        fan=[make(harmonic),make(harmonic)]
+        nacelles=(0..<2).map {_ in (0..<4).map {_ in make(noise,filter:true)}}
+        wind=make(noise,filter:true);glass=make(rain)
         piston=make(recordedPiston ?? harmonic);cabin=make(recordedCabin ?? noise,filter:true)
         engine.mainMixerNode.outputVolume=0.25
     }
@@ -102,7 +112,7 @@ import TailfinCore
     func toggle()throws {
         if playing {engine.pause();playing=false;return}
         try engine.start()
-        for v in fan+[wind,piston,cabin] where !v.player.isPlaying {v.player.play()}
+        for v in fan+nacelles.flatMap({$0})+[wind,piston,cabin,glass] where !v.player.isPlaying {v.player.play()}
         playing=true;lastUpdate = -1
     }
 
@@ -155,10 +165,14 @@ import TailfinCore
         for i in fan.indices {
             let f=t.fans[i]
             fan[i].aim(volume:f.level*f.tone,rate:f.hz/40,pan:f.pan)
+            let gains=[f.jetGain,f.shearGain,f.inletGain,f.spoolGain]
+            let frequencies=[f.jetHz,f.shearHz,f.inletHz,f.spoolHz]
+            for j in 0..<4 {nacelles[i][j].aim(volume:f.level*gains[j]*0.07,pan:f.pan,hz:frequencies[j])}
         }
         wind.aim(volume:(t.flow+t.speed*0.25)*t.windGain,hz:t.windHz)
         piston.aim(volume:t.pistonGain*(hasPiston ? 0.40 : 0.16),rate:hasPiston ? t.pistonRate : t.chopHz/40)
         cabin.aim(volume:t.cabinGain*(hasCabin ? 0.30 : 0.10),hz:165)
+        glass.aim(volume:t.glassGain)
     }
 }
 #endif

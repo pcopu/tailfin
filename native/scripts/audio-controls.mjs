@@ -84,3 +84,19 @@ const nativeRadio=JSON.parse(execFileSync('swift',['run','--package-path','nativ
 assert.deepEqual(nativeRadio.catalog,catalog.RADIO_STATIONS.map(s=>[s.id,s.label,s.callsign,s.freqMhz]));
 assert.deepEqual(nativeRadio.states,expected);
 console.log('All '+nativeRadio.catalog.length+' original radio presets and '+expected.length+' exact state transitions, including stale requests, error, mute duck target and disposal.');
+
+let randomState=431;
+const math=Object.create(Math,{random:{value:()=>{randomState=(Math.imul(1664525,randomState)+1013904223)>>>0;return randomState/4294967296;}}});
+const dropMaker=new Function('Math',strip('src/audio/airframe.ts')+';return dropletTexture;')(math);
+const originalRain=dropMaker({sampleRate:8000,createBuffer:(channels,length)=>{
+  const samples=Array.from({length:channels},()=>new Float32Array(length));
+  return {getChannelData:c=>samples[c],samples};
+}}).samples;
+const nativeRain=JSON.parse(execFileSync('swift',['run','--package-path','native','TailfinReplay','--flight-rain-texture'],{cwd:root,encoding:'utf8',maxBuffer:4*1024*1024}));
+let rainMax=0;
+for(let c=0;c<2;c++){
+  assert.equal(nativeRain[c].length,originalRain[c].length);
+  nativeRain[c].forEach((value,i)=>{rainMax=Math.max(rainMax,Math.abs(Math.fround(value)-originalRain[c][i]));});
+}
+assert(rainMax<5e-7);
+console.log('Stereo glazing impact texture: '+originalRain[0].length*2+' PCM samples versus seeded upstream; max difference '+rainMax+'.');

@@ -55,6 +55,31 @@ public enum FlightAudio {
         return out
     }
 
+    /// Deterministic version of the original glazing impact texture, with an
+    /// injected seed in place of browser Math.random().
+    public static func droplets(sampleRate:Int,seed:UInt32=431)->(left:[Float],right:[Float]) {
+        guard (8_000...48_000).contains(sampleRate) else {return ([],[])}
+        let rate=Double(sampleRate),length=Int((rate*7.37).rounded())
+        var left=[Float](repeating:0,count:length),right=left,state=seed
+        func random()->Double {
+            state=1664525 &* state &+ 1013904223
+            return Double(state)/4_294_967_296
+        }
+        for _ in 0..<1470 {
+            let start=Int(random()*Double(length)),pan=random()*1.7-0.85
+            let size=pow(random(),3),hz=2750-1950*size,decay=0.0012+0.0048*size
+            let level=(0.013+size*0.24)*(0.45+random()*0.7)
+            for i in 0..<Int(ceil(rate*decay*6)) {
+                let t=Double(i)/rate,f=hz*(1+7*t)
+                let strike=sin(t*f*Double.pi*2)*0.65+(random()*2-1)
+                let amp=level*strike*exp(-t/decay),index=(start+i)%length
+                left[index]=Float(Double(left[index])+amp*(1-pan))
+                right[index]=Float(Double(right[index])+amp*(1+pan))
+            }
+        }
+        return (left,right)
+    }
+
     public static let fanPartials:[(Int,Double)] = [(1,0.66),(2,0.44),(3,0.26),(4,0.15),(5,0.12),(8,0.054),(13,0.048),
         (18,0.064),(19,0.091),(20,0.22),(21,0.065),(25,0.027),(31,0.024)]
 }
