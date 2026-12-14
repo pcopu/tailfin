@@ -53,7 +53,7 @@ Native replay checks 1,632 instrument and terrain-lookahead values against the
 browser implementation. Run `swift run --package-path native TailfinReplay --exterior`
 for 36 directed exterior camera checks, including terrain clearance and camera damping.
 
-Worldwide Earth streaming, graphical aircraft selection and full models, non-Swiss routes,
+Worldwide Earth streaming, graphical aircraft selection and full models, additional route modes,
 survey/formation and complete cockpit behavior, full weather rendering, and live
 native validation remain pending. Provider terms must be reviewed separately; see the upstream
 [third-party ledger](../docs/third-party.md).
@@ -99,6 +99,12 @@ missing tiles were checked with synthetic elevations, not downloaded Swiss data.
 The loader rejects a partial route. The Swiss spawn and geographic offset are from the pinned original.
 The route replay matched nearest-waypoint choice, waypoint advance and
 heading over 120 samples against the original JS calculations.
+
+For a separate local flight, `region: "norwegian-fjords"` uses anchor latitude
+62.12, longitude 7.05; `region: "sf-bay"` uses latitude 37.82, longitude −122.46.
+They load only the chosen local grid with the original spawn and heading; their
+autopilot holds heading rather than stitching into the Swiss route. All three
+presets passed synthetic-mosaic checks; no map imagery is included.
 
 To replace the original preview silhouette with a local static model, pass `--airframe /path/to/model.glb`.
 Use an uncompressed glTF 2.0 GLB you have permission to use, with inline mesh

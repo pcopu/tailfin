@@ -123,3 +123,12 @@ for (const profile of [originalFlight.LIGHT_CRUISE,originalFlight.HEAVY_CRUISE])
 }
 const observedFlight=run('--flight-parity');
 console.log(expectedFlight.length+' integrated flight trajectory values, delta '+close(observedFlight,expectedFlight,1e-8));
+
+const originalRegions=new Function(strip(noImports(read('src/config/regions.catalog.ts')))
+  +';return {REAL_EARTH_REGIONS,REGION_SPAWNS}')();
+const geo=['swiss-alps','norwegian-fjords','sf-bay'].map(id=>{
+  const r=originalRegions.REAL_EARTH_REGIONS[id],s=originalRegions.REGION_SPAWNS[id];
+  return [r.geoCenter.lat,r.geoCenter.lon,r.worldCenter.x,r.worldCenter.z,s.x,s.z,s.yaw];
+});
+assert.deepEqual(run('--regions'),geo);
+console.log('21 regional anchor, origin and spawn values match exactly.');

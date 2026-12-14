@@ -31,6 +31,7 @@ struct OfflineTerrain {
         let spawn: SIMD2<Double>
         let yaw: Double
         let route: [ScenicRoute.Waypoint]
+        let region: FlightRegion?
     }
 
     static func load(directory: URL) throws -> SceneData {
@@ -38,17 +39,17 @@ struct OfflineTerrain {
         let c = try JSONDecoder().decode(Config.self,from:raw)
         let spacing = c.spacing ?? 125
         guard (0...22).contains(c.zoom), (1...32).contains(c.tiles.count),
-              (20...1000).contains(spacing), c.region == nil || c.region == "swiss-alps"
+              (20...1000).contains(spacing), c.region == nil || FlightRegion(rawValue:c.region ?? "") != nil
         else { throw InputError.config }
-        let alpine = c.region == "swiss-alps"
-        if alpine && (abs(c.latitude-46.58)>1e-9 || abs(c.longitude-7.98)>1e-9) {
+        let region=c.region.flatMap(FlightRegion.init(rawValue:))
+        if let ref=region?.reference, abs(c.latitude-ref.x)>1e-9 || abs(c.longitude-ref.y)>1e-9 {
             throw InputError.config
         }
-        let referenceCenter = alpine ? SIMD2<Double>(0,-12000) : .zero
-        guard let anchor=GeoAnchor(latitude:c.latitude,longitude:c.longitude,center:referenceCenter) else { throw InputError.config }
-        let meshCenter = alpine ? SIMD2<Double>(0,4000) : .zero
-        let spawn = alpine ? SIMD2<Double>(4200,1800) : .zero
-        let route = alpine ? ScenicRoute.alpine : []
+        guard let anchor=GeoAnchor(latitude:c.latitude,longitude:c.longitude,center:region?.origin ?? .zero)
+        else { throw InputError.config }
+        let meshCenter=region?.localMeshCenter ?? .zero
+        let spawn=region?.spawn ?? .zero
+        let route=region?.route ?? []
         let n = 1 << c.zoom
         var tiles = [EarthElevation.Key: TerrariumTile]()
         for t in c.tiles {
@@ -66,7 +67,7 @@ struct OfflineTerrain {
         guard grid.height(at:spawn) != nil, route.allSatisfy({grid.height(at:$0.point) != nil}) else {
             throw InputError.coverage
         }
-        return SceneData(mesh:grid,spawn:spawn,yaw:alpine ? 0.34 : 0,route:route)
+        return SceneData(mesh:grid,spawn:spawn,yaw:region?.yaw ?? 0,route:route,region:region)
     }
 
     private static func read(_ url: URL,maxBytes: Int) throws -> Data {

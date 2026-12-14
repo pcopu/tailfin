@@ -189,3 +189,10 @@ if CommandLine.arguments.contains("--flight-parity") {
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows.flatMap { $0 }))
 }
+
+if CommandLine.arguments.contains("--regions") {
+    let rows=FlightRegion.allCases.map { r in
+        [r.reference.x,r.reference.y,r.origin.x,r.origin.y,r.spawn.x,r.spawn.y,r.yaw]
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+}

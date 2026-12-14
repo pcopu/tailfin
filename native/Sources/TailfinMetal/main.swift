@@ -3,8 +3,10 @@ import TailfinCore
 
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terrain" {
     do {
-        let grid = try OfflineTerrain.load(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)).mesh
-        print("Validated \(grid.count) × \(grid.count) mesh; center \(grid.height(at:.zero) ?? .nan) m.")
+        let terrain = try OfflineTerrain.load(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        let grid=terrain.mesh
+        if let r=terrain.region { print("Region: \(r.rawValue), spawn \(terrain.spawn.x),\(terrain.spawn.y), yaw \(terrain.yaw), \(terrain.route.count) route points.") }
+        print("Validated \(grid.count) × \(grid.count) mesh; center \(grid.height(at:grid.origin+SIMD2(repeating:Double(grid.count-1)*grid.spacing*0.5)) ?? .nan) m.")
         exit(0)
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
