@@ -6,9 +6,9 @@ public struct LiveHDRPolicy:Sendable {
     public enum Stage:String,Sendable {
         case scene,bake,depth,raw,resolve,composite,lightning,windshield,display
     }
-    public static func stages(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false,windshield:Bool=false)->[Stage] {
+    public static func stages(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,windshield:Bool=false)->[Stage] {
         var result:[Stage]
-        if cloudy {result=(waterReflection ? [.bake,.scene] : [.scene,.bake])+[.depth,.raw,.resolve,.composite]}
+        if cloudy {result=(waterReflection || cloudSurfaceShadow ? [.bake,.scene] : [.scene,.bake])+[.depth,.raw,.resolve,.composite]}
         else {result=(lightning || windshield) ? [.scene,.depth] : [.scene]}
         if lightning {result.append(.lightning)}
         if windshield {result.append(.windshield)}
@@ -18,7 +18,7 @@ public struct LiveHDRPolicy:Sendable {
     public struct PassCursor:Sendable {
         private let required:[Stage]
         private var next=0
-        public init(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false,windshield:Bool=false) {required=LiveHDRPolicy.stages(cloudy:cloudy,lightning:lightning,waterReflection:waterReflection,windshield:windshield)}
+        public init(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,windshield:Bool=false) {required=LiveHDRPolicy.stages(cloudy:cloudy,lightning:lightning,waterReflection:waterReflection,cloudSurfaceShadow:cloudSurfaceShadow,windshield:windshield)}
         public var complete:Bool {next==required.count}
         @discardableResult public mutating func append(_ stage:Stage)->Bool {
             guard !complete,required[next]==stage else {return false}

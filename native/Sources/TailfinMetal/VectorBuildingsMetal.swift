@@ -2,8 +2,8 @@
 import Metal
 
 enum VectorBuildingsMetal {
-    static func pipelines(_ device:MTLDevice,cityShadows:Bool=false)throws->(MTLRenderPipelineState,MTLRenderPipelineState) {
-        let lib=try device.makeLibrary(source:code(cityShadows),options:nil)
+    static func pipelines(_ device:MTLDevice,cityShadows:Bool=false,cloudShadows:Bool=false)throws->(MTLRenderPipelineState,MTLRenderPipelineState) {
+        let lib=try device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows),options:nil)
         func make(_ format:MTLPixelFormat)throws->MTLRenderPipelineState {
             let desc=MTLRenderPipelineDescriptor()
             desc.vertexFunction=lib.makeFunction(name:"vectorBuilding")
@@ -14,12 +14,12 @@ enum VectorBuildingsMetal {
         }
         return (try make(.bgra8Unorm),try make(.rgba16Float))
     }
-    static func code(_ shadows:Bool)->String {
+    static func code(_ shadows:Bool,cloudShadows:Bool=false)->String {
         let shadowCode=shadows ? "\n#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver:""
         return """
     #include <metal_stdlib>
     using namespace metal;
-    """+shadowCode+VectorFacadeMetal.code+"""
+    """+shadowCode+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+VectorFacadeMetal.code+"""
     struct Camera {float4 eye, fwd, right, up, lens, grid, sun;};
     struct Building {float4 point, normal, material, site;};
     struct Pixel {float4 clip [[position]];float3 normal; float distance;float4 material [[flat]];float3 local;float2 site [[flat]];float3 world;};
@@ -35,11 +35,13 @@ enum VectorBuildingsMetal {
     #ifdef TAILFIN_CITY_SHADOWS
       ,constant CityShadowParams &shadow [[buffer(10)]],texture2d<float> atlas [[texture(15)]]
     #endif
+      CLOUD_SURFACE_SHADOW_ARGS
     ) {
         float shade=1.f;
         #ifdef TAILFIN_CITY_SHADOWS
         shade=cityShadowAmount(p.world,shadow,atlas);
         #endif
+        shade*=clamp(CLOUD_DIRECT_SUN(p.world),.2f,1.f);
         float sun=max(0.f,dot(normalize(p.normal),camera.sun.xyz))*shade;
         float3 rgb=mix(float3(.14f,.17f,.20f),float3(.61f,.55f,.47f),.20f+.62f*sun+.14f*max(0.f,p.normal.y));
         if (p.material.z==1) {

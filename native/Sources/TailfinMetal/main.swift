@@ -621,6 +621,18 @@ if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-sponsor-art
     }
     exit(1)
 }
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-cloud-shadow-schedule"] {
+    struct Row:Encodable {let flags:Int,order:[String],preflight,refusedEarlyScene:Bool}
+    let rows=(0..<32).map { bits -> Row in
+        let cloudy=bits&1 != 0,water=bits&2 != 0,shadow=bits&4 != 0,flash=bits&8 != 0,wet=bits&16 != 0
+        let order=LiveHDRPolicy.stages(cloudy:cloudy,lightning:flash,waterReflection:water,cloudSurfaceShadow:shadow,windshield:wet)
+        var cursor=LiveHDRPolicy.PassCursor(cloudy:cloudy,lightning:flash,waterReflection:water,cloudSurfaceShadow:shadow,windshield:wet)
+        let earlyScene=order.first == .scene ? true:!cursor.append(.scene)
+        let complete=order.allSatisfy {cursor.append($0)} && cursor.complete
+        return Row(flags:bits,order:order.map(\.rawValue),preflight:complete,refusedEarlyScene:earlyScene)
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
 if CommandLine.arguments == [CommandLine.arguments[0],"--check-cloud-surface-transmission"] {
     struct Probe:Encodable {
         let p,wind,eye,sun,n,f:[Double]
@@ -1100,9 +1112,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -1447,10 +1459,10 @@ private enum Scene {
     fragment half4 hdrHarborLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
         constant HarborWaterUniforms &harborUniform [[buffer(4)]],
         texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]],
-        texture2d<float> harborMap [[texture(11)]]) {
+        texture2d<float> harborMap [[texture(11)]] CLOUD_SURFACE_SHADOW_ARGS) {
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0 ? -1 : 1;
-        const float light=.38f+.62f*max(0.f,dot(normal,p.sun.xyz)*p.sun.w);
+        const float light=.38f+.62f*max(0.f,dot(normal,p.sun.xyz)*p.sun.w)*CLOUD_DIRECT_SUN(float3(s.world.x,max(s.world.y,0.f),s.world.z));
         const float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.f,2800.f,s.world.y));
         const float3 photo=p.surface.x>.5f && s.coastal.z<.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
         float mask=0;
@@ -1469,10 +1481,10 @@ private enum Scene {
         #ifdef TAILFIN_LOCAL_HARBOR
         ,constant HarborWaterUniforms &harborUniform [[buffer(4)]],texture2d<float> harborMap [[texture(11)]]
         #endif
-        ) {
+        CLOUD_SURFACE_SHADOW_ARGS) {
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0 ? -1 : 1;
-        const float light=.38f+.62f*max(0.f,dot(normal,p.sun.xyz)*p.sun.w);
+        const float light=.38f+.62f*max(0.f,dot(normal,p.sun.xyz)*p.sun.w)*CLOUD_DIRECT_SUN(float3(s.world.x,max(s.world.y,0.f),s.world.z));
         const float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.f,2800.f,s.world.y));
         const float3 photo=p.surface.x>.5f && s.coastal.z<.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
         float mask=0;
@@ -1494,13 +1506,13 @@ private enum Scene {
     #define CITY_SUN 1.f
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS) {
         #ifdef TAILFIN_TERRAIN_CLIPMAP
         if(outsideClipmapData(s.world.xz,p)) discard_fragment();
         #endif
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0 ? -1 : 1;
-        float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w)*CITY_SUN;
+        float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w)*CITY_SUN*CLOUD_DIRECT_SUN(float3(s.world.x,max(s.world.y,0.f),s.world.z));
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.0f,2800.0f,s.world.y));
         float3 photo=p.surface.x>0.5f && s.coastal.z<.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
         #ifdef TAILFIN_TERRAIN_CASCADES
@@ -1561,6 +1573,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var origin, forward, right, up: SIMD4<Float>
     }
     private var hdr:CloudScenePipeline?
+    private var cloudSurfaceShadows=false
+    private struct CloudReceiverUniform {var eyeBase,windTop,solarActive,nearPlacement,farPlacement:SIMD4<Float>}
     private var hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,hdrReflectionPSO,hdrHarborPSO:MTLRenderPipelineState?
     private var cityShadow:CityShadowMetal?
     private var cityReflections=false
@@ -1724,7 +1738,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
-         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false) throws {
+         terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false) throws {
         self.terrainStream=terrainStream
         self.wingSpill=wingSpill
         self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean;self.distantOcean=distantOcean;self.tropicalOverride=tropicalOverride;self.waterReflections=waterReflections
@@ -1772,7 +1786,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
         framebufferOnly=(album==nil)
         self.cityReflections=cityReflections
         if cityShadows {cityShadow=try CityShadowMetal(gpu)}
-        if worldInput?.hasLocalVectors==true {vectorBuildingPipelines=try VectorBuildingsMetal.pipelines(gpu,cityShadows:cityShadows)}
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
         queue = gpu.makeCommandQueue()
@@ -1783,7 +1796,22 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let world {samples=world.heights}
         initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
-        let lib = try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows),options:nil)
+        func makeScene(_ shadows:Bool)throws->(MTLLibrary,(MTLRenderPipelineState,MTLRenderPipelineState)?) {
+            let scene=try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
+                reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
+                clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cloudShadows:shadows),options:nil)
+            let buildings=worldInput?.hasLocalVectors==true
+                ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:cityShadows,cloudShadows:shadows):nil
+            return (scene,buildings)
+        }
+        let lib:MTLLibrary
+        if cloudSurfaceShadows,experimentalHDR,let staged=try? makeScene(true) {
+            lib=staged.0;vectorBuildingPipelines=staged.1
+            self.cloudSurfaceShadows=true
+        } else {
+            let staged=try makeScene(false)
+            lib=staged.0;vectorBuildingPipelines=staged.1
+        }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"terrain")
         descriptor.fragmentFunction = lib.makeFunction(name:"landscape")
@@ -2642,6 +2670,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if cityShadow.encode(command:buffer,positions:caster,count:surface.snapshot.buildings.count,params:params) {shadow=params}
             }
             guard let encoder=buffer.makeRenderCommandEncoder(descriptor:target) else {throw CloudRenderGraph.Issue.encoder}
+            if cloudSurfaceShadows {
+                let admitted=palette == nil ? nil:cloudSurface
+                let active=admitted != nil && sun.y>0
+                var receiver=CloudReceiverUniform(eyeBase:SIMD4(eye.x,eye.z,Float(style.cloudBase),0),
+                    windTop:SIMD4(Float(weatherTravel.x),Float(weatherTravel.y),Float(style.cloudTop),0),
+                    solarActive:SIMD4(sun.x,sun.y,sun.z,active ? 1:0),
+                    nearPlacement:admitted?.nearPlacement ?? .zero,farPlacement:admitted?.farPlacement ?? .zero)
+                encoder.setFragmentBytes(&receiver,length:MemoryLayout<CloudReceiverUniform>.stride,index:11)
+                encoder.setFragmentTexture(admitted?.nearLight ?? cloudTexture,index:16)
+                encoder.setFragmentTexture(admitted?.farLight ?? cloudTexture,index:17)
+            }
             encoder.setRenderPipelineState(sky)
             encoder.setDepthStencilState(skyDepth)
             if palette==nil {encoder.setFragmentTexture(cloudTexture,index:0)}
@@ -2659,7 +2698,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
             if visible.terrain || (localOcean && layers.ocean) {
-            if let cloudSurface,let hdrReflectionPSO,let palette {
+            if waterReflections,layers.ocean,let cloudSurface,let hdrReflectionPSO,let palette {
                 encoder.setRenderPipelineState(hdrReflectionPSO)
                 func v(_ rgb:SIMD3<Double>)->SIMD4<Float> {SIMD4(SIMD3<Float>(rgb),0)}
                 var reflected=WaterCloudUniform(camera:SIMD4(eye,1),
@@ -2861,7 +2900,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     surface:cityReflections ? surface:nil,sun:SIMD3(sun.x,sun.y,sun.z))
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:heroPosition,quality:showcase == nil ? renderQuality.level : .balanced,flash:transient,
-                                     waterReflection:waterReflections && layers.ocean,glass:glass,elapsed:elapsed,renderScene:{ target,palette,cloudSurface in
+                                     waterReflection:waterReflections && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,renderScene:{ target,palette,cloudSurface in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,harborView)
                 }) else {throw CloudRenderGraph.Issue.encoder}
                 presentedLight=work.presentedLight;useLegacy=false
@@ -2974,7 +3013,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
-            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,cascadeMotion=false,adaptiveCascades=false
+            var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,cascadeMotion=false,adaptiveCascades=false,cloudSurfaceShadows=false
             var rollingCascade:RollingTerrainCascade?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?
@@ -2991,6 +3030,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
+                case "--cloud-surface-shadows" where !cloudSurfaceShadows && args[i+1]=="experimental":cloudSurfaceShadows=true
                 case "--city-shadows" where !cityShadows && args[i+1]=="experimental":cityShadows=true
                 case "--terrain-cascade-tiers" where !adaptiveCascades && args[i+1]=="experimental":adaptiveCascades=true
                 case "--terrain-cascade-motion" where !cascadeMotion && args[i+1]=="experimental":cascadeMotion=true
@@ -3295,12 +3335,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                                    harborFile != nil || cascades != nil || !localOcean) {
                 throw NSError(domain:"Experimental city reflections require local vector terrain, experimental ocean and HDR, without a custom harbor.",code:3)
             }
+            if cloudSurfaceShadows && renderingRequested != true {throw CloudRenderGraph.Issue.layout}
             if cityShadows && (worldInput?.hasLocalVectors != true || localOcean || cascades != nil) {
                 throw NSError(domain:"Experimental city shadows require a local vector surface without experimental curved ocean or terrain cascades.",code:3)
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}

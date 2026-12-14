@@ -63,7 +63,7 @@ import TailfinCore
     /// depth32Float, writes reverse depth, and does NOT composite clouds itself.
     /// No partial command may be committed if encoding throws.
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
-                conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
+                conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -75,13 +75,15 @@ import TailfinCore
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x)
         let flashActive=discharge != nil && (flash?.intensity ?? 0)>0.0005
         let wet=glass.flatMap {$0.strength>0.01 && $0.wetness>0.005 && windshield != nil ? $0 : nil}
-        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive,waterReflection:waterReflection,windshield:wet != nil)
+        let wantsSurfaceShadow=cloudSurfaceShadow && Daylight.direction(for:solar).y>0
+        let sceneNeedsCurrentCaches=waterReflection || wantsSurfaceShadow
+        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive,waterReflection:waterReflection,cloudSurfaceShadow:wantsSurfaceShadow,windshield:wet != nil)
         func note(_ stage:LiveHDRPolicy.Stage)throws {
             guard order.append(stage) else {throw CloudRenderGraph.Issue.layout}
         }
         let light=env.palette
         let sky=MTLClearColor(red:light.horizon.x,green:light.horizon.y,blue:light.horizon.z,alpha:1)
-        if !env.enabled || !waterReflection {
+        if !env.enabled || !sceneNeedsCurrentCaches {
             try note(.scene)
             try renderScene(buffer.pass(clear:sky),light,nil)
         }
@@ -117,7 +119,7 @@ import TailfinCore
         else {return nil}
         var graphTicket:UInt64?
         do {
-            if waterReflection {
+            if sceneNeedsCurrentCaches {
                 try note(.scene)
                 try renderScene(buffer.pass(clear:sky),light,baked)
             }
