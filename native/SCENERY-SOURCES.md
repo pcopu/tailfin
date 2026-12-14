@@ -87,3 +87,7 @@ Golden Gate Bridge uses the same gate with sufficient room for both bent approac
 ### Eiffel Tower
 
 The complete local terrain path stages the original Eiffel structure with its mapped ground sample offset, tower framing, platforms and spire. It removes mapped duplicate footprints inside the original exclusion radius only when the native landmark is admitted. The Dot executed all 14,820 original expanded vertices with exact Float32 geometry, normals, ground-site metadata and paint tags. Unverified Apple GPU display and approximate building lighting remain.
+
+### Giza pyramid group
+
+The complete local terrain path now stages the nine original Giza pyramid meshes, including the stepped stone courses and Khafre's cap. Each retains its original position, terrain reference and duplicate-footprint exclusion radius. Nine independently invoked pinned source oracles match all 8,748 expanded vertices and material/ground tags. Apple GPU display remains unverified.

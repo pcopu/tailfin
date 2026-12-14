@@ -1,14 +1,43 @@
 import Foundation
 
 public enum CityLandmark:String,CaseIterable,Sendable {
-    case eiffel
+    case eiffel,khufu,khafre,menkaure,giA,giB,giC,giiiA,giiiB,giiiC
 
-    public var coordinates:SIMD2<Double> {SIMD2(48.85826,2.2945)}
-    public var exclusionRadius:Double {83}
-    private var boundsPadding:Double {128}
+    private var parameters:(Double,Double,Double,Double,Double,Double) {
+        switch self {
+        case .eiffel: return (48.85826,2.2945,83,0,0,0)
+        case .khufu: return (29.97917,31.13421,114,230,139,0)
+        case .khafre: return (29.97599,31.13073,107,215,136,24)
+        case .menkaure: return (29.9725,31.12825,53,105,62,0)
+        case .giA: return (29.97887,31.13621,36,47,30,0)
+        case .giB: return (29.97834,31.13621,35,49,30,0)
+        case .giC: return (29.97786,31.13621,34,46,28,0)
+        case .giiiA: return (29.97163,31.12829,32,41,22,0)
+        case .giiiB: return (29.97163,31.12782,32,33,18,0)
+        case .giiiC: return (29.97163,31.1274,32,32,16,0)
+        }
+    }
+    public var coordinates:SIMD2<Double> {SIMD2(parameters.0,parameters.1)}
+    public var exclusionRadius:Double {parameters.2}
+    private var boundsPadding:Double {self == .eiffel ? 128:parameters.3*0.56+8}
     private typealias Point=SIMD3<Double>
 
     public func localMesh()->[VectorBuildingMesh.Vertex] {
+        if self != .eiffel {
+            let (_,_,_,width,height,cap)=parameters
+            var a=BridgeArchitecture(angle:0,datum:0,base:SIMD2(width*0.56,0))
+            func rim(_ y:Double,_ w:Double)->[Point] {
+                a.ring(0,0,y,w*sqrt(0.5),4,Double.pi*0.25)
+            }
+            for i in 0..<40 {
+                let t=Double(i)/40, y=height*t, next=(height*Double(i+1))/40
+                let color=cap>0 && y>height-cap ? 0xe3d3ac:i%4==0 ? 0xb59d7e:0xbda284
+                let span=width*(1-t*0.965)
+                let lower=rim(i==0 ? -6:y,span),upper=rim(next,span-width/40)
+                a.between(lower,upper,color,level:0,caps:i==39)
+            }
+            return a.vertices
+        }
         var a=BridgeArchitecture(angle:0.68,datum:0,base:SIMD2(56,-48))
         Self.tower(&a)
         return a.vertices
