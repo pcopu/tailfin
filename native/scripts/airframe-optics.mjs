@@ -73,6 +73,9 @@ try {
    assert.deepEqual(JSON.parse(execFileSync(shell,[...inspect,'--experimental'])).map(v=>v.canopy),
                     [false,false,false,false,false,true,true]);
  }
+ fixture(d=>d.materials[5].name='Mat_CockpitBacklight');
+ assert.deepEqual(JSON.parse(execFileSync(shell,[...inspect,'--experimental'])).map(v=>v.backlight),
+                  [false,false,false,false,false,true,true]);
  for(const change of [
    d=>d.materials[5].alphaMode='BLEND',
    d=>delete d.meshes[3].primitives[0].attributes.TEXCOORD_0,

@@ -343,7 +343,7 @@ public struct AirframeMesh: Sendable {
                         let strength=material?.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1
                         guard glow.count==3,glow.allSatisfy({(0...1).contains($0)}),(0...64).contains(strength) else {throw Issue.geometry}
                         binding=AirframeOptics.Binding(prop:prop,lamp:lamp,emission:SIMD3(glow[0],glow[1],glow[2]),
-                            baseIntensity:strength,emissionMap:emissionIndex,canopy:canopy)
+                            baseIntensity:strength,emissionMap:emissionIndex,canopy:canopy,backlight:material?.name=="Mat_CockpitBacklight")
                     }
                     guard surfaces.count<4096 else {throw Issue.limits}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
@@ -457,7 +457,7 @@ public struct AirframeMesh: Sendable {
                 if let id=surfaces[i].material,let lamp=shared[id] {
                     let old=surfaces[i].optics
                     surfaces[i].optics=AirframeOptics.Binding(prop:old.prop,lamp:lamp,emission:old.emission,
-                        baseIntensity:old.baseIntensity,emissionMap:old.emissionMap,canopy:old.canopy)
+                        baseIntensity:old.baseIntensity,emissionMap:old.emissionMap,canopy:old.canopy,backlight:old.backlight)
                 }
             }
         }

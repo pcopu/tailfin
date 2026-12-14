@@ -1646,3 +1646,18 @@ if CommandLine.arguments.contains("--cirrus-canopy-source") {
     }}}}
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
+
+if CommandLine.arguments.contains("--cirrus-avionics-oracle") {
+    var state=CirrusAvionics(),rows=[[Double]]()
+    let steps=[-0.01,0.0,0.0125,0.016,0.05,0.28,1.25]
+    for i in 0..<500 {
+        let inside=i%37<26, roll=Double((i/3)%121-60),pitch=Double((i/9)%91-45)
+        let station=(i%41<20) ? "cash" : "jazz",radio=(i%79<50) ? "playing" : "paused"
+        if i%111==0 {state.invalidateMap()}
+        let mode=state.update(dt:steps[i%7],cockpit:inside,roll:roll,pitch:pitch,station:station,radio:radio)
+        let p=CirrusAvionics.horizon(roll:roll,pitch:pitch)
+        let l=CirrusAvionics.light(sun:Double(i%91-45),wetness:Double(i%19)/18)
+        rows.append([mode.pfd ? 1 : 0,mode.mfd ? 1 : 0,p.scaleY,p.rotation,p.pitchOffset,l.display,l.panelBounce,l.mapLight,l.backlight])
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}

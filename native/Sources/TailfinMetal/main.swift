@@ -414,10 +414,10 @@ if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--insp
         struct Entry:Encodable {
             let prop:AirframeOptics.Prop,lamp:AirframeOptics.Lamp
             let emission:SIMD3<Float>,base:Float
-            let propImage,emissiveImage,canopy:Bool
+            let propImage,emissiveImage,canopy,backlight:Bool
         }
         let entries=model.surfaces.map {s in Entry(prop:s.optics.prop,lamp:s.optics.lamp,emission:s.optics.emission,
-            base:s.optics.baseIntensity,propImage:s.paint != nil,emissiveImage:s.optics.emissionMap != nil,canopy:s.optics.canopy)}
+            base:s.optics.baseIntensity,propImage:s.paint != nil,emissiveImage:s.optics.emissionMap != nil,canopy:s.optics.canopy,backlight:s.optics.backlight)}
         FileHandle.standardOutput.write(try JSONEncoder().encode(entries));print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -1839,7 +1839,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     encoder.setFragmentTexture(surface.texture,index:0)
                     encoder.setFragmentSamplerState(surface.sampler,index:0)
                     encoder.setFragmentBytes(&paint,length:MemoryLayout<SIMD2<Float>>.stride,index:1)
-                    let glow=materialEffects.map {surface.optics.intensity($0)} ?? surface.optics.baseIntensity
+                    let glow=surface.optics.backlight ? Float(CirrusAvionics.light(sun:oceanElevation,wetness:style.rainWetness).backlight) :
+                        (materialEffects.map {surface.optics.intensity($0)} ?? surface.optics.baseIntensity)
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
                         controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,surface.optics.canopy ? 1 : 0))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)

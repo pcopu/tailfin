@@ -457,3 +457,5 @@ When launched using a supplied `--atlas` catalog, Flight Hub can reopen that sam
 ### Cirrus canopy
 
 The existing `--airframe-optics experimental --airframe-rig enabled` option also binds the original Cirrus canopy names when present in a supplied GLB. Locally authored fixtures match original wetness, tint, and angle-dependent opacity; the native transparent pass is source wired but untested on Apple. No full environment-lit canopy BRDF, cockpit screens, or model assets are bundled.
+
+The portable G1000 input stage now matches the original refresh dispatcher, physical attitude projection, and daylight/rain lighting inputs. The opt-in native material path uses the original backlight gain for matching locally supplied materials. This does not render or replace the PFD/MFD instruments, maps, or weather radar.
