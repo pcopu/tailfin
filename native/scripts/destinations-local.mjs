@@ -57,6 +57,22 @@ try {
   symlinkSync(join(other,'tiles'),join(swiss,'tiles'),'dir');
   writeFileSync(manifest,config);
   rejected('swiss-alps'); // no terrain directory symlink imports
+  const dateLine=join(root,'date-line');
+  mkdirSync(join(dateLine,'tiles','0'),{recursive:true});
+  writeFileSync(join(dateLine,'tiles','0','0-0.rgb'),tile);
+  writeFileSync(join(dateLine,'stream.json'),JSON.stringify({latitude:0,longitude:179.95,zoom:0,spacing:450}));
+  const crossing=run('--check-terrain-start',dateLine,'0,-179.95');
+  assert.equal(crossing.status,0,crossing.stderr);
+  const projected=Number(crossing.stdout.match(/start at ([^,]+),/)?.[1]);
+  assert(Math.abs(projected-40075016.68557849*0.1/360)<1e-7);
+  assert.match(crossing.stdout,/2000.0 m; 1 tiles/);
+  for(const invalid of ['90,0','nan,0','0,181','0,','0,1,2']) {
+    const rejected=run('--check-terrain-start',dateLine,invalid);
+    assert.equal(rejected.status,1,rejected.stderr);
+  }
+  rmSync(join(dateLine,'tiles','0','0-0.rgb'));
+  assert.equal(run('--check-terrain-start',dateLine,'0,-179.95').status,1);
+  console.log('Antimeridian start matches wrapped Mercator distance; five bad coordinates and missing terrain rejected.');
   console.log('6 named local destinations loaded through fixed/rolling preflight; 5 invalid inputs rejected.');
 } finally {
   rmSync(root,{force:true,recursive:true});

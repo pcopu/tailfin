@@ -14,7 +14,7 @@ struct TerrainStreamInput: Sendable {
     let yaw:Double
     let route:[ScenicRoute.Waypoint]
 
-    static func open(directory:URL) throws -> TerrainStreamInput {
+    static func open(directory:URL, geographicStart:SIMD2<Double>? = nil) throws -> TerrainStreamInput {
         let root=directory.standardizedFileURL.resolvingSymlinksInPath()
         let configURL=root.appendingPathComponent("stream.json")
         let info=try configURL.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
@@ -32,23 +32,42 @@ struct TerrainStreamInput: Sendable {
         }
         guard let anchor=GeoAnchor(latitude:c.latitude,longitude:c.longitude,center:region?.origin ?? .zero)
         else { throw TerrainStream.Issue.configuration }
+        let start:SIMD2<Double>
+        if let geographicStart {
+            guard let point=anchor.world(latitude:geographicStart.x,longitude:geographicStart.y)
+            else { throw TerrainStream.Issue.configuration }
+            start=point
+        } else {start=region?.spawn ?? .zero}
         let directory=root.appendingPathComponent("tiles",isDirectory:true)
         guard directory.resolvingSymlinksInPath().path==directory.path else { throw LocalTerrainTiles.Issue.directory }
         let provider=try LocalTerrainTiles(directory:directory)
         let stream=try TerrainStream(anchor:anchor,zoom:c.zoom,spacing:c.spacing ?? 125,capacity:96,
                                      provider:{ address in try provider.read(address) })
-        return TerrainStreamInput(region:region,stream:stream,start:region?.spawn ?? .zero,yaw:region?.yaw ?? 0,route:region?.route ?? [])
+        return TerrainStreamInput(region:region,stream:stream,start:start,yaw:region?.yaw ?? 0,route:geographicStart == nil ? (region?.route ?? []) : [])
     }
 }
 
 enum TerrainStreamCommand {
-    static func run(directory:URL) async throws -> String {
-        let scene=try TerrainStreamInput.open(directory:directory)
+    static func run(directory:URL,geographicStart:SIMD2<Double>? = nil) async throws -> String {
+        let scene=try TerrainStreamInput.open(directory:directory,geographicStart:geographicStart)
         let window=try await scene.stream.update(around:scene.start)
         guard let altitude=window.mesh.height(at:scene.start) else { throw TerrainStream.Issue.coverage }
+        if geographicStart != nil {
+            return "Validated local geographic start at \(scene.start.x),\(scene.start.y), \(altitude) m; \(window.addresses.count) tiles."
+        }
         let next=try await scene.stream.update(around:scene.start+SIMD2(window.mesh.spacing*37,0))
         guard next.generation>window.generation,next.mesh.height(at:scene.start)==altitude
         else { throw TerrainStream.Issue.coverage }
         return "Validated rolling \(window.mesh.count) × \(window.mesh.count) local terrain; \(window.addresses.count)/\(next.addresses.count) tiles, \(altitude) m at the shared spawn."
+    }
+}
+
+
+struct TerrainStart {
+    static func parse(_ input:String)->SIMD2<Double>? {
+        let fields=input.split(separator:",",omittingEmptySubsequences:false)
+        guard fields.count==2,let latitude=Double(fields[0]),let longitude=Double(fields[1]),
+              (-85.05112878...85.05112878).contains(latitude),(-180...180).contains(longitude) else {return nil}
+        return SIMD2(latitude,longitude)
     }
 }

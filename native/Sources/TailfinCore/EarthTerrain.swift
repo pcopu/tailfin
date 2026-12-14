@@ -18,6 +18,17 @@ public struct GeoAnchor: Sendable {
         self.center = center
     }
 
+    /// Place a WGS84 point on the shortest wrapped side of this terrain anchor.
+    /// Local Terrarium packs cannot synthesize elevation outside Mercator.
+    public func world(latitude:Double,longitude:Double)->SIMD2<Double>? {
+        guard (-85.05112878...85.05112878).contains(latitude),(-180...180).contains(longitude),
+              let destination=GeoAnchor(latitude:latitude,longitude:longitude) else {return nil}
+        var d=destination.origin-origin
+        if d.x>0.5 {d.x-=1}
+        if d.x < -0.5 {d.x+=1}
+        return center+d/normalizedPerMeter
+    }
+
     public func tileFraction(world: SIMD2<Double>, zoom: Int) -> SIMD2<Double>? {
         guard (0...22).contains(zoom), world.x.isFinite, world.y.isFinite else { return nil }
         return (origin + (world - center) * normalizedPerMeter) * Double(1 << zoom)

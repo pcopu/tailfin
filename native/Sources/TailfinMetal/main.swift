@@ -34,6 +34,18 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terr
     }
 }
 
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-terrain-start" {
+    do {
+        guard let point=TerrainStart.parse(CommandLine.arguments[3]) else {throw TerrainStream.Issue.configuration}
+        print(try await TerrainStreamCommand.run(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true),
+                                                 geographicStart:point))
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-terrain-stream" {
     do {
         print(try await TerrainStreamCommand.run(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)))
@@ -610,7 +622,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             let args = Array(CommandLine.arguments.dropFirst())
             guard args.count%2==0, args.count<=12 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             var terrain: OfflineTerrain.SceneData?
-            var streamInput:TerrainStreamInput?
+            var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?
             var destinationRoot:URL?, destinationID:String?
             var aircraft: AirframeMesh?
             var profile: FlightAirframe?
@@ -633,10 +645,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     destinationRoot=URL(fileURLWithPath:args[i+1],isDirectory:true)
                 case "--destination" where destinationID == nil:
                     destinationID=args[i+1]
-                case "--terrain" where terrain == nil && streamInput == nil:
+                case "--terrain" where terrain == nil && streamDirectory == nil:
                     terrain = try OfflineTerrain.load(directory:url)
-                case "--terrain-stream" where terrain == nil && streamInput == nil:
-                    streamInput=try TerrainStreamInput.open(directory:url)
+                case "--terrain-stream" where terrain == nil && streamDirectory == nil:
+                    streamDirectory=url
+                case "--start-at" where geographicStart == nil:
+                    guard let coordinates=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
+                    geographicStart=coordinates
                 case "--airframe" where aircraft == nil:
                     let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
                     guard info.isRegularFile==true, info.isSymbolicLink != true,
@@ -649,6 +664,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     aircraft=try AirframeMesh(data:data)
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
+            }
+            if geographicStart != nil && streamDirectory == nil {throw TerrainStream.Issue.configuration}
+            if let directory=streamDirectory {
+                streamInput=try TerrainStreamInput.open(directory:directory,geographicStart:geographicStart)
             }
             var stream:TerrainStream?
             if destinationRoot != nil || destinationID != nil {

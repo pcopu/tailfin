@@ -244,3 +244,7 @@ swift run --package-path native TailfinMetal --destination-root /path/to/destina
 The headless check runs on Linux and macOS and verifies the same loader the window uses. It rejects mismatched destinations instead of launching another region. `node native/scripts/destinations-local.mjs` exercises all three destinations in both modes using synthetic terrain. The interactive window still requires macOS and Metal. This is a local preset selector, not the global Atlas, geocoding, or shared Flyby links.
 
 The staged HDR path fits its offscreen scene and depth to the existing quality budget before either clear or cloudy rendering, then presents at the drawable’s original size. On a 2× 1000×650 point window, the portable fitting check selects 1412×917 (Performance), 1894×1231 (Balanced), or the full 2000×1300 (High/Ultra). The live default path is unchanged; the Apple GPU presentation and cloud shaders remain unverified.
+
+### Launch at a local geographic coordinate
+
+Pass `--terrain-stream DIRECTORY --start-at 'LAT,LON'` to start at a WGS84 coordinate rather than the local terrain manifest's default spawn. This is a new heading-hold departure, not the Swiss tour. It requires local tiles, wraps longitude from the anchor, and rejects points outside Web Mercator. Nothing is downloaded. Check coverage using `swift run --package-path native TailfinMetal --check-terrain-start DIRECTORY 'LAT,LON'`.
