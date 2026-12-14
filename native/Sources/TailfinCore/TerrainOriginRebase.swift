@@ -31,7 +31,7 @@ public struct TerrainOriginRebase:Sendable {
             guard buildings.allSatisfy({$0.position.x.isFinite && $0.position.z.isFinite}),
                   let mesh=old.mesh.rebased(origin:(old.mesh.origin-origin)*scale,scale:scale),
                   let ring=TerrainCascade.Ring(SurfaceStream.Snapshot(mesh:mesh,rgba:old.surface.rgba,
-                     buildings:buildings,level:old.surface.level,generation:old.surface.generation),opacity:old.opacity)
+                     buildings:buildings,level:old.surface.level,generation:old.surface.generation,mixedLevels:old.surface.mixedLevels),opacity:old.opacity)
             else {throw TerrainCascade.Issue.invalid}
             return ring
         }

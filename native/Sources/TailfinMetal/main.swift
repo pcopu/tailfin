@@ -578,6 +578,49 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terr
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-cached-terrain"] {
+    do {
+        let anchor=GeoAnchor(latitude:0,longitude:0)!
+        let span=40_075_016.685_578_49/4096
+        let origin=SIMD2<Double>(repeating:-span*0.49),end=SIMD2<Double>(repeating:span*0.49)
+        func rgb(_ r:UInt8,_ g:UInt8,_ b:UInt8)->Data {
+            Data(Array(repeating:[r,g,b],count:65_536).flatMap {$0})
+        }
+        let parentColor=rgb(32,44,60),childColor=rgb(232,164,120)
+        let parentDEM=rgb(128,80,0),childDEM=rgb(129,140,0)
+        let fine=TerrainStream.Address(zoom:12,x:2048,y:2048)
+        let fineDEM=TerrainStream.Address(zoom:12,x:2047,y:2048)
+        var dem=[TerrainStream.Address:TerrariumTile](),color=[TerrainStream.Address:Data]()
+        for y in 1023...1024 {for x in 1023...1024 {
+            let key=TerrainStream.Address(zoom:11,x:x,y:y)
+            dem[key]=TerrariumTile(rgb:Array(parentDEM),stride:3);color[key]=parentColor
+        }}
+        dem[fineDEM]=TerrariumTile(rgb:Array(childDEM),stride:3);color[fine]=childColor
+        let scene=CachedTerrainSamples(anchor:anchor,origin:origin,end:end,dem:dem,color:color,demOrder:[12,11],colorOrder:[11,12])
+        let positions=[-80.0,-1,-0.25,0.25,1,14,20,36,80]
+        let rows=try positions.flatMap {v in try positions.map {u -> [Double] in
+            let p=SIMD2(u,v)*(span/256)
+            guard let h=scene.height(p),let c=scene.imagery(p) else {throw SurfaceStream.Issue.uncovered}
+            return [u,v,h.metres,Double(h.zoom),Double(c.rgb.x),Double(c.rgb.y),Double(c.rgb.z),Double(c.top)]
+        }}
+        let local=try SurfaceStream(anchor:anchor,spacing:75,count:129,budget:48,source:{key in
+            let a=key.address
+            if a.zoom==11 && (1023...1024).contains(a.x) && (1023...1024).contains(a.y) {return key.layer == .elevation ? parentDEM:parentColor}
+            if key.layer == .elevation && a==fineDEM {return childDEM}
+            if key.layer == .imagery && a==fine {return childColor}
+            return nil
+        })
+        guard let verified=try await local.adaptive(at:.zero,snap:500,window:span*0.98,
+            levels:[.init(dem:12,color:12),.init(dem:11,color:11)]),
+              verified.level == .init(dem:11,color:11),verified.mixedLevels == .init(dem:12,color:12),
+              verified.mesh.height(at:SIMD2(-span/4,span/4))==396,
+              verified.mesh.height(at:SIMD2(span/4,span/4))==80,
+              try await local.adaptive(at:SIMD2(repeating:10*span),snap:500,window:span*0.98,
+                  levels:[.init(dem:12,color:12),.init(dem:11,color:11)])==nil,
+              await local.current?.generation==verified.generation else {throw SurfaceStream.Issue.uncovered}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+    } catch {FileHandle.standardError.write(Data("Cached terrain fixture: \(error)\n".utf8));exit(1)}
+}
 if CommandLine.arguments == [CommandLine.arguments[0],"--check-adaptive-terrain-stream"] {
     do {
         guard let anchor=GeoAnchor(latitude:78.22,longitude:15.65) else {throw TerrainCascade.Issue.invalid}

@@ -20,6 +20,7 @@ public actor SurfaceStream {
         public var buildings:[VectorBuildingMesh.Vertex] = []
         public let level:Level
         public let generation:UInt64
+        public var mixedLevels:Level? = nil // Maximum contributing zooms; level is the guaranteed minimum.
     }
     public struct Result:Sendable {
         public enum Detail:String,Sendable {case base,detail,retained}
@@ -101,6 +102,11 @@ public actor SurfaceStream {
         let grid=max(129,count,minimum+(minimum%2==0 ? 1:0))
         let sampleSpacing=window/Double(grid-1)
         generation &+= 1;let ticket=generation
+        if let mixed=try await assembleCached(origin:origin,end:end,ticket:ticket,spacing:sampleSpacing,grid:grid,levels:levels) {
+            try check(ticket)
+            current=mixed
+            return mixed
+        }
         for level in levels.prefix(72) {
             try check(ticket)
             guard (try? keys(origin:origin,end:end,level:level)) != nil else {continue}
@@ -113,6 +119,62 @@ public actor SurfaceStream {
             } catch {try check(ticket)}
         }
         return nil
+    }
+    private func assembleCached(origin:SIMD2<Double>,end:SIMD2<Double>,ticket:UInt64,spacing:Double,
+                                grid:Int,levels:[Level])async throws->Snapshot? {
+        let demOrder=Array(Set(levels.prefix(72).map(\.dem))).sorted(by:>)
+        let colorOrder=Array(Set(levels.prefix(72).map(\.color))).sorted()
+        var dem=[TerrainStream.Address:TerrariumTile](),color=[TerrainStream.Address:Data]()
+        // Reserve space separately for the two data layers; fetch coarse
+        // coverage first so a large fine footprint cannot crowd out ancestry.
+        for layer in [Layer.elevation,.imagery] {
+            var remaining=capacity/2,calls=capacity
+            let order=layer == .elevation ? demOrder.reversed().map {$0}:colorOrder
+            for zoom in order {
+                guard remaining>0,calls>0 else {break}
+                guard let keys=try? TerrainStream.addresses(anchor:anchor,zoom:zoom,min:origin,max:end,limit:capacity/2)
+                else {continue}
+                for address in keys {
+                    guard remaining>0,calls>0 else {break}
+                    try check(ticket)
+                    let key=Key(address:address,layer:layer)
+                    let bytes:Data?
+                    if let hit=cache[key] {bytes=hit}
+                    else {
+                        calls-=1
+                        do {bytes=try await source(key)} catch {try check(ticket);continue}
+                    }
+                    try check(ticket)
+                    guard let bytes,bytes.count==TerrainSourceCascade.rgbBytes else {continue}
+                    cache[key]=bytes;lru.removeAll {$0==key};lru.append(key)
+                    if lru.count>capacity {cache.removeValue(forKey:lru.removeFirst())}
+                    remaining-=1
+                    if layer == .elevation {dem[address]=TerrariumTile(rgb:Array(bytes),stride:3)}
+                    else {color[address]=bytes}
+                }
+            }
+        }
+        let scene=CachedTerrainSamples(anchor:anchor,origin:origin,end:end,dem:dem,color:color,
+                                       demOrder:demOrder,colorOrder:colorOrder)
+        var demLow=22,demHigh=0,colorLow=22,colorHigh=0
+        guard let mesh=GroundMesh(count:grid,spacing:spacing,origin:origin,minimumSpacing:3,sample:{p in
+            guard let v=scene.height(p) else {return nil}
+            demLow=min(demLow,v.zoom);demHigh=max(demHigh,v.zoom)
+            return v.metres
+        }) else {return nil}
+        var rgba=[UInt8]();rgba.reserveCapacity(grid*grid*4)
+        for y in 0..<grid {
+            try check(ticket)
+            for x in 0..<grid {
+                guard let v=scene.imagery(origin+SIMD2(Double(x),Double(y))*spacing) else {return nil}
+                colorLow=min(colorLow,v.base);colorHigh=max(colorHigh,v.top)
+                rgba += [v.rgb.x,v.rgb.y,v.rgb.z,255]
+            }
+        }
+        let (painted,buildings)=try overlay?(anchor,mesh,rgba) ?? (rgba,[])
+        guard painted.count==rgba.count else {return nil}
+        return Snapshot(mesh:mesh,rgba:painted,buildings:buildings,level:.init(dem:demLow,color:colorLow),
+                        generation:ticket,mixedLevels:.init(dem:demHigh,color:colorHigh))
     }
     private func check(_ ticket:UInt64)throws {
         try Task.checkCancellation()
