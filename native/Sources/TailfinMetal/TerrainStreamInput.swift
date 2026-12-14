@@ -1,0 +1,53 @@
+import Foundation
+import TailfinCore
+
+struct TerrainStreamInput: Sendable {
+    struct Config:Decodable {
+        let latitude,longitude:Double
+        let zoom:Int
+        let spacing:Double?
+        let region:String?
+    }
+    let stream:TerrainStream
+    let start:SIMD2<Double>
+    let yaw:Double
+    let route:[ScenicRoute.Waypoint]
+
+    static func open(directory:URL) throws -> TerrainStreamInput {
+        let root=directory.standardizedFileURL.resolvingSymlinksInPath()
+        let configURL=root.appendingPathComponent("stream.json")
+        let info=try configURL.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,
+              let size=info.fileSize,(1...16_384).contains(size) else { throw TerrainStream.Issue.configuration }
+        let handle=try FileHandle(forReadingFrom:configURL)
+        defer { try? handle.close() }
+        let content=try handle.read(upToCount:size+1) ?? Data()
+        guard content.count==size else { throw TerrainStream.Issue.configuration }
+        let c=try JSONDecoder().decode(Config.self,from:content)
+        let region=c.region.flatMap(FlightRegion.init(rawValue:))
+        guard c.region==nil || region != nil else { throw TerrainStream.Issue.configuration }
+        if let reference=region?.reference, abs(c.latitude-reference.x)>1e-9 || abs(c.longitude-reference.y)>1e-9 {
+            throw TerrainStream.Issue.configuration
+        }
+        guard let anchor=GeoAnchor(latitude:c.latitude,longitude:c.longitude,center:region?.origin ?? .zero)
+        else { throw TerrainStream.Issue.configuration }
+        let directory=root.appendingPathComponent("tiles",isDirectory:true)
+        guard directory.resolvingSymlinksInPath().path==directory.path else { throw LocalTerrainTiles.Issue.directory }
+        let provider=try LocalTerrainTiles(directory:directory)
+        let stream=try TerrainStream(anchor:anchor,zoom:c.zoom,spacing:c.spacing ?? 125,capacity:96,
+                                     provider:{ address in try provider.read(address) })
+        return TerrainStreamInput(stream:stream,start:region?.spawn ?? .zero,yaw:region?.yaw ?? 0,route:region?.route ?? [])
+    }
+}
+
+enum TerrainStreamCommand {
+    static func run(directory:URL) async throws -> String {
+        let scene=try TerrainStreamInput.open(directory:directory)
+        let window=try await scene.stream.update(around:scene.start)
+        guard let altitude=window.mesh.height(at:scene.start) else { throw TerrainStream.Issue.coverage }
+        let next=try await scene.stream.update(around:scene.start+SIMD2(window.mesh.spacing*37,0))
+        guard next.generation>window.generation,next.mesh.height(at:scene.start)==altitude
+        else { throw TerrainStream.Issue.coverage }
+        return "Validated rolling \(window.mesh.count) × \(window.mesh.count) local terrain; \(window.addresses.count)/\(next.addresses.count) tiles, \(altitude) m at the shared spawn."
+    }
+}

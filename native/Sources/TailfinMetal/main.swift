@@ -14,6 +14,16 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terr
     }
 }
 
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-terrain-stream" {
+    do {
+        print(try await TerrainStreamCommand.run(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)))
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8))
+        exit(1)
+    }
+}
+
 #if os(macOS)
 import AppKit
 import MetalKit

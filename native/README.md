@@ -158,3 +158,11 @@ Missing or superseded requests preserve the last complete window. Run
 `swift run --package-path native TailfinReplay --terrain-stream` for the
 synthetic coverage, cache, and stale-response checks. This is not yet wired to
 the interactive app and makes no network or tile-provider calls on its own.
+
+The file-backed provider reads `stream.json` and `tiles/<zoom>/<x>-<y>.rgb`.
+Use your own Terrarium bytes; there is no automatic download. A manifest such as
+`{"latitude":0,"longitude":179.999,"zoom":1,"spacing":125}` uses the generic
+spawn, while `region` can select one of the documented fixed anchors.
+`swift run --package-path native TailfinMetal --check-terrain-stream /path/to/scene`
+checks two overlapping complete windows without a GPU. Synthetic files passed;
+symlinked, truncated, and missing tile files were rejected.
