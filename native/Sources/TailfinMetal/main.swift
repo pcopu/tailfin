@@ -621,6 +621,38 @@ if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--check-sponsor-art
     }
     exit(1)
 }
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-terrain-imagery-taps"] {
+    struct Row:Encodable {
+        let uv,dx,dy:SIMD2<Double>
+        let side:Double
+        let footprint:TerrainImageTaps.Footprint,sampled:[SIMD2<Double>],result:TerrainImageTaps.Result
+        var control=0
+    }
+    var rows=[Row]()
+    for u in [0.001,0.233,0.427,0.611,0.821,0.998] {for v in [0.009,0.213,0.849,0.999] {
+        for side in [129.0,257,1024] {for size in [0.0001,0.003,0.06] {
+            let uv=SIMD2(u,v),dx=SIMD2(size,-size*0.38),dy=SIMD2(size*0.47,size*0.91)
+            let footprint=TerrainImageTaps.Footprint(dx:dx,dy:dy,side:side)
+            var sampled=[SIMD2<Double>]()
+            let result=TerrainImageTaps.sample(uv:uv,footprint:footprint,read:{p in
+                sampled.append(p)
+                return SIMD3(0.5+0.45*sin(p.x*42),0.4+0.36*cos(p.y*31),0.4+0.36*sin((p.x+p.y)*28))
+            })
+            rows.append(Row(uv:uv,dx:dx,dy:dy,side:side,footprint:footprint,sampled:sampled,result:result))
+        }}
+    }}
+    for control in [-1,1] {
+        let uv=SIMD2(repeating:0.5),dx=SIMD2(0.02,0.0),dy=SIMD2(0.0,0.02)
+        let footprint=TerrainImageTaps.Footprint(dx:dx,dy:dy,side:129)
+        var taps=[SIMD2<Double>]()
+        let result=TerrainImageTaps.sample(uv:uv,footprint:footprint,read:{p in
+            taps.append(p)
+            return SIMD3(repeating:(p==uv)==(control>0) ? 0.95:0.012)
+        })
+        rows.append(Row(uv:uv,dx:dx,dy:dy,side:129,footprint:footprint,sampled:taps,result:result,control:control))
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
 if CommandLine.arguments == [CommandLine.arguments[0],"--check-terrain-biome"] {
     struct Sample:Encodable {
         let colors:[Double],pos:[Double],noise:[Double]
@@ -1154,7 +1186,7 @@ private enum Scene {
     }
     static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source:TerrainBiomeMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source:TerrainBiomeMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -1562,7 +1594,29 @@ private enum Scene {
         float3 land=photo*light;
         #ifdef TAILFIN_TERRAIN_BIOME
         if(p.surface.x>.5f && s.coastal.z<.5f) {
-            land=biomeLand(s.world,photo,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,p.waterWarm.w,p.ocean.w,shadow,float2(0),biomeSky);
+            const float distance=length(s.world-p.eye.xyz);
+            const float2 uv=((s.world.xz-p.grid.xy)/p.grid.z+.5f)/p.grid.w;
+            const TerrainImageTaps far=terrainTaps(uv,p.grid.w,current,previous,p.surface.y);
+            float3 sharpened=far.center*(1.f+far.detail*.6f*(1.f-smoothstep(42000.f,115000.f,distance)));
+            float2 slopeColor=far.grad*.65f;
+            float wMid=0.f,wDetail=0.f;
+            #ifdef TAILFIN_TERRAIN_CASCADES
+            wMid=ringWeight(s.world.xz,rings.mid);wDetail=ringWeight(s.world.xz,rings.detail);
+            if(wMid>0.f) {
+                const float2 midUV=(ringUV(s.world.xz,rings.mid)*(rings.mid.w-1.f)+.5f)/rings.mid.w;
+                const TerrainImageTaps mid=terrainTaps(midUV,rings.mid.w,middleColor,middleColor,1.f);
+                sharpened=mix(sharpened,mid.center*(1.f+mid.detail*.9f*(1.f-smoothstep(24000.f,78000.f,distance))),wMid);
+                slopeColor=mix(slopeColor,mid.grad*.82f,wMid);
+            }
+            if(wDetail>0.f) {
+                const float2 detailUV=(ringUV(s.world.xz,rings.detail)*(rings.detail.w-1.f)+.5f)/rings.detail.w;
+                const TerrainImageTaps detail=terrainTaps(detailUV,rings.detail.w,fineColor,fineColor,1.f);
+                sharpened=mix(sharpened,detail.center*(1.f+detail.detail*(1.f-smoothstep(16000.f,48000.f,distance))),wDetail);
+                slopeColor=mix(slopeColor,detail.grad,wDetail);
+            }
+            #endif
+            const float2 satSlope=clamp(slopeColor*max(.45f,max(wMid,wDetail)),-.26f,.26f);
+            land=biomeLand(s.world,sharpened,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,p.waterWarm.w,p.ocean.w,shadow,satSlope,biomeSky);
         }
         #endif
         #ifdef TAILFIN_LOCAL_OCEAN
