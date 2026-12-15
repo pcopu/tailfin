@@ -1907,6 +1907,7 @@ private enum Scene {
         #endif
         float3 land=photo*light;
         float3 capturePhoto=photo;float2 captureGrad=float2(0);
+        float4 waterClass=float4(0);float captureMidWeight=0.f;
         #ifdef TAILFIN_TERRAIN_BIOME
         if(p.surface.x>.5f && s.coastal.z<.5f) {
             const float distance=length(s.world-p.eye.xyz);
@@ -1949,7 +1950,22 @@ private enum Scene {
             #endif
             const float2 satSlope=clamp(slopeColor*max(.45f*baseWeight,max(wMid,wDetail)),-.26f,.26f);
             capturePhoto=clamp(sharpened*float3(1.07,1.035,1.02),0.f,1.f);captureGrad=satSlope;
-            land=biomeLand(s.world,materialHeight,sharpened,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,p.waterWarm.w,p.ocean.w,shadow,satSlope,biomeSky);
+            #ifdef TAILFIN_CAPTURE_ANCILLARY
+            const float tropical=1.f-smoothstep(24.f,36.f,abs(captureMap.geography.x));
+            const float3 rgb=mix(capturePhoto,float3(dot(capturePhoto,float3(.2126f,.7152f,.0722f))),mix(.26f,.12f,tropical));
+            const float rgbLo=min(rgb.x,min(rgb.y,rgb.z)),rgbHi=max(rgb.x,max(rgb.y,rgb.z));
+            const float slope=clamp(normal.y,0.f,1.f),ridge=1.f-abs(tbNoise(s.world.xz*.026f+float2(-7.3,5.9))*2.f-1.f);
+            const float rawSnow=smoothstep(.24f,.52f,dot(rgb,float3(.2126f,.7152f,.0722f)))
+                *(1.f-smoothstep(.14f,.36f,(rgbHi-rgbLo)/max(rgbHi,.005f)))*smoothstep(820.f,1520.f,materialHeight);
+            const float snow=rawSnow*(1.f-(1.f-smoothstep(.42f,.68f,slope))*smoothstep(.42f,.76f,ridge)
+                *(1.f-smoothstep(22000.f,88000.f,distance))*.62f);
+            const float4 mapped=captureMask(s.world.xz,captureMap,captureMasks,-1.f);
+            waterClass=captureWaterClass(packed,capturePhoto,far.center,baseWeight,tropical,slope,snow,mapped,wMid);
+            captureMidWeight=wMid;
+            #else
+            const float tropical=p.waterWarm.w;
+            #endif
+            land=biomeLand(s.world,materialHeight,sharpened,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,tropical,p.ocean.w,shadow,satSlope,waterClass,biomeSky);
             const float footprint=max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz)));
             const float2 basin=s.world.xz-biomeSky.thermal.xy;
             const bool covered=all(uv>=.5f/p.grid.w) && all(uv<=1.f-.5f/p.grid.w);
@@ -1967,8 +1983,17 @@ private enum Scene {
         #else
         #ifdef TAILFIN_NASA_NIGHT
         #ifdef TAILFIN_CAPTURE_ANCILLARY
-        return half4(half3(land+captureNight(s.world.xz,capturePhoto,captureGrad,p.sun.y,normal.y,nightView,
-                                           nightMask,captureMap,captureMasks)),1);
+        if(p.sun.y<.025f) {
+            const float3 lamps=captureNight(s.world.xz,capturePhoto,captureGrad,p.sun.y,normal.y,nightView,
+                                           nightMask,captureMap,captureMasks);
+            const float3 delta=p.eye.xyz-s.world,view=delta/max(length(delta),.001f);
+            const float2 midUV=clamp((s.world.xz-rings.mid.xy)*rings.mid.z,.0008f,.9992f);
+            const float3 shore=(waterClass.z>.001f && captureMidWeight>.001f)
+                ? captureNightShore(s.world.xz,view,p.sun.y,midUV,rings.mid.z,captureMidWeight,nightView,
+                                    nightMask,atlasMid,captureMap,captureMasks):float3(0);
+            land+=mix(lamps,shore,waterClass.z);
+        }
+        return half4(half3(land),1);
         #else
         return half4(half3(land+viirsEmission(s.world.xz,photo,p.sun.y,normal.y,nightView,nightMask)),1);
         #endif
@@ -3289,6 +3314,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.setFragmentTexture(oldSurface?.color ?? surface?.color ?? terrainPlaceholder,index:6)
             if let capture=directedAncillary {
                 var map=capture.placement
+                if let coordinate=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z)) {
+                    map.geography.x=Float(coordinate.x)
+                }
                 encoder.setFragmentBytes(&map,length:MemoryLayout<CaptureAncillaryMetal.Placement>.stride,index:14)
                 encoder.setFragmentTexture(capture.surface,index:24)
             }

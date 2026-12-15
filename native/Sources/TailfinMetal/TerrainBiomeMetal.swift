@@ -25,7 +25,7 @@ enum TerrainBiomeMetal {
         return select(pow((s+.055f)/1.055f,float3(2.4f)),s/12.92f,s<=.04045f);
     }
     float3 biomeLand(float3 p,float terrainH,float3 photo,float3 n,float3 eye,float3 up,float3 sun,float tropical,float rain,
-                     float shadow,float2 satGrad,constant TerrainBiomeUniform &u) {
+                     float shadow,float2 satGrad,float4 waterClass,constant TerrainBiomeUniform &u) {
         const float3 lumaW=float3(.2126f,.7152f,.0722f);
         float3 raw=clamp(photo*float3(1.07f,1.035f,1.02f),0.f,1.f);
         float3 rgb=mix(raw,float3(dot(raw,lumaW)),mix(.26f,.12f,tropical));
@@ -40,13 +40,14 @@ enum TerrainBiomeMetal {
         float luma=dot(rgb,lumaW),mx=max(rgb.x,max(rgb.y,rgb.z)),mn=min(rgb.x,min(rgb.y,rgb.z));
         float snow0=smoothstep(.24f,.52f,luma)*(1.f-smoothstep(.14f,.36f,(mx-mn)/max(mx,.005f)))*smoothstep(820.f,1520.f,h);
         float cliffs=(1.f-smoothstep(.42f,.68f,slope))*smoothstep(.42f,.76f,rd)*mid;
-        float snow=snow0*(1.f-cliffs*.62f),rock=(1.f-smoothstep(.6f,.86f,slope))*(1.f-snow);
-        float forest=smoothstep(.006f,.042f,rgb.y-max(rgb.x,rgb.z)*.88f)*((1.f-smoothstep(.03f,.24f,luma))*.65f+.35f)*(1.f-snow)*(1.f-rock*.7f);
+        float snow=snow0*(1.f-cliffs*.62f),inland=waterClass.x;
+        float rock=(1.f-smoothstep(.6f,.86f,slope))*(1.f-snow)*(1.f-inland);
+        float forest=smoothstep(.006f,.042f,rgb.y-max(rgb.x,rgb.z)*.88f)*((1.f-smoothstep(.03f,.24f,luma))*.65f+.35f)*(1.f-snow)*(1.f-inland)*(1.f-rock*.7f);
         float ca=tbNoise(xz*.048f+float2(2.3f,8.1f)),cb=tbNoise(xz*.108f+float2(-6.4f,3.7f));
         float canopy=ca*.6f+cb*.4f*near,reliefRock=rm*rm*.38f+rd*rd*.32f+strata*.18f+rf*.12f*near;
         float crevasse=pow(rd*.62f+rf*.38f*near,2.2f);
         float relief=mix(mix(mix(a*.42f+b*.34f+c*.24f*near,canopy,forest),reliefRock,rock),crevasse,snow*.75f)+luma*.62f;
-        float bump=mix(mix(.11f,.18f,forest),.34f,max(rock,snow*.48f))*mid;
+        float bump=mix(mix(.11f,.18f,forest),.34f,max(rock,snow*.48f))*mid*(1.f-inland);
         const float3 px=dfdx(p),py=dfdy(p);
         float3 bx=cross(py,n),by=cross(n,px);
         float determinant=dot(px,bx);
@@ -57,13 +58,18 @@ enum TerrainBiomeMetal {
         float perturbZ=(rm-.5f)*.30f+(rf-.5f)*.2f*near+(ca-.5f)*.26f*forest+(a-.5f)*.18f-satGrad.y*1.35f;
         float3 normal=normalize(n+float3(perturbX,0,perturbZ)*mix(mix(mix(.28f,.38f,forest),.64f,rock),.36f,snow)*mid);
         float shore=(1.f-smoothstep(0.f,4.5f,h+(a-.5f)*2.2f))*smoothstep(-.7f,.15f,h);
-        float wet=max(rain,shore*.74f)*(1.f-snow*.92f);
+        float wet=max(rain,shore*.74f)*(1.f-snow*.92f)*(1.f-inland);
         float3 cliff=mix(tbColor(0x35393f),tbColor(0x575856),strata),ice=mix(rgb,tbColor(0xb9d2ea),.24f);
         float3 albedo=mix(mix(rgb,cliff,snow0*cliffs*.58f),ice,snow*(1.f-crevasse)*mid*.42f)
             *mix(1.f,.68f,wet)*mix(1.f,.9f,-(micro-1.f));
         float mod=mix(mix(mix(.9f,1.1f,b*.45f+a*.35f+c*.2f),mix(.88f,1.12f,canopy),forest),mix(.84f,1.15f,strata*.55f+rd*.45f),rock);
-        albedo*=mix(1.f,mod,mid*.72f*(1.f-snow*.65f));
+        albedo*=mix(1.f,mod,mid*.72f*(1.f-inland)*(1.f-snow*.65f));
+        if(waterClass.y>0.f) {
+            const float3 asphalt=mix(float3(.071,.079,.089),float3(.21,.203,.19),c);
+            albedo=mix(albedo,mix(asphalt,rgb,waterClass.w*.53f),waterClass.y);
+        }
         float rough=clamp(mix(mix(mix(mix(.95f,.92f,forest),.86f,rock),.93f,snow),.22f,wet*.82f),.08f,.96f);
+        rough=mix(rough,.07f,inland);
         float3 view=(eye-p)/max(dist,.001f),halfVec=normalize(sun+view);
         float rawCos=dot(normal,sun), ndh=max(dot(normal,halfVec),0.f),ndv=clamp(dot(normal,view),.02f,1.f);
         float solarCos=mix(mix(max(rawCos,0.f),max(rawCos*.9f+.1f,0.f),.28f),max(rawCos*.84f+.16f,0.f),snow*.34f);
