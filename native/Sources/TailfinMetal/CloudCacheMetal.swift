@@ -27,12 +27,32 @@ kernel void tailfinBakeCloudField(texture3d<float,access::sample> noise [[textur
     field.write(originalCloudField(tailfinVoxelPosition(tailfinVoxelCenter(i,c),c),u,noise,weather),i);
 }
 
-kernel void tailfinBakeCloudLight(texture3d<float,access::sample> field [[texture(0)]],
+// Keep interpolation in Float32. Filter hardware may quantize fractions or
+// intermediate UNORM values; the optical path integrates small errors over
+// many taps. This is the original clamp-to-edge, normalized, level-zero filter.
+struct TailfinCloudAxis { uint lo, hi; float fraction; };
+TailfinCloudAxis tailfinCloudAxis(float coordinate, uint size) {
+    const float texel=clamp(coordinate,0.0f,1.0f)*float(size)-0.5f;
+    const float lower=floor(texel);
+    const int last=int(size)-1;
+    return {uint(clamp(int(lower),0,last)),uint(clamp(int(lower)+1,0,last)),texel-lower};
+}
+float tailfinCloudAlpha(texture3d<float,access::read> field,float3 uv) {
+    const auto x=tailfinCloudAxis(uv.x,field.get_width());
+    const auto y=tailfinCloudAxis(uv.y,field.get_height());
+    const auto z=tailfinCloudAxis(uv.z,field.get_depth());
+    const float ll=mix(field.read(uint3(x.lo,y.lo,z.lo)).a,field.read(uint3(x.hi,y.lo,z.lo)).a,x.fraction);
+    const float lh=mix(field.read(uint3(x.lo,y.hi,z.lo)).a,field.read(uint3(x.hi,y.hi,z.lo)).a,x.fraction);
+    const float hl=mix(field.read(uint3(x.lo,y.lo,z.hi)).a,field.read(uint3(x.hi,y.lo,z.hi)).a,x.fraction);
+    const float hh=mix(field.read(uint3(x.lo,y.hi,z.hi)).a,field.read(uint3(x.hi,y.hi,z.hi)).a,x.fraction);
+    return mix(mix(ll,lh,y.fraction),mix(hl,hh,y.fraction),z.fraction);
+}
+
+kernel void tailfinBakeCloudLight(texture3d<float,access::read> field [[texture(0)]],
                                  texture3d<float,access::write> output [[texture(1)]],
                                  constant TailfinCascade &c [[buffer(0)]],
                                  uint3 i [[thread_position_in_grid]]) {
     if(any(i >= uint3(output.get_width(),output.get_height(),output.get_depth()))) return;
-    constexpr sampler linearClamp(coord::normalized,address::clamp_to_edge,filter::linear);
     const float3 start=tailfinVoxelCenter(i,c);
     const float3 dir=float3(c.light.xz/c.placement.z,c.light.y/c.dimensions.z);
     constexpr float curvature=0.5f/6371000.0f;
@@ -43,10 +63,10 @@ kernel void tailfinBakeCloudLight(texture3d<float,access::sample> field [[textur
         const float edge=max(abs(uv.x-0.5f),abs(uv.y-0.5f));
         const float inside=1.0f-smoothstep(0.47f,0.5f,edge);
         const float up=t*t*curvature/c.dimensions.z;
-        const float hit=field.sample(linearClamp,uv+float3(0,0,up),level(0.0f)).a;
+        const float hit=tailfinCloudAlpha(field,uv+float3(0,0,up));
         sun+=hit*step*inside;
         if(sampleIndex<11) {
-            sky+=field.sample(linearClamp,start+float3(0,0,t/c.dimensions.z),level(0.0f)).a*step;
+            sky+=tailfinCloudAlpha(field,start+float3(0,0,t/c.dimensions.z))*step;
         }
         distance+=step;
         step*=1.262f;
@@ -158,6 +178,7 @@ extension CloudCacheBakeMetal {
         let hero=SIMD2<Double>(900,-500)
         let layout=CloudCascade.Layout(side:side,layers:layers,spacing:160)
         var maxField=0,maxLight=0
+        var lightWorst="none"
         func quantized(_ x:Double)->Int { Int((min(1,max(0,x))*255).rounded(.toNearestOrEven)) }
         for (mode,weatherStyle) in styles.enumerated() {
             let style=weatherStyle.style
@@ -206,14 +227,19 @@ extension CloudCacheBakeMetal {
                         let offset=z*image+y*row+x*4
                         for i in 0..<4 {
                             maxField=max(maxField,abs(quantized(expected[i])-Int(field[offset+i])))
-                            maxLight=max(maxLight,abs(quantized(expectedLight[i])-Int(light[offset+i])))
+                            let expectedCode=quantized(expectedLight[i]),actualCode=Int(light[offset+i])
+                            let delta=abs(expectedCode-actualCode)
+                            if delta>maxLight {
+                                maxLight=delta
+                                lightWorst="\(weatherStyle.rawValue) voxel (\(x),\(y),\(z)) channel \(i), CPU \(expectedCode), GPU \(actualCode)"
+                            }
                         }
                     }
                 }
             }
         }
         guard maxField<=2,maxLight<=2 else {
-            throw NSError(domain:"Tailfin cache parity: field \(maxField), light \(maxLight) UNORM codes",code:8)
+            throw NSError(domain:"Tailfin cache parity: field \(maxField), light \(maxLight) UNORM codes · worst light: \(lightWorst)",code:8)
         }
         return "\(device.name): \(side*side*layers*styles.count) field and light cells; max \(maxField)/\(maxLight) UNORM codes."
     }
