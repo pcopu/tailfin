@@ -293,6 +293,22 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--showcase-plan"
     }
 }
 
+if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--bake-surface-mask" {
+    do {
+        let a=CommandLine.arguments
+        guard let meters=Double(a[4]) else {throw VectorSurfaceTile.Issue.invalid}
+        let input=try HangarFinishes.read(URL(fileURLWithPath:a[2]).standardizedFileURL,cap:VectorSurfaceTile.limit-1)
+        let mask=try SurfaceMaskRaster.bake(input,key:a[3],meters:meters)
+        try mask.rgba.write(to:URL(fileURLWithPath:a[5]),options:.withoutOverwriting)
+        print(mask.transportation);exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+if CommandLine.arguments.count==7,CommandLine.arguments[1]=="--plan-surface-stroke" {
+    let a=CommandLine.arguments
+    guard let w=Double(a[2]),let p=Double(a[3]),let meters=Double(a[6]),meters>0 else {exit(2)}
+    let stroke=SurfaceMaskRaster.road(width:w,power:p,bridge:a[4]=="1",oneWay:a[5]=="1",meters:meters)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(stroke));exit(0)
+}
 if [10,11].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--plan-capture-ancillary" {
     do {
         let args=CommandLine.arguments,n=args[2..<10].compactMap(Double.init)

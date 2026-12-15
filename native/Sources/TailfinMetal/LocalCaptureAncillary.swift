@@ -4,11 +4,12 @@ import TailfinCore
 /// All assets are already an indexed local archive. Unlike live scenery this
 /// path never calls a downloader, substitutes a stub, or retries a missing key.
 enum LocalCaptureAncillary {
-    struct Index:Decodable {let transportation:[String:Int]}
+    struct Index:Decodable {let transportation:[String:Int]?;let surfaceFormat:String?}
     struct Prepared {
         let plan:CaptureAncillaryPlan,root:URL,city:[VectorBuildingMesh.Vertex]
         let cityFocus:SIMD2<Double>,transportation:[String:Int]
         let stamps:[LocalCaptureTerrain.Stamp]
+        let surfacePBF:Bool
         var counts:[Int] {[plan.surface.count,plan.cities.count,plan.night.count]}
         func validate(_ candidate:CaptureAncillaryPlan)throws {
             guard candidate.surface==plan.surface,candidate.cities.map(\.key)==plan.cities.map(\.key),candidate.night==plan.night
@@ -17,6 +18,15 @@ enum LocalCaptureAncillary {
         func ensure()throws {
             try Task.checkCancellation()
             for item in stamps where try LocalCaptureTerrain.Stamp(item.url) != item {throw RollingAtlasSource.Issue.stale}
+        }
+        func surfaceBytes(_ key:String)throws->Data {
+            if surfacePBF {
+                let source=try HangarFinishes.read(file("surface",key,"pbf"),cap:VectorSurfaceTile.limit-1)
+                let result=try SurfaceMaskRaster.bake(source,key:key,meters:1/plan.tileScale)
+                guard result.transportation==transportation[key] else {throw RollingAtlasSource.Issue.stale}
+                return result.rgba
+            }
+            return try HangarFinishes.read(file("surface",key,"rgba"),cap:SurfaceMaskRaster.bytes)
         }
         func file(_ layer:String,_ key:String,_ ext:String)->URL {
             root.appendingPathComponent(layer).appendingPathComponent(key+"."+ext)
@@ -33,10 +43,15 @@ enum LocalCaptureAncillary {
         let index=root.appendingPathComponent("surface-index.json")
         let stamp=try LocalCaptureTerrain.Stamp(index)
         let info=try JSONDecoder().decode(Index.self,from:HangarFinishes.read(index,cap:16384))
-        let plan=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:cityFocus,altitude:altitude,sunY:sunY,
-                                          transportation:info.transportation)
-        guard Set(info.transportation.keys)==Set(plan.surface.map(\.key)),
-              info.transportation.values.allSatisfy({(0...100_000).contains($0)}) else {throw ShowcasePlan.Issue.detail}
+        let format=info.surfaceFormat ?? "rgba"
+        guard format=="rgba" || format=="pbf" else {throw ShowcasePlan.Issue.detail}
+        let indexed=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:cityFocus,altitude:altitude,sunY:sunY,
+                                             transportation:[:])
+        var transportation=info.transportation ?? [:]
+        if format=="rgba" {
+            guard Set(transportation.keys)==Set(indexed.surface.map(\.key)),
+                  transportation.values.allSatisfy({(0...100_000).contains($0)}) else {throw ShowcasePlan.Issue.detail}
+        } else if info.transportation != nil {throw ShowcasePlan.Issue.detail}
         var stamps=[stamp],city=[VectorBuildingMesh.Vertex]()
         func open(_ layer:String,_ key:String,_ ext:String,_ cap:Int)throws -> Data {
             try Task.checkCancellation()
@@ -46,12 +61,20 @@ enum LocalCaptureAncillary {
             stamps.append(snapshot)
             return bytes
         }
-        for slot in plan.surface {
-            let size=1024*1024*4,raw=try open("surface",slot.key,"rgba",size)
+        for slot in indexed.surface {
+            let size=SurfaceMaskRaster.bytes
+            let raw:Data
+            if format=="pbf" {
+                let input=try open("surface",slot.key,"pbf",VectorSurfaceTile.limit-1)
+                let baked=try SurfaceMaskRaster.bake(input,key:slot.key,meters:1/indexed.tileScale)
+                raw=baked.rgba;transportation[slot.key]=baked.transportation
+            } else {raw=try open("surface",slot.key,"rgba",size)}
             guard raw.count==size else {throw ShowcasePlan.Issue.detail}
             let valid=raw.withUnsafeBytes { (b:UnsafeRawBufferPointer) in stride(from:3,to:size,by:4).allSatisfy{b[$0]>=16}}
             guard valid else {throw ShowcasePlan.Issue.detail}
         }
+        let plan=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:cityFocus,altitude:altitude,sunY:sunY,
+                                          transportation:transportation)
         for tile in plan.cities {
             let data=try open("city",tile.key,"pbf",VectorSurfaceTile.limit-1)
             let shapes=try VectorSurfaceTile.decode(data)
@@ -77,7 +100,7 @@ enum LocalCaptureAncillary {
         for tile in plan.night {
             guard try open("night",tile.key,"alpha",65536).count==65536 else {throw ShowcasePlan.Issue.detail}
         }
-        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:info.transportation,stamps:stamps)
+        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,stamps:stamps,surfacePBF:format=="pbf")
         try ready.ensure()
         return ready
     }

@@ -56,22 +56,24 @@ public enum VectorSurfaceTile {
     }
     static let streets:[String:(Double,Double)]=["motorway":(29,0.95),"trunk":(23,0.88),"primary":(18,0.77),
         "secondary":(14,0.64),"tertiary":(12,0.5),"minor":(8,0.32),"service":(6,0.21)]
-    public static func decode(_ data:Data)throws->[Shape] {
+    public static func decode(_ data:Data)throws->[Shape] {try decodeSurface(data).shapes}
+    public static func decodeSurface(_ data:Data)throws->(shapes:[Shape],transportation:Int) {
         guard (1..<limit).contains(data.count) else {throw Issue.invalid}
-        var r=Reader(bytes:Array(data)),shapes=[Shape](),seen=Set<String>()
+        var r=Reader(bytes:Array(data)),shapes=[Shape](),seen=Set<String>(),transportation=0
         while r.offset<r.bytes.count {
             let (f,w)=try r.field()
             if f==3,w==2 {
-                let (name,result)=try layer(r.data())
+                let (name,result,count)=try layer(r.data())
+                if name=="transportation" {transportation=count}
                 if name=="water" || name=="transportation" || name=="building" {
                     guard seen.insert(name).inserted,shapes.count+result.count<=4096 else {throw Issue.invalid}
                     shapes+=result
                 }
             } else {try r.skip(w)}
         }
-        return shapes
+        return (shapes,transportation)
     }
-    static func layer(_ bytes:[UInt8]) throws -> (String,[Shape]) {
+    static func layer(_ bytes:[UInt8]) throws -> (String,[Shape],Int) {
         var r=Reader(bytes:bytes),name="",extent:UInt64=4096,features=[[UInt8]](),keys=[String](),values=[Value]()
         while r.offset<r.bytes.count {
             switch try r.field() {
@@ -84,9 +86,9 @@ public enum VectorSurfaceTile {
             case (_,let w):try r.skip(w)
             }
         }
-        guard name=="water" || name=="transportation" || name=="building" else {return (name,[])}
+        guard name=="water" || name=="transportation" || name=="building" else {return (name,[],features.count)}
         guard (1...65536).contains(extent) else {throw Issue.invalid}
-        return (name,try features.compactMap {try feature($0,name,Double(extent),keys,values)})
+        return (name,try features.compactMap {try feature($0,name,Double(extent),keys,values)},features.count)
     }
     static func value(_ bytes:[UInt8])throws->Value {
         var r=Reader(bytes:bytes),v=Value()

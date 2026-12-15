@@ -21,7 +21,7 @@ struct CaptureAncillaryMetal {
         else {throw ShowcasePlan.Issue.detail}
         var bits:UInt32=0
         for item in local.plan.surface {
-            let raw=try HangarFinishes.read(local.file("surface",item.key,"rgba"),cap:1024*1024*4)
+            let raw=try local.surfaceBytes(item.key)
             guard raw.count==1024*1024*4 else {throw ShowcasePlan.Issue.detail}
             raw.withUnsafeBytes {
                 masks.replace(region:MTLRegionMake2D(0,0,1024,1024),mipmapLevel:0,slice:item.layer,
