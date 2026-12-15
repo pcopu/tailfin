@@ -98,7 +98,7 @@ import UniformTypeIdentifiers
         return result
     }
 
-    static func draws(gpu:MTLDevice,model:AirframeMesh?,count:Int,plate:URL?=nil)throws -> [Draw] {
+    static func draws(gpu:MTLDevice,model:AirframeMesh?,count:Int,plate:URL?=nil,generateCarrier:Bool=false)throws -> [Draw] {
         func address(_ gltf:Int)->MTLSamplerAddressMode {
             switch gltf {case 33071: .clampToEdge;case 33648: .mirrorRepeat;default: .repeat}
         }
@@ -136,6 +136,17 @@ import UniformTypeIdentifiers
             d.magFilter = .linear;d.minFilter = .linear;d.mipFilter = .linear
             guard texture.width==3072,texture.height==808,let sampler=gpu.makeSamplerState(descriptor:d)
             else {throw AirframeMesh.Issue.format}
+            carrier=(texture,sampler)
+        }
+        if carrier==nil,generateCarrier,model.surfaces.contains(where:{$0.airbusCarrier}),
+           model.surfaces.contains(where:{$0.airbusGroup==1}),model.surfaces.contains(where:{$0.airbusGroup==2}),
+           let image=AirbusCarrierMetal.image() {
+            let texture=try driver.newTexture(cgImage:image,options:[.SRGB:true,.origin:MTKTextureLoader.Origin.topLeft.rawValue,
+                                                                   .generateMipmaps:true])
+            let d=MTLSamplerDescriptor()
+            d.magFilter = .linear;d.minFilter = .linear;d.mipFilter = .linear;d.maxAnisotropy=16
+            guard texture.width==AirbusCarrier.width,texture.height==AirbusCarrier.height,
+                  let sampler=gpu.makeSamplerState(descriptor:d) else {throw AirframeMesh.Issue.format}
             carrier=(texture,sampler)
         }
         var totalPixels=carrier==nil ? 0:3072*808,images=[Int:(MTLTexture,MTLSamplerState)](),linear=[Int:(MTLTexture,MTLSamplerState)]()

@@ -2637,7 +2637,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
             }
             guard aircraftBuffer != nil else { throw NSError(domain:"TailfinMetal",code:5) }
-            aircraftDraws=try AirframePaintMetal.draws(gpu:gpu,model:aircraft,count:vertices.count,plate:airbusPlate)
+            aircraftDraws=try AirframePaintMetal.draws(gpu:gpu,model:aircraft,count:vertices.count,plate:airbusPlate,generateCarrier:materialOptics && profile == .heavy)
             if aircraftDraws.contains(where: {$0.decal || $0.optics.prop != .none || $0.optics.canopy}) {
                 decalPipeline=try makeDecalPipeline(colorPixelFormat)
                 let d=MTLDepthStencilDescriptor()
@@ -2971,7 +2971,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let buffer=vertices.withUnsafeBytes({
             gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
         }) else {throw AirframeMesh.Issue.limits}
-        let draws=try AirframePaintMetal.draws(gpu:gpu,model:proposed.aircraft,count:vertices.count)
+        let draws=try AirframePaintMetal.draws(gpu:gpu,model:proposed.aircraft,count:vertices.count,generateCarrier:materialOptics && profile == .heavy)
         if let store=flightHangarState {
             var saved=try HangarFinishes.load(store)
             try saved.saveFinish(proposed.choice.finish,for:profile)
