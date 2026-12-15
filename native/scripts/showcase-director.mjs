@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,openSync,closeSync,ftruncateSync,truncateSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,linkSync,openSync,closeSync,ftruncateSync,truncateSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
@@ -46,14 +46,24 @@ try {
  const atlas=join(dir,'catalog.json');
  execFileSync(process.execPath,['native/scripts/export-local-atlas.mjs','en',atlas]);
  const catalog=JSON.parse(readFileSync(atlas)),center=[0,0];
- let last;
+ let last,lastMask;
+ const mask=join(dir,'synthetic-mask.rgba'),rgba=Buffer.alloc(1024*1024*4);
+ for(let i=3;i<rgba.length;i+=4)rgba[i]=16;
+ writeFileSync(mask,rgba);
  function sparse(file,bytes){const fd=openSync(file,'wx');try{ftruncateSync(fd,bytes);}finally{closeSync(fd);}}
  for(const cut of captures){
   const place=catalog.destinations.find(d=>d.id===cut.location);
   const {lat,lon}=cut.location==='lofoten-islands'?place.launch:place;
   const archive=join(dir,'stock','cut-'+cut.index);mkdirSync(archive,{recursive:true});
   const pack=JSON.parse(execFileSync(exe,['--plan-capture-archive',String(lat),String(lon),String(cut.span),'0','0','0','0','0','0']));
-  writeFileSync(join(archive,'capture.json'),JSON.stringify({far:center,mid:center,focus:center}));
+  writeFileSync(join(archive,'capture.json'),JSON.stringify({far:center,mid:center,focus:center,cityFocus:center}));
+  const assets=JSON.parse(execFileSync(exe,['--plan-capture-ancillary',String(lat),String(lon),'0','0','0','0','12000','.4']));
+  const aux=join(archive,'ancillary');mkdirSync(aux);
+  writeFileSync(join(aux,'surface-index.json'),JSON.stringify({transportation:Object.fromEntries(assets.surface.map(x=>[x.key,0]))}));
+  for(const slot of assets.surface){
+   const [z,x,y]=slot.key.split('/'),folder=join(aux,'surface',z,x);
+   mkdirSync(folder,{recursive:true});lastMask=join(folder,y+'.rgba');linkSync(mask,lastMask);
+  }
   mkdirSync(join(archive,'atlases'));
   for(const [i,name] of pack.files.entries()){
    const n=[2048,1024,4096,1024,4096,1536][i];last=join(archive,'atlases',name);sparse(last,n*n*4);
@@ -62,9 +72,18 @@ try {
    const parent=join(archive,'tiles',layer,String(z));mkdirSync(parent,{recursive:true});sparse(join(parent,x+'-'+y+'.rgb'),256*256*3);
   }
  }
+ writeFileSync(join(dir,'stock','ancillary-index.json'),'{"version":1}');
  const cmd=['--showcase-director-preflight',plan,atlas,'24',join(dir,'stock')];
  const prepared=JSON.parse(execFileSync(exe,cmd,{maxBuffer:2*1024*1024}));
  assert.equal(prepared.poses.length,360);assert.equal(prepared.poses.at(-1).time,15);
+ assert.equal(Object.keys(prepared.verifiedAncillary).length,6);
+ assert(Object.values(prepared.verifiedAncillary).every(r=>r[0]===9&&r[1]===0&&r[2]===0));
+ requireNothing();
+ function requireNothing(){
+  // A missing surface layer genuinely fails the stock writer preflight.
+  rmSync(lastMask);assert.throws(()=>execFileSync(exe,cmd,{stdio:'pipe'}));
+  linkSync(mask,lastMask);
+ }
  assert.deepEqual(captures.map(x=>x.location),['jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','lofoten-islands']);
  truncateSync(last,7);
  assert.throws(()=>execFileSync(exe,cmd,{stdio:'pipe'}));

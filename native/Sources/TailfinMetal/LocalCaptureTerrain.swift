@@ -4,7 +4,7 @@ import TailfinCore
 /// Explicit immutable archive for one take. No requests, fallback tiles, or
 /// writes: actual coverage is checked before any renderer/export starts.
 enum LocalCaptureTerrain {
-    struct Config:Decodable {let far,mid:[Double];let focus:[Double]?}
+    struct Config:Decodable {let far,mid:[Double];let focus,cityFocus:[Double]?}
     struct Stamp:Equatable {
         let url:URL,size:UInt64,inode:UInt64,date:Date
         init(_ url:URL)throws {
@@ -19,6 +19,7 @@ enum LocalCaptureTerrain {
     struct Result {
         let rings:TerrainCascade,source:RollingAtlasSource,plan:CaptureTerrainPlan,anchor:GeoAnchor
         let epoch:CaptureTerrainEpoch,token:UInt64,stamps:[Stamp]
+        let cityFocus:SIMD2<Double>?
         func ensure()async throws {
             try await epoch.ensure(token)
             for stamp in stamps where try Stamp(stamp.url) != stamp {throw RollingAtlasSource.Issue.stale}
@@ -86,7 +87,12 @@ enum LocalCaptureTerrain {
             guard key.filename == (try RollingAtlasSource.Key(captureTier:index,window:plan.windows[index],level:plan.levels[index])).filename
             else {throw ShowcasePlan.Issue.detail}
         }
-        let result=Result(rings:complete,source:atlas,plan:plan,anchor:anchor,epoch:epoch,token:token,stamps:stamps)
+        let cityFocus:SIMD2<Double>?
+        if let focus=config.cityFocus {
+            guard focus.count==2,focus.allSatisfy(\.isFinite) else {throw ShowcasePlan.Issue.detail}
+            cityFocus=SIMD2(focus[0],focus[1])
+        } else {cityFocus=nil}
+        let result=Result(rings:complete,source:atlas,plan:plan,anchor:anchor,epoch:epoch,token:token,stamps:stamps,cityFocus:cityFocus)
         try await result.ensure()
         return result
     }

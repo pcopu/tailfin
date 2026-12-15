@@ -7,8 +7,8 @@ public struct NightLightMosaic:Sendable,Equatable {
     public let zoom,left,top:Int
     public let uv:SIMD2<Double>,scale:Double
     public var key:String {"\(zoom)/\(left)/\(top)"}
-    public init?(latitude:Double,longitude:Double) {
-        guard (-85...85).contains(latitude),(-180...180).contains(longitude) else {return nil}
+    public init?(latitude:Double,longitude:Double,capture:Bool=false) {
+        guard abs(latitude)<=(capture ? 85.05:85),(-180...180).contains(longitude) else {return nil}
         let r=latitude*Double.pi/180,norm=1/(40_075_016.685_578_49*cos(r))
         let zoom=min(8,Int(floor(log2(1/(105_000*norm)))))
         guard zoom>=0 else {return nil}

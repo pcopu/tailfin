@@ -293,6 +293,26 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--showcase-plan"
     }
 }
 
+if [10,11].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--plan-capture-ancillary" {
+    do {
+        let args=CommandLine.arguments,n=args[2..<10].compactMap(Double.init)
+        guard n.count==8,let anchor=GeoAnchor(latitude:n[0],longitude:n[1]) else {throw ShowcasePlan.Issue.detail}
+        let focus=SIMD2(n[2],n[3]),city=SIMD2(n[4],n[5])
+        let a=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:city,altitude:n[6],sunY:n[7],transportation:[:])
+        if args.count==11 {
+            let prepared=try LocalCaptureAncillary.prepare(URL(fileURLWithPath:args[10],isDirectory:true),
+                anchor:anchor,focus:focus,cityFocus:city,altitude:n[6],sunY:n[7],height:{_ in 0})
+            FileHandle.standardOutput.write(try JSONEncoder().encode(prepared.counts+[prepared.city.count]))
+        } else {
+            struct Report:Encodable {let surface:[CaptureAncillaryPlan.Slot];let city:[CaptureAncillaryPlan.City];let night:[CaptureAncillaryPlan.Slot]}
+            let urban=Dictionary(uniqueKeysWithValues:a.surface.map{($0.key,69)})
+            let b=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:city,altitude:n[6],sunY:n[7],transportation:urban)
+            FileHandle.standardOutput.write(try JSONEncoder().encode(Report(surface:b.surface,city:b.cities,night:b.night)))
+        }
+        exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--showcase-director-plan" {
     let a=CommandLine.arguments
     guard let fps=Double(a[3]) else {exit(2)}
@@ -1428,9 +1448,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -1834,7 +1854,7 @@ private enum Scene {
     #define CITY_SUN 1.f
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY) {
         #if defined(TAILFIN_TERRAIN_CLIPMAP) && !defined(TAILFIN_OUTER_SKIRT)
         if(outsideClipmapData(s.world.xz,p)) discard_fragment();
         #endif
@@ -1914,6 +1934,18 @@ private enum Scene {
         return half4(half3(shadeCoastal(s,p,land,photo,normal.y,current,previous)),1);
         #else
         #ifdef TAILFIN_NASA_NIGHT
+        #ifdef TAILFIN_CAPTURE_ANCILLARY
+        const float4 local=captureMask(s.world.xz,captureMap,captureMasks,-1.f);
+        const float4 network=captureMask(s.world.xz,captureMap,captureMasks,5.2f);
+        const float dusk=1.f-smoothstep(-.125f,.025f,p.sun.y);
+        const float road=local.g*local.a,bridge=local.b*local.a;
+        const float district=nightNoise(s.world.xz*.00185f);
+        const float3 laneTint=mix(mix(float3(1,.405f,.092f),float3(1,.76f,.52f),smoothstep(.18f,.82f,district)),
+                                  float3(1,.59f,.27f),bridge*.78f);
+        const float3 lanes=laneTint*road*(road+.38f)*mix(.55f,1.12f,district);
+        const float settlement=smoothstep(.007f,.033f,network.g*network.a)*.51f;
+        land+=lanes*settlement*dusk*smoothstep(.69f,.95f,normal.y)*local.a;
+        #endif
         return half4(half3(land+viirsEmission(s.world.xz,photo,p.sun.y,normal.y,nightView,nightMask)),1);
         #else
         return half4(half3(land),1);
@@ -2061,6 +2093,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var courseStart:TimedCourse?,course:TimedCourse?
     private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
     private var stagedShowcaseCut=0
+    private var directedAncillary:CaptureAncillaryMetal?
     private var warmupForShowcaseFrame: Int?
     private var showcaseWarmupIndex=0
     private var showcaseCutTask:Task<Void,Never>?
@@ -2144,8 +2177,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil) throws {
         self.rollingAtlasSource=rollingAtlasSource;self.rollingPackedDEM=rollingPackedDEM
+        directedAncillary=startingAncillary
         self.startingAtlas=startingAtlas;self.rollingAtlas=startingAtlas
         terrainBaseAtlas=try baseAtlas.map {try TerrainBaseAtlasMetal.upload($0,device:gpu)}
         terrainFineAtlases=try fineAtlases.map {
@@ -2218,8 +2252,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,(MTLRenderPipelineState,MTLRenderPipelineState)?) {
             let scene=try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM),options:nil)
-            let buildings=worldInput?.hasLocalVectors==true
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:cityShadows,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil),options:nil)
+            let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
                 ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:cityShadows,cloudShadows:shadows):nil
             return (scene,buildings)
         }
@@ -2852,10 +2886,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 guard tex.matches(snapshot.rings,captureSpan:snapshot.plan.profile.window) else {throw ShowcasePlan.Issue.detail}
                 let far=try SurfaceMetal(snapshot.rings.far.surface,gpu:gpu)
                 let cascade=try TerrainCascadeMetal(snapshot.rings,gpu:gpu)
+                let ancillary:CaptureAncillaryMetal?
+                if let assets=self?.showcase?.ancillary[index] {
+                    ancillary=try CaptureAncillaryMetal(assets,device:gpu,anchor:snapshot.anchor)
+                } else {ancillary=nil}
                 try await snapshot.ensure()
                 guard let self,let writer,self.showcaseWriter===writer,writer.next==index,!Task.isCancelled else {return}
                 self.rollingAtlas=tex;self.mesh=far.snapshot.mesh;self.samples=far.heights;self.surface=far
-                self.terrainCascade=cascade;self.stagedShowcaseCut=index
+                self.terrainCascade=cascade;self.stagedShowcaseCut=index;self.directedAncillary=ancillary
                 // Each prepared scene owns this provider basis; no live rebasing during a take.
                 self.geoAnchor=snapshot.anchor
                 self.hdr?.resetHistory()
@@ -3111,7 +3149,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             sunElevation:oceanElevation).palette : nil
         let latitude=localOcean ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
         let nightFrame:(texture:MTLTexture,view:NightEmissionMetal.View)?
-        if let nightLights {
+        if let capture=directedAncillary {
+            nightFrame=(capture.night,.init(transform:capture.nightTransform))
+        } else if let nightLights {
             if let anchor=surfaceInput?.anchor ?? geoAnchor {
                 nightFrame=nightLights.prepare(anchor:anchor,point:SIMD2(flight.position.x,flight.position.z),sunY:light.y)
             } else {nightFrame=(nightLights.blank,.init(transform:.zero))}
@@ -3222,6 +3262,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             encoder.setFragmentTexture(surface?.color ?? terrainPlaceholder,index:5)
             encoder.setFragmentTexture(oldSurface?.color ?? surface?.color ?? terrainPlaceholder,index:6)
+            if let capture=directedAncillary {
+                var map=capture.placement
+                encoder.setFragmentBytes(&map,length:MemoryLayout<CaptureAncillaryMetal.Placement>.stride,index:14)
+                encoder.setFragmentTexture(capture.surface,index:24)
+            }
             if let nightFrame {
                 var placement=nightFrame.view
                 encoder.setFragmentBytes(&placement,length:MemoryLayout<NightEmissionMetal.View>.stride,index:9)
@@ -3276,7 +3321,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
             }
             }
-            if visible.terrain,(!localOcean || cityReflections),blend==nil,let surface,let vertices=surface.buildingVertices,
+            if visible.terrain,(!localOcean || cityReflections),blend==nil,let surface,let vertices=directedAncillary?.buildings ?? surface.buildingVertices,
                let (standard,hdr)=vectorBuildingPipelines {
                 encoder.setRenderPipelineState(target.colorAttachments[0].texture?.pixelFormat == .rgba16Float ? hdr:standard)
                 encoder.setDepthStencilState(depth)
@@ -3285,7 +3330,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setVertexBuffer(vertices,offset:0,index:1)
                 var flags=SIMD4<Float>(localOcean && cityReflections ? 1:0,0,0,0)
                 encoder.setVertexBytes(&flags,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
-                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:surface.snapshot.buildings.count)
+                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:directedAncillary?.count ?? surface.snapshot.buildings.count)
             }
             if visible.aircraft,(!cockpit || materialOptics), let aircraftBuffer, let aircraftPipeline=modelPipeline {
                 let yaw=Float(flight.yaw), pitch=Float(flight.pitch), bank=Float(flight.bank)
@@ -3969,6 +4014,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             try await coverage.ensure()
             packed=ready
         } else {packed=nil}
+        let ancillary=try take.ancillary[0].map {try CaptureAncillaryMetal($0,device:gpu,anchor:take.start.anchor)}
         let aircraft=try AirframeMesh.read(file:URL(fileURLWithPath:args[4]))
         let start=take.start
         let terrain=OfflineTerrain.SceneData(anchor:start.anchor,mesh:take.surface.mesh,
@@ -3976,7 +4022,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:take.aircraft,
             useOriginalClouds:true,openingFlyby:start,experimentalHDR:packed != nil,worldInitial:take.surface,
             terrainCascade:take.capturedTerrain?.rings,clipmap:packed != nil,terrainBiome:packed != nil,
-            startingAtlas:packed,rollingPackedDEM:packed != nil)
+            startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
         let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination) { [weak self] result in

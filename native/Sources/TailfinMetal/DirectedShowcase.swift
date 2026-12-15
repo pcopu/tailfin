@@ -11,7 +11,14 @@ enum DirectedShowcase {
         var location:PreparedFlyby?,pointer:SIMD2<Double>?,camera=CameraInput()
         var frames=[ShowcasePreflight.RenderFrame](),poses=[ShowcasePreflight.Pose]()
         var cuts=[Int:LocalCaptureTerrain.Result]()
+        var ancillary=[Int:LocalCaptureAncillary.Prepared](),cutIndex=0
         let directory=archives.standardizedFileURL
+        let marker=directory.appendingPathComponent("ancillary-index.json")
+        let withAncillary=FileManager.default.fileExists(atPath:marker.path)
+        if withAncillary {
+            let spec=try JSONDecoder().decode([String:Int].self,from:HangarFinishes.read(marker,cap:1024))
+            guard spec==["version":1] else {throw ShowcasePlan.Issue.detail}
+        }
         let epoch=CaptureTerrainEpoch(),token=await epoch.begin()
         for step in sequence {
             try Task.checkCancellation()
@@ -34,7 +41,7 @@ enum DirectedShowcase {
                 }
                 let focus=try LocalCaptureTerrain.captureFocus(root)
                 let packed=try await LocalCaptureTerrain.prepare(root,anchor:anchor,span:span,subject:focus,epoch:epoch,token:token)
-                cuts[f.index]=packed;current=packed
+                cuts[f.index]=packed;current=packed;cutIndex=f.index
                 if boot==nil {boot=packed}
                 if f.relocate {
                     let launched:PreparedFlyby
@@ -90,6 +97,13 @@ enum DirectedShowcase {
             let p=state.position
             guard p.x.isFinite,p.y.isFinite,p.z.isFinite,covered.rings.far.contains(SIMD2(p.x,p.z))
             else {throw ShowcasePlan.Issue.detail}
+            if withAncillary {
+                let sunY=Daylight.direction(for:step.sun).y
+                if f.cut {ancillary[cutIndex]=try LocalCaptureAncillary.prepare(covered,altitude:p.y,sunY:sunY)}
+                guard let ready=ancillary[cutIndex] else {throw ShowcasePlan.Issue.detail}
+                try ready.validate(CaptureAncillaryPlan(anchor:covered.anchor,focus:covered.plan.windows[2].center,
+                    cityFocus:ready.cityFocus,altitude:p.y,sunY:sunY,transportation:ready.transportation))
+            }
             flight=state
             frames.append(.init(flight:state,camera:camera,director:f,subject:scene.subject,warmup:warmup))
             poses.append(.init(index:f.index,time:Double(f.index+1)/Double(plan.fps),position:[p.x,p.y,p.z],
@@ -97,12 +111,14 @@ enum DirectedShowcase {
         }
         guard let start,let boot,let initial=boot.rings.detail else {throw ShowcasePlan.Issue.detail}
         for snapshot in cuts.values {try await snapshot.ensure()}
+        for item in ancillary.values {try item.ensure()}
         let p=start.subject?.point ?? SIMD2(start.position.x,start.position.z)
         let report=ShowcasePreflight.Report(destination:first.location.id,aircraft:first.frame.aircraft,weather:first.frame.weather,
             shot:first.frame.shot,elevationZoom:initial.surface.level.dem,imageryZoom:initial.surface.level.color,
             spanMeters:boot.plan.profile.window,sun:first.frame.heading,subject:[p.x,start.subject?.elevation ?? 0,p.y,start.subject?.fov ?? 0],
-            poses:poses,verifiedTiles:[boot.plan.dem.count,boot.plan.imagery.count])
+            poses:poses,verifiedTiles:[boot.plan.dem.count,boot.plan.imagery.count],
+            verifiedAncillary:withAncillary ? ancillary.mapValues(\.counts):nil)
         return .init(report:report,start:start,surface:boot.rings.far.surface,aircraft:first.profile,clock:plan.fps,
-                     frames:frames,capturedTerrain:boot,cutTerrain:cuts)
+                     frames:frames,capturedTerrain:boot,cutTerrain:cuts,ancillary:ancillary)
     }
 }
