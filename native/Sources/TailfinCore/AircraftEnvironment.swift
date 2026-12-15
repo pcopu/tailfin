@@ -76,6 +76,21 @@ public enum AircraftEnvironment {
             return ground+(skyValue-ground)*w
         }
     }
+    public struct LocalCloud:Sendable {
+        private var weather:Weather?
+        private var amount=0.0
+        public init(){}
+        public mutating func step(weather next:Weather,enabled:Bool,seconds:Double,measured:Double)->Double {
+            if weather != next {weather=next;amount=enabled && next == .imcStorm ? 0.96:0}
+            guard enabled else {amount=0;return 0}
+            let dt=seconds.isFinite ? min(0.1,max(0,seconds)):0
+            amount+=(measured-amount)*(1-exp(-dt*5.8))
+            return amount
+        }
+    }
+    public static func lightDirection(elevation:Double,sun:SIMD3<Double>)->SIMD3<Double> {
+        elevation < -4 ? unit(SIMD3(-0.53,0.29,-0.795)):sun
+    }
     public static func intensity(transmission:Double,localInCloud:Double)->Double {
         1-0.29*(1-transmission)-0.34*localInCloud
     }

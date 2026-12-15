@@ -2073,3 +2073,27 @@ if CommandLine.arguments.contains("--aircraft-ibl-source") {
     }
     print(String(decoding:try JSONEncoder().encode(rows),as:UTF8.self));exit(0)
 }
+
+if CommandLine.arguments.contains("--aircraft-density-source") {
+    struct Probe:Encodable {
+        let values:[Double]
+        let density:Double
+    }
+    let field=CloudField(),detail=CloudMoisture()
+    var rows=[Probe]()
+    for weather in Weather.allCases {
+        let s=weather.style
+        let wind=SIMD2(1700.0,-2380.0),hero=SIMD2(1300.0,-1680.0)
+        for i in 0..<160 {
+            let x=Double(i*171%16000)-8000,z=Double(i*569%20000)-10000
+            let y=s.cloudBase-430+Double(i%129)*(s.cloudTop-s.cloudBase+650)/128
+            let p=SIMD3(x,y,z),q=p+SIMD3(wind.x,0,wind.y)
+            let enabled=i%11 != 0,coverage=0.08+0.9*Double(i%29)/28
+            let clear=s.heroClearance*Double(i%13)/12
+            let density=field.flightDensity(at:q,enabled:enabled,style:s,coverage:coverage,hero:hero,heroStrength:clear,moisture:detail)
+            rows.append(Probe(values:[x,y,z,wind.x,wind.y,hero.x,hero.y,enabled ? 1:0,s.cloudBase,s.cloudTop,
+                s.stormDarkening,s.overcastMix,s.imcCoreStrength,coverage,clear],density:density))
+        }
+    }
+    print(String(decoding:try JSONEncoder().encode(rows),as:UTF8.self));exit(0)
+}

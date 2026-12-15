@@ -9,7 +9,7 @@ public struct CloudField: Sendable {
         (self.base,self.weather)=(base,weather)
     }
     public init() { self.init(base:CloudTextures.baseRGBA(),weather:CloudTextures.weatherRGBA()) }
-    public func sample(_ point:SIMD3<Double>,style:WeatherStyle,coverage:Double,hero:SIMD2<Double> = .zero)->SIMD4<Double> {
+    public func sample(_ point:SIMD3<Double>,style:WeatherStyle,coverage:Double,hero:SIMD2<Double> = .zero,heroStrength:Double?=nil)->SIMD4<Double> {
         let x=SIMD2(point.x,point.z), wind=x
         let cb=smooth(0.24,0.56,style.stormDarkening)
         let lift=unit((point.y-style.cloudBase)/(style.cloudTop-style.cloudBase))
@@ -31,7 +31,7 @@ public struct CloudField: Sendable {
         let baseLift=clamp(clamp((w.w-0.75)*2.8,-1,1)*210+(wave1+wave2+wave3)*0.4*195,-320,320)
         let baseAltitude=style.cloudBase+baseLift
         let raw=(point.y-baseAltitude)/max(450,style.cloudTop-baseAltitude), hNorm=unit(raw)
-        let clear=mix(1,smooth(1100,3400,hypot(x.x-hero.x,x.y-hero.y)),style.heroClearance)
+        let clear=mix(1,smooth(1100,3400,hypot(x.x-hero.x,x.y-hero.y)),heroStrength ?? style.heroClearance)
         let vfr=unit(1-max(style.overcastMix*2.2,style.stormDarkening*2.5))
         let c=weatherAt(rotate(p,0.5299193,-0.8480481)*(2.15/64000)+SIMD2(0.67,0.29))
         let cluster=smooth(0.22,0.78,c.x)
@@ -80,6 +80,16 @@ public struct CloudField: Sendable {
         let upper=(1-raw)*3.5-0.16
         let field=min(upper,lower,mix(banks,stratus,sheet))
         return SIMD4(field+0.5,mix(max(h,hNorm),hNorm,max(sheet,anvil)),hNorm,smooth(-0.089,0.265,field))
+    }
+
+    /// Filtered CPU instrumentation from Tailfin, not the visual alpha channel.
+    public func flightDensity(at p:SIMD3<Double>,enabled:Bool,style:WeatherStyle,coverage:Double,
+                              hero:SIMD2<Double>,heroStrength:Double,moisture:CloudMoisture)->Double {
+        guard enabled,p.x.isFinite,p.y.isFinite,p.z.isFinite else {return 0}
+        if style.imcCoreStrength>0.85 {return 0.96}
+        guard p.y>=style.cloudBase-360,p.y<=style.cloudTop+160 else {return 0}
+        let field=sample(p,style:style,coverage:coverage,hero:hero,heroStrength:heroStrength)
+        return moisture.instrumentDensity(at:p,field:field,weather:style)
     }
 
     private func axis(_ t:Double,_ n:Int)->(Int,Int,Double) {

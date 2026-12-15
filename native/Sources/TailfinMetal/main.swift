@@ -2224,6 +2224,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let controlRigEnabled,materialOptics:Bool
     private struct OpticalMaterial {var emission,controls,cabin,pbr,slots,env:SIMD4<Float>}
     private var aircraftEnvironment:AircraftEnvironmentMetal.Live?
+    private var aircraftMoisture:CloudMoisture?,aircraftLocalCloud=AircraftEnvironment.LocalCloud()
     private var controlsRig=AirframeControls()
     private var rigStatus=""
     private let pilotEye:SIMD3<Double>
@@ -2551,7 +2552,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             samplingTexture=r
             d.width=64; d.height=64; d.depth=64
             guard let detail=gpu.makeTexture(descriptor:d) else { throw NSError(domain:"TailfinMetal",code:8) }
-            CloudTextures.detailRGBA().withUnsafeBytes {
+            let detailBytes=CloudTextures.detailRGBA()
+            if aircraftEnvironment != nil {aircraftMoisture=CloudMoisture(detail:detailBytes)}
+            detailBytes.withUnsafeBytes {
                 detail.replace(region:MTLRegionMake3D(0,0,0,64,64,64),mipmapLevel:0,slice:0,
                     withBytes:$0.baseAddress!,bytesPerRow:64*4,bytesPerImage:64*64*4)
             }
@@ -2911,6 +2914,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func resetFlight() {
+        aircraftEnvironment?.suspend();aircraftLocalCloud=AircraftEnvironment.LocalCloud()
         shutter.cancel();precipitation.resetMotion();rainWeather=nil;rainLocalCloud=0
         if let flightSound {
             flightSound.clearThunder(stop:true)
@@ -3294,19 +3298,33 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
         let solarAngles=flybySun ?? daylight.anglesDegrees
         let oceanElevation=solarAngles.x
-        let stamp=AircraftEnvironment.Stamp(weather:weather.rawValue,elevation:solarAngles.x,azimuth:solarAngles.y,elapsed:elapsed)
+        // Match the weather regime as well as the authored cadence across layer toggles.
+        let regime=weather.rawValue+(visible.clouds ? ":clouds":":clear")
+        let stamp=AircraftEnvironment.Stamp(weather:regime,elevation:solarAngles.x,azimuth:solarAngles.y,elapsed:elapsed)
         let committedAircraftCube:MTLTexture?
+        var environmentStrength:Float=1
         if let aircraftEnvironment,visible.aircraft,visiblePaintModel != nil,
-           !visible.clouds,let weatherTexture,let detailTexture {
-            // Source CPU cloud-light strength is not silently approximated with
-            // the standalone visual cloud field. Cloudy frames keep prior shading.
-            let r=AircraftEnvironment.Radiance(weather:weather,enabled:false,effects:layers.weatherEffects,
-                cockpit:cockpit,coverage:rawCoverage,camera:SIMD3<Double>(eye),elevation:solarAngles.x,
+           let weatherTexture,let detailTexture,let field=originalCloudField,let moisture=aircraftMoisture {
+            let eyes=SIMD3<Double>(eye)
+            let env=FlightAtmosphere(weather:weather,cloudsVisible:visible.clouds,weatherEffects:layers.weatherEffects,
+                                    cockpit:cockpit,rawCoverage:rawCoverage,altitude:eyes.y,sunElevation:solarAngles.x)
+            let offset=SIMD3(weatherTravel.x,0,weatherTravel.y),hero=heroPosition
+            let density:(SIMD3<Double>)->Double={ p in
+                field.flightDensity(at:p+offset,enabled:env.enabled,style:style,coverage:env.coverage,
+                                    hero:hero,heroStrength:env.heroClearance,moisture:moisture)
+            }
+            let local=aircraftLocalCloud.step(weather:weather,enabled:env.enabled,seconds:dt,measured:density(eyes))
+            let sunKey=AircraftEnvironment.lightDirection(elevation:solarAngles.x,sun:light)
+            let transmission=env.enabled ? AircraftEnvironment.transmission(origin:flight.position,key:sunKey,top:style.cloudTop,density:density):1
+            environmentStrength=Float(AircraftEnvironment.intensity(transmission:transmission,localInCloud:local))
+            let r=AircraftEnvironment.Radiance(weather:weather,enabled:env.enabled,effects:layers.weatherEffects,
+                cockpit:cockpit,coverage:rawCoverage,camera:eyes,elevation:solarAngles.x,
                 azimuth:solarAngles.y,elapsed:elapsed,wind:weatherTravel)
             aircraftEnvironment.update(stamp:stamp,radiance:r,weather:weatherTexture,detail:detailTexture)
             committedAircraftCube=aircraftEnvironment.ready(for:stamp)
         } else {
             aircraftEnvironment?.suspend()
+            aircraftLocalCloud=AircraftEnvironment.LocalCloud()
             committedAircraftCube=nil
         }
         let displays:(pfd:MTLTexture?,mfd:MTLTexture?)
@@ -3625,7 +3643,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                     cirrusRoot && !surface.decal && prop == .none ? 1:0,0),
                         pbr:maps?.factors(cirrus:cirrusRoot,wet:Float(style.rainWetness)) ?? .zero,
                         slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,circuit ? 1:0),
-                        env:SIMD4(admitted ? 1:0,glass ? Float(canopy.environment):1,Float(canopy.roughness),glass ? acrylicF0:0.04))
+                        env:SIMD4(admitted ? 1:0,(glass ? Float(canopy.environment):1)*environmentStrength,Float(canopy.roughness),glass ? acrylicF0:0.04))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)
