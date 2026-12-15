@@ -1496,7 +1496,7 @@ private enum Scene {
     struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; float localY; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct NodePose { float4 x,y,z,t,nx,ny,nz; };
-    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; float localY; float3 viewRay; };
+    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; float localY; float3 viewRay; float3 part,partNormal; };
     vertex ModelSurface aircraftVertex(uint id [[vertex_id]], constant Pose &p [[buffer(0)]],
                              device const ModelVertex *vertices [[buffer(1)]],
                              constant ModelPose &m [[buffer(2)]],constant NodePose &node [[buffer(3)]]) {
@@ -1509,9 +1509,26 @@ private enum Scene {
         float3 normal=m.right.xyz*n.x + m.up.xyz*n.y - m.forward.xyz*n.z;
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
-        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d};
+        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n};
     }
-    struct OpticalMaterial {float4 emission,controls;};
+    struct OpticalMaterial {float4 emission,controls,cabin;};
+    float cockpitLightFalloff(float distance,float range) {
+        const float q=distance/range,s=q*q,edge=clamp(1.f-s*s,0.f,1.f);
+        return edge*edge/max(distance*distance,.01f);
+    }
+    float3 cirrusCockpitLight(float3 position,float3 normal,float2 intensities) {
+        const float3 panel=float3(-.07f,.08f,-.51f)-position;
+        const float3 map=float3(-.048f,.776f,-.34f)-position;
+        const float dl=length(panel),ml=length(map);
+        const float3 ln=panel/max(dl,.00001f),mn=map/max(ml,.00001f);
+        const float3 aim=normalize(float3(-.05f,.04f,-.87f)-float3(-.048f,.776f,-.34f));
+        const float spot=smoothstep(cos(.92f),cos(.92f*(1.f-.76f)),dot(-mn,aim));
+        constexpr float pi=3.14159265f;
+        return (float3(.479320f,.679542f,1.f)
+                *(intensities.x*max(0.f,dot(normal,ln))*cockpitLightFalloff(dl,.86f))
+            +float3(1.f,.723055f,.491021f)
+                *(intensities.y*max(0.f,dot(normal,mn))*spot*cockpitLightFalloff(ml,1.48f)))/pi;
+    }
     fragment half4 aircraftFragment(ModelSurface s [[stage_in]],constant Pose &p [[buffer(0)]],
                                     constant float2 &paint [[buffer(1)]],
                                     texture2d<float> pattern [[texture(0)]],sampler paintSampler [[sampler(0)]],
@@ -1538,7 +1555,11 @@ private enum Scene {
         float light=.3f+.7f*max(0.0f,dot(normalize(s.normal),p.sun.xyz)*p.sun.w);
         const float3 emissive=optics.emission.rgb*optics.emission.w*(optics.controls.z>0.5f ? glow.sample(glowSampler,s.uv).rgb : float3(1));
         const float alpha=optics.controls.y>0.5f ? texel.a*optics.controls.x : paint.y==-2.f ? color.a : 1.f;
-        return half4(half3(color.rgb*light+emissive),half(alpha));
+        // The original authored cockpit lamps feed opaque diffuse only here.
+        // The dependency's full physical material/sky BRDF is not ported.
+        const float3 cabin=optics.cabin.z>.5f
+            ? cirrusCockpitLight(s.part,normalize(s.partNormal),optics.cabin.xy):float3(0.f);
+        return half4(half3(color.rgb*light+emissive+color.rgb*cabin),half(alpha));
     }
     #ifdef TAILFIN_TERRAIN_CASCADES
     struct TerrainRings { float4 mid, detail; };
@@ -2139,7 +2160,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var visiblePaintModel:AirframeMesh?,sessionPaint:AircraftFinish?
     private var paintRevision=0
     private let controlRigEnabled,materialOptics:Bool
-    private struct OpticalMaterial {var emission,controls:SIMD4<Float>}
+    private struct OpticalMaterial {var emission,controls,cabin:SIMD4<Float>}
     private var controlsRig=AirframeControls()
     private var rigStatus=""
     private let pilotEye:SIMD3<Double>
@@ -3461,7 +3482,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
                 encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
                 let encoderTargetIsHDR=target.colorAttachments[0].texture?.pixelFormat == .rgba16Float
-                let indexed=Array(aircraftDraws.enumerated()).filter { (!cockpit && !(profile == .heavy && ($0.element.optics.airbusReadout || $0.element.optics.airbusPanes))) || $0.element.optics.prop != .none || $0.element.optics.canopy || ($0.element.optics.pfd && displays.pfd != nil) || ($0.element.optics.mfd && displays.mfd != nil) || ($0.element.optics.airbusReadout && readoutTexture != nil) || ($0.element.optics.airbusPanes && panesTexture != nil) }
+                let cirrusRoot=materialOptics && profile == .light && visiblePaintModel != nil
+                // The source Cirrus uses one actual aircraft root in and out of cockpit.
+                // Never substitute the preview shell for an absent licensed interior.
+                let indexed=Array(aircraftDraws.enumerated()).filter { ((!cockpit || cirrusRoot) && !(profile == .heavy && ($0.element.optics.airbusReadout || $0.element.optics.airbusPanes))) || $0.element.optics.prop != .none || $0.element.optics.canopy || ($0.element.optics.pfd && displays.pfd != nil) || ($0.element.optics.mfd && displays.mfd != nil) || ($0.element.optics.airbusReadout && readoutTexture != nil) || ($0.element.optics.airbusPanes && panesTexture != nil) }
                 let opaque=indexed.filter {!$0.element.decal && $0.element.optics.prop == .none && !$0.element.optics.canopy}
                 let decals=indexed.filter {$0.element.decal}
                 let props=indexed.filter { !$0.element.decal && ($0.element.optics.prop != .none || $0.element.optics.canopy) }
@@ -3503,7 +3527,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let glow=display != nil ? Float(surface.optics.airbusReadout ? AirbusReadout.gain(sun:oceanElevation) : surface.optics.airbusPanes ? AirbusPanes.gain(sun:oceanElevation) : panelLight.display) : surface.optics.backlight ? Float(panelLight.backlight) :
                         (materialEffects.map {surface.optics.intensity($0)} ?? surface.optics.baseIntensity)
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
-                        controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0))
+                        controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0),
+                        cabin:SIMD4(Float(panelLight.panelBounce),Float(panelLight.mapLight),
+                                    cirrusRoot && !surface.decal && prop == .none ? 1:0,0))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)
