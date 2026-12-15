@@ -1303,6 +1303,17 @@ if [6,7].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--chec
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--inspect-airframe-data-maps" {
+    do {
+        let args=CommandLine.arguments
+        guard let wet=Float(args[3]),(0...1).contains(wet),["standard","cirrus"].contains(args[4]) else {throw AirframeMesh.Issue.format}
+        let model=try AirframeMesh.read(file:URL(fileURLWithPath:args[2]),optics:true)
+        struct Entry:Encodable {let color:Int?, maps:AirframeOptics.SurfaceMaps?, factors:SIMD4<Float>?}
+        let entries=model.surfaces.map {Entry(color:$0.paint,maps:$0.maps,factors:$0.maps?.factors(cirrus:args[4]=="cirrus",wet:wet))}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(entries));print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--inspect-airframe-optics" {
     do {
         let a=CommandLine.arguments
@@ -1511,7 +1522,23 @@ private enum Scene {
         float z=dot(d,p.forward.xyz);
         return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n};
     }
-    struct OpticalMaterial {float4 emission,controls,cabin;};
+    struct OpticalMaterial {float4 emission,controls,cabin,pbr,slots;};
+    float3 airframeSurfaceNormal(float3 world,float2 uv,float3 n,float3 raw,float scale) {
+        const float3 dx=dfdx(world),dy=dfdy(world);
+        const float2 ux=dfdx(uv),uy=dfdy(uv);
+        const float det=ux.x*uy.y-ux.y*uy.x;
+        const float3 t0=dx*uy.y-dy*ux.y;
+        const float3 t=t0-n*dot(n,t0);
+        if(abs(det)<1e-10f || dot(t,t)<1e-14f) return n;
+        const float handed=det<0.f ? -1.f:1.f;
+        const float3 tangent=normalize(t)*handed;
+        const float3 b0=(dy*ux.x-dx*uy.x)*handed;
+        const float3 across=cross(n,tangent);
+        const float3 bitangent=across*(dot(across,b0)<0.f ? -1.f:1.f);
+        const float3 q=raw*2.f-1.f;
+        const float3 mapped=tangent*q.x*scale+bitangent*q.y*scale+n*q.z;
+        return dot(mapped,mapped)>1e-10f ? normalize(mapped):n;
+    }
     float cockpitLightFalloff(float distance,float range) {
         const float q=distance/range,s=q*q,edge=clamp(1.f-s*s,0.f,1.f);
         return edge*edge/max(distance*distance,.01f);
@@ -1533,7 +1560,10 @@ private enum Scene {
                                     constant float2 &paint [[buffer(1)]],
                                     texture2d<float> pattern [[texture(0)]],sampler paintSampler [[sampler(0)]],
                                     constant OpticalMaterial &optics [[buffer(2)]],
-                                    texture2d<float> glow [[texture(1)]],sampler glowSampler [[sampler(1)]]) {
+                                    texture2d<float> glow [[texture(1)]],sampler glowSampler [[sampler(1)]],
+                                    texture2d<float> normalMap [[texture(2)]],sampler normalSampler [[sampler(2)]],
+                                    texture2d<float> armMap [[texture(3)]],sampler armSampler [[sampler(3)]],
+                                    texture2d<float> aoMap [[texture(4)]],sampler aoSampler [[sampler(4)]]) {
         if(optics.controls.w>1.5f) {
             const float3 face=(optics.controls.w>2.5f ? float3(.002125f,.003347f,.004391f) : float3(.002428f,.003347f,.005605f))*0.3f;
             return half4(half3(face+glow.sample(glowSampler,s.uv).rgb*optics.emission.w),1);
@@ -1559,7 +1589,20 @@ private enum Scene {
         // The dependency's full physical material/sky BRDF is not ported.
         const float3 cabin=optics.cabin.z>.5f
             ? cirrusCockpitLight(s.part,normalize(s.partNormal),optics.cabin.xy):float3(0.f);
-        return half4(half3(color.rgb*light+emissive+color.rgb*cabin),half(alpha));
+        if(optics.slots.w<.5f) return half4(half3(color.rgb*light+emissive+color.rgb*cabin),half(alpha));
+        const float3 geometric=normalize(s.normal);
+        const float3 normal=optics.slots.x>.5f
+            ? airframeSurfaceNormal(s.viewRay,s.uv,geometric,normalMap.sample(normalSampler,s.uv).rgb,optics.pbr.x):geometric;
+        const float3 arm=optics.slots.y>.5f ? armMap.sample(armSampler,s.uv).rgb:float3(1.f);
+        const float ao=optics.slots.z>.5f ? mix(1.f,aoMap.sample(aoSampler,s.uv).r,optics.pbr.y):1.f;
+        const float rough=clamp(optics.pbr.z*arm.g,.045f,1.f),metal=clamp(optics.pbr.w*arm.b,0.f,1.f);
+        // Keep the local light budget. This is not Three's full physical material/IBL.
+        const float sun=clamp(p.sun.w,0.f,1.f),nl=max(dot(normal,p.sun.xyz),0.f);
+        const float3 v=normalize(-s.viewRay),h=normalize(v+p.sun.xyz+float3(0.f,.00001f,0.f));
+        const float shine=pow(max(dot(normal,h),0.f),mix(100.f,3.f,rough));
+        const float3 spec=mix(float3(.04f),color.rgb,metal)*sun*nl*shine*(1.f-.65f*rough);
+        const float3 reflected=color.rgb*(.3f*ao+.7f*nl*sun*(1.f-metal));
+        return half4(half3(reflected+spec+emissive+color.rgb*cabin*(1.f-metal)),half(alpha));
     }
     #ifdef TAILFIN_TERRAIN_CASCADES
     struct TerrainRings { float4 mid, detail; };
@@ -2160,7 +2203,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var visiblePaintModel:AirframeMesh?,sessionPaint:AircraftFinish?
     private var paintRevision=0
     private let controlRigEnabled,materialOptics:Bool
-    private struct OpticalMaterial {var emission,controls,cabin:SIMD4<Float>}
+    private struct OpticalMaterial {var emission,controls,cabin,pbr,slots:SIMD4<Float>}
     private var controlsRig=AirframeControls()
     private var rigStatus=""
     private let pilotEye:SIMD3<Double>
@@ -3526,13 +3569,24 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let panelLight=CirrusAvionics.light(sun:oceanElevation,wetness:style.rainWetness)
                     let glow=display != nil ? Float(surface.optics.airbusReadout ? AirbusReadout.gain(sun:oceanElevation) : surface.optics.airbusPanes ? AirbusPanes.gain(sun:oceanElevation) : panelLight.display) : surface.optics.backlight ? Float(panelLight.backlight) :
                         (materialEffects.map {surface.optics.intensity($0)} ?? surface.optics.baseIntensity)
+                    let data=surface.data
+                    let maps=data?.inputs
+                    let circuit=materialOptics && !surface.decal && prop == .none && maps != nil
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
                         controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0),
                         cabin:SIMD4(Float(panelLight.panelBounce),Float(panelLight.mapLight),
-                                    cirrusRoot && !surface.decal && prop == .none ? 1:0,0))
+                                    cirrusRoot && !surface.decal && prop == .none ? 1:0,0),
+                        pbr:maps?.factors(cirrus:cirrusRoot,wet:Float(style.rainWetness)) ?? .zero,
+                        slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,circuit ? 1:0))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)
+                    encoder.setFragmentTexture(data?.normal ?? surface.emissionMap,index:2)
+                    encoder.setFragmentTexture(data?.arm ?? surface.emissionMap,index:3)
+                    encoder.setFragmentTexture(data?.ao ?? surface.emissionMap,index:4)
+                    encoder.setFragmentSamplerState(data?.normalSampler ?? surface.emissionSampler,index:2)
+                    encoder.setFragmentSamplerState(data?.armSampler ?? surface.emissionSampler,index:3)
+                    encoder.setFragmentSamplerState(data?.aoSampler ?? surface.emissionSampler,index:4)
                     encoder.drawPrimitives(type:.triangle,vertexStart:surface.start,vertexCount:surface.count)
                 }
                 encoder.setDepthBias(0,slopeScale:0,clamp:0)

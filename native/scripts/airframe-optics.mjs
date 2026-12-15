@@ -103,4 +103,48 @@ try {
    fixture(change);assert.notEqual(spawnSync(shell,[...inspect,'--experimental']).status,0);
  }
  console.log('Aircraft optics: 96 pinned frames / 1,344 surface opacity/emissive values, both prop surfaces, shared-material lighting and six malformed/unsupported fixture refusals.');
+ const dataQuery=(...args)=>JSON.parse(execFileSync(shell,['--inspect-airframe-data-maps',file,...args]));
+ const addMaps=d=>{
+   const mat=d.materials[5];mat.name='Mat_FuselagePaint';
+   mat.normalTexture={index:0,scale:.41};
+   mat.occlusionTexture={index:0,strength:.71};
+   mat.pbrMetallicRoughness={baseColorTexture:{index:0},metallicRoughnessTexture:{index:0},roughnessFactor:.24,metallicFactor:.63};
+ };
+ fixture(addMaps);
+ const slots=dataQuery('0.6','standard');
+ assert.equal(slots[5].color,slots[5].maps.normal);
+ assert.equal(slots[5].maps.normal,slots[5].maps.arm);
+ assert.equal(slots[5].maps.normal,slots[5].maps.ao);
+ const eps=(a,b)=>Math.abs(a-b)<1e-6;
+ slots[5].factors.forEach((v,i)=>assert(eps(v,[.41,.71,.24,.63][i])));
+ const pinned=get('src/aircraft/models/sr22t/materials.ts');
+ const update=get('src/aircraft/models/sr22t/assemble.ts');
+ const read=n=>+pinned.match(n)[1];
+ const wet=+update.match(/mat.roughness = THREE.MathUtils.lerp\(1, ([.0-9]+), rainWetness\)/)[1];
+ const expected=[read(/mat.normalScale.set\(([.0-9]+)/),read(/mat.aoMapIntensity = ([.0-9]+)/),1+(wet-1)*.6,1];
+ dataQuery('0.6','cirrus')[5].factors.forEach((v,i)=>assert(eps(v,expected[i])));
+ fixture(d=>{
+   addMaps(d);
+   d.samplers=[{magFilter:9728,minFilter:9728,wrapS:33071,wrapT:33071}];
+   d.textures.push({source:0,sampler:0},{source:0},{source:0});
+   d.materials[5].normalTexture.index=1;
+   d.materials[5].occlusionTexture.index=2;
+   d.materials[5].pbrMetallicRoughness.metallicRoughnessTexture.index=3;
+ });
+ const separate=dataQuery('0.6','standard')[5];
+ assert.equal(new Set([separate.color,separate.maps.normal,separate.maps.arm,separate.maps.ao]).size,4);
+ for(const change of [
+  d=>d.materials[5].normalTexture.texCoord=1,
+  d=>d.materials[5].normalTexture.extensions={KHR_texture_transform:{}},
+  d=>d.materials[5].normalTexture.scale=99,
+  d=>d.materials[5].occlusionTexture.strength=-.03,
+  d=>d.materials[5].pbrMetallicRoughness.roughnessFactor=1.2,
+  d=>delete d.meshes[5].primitives[0].attributes.TEXCOORD_0,
+  d=>d.images[0].uri='outside.png',
+  d=>d.materials[5].pbrMetallicRoughness.metallicRoughnessTexture.index=99
+ ]){
+   fixture(d=>{addMaps(d);change(d);});
+   assert.notEqual(spawnSync(shell,['--inspect-airframe-data-maps',file,'0.6','cirrus']).status,0);
+ }
+ console.log('One actual embedded GLB exercises shared color/normal/ARM/AO ownership, exact source fuselage factors, and eight auxiliary-map refusals.');
 }finally{rmSync(root,{recursive:true,force:true});}

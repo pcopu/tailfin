@@ -23,6 +23,22 @@ public enum AirframeOptics {
             }
         }
     }
+    public struct SurfaceMaps: Codable,Sendable {
+        public let normal,arm,ao:Int?
+        public let scale,strength,roughness,metalness:Float
+        public let cirrusFuselage:Bool
+        public init(normal:Int?,arm:Int?,ao:Int?,scale:Float,strength:Float,roughness:Float,metalness:Float,
+                    cirrusFuselage:Bool)throws {
+            guard scale.isFinite,abs(scale)<=8,(0...1).contains(strength),(0...1).contains(roughness),
+                  (0...1).contains(metalness) else {throw AirframeMesh.Issue.geometry}
+            self.normal=normal;self.arm=arm;self.ao=ao;self.scale=scale;self.strength=strength
+            self.roughness=roughness;self.metalness=metalness;self.cirrusFuselage=cirrusFuselage
+        }
+        public func factors(cirrus:Bool,wet:Float)->SIMD4<Float> {
+            if cirrus && cirrusFuselage {return SIMD4(0.63,0.86,1-0.25*wet,1)}
+            return SIMD4(scale,strength,roughness,metalness)
+        }
+    }
     public struct CanopyLook:Sendable {
         public let opacity,roughness,environment:Double
         public func alpha(localY:Double,incidence:Double)->Double {

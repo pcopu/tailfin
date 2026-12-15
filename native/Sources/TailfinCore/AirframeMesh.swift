@@ -22,6 +22,7 @@ public struct AirframeMesh: Sendable {
         public let cutoff:Float?
         public let decal:Bool
         public var optics:AirframeOptics.Binding
+        public var maps:AirframeOptics.SurfaceMaps?
         let node:Int
         let material:Int?
         let materialName:String?
@@ -95,7 +96,12 @@ public struct AirframeMesh: Sendable {
             struct PBR: Decodable {
                 struct TextureInfo:Decodable {let index:Int;let texCoord:Int?;let extensions:[String:Ignored]?}
                 let baseColorFactor:[Float]?
-                let baseColorTexture:TextureInfo?
+                let baseColorTexture,metallicRoughnessTexture:TextureInfo?
+                let metallicFactor,roughnessFactor:Float?
+            }
+            struct LinearInfo:Decodable {
+                let index:Int;let texCoord:Int?;let extensions:[String:Ignored]?
+                let scale,strength:Float?
             }
             struct Emission:Decodable {let emissiveStrength:Float?}
             struct Extensions:Decodable {let KHR_materials_emissive_strength:Emission?}
@@ -103,6 +109,7 @@ public struct AirframeMesh: Sendable {
             let pbrMetallicRoughness:PBR?
             let emissiveFactor:[Float]?,emissiveTexture:PBR.TextureInfo?,extensions:Extensions?
             let alphaMode:String?,alphaCutoff:Float?
+            let normalTexture,occlusionTexture:LinearInfo?
         }
         struct Image:Decodable {let uri,mimeType:String?;let bufferView:Int?}
         struct Texture:Decodable {let source,sampler:Int?}
@@ -356,9 +363,33 @@ public struct AirframeMesh: Sendable {
                         binding=AirframeOptics.Binding(prop:prop,lamp:lamp,emission:SIMD3(glow[0],glow[1],glow[2]),
                             baseIntensity:strength,emissionMap:emissionIndex,canopy:canopy,backlight:material?.name=="Mat_CockpitBacklight",pfd:pfd && uv != nil,mfd:mfd && uv != nil,airbusReadout:readout && uv != nil,airbusPanes:panes && uv != nil)
                     }
+                    var maps:AirframeOptics.SurfaceMaps?
+                    if optics && !canopy && (material?.normalTexture != nil || material?.occlusionTexture != nil ||
+                                                    material?.pbrMetallicRoughness?.metallicRoughnessTexture != nil) {
+                        func admitted(_ textureID:Int,_ coordinate:Int?,_ extensions:[String:Document.Ignored]?) throws -> Int {
+                            guard (coordinate ?? 0)==0, extensions?.isEmpty != false,
+                                  let index=part.attributes["TEXCOORD_0"] else {throw Issue.geometry}
+                            if uv==nil {
+                                let t=try at(d.accessors,index)
+                                let slice=try access(index,type:"VEC2",dimensions:2,kinds:[5121,5123,5126],
+                                                     normalized:t.componentType != 5126)
+                                guard slice.count==positions.count else {throw Issue.geometry}
+                                uv=slice
+                            }
+                            return try texture(textureID)
+                        }
+                        let n=try material?.normalTexture.map {try admitted($0.index,$0.texCoord,$0.extensions)}
+                        let mr=try material?.pbrMetallicRoughness?.metallicRoughnessTexture.map {try admitted($0.index,$0.texCoord,$0.extensions)}
+                        let ao=try material?.occlusionTexture.map {try admitted($0.index,$0.texCoord,$0.extensions)}
+                        maps=try AirframeOptics.SurfaceMaps(normal:n,arm:mr,ao:ao,
+                            scale:material?.normalTexture?.scale ?? 1, strength:material?.occlusionTexture?.strength ?? 1,
+                            roughness:material?.pbrMetallicRoughness?.roughnessFactor ?? 1,
+                            metalness:material?.pbrMetallicRoughness?.metallicFactor ?? 1,
+                            cirrusFuselage:material?.name=="Mat_FuselagePaint")
+                    }
                     guard surfaces.count<4096 else {throw Issue.limits}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
-                                            optics:binding,node:i,material:part.material,materialName:material?.name))
+                                            optics:binding,maps:maps,node:i,material:part.material,materialName:material?.name))
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3

@@ -6,6 +6,11 @@ import UniformTypeIdentifiers
 
 @MainActor enum AirframePaintMetal {
     struct Draw {
+        struct DataMaps {
+            let inputs:AirframeOptics.SurfaceMaps
+            let normal,arm,ao:MTLTexture
+            let normalSampler,armSampler,aoSampler:MTLSamplerState
+        }
         let start,count:Int
         let decal:Bool
         let texture:MTLTexture
@@ -16,6 +21,7 @@ import UniformTypeIdentifiers
         let center:SIMD3<Float>
         /// texture-present and cutoff (negative means opaque).
         let options:SIMD2<Float>
+        var data:DataMaps?=nil
     }
 
     static func generated(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,art:LocalSponsorArt,current:[Draw])throws->[Draw] {
@@ -42,7 +48,7 @@ import UniformTypeIdentifiers
             }
             result[slot.surface]=Draw(start:baseline.start,count:baseline.count,decal:baseline.decal,texture:tex,
                 sampler:baseline.sampler,emissionMap:baseline.emissionMap,emissionSampler:baseline.emissionSampler,
-                optics:baseline.optics,center:baseline.center,options:baseline.options)
+                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data)
         }
         return result
     }
@@ -81,7 +87,7 @@ import UniformTypeIdentifiers
                 maps[key]=tex
             }
             result[slot.surface]=Draw(start:old.start,count:old.count,decal:old.decal,texture:tex,sampler:old.sampler,
-                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options)
+                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data)
         }
         return result
     }
@@ -104,8 +110,10 @@ import UniformTypeIdentifiers
         }
 
         let driver=MTKTextureLoader(device:gpu)
-        var totalPixels=0,images=[(MTLTexture,MTLSamplerState)]()
-        for paint in model.paints {
+        var totalPixels=0,images=[Int:(MTLTexture,MTLSamplerState)](),linear=[Int:(MTLTexture,MTLSamplerState)]()
+        let colorIDs=Set(model.surfaces.flatMap {[$0.paint,$0.optics.emissionMap].compactMap {$0}})
+        let dataIDs=Set(model.surfaces.compactMap {$0.maps}.flatMap {[$0.normal,$0.arm,$0.ao].compactMap {$0}})
+        for (id,paint) in model.paints.enumerated() {
             let expected=(paint.mime=="image/png" ? UTType.png : UTType.jpeg).identifier
             guard let source=CGImageSourceCreateWithData(paint.bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
                   let sourceType=CGImageSourceGetType(source),(sourceType as String)==expected,CGImageSourceGetCount(source)==1,
@@ -113,7 +121,7 @@ import UniformTypeIdentifiers
                   let width=metadata[kCGImagePropertyPixelWidth as String] as? Int,let height=metadata[kCGImagePropertyPixelHeight as String] as? Int,
                   (1...4096).contains(width),(1...4096).contains(height)
             else {throw AirframeMesh.Issue.format}
-            totalPixels+=width*height
+            totalPixels+=width*height*((colorIDs.contains(id) ? 1:0)+(dataIDs.contains(id) ? 1:0))
             guard totalPixels<=25_165_824 else {throw AirframeMesh.Issue.limits}
             let d=MTLSamplerDescriptor(),s=paint.sampler
             d.magFilter=s.mag==9728 ? .nearest : .linear
@@ -121,14 +129,24 @@ import UniformTypeIdentifiers
             d.mipFilter=[9984,9985].contains(s.min) ? .nearest : [9986,9987].contains(s.min) ? .linear : .notMipmapped
             d.sAddressMode=address(s.wrapS);d.tAddressMode=address(s.wrapT)
             guard let sampler=gpu.makeSamplerState(descriptor:d) else {throw AirframeMesh.Issue.format}
-            let tex=try driver.newTexture(data:paint.bytes,options:[.SRGB:true,.origin:MTKTextureLoader.Origin.topLeft.rawValue,
+            func make(_ color:Bool)throws->(MTLTexture,MTLSamplerState) {
+                let tex=try driver.newTexture(data:paint.bytes,options:[.SRGB:color,.origin:MTKTextureLoader.Origin.topLeft.rawValue,
                     .generateMipmaps:d.mipFilter != .notMipmapped])
-            guard tex.width==width,tex.height==height else {throw AirframeMesh.Issue.format}
-            images.append((tex,sampler))
+                guard tex.width==width,tex.height==height else {throw AirframeMesh.Issue.format}
+                return (tex,sampler)
+            }
+            if colorIDs.contains(id) {images[id]=try make(true)}
+            if dataIDs.contains(id) {linear[id]=try make(false)}
         }
         return model.surfaces.map { surface in
-            let selected=surface.paint.map {images[$0]}
-            let emission=surface.optics.emissionMap.map {images[$0]}
+            let selected=surface.paint.flatMap {images[$0]}
+            let emission=surface.optics.emissionMap.flatMap {images[$0]}
+            let data:Draw.DataMaps?=surface.maps.map { inputs in
+                let n=inputs.normal.flatMap {linear[$0]} ?? (white,whiteSampler)
+                let mr=inputs.arm.flatMap {linear[$0]} ?? (white,whiteSampler)
+                let ao=inputs.ao.flatMap {linear[$0]} ?? (white,whiteSampler)
+                return .init(inputs:inputs,normal:n.0,arm:mr.0,ao:ao.0,normalSampler:n.1,armSampler:mr.1,aoSampler:ao.1)
+            }
             var center=SIMD3<Float>.zero
             if surface.optics.prop != .none && surface.count>0 {
                 var lo=model.vertices[surface.start].position,hi=lo
@@ -141,7 +159,7 @@ import UniformTypeIdentifiers
             }
             return Draw(start:surface.start,count:surface.count,decal:surface.decal,texture:selected?.0 ?? white,sampler:selected?.1 ?? whiteSampler,
                         emissionMap:emission?.0 ?? white,emissionSampler:emission?.1 ?? whiteSampler,optics:surface.optics,center:center,
-                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1))
+                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data)
         }
     }
 }
