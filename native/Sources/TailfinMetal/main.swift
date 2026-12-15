@@ -105,6 +105,20 @@ if CommandLine.arguments.dropFirst().first=="--inspect-livery-draft" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if [5,6].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--atlas-flyby-input" {
+    do {
+        let args=CommandLine.arguments,atlas=try LocalAtlas(file:URL(fileURLWithPath:args[2]))
+        guard let profile=FlightAirframe(rawValue:args[3]) else {throw LocalAtlas.Issue.invalid}
+        if args.count==6,args[5]=="classify" {
+            FileHandle.standardOutput.write(try JSONEncoder().encode(AtlasFlyby.sharedInput(args[4])));exit(0)
+        }
+        let preview=try AtlasFlyby.preview(args[4],atlas:atlas,profile:profile,allowAircraftChange:args.count==6 && args[5]=="launch")
+        FileHandle.standardOutput.write(try JSONEncoder().encode(preview));exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if CommandLine.arguments.count>2 && CommandLine.arguments[1]=="--atlas-coordinate-preview" {
     struct CoordinateRow:Encodable {let fix:AtlasCoordinate?;let destination:LocalAtlas.Destination?}
     let rows=CommandLine.arguments.dropFirst(2).map { input in
@@ -3012,19 +3026,27 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func openLiveAtlas()throws {
         guard let flightAtlas,let anchor=surfaceInput?.anchor ?? geoAnchor else {throw LocalAtlas.Issue.terrain}
         let state=try flightAtlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
-        guard let (place,mode)=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState) else {return}
-        if let file=flightAtlasState,place.id != AtlasCoordinate.previewID {
-            // The original remembers a selected place even if the later scene load fails.
-            var latest=try AtlasPreferences.load(file);latest.remember(place.id);try latest.write(file)
+        guard let selection=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState) else {return}
+        let frame:FlightPlaceCode.Frame,label:String,mode:String
+        switch selection {
+        case .destination(let place,let approach):
+            if let file=flightAtlasState,place.id != AtlasCoordinate.previewID {
+                // As upstream, remember the chosen catalog place before terrain stages.
+                var latest=try AtlasPreferences.load(file);latest.remember(place.id);try latest.write(file)
+            }
+            frame=try place.frame(profile,mode:approach);label=place.label;mode=approach.rawValue
+        case .flyby(let source):
+            guard let preview=try AtlasFlybyReview.confirm(source,atlas:flightAtlas,profile:profile,
+                                                           allowAircraftChange:false) else {return}
+            frame=preview.frame;label=preview.label;mode="Flyby"
         }
-        let frame=try place.frame(profile,mode:mode)
         atlasTask?.cancel();atlasTask=nil;atlasSequence+=1
         if let mesh,let destination=try? LiveAtlasPreflight.prepare(frame,profile:profile,anchor:anchor,mesh:mesh) {
-            installAtlas(destination,label:place.label,mode:mode,admitted:nil)
+            installAtlas(destination,label:label,mode:mode,admitted:nil)
             return
         }
         guard let input=surfaceInput else {throw LocalAtlas.Issue.terrain}
-        let sequence=atlasSequence,generation=resetGeneration,profile=self.profile,label=place.label
+        let sequence=atlasSequence,generation=resetGeneration,profile=self.profile
         photoStatus="\nLoading "+label+" from local terrain · current flight unchanged"
         atlasTask=Task { [weak self] in
             defer { if self?.atlasSequence==sequence {self?.atlasTask=nil} }
@@ -3041,7 +3063,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
 
-    private func installAtlas(_ destination:PreparedFlyby,label:String,mode:LocalAtlas.Mode,
+    private func installAtlas(_ destination:PreparedFlyby,label:String,mode:String,
                               admitted:(LocalSurfaceInput,SurfaceMetal)?) {
         course=nil;courseStart=nil;shutter.cancel();precipitation.resetMotion()
         rainWeather=nil;rainLocalCloud=0;thunder=FlightThunder.Clock();lightningCell=nil
@@ -3056,7 +3078,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
         invalidateLayerHistory=true;harborRenderer?.invalidate();keys.removeAll()
         applyFlyby(destination)
-        photoStatus="\n"+label+" · "+mode.rawValue+" · local terrain"
+        photoStatus="\n"+label+" · "+mode+" · local terrain"
     }
 
     private func geographicSubject()->FlightAlbum.Conditions.Subject? {
@@ -4227,28 +4249,32 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let atlas=try LocalAtlas(file:atlasFile)
                 launchAtlas=atlas
                 let preferences=try atlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
-                let place:LocalAtlas.Destination
-                let approach:LocalAtlas.Mode
+                let selection:AtlasSelection
                 if let landmarkInput {
                     guard atlasPlace==nil,atlasMode==nil else {throw LocalAtlas.Issue.invalid}
                     let selected=try LocalLandmarkFlyby(landmarkInput,atlas:atlas,aircraft:profile ?? .light)
                     guard let value=atlas.destinations.first(where:{$0.id==selected.id}) else {throw LocalAtlas.Issue.invalid}
-                    place=value;approach = .formation;landmark=selected
+                    selection = .destination(value,.formation);landmark=selected
                 } else if let id=atlasPlace {
                     guard let value=atlas.destinations.first(where:{$0.id==id}) else {throw LocalAtlas.Issue.invalid}
-                    place=value;approach=atlasMode ?? .formation
+                    selection = .destination(value,atlasMode ?? .formation)
                 } else {
                     guard atlasMode==nil else {throw LocalAtlas.Issue.invalid}
                     guard let value=AtlasPicker.choose(atlas,state:preferences,stateFile:atlasState) else {NSApp.terminate(nil);return}
-                    (place,approach)=value
+                    selection=value
                 }
-                if let atlasState,landmark==nil,place.id != AtlasCoordinate.previewID {
-                    // The source remembers a choice when Fly is tapped, not on terrain success.
-                    var updated=try AtlasPreferences.load(atlasState)
-                    updated.remember(place.id)
-                    try updated.write(atlasState)
+                let frame:FlightPlaceCode.Frame
+                switch selection {
+                case .destination(let place,let approach):
+                    if let atlasState,landmark==nil,place.id != AtlasCoordinate.previewID {
+                        var updated=try AtlasPreferences.load(atlasState);updated.remember(place.id);try updated.write(atlasState)
+                    }
+                    frame=try landmark?.frame ?? place.frame(profile ?? .light,mode:approach)
+                case .flyby(let source):
+                    guard let preview=try AtlasFlybyReview.confirm(source,atlas:atlas,profile:profile ?? .light,
+                                                                   allowAircraftChange:profile==nil) else {NSApp.terminate(nil);return}
+                    frame=preview.frame
                 }
-                let frame=try landmark?.frame ?? place.frame(profile ?? .light,mode:approach)
                 framed=frame;geographicStart=SIMD2(frame.lat,frame.lon)
             } else if atlasPlace != nil || atlasState != nil || atlasMode != nil || landmarkInput != nil {throw LocalAtlas.Issue.invalid}
             if let hubRoot {

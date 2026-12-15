@@ -61,6 +61,9 @@ public struct AtlasCoordinate:Sendable,Codable {
             if let x=b.1,latHem(x) {return nil}
             (latitude,longitude)=(a.0,b.0)
         }
+        return from(latitude:latitude,longitude:longitude)
+    }
+    public static func from(latitude:Double,longitude:Double)->Self? {
         guard abs(latitude)<=90,abs(longitude)<=180 else {return nil}
         let clamped=min(85,max(-85,latitude))
         func fixed(_ a:Double,_ width:Int)->String {

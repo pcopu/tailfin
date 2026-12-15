@@ -21,6 +21,38 @@ enum AtlasDeck {
 #if os(macOS)
 import AppKit
 
+enum AtlasSelection {
+    case destination(LocalAtlas.Destination,LocalAtlas.Mode)
+    case flyby(String)
+}
+
+@MainActor enum AtlasFlybyReview {
+    static func confirm(_ source:String,atlas:LocalAtlas,profile:FlightAirframe,allowAircraftChange:Bool)throws->AtlasFlyby.Preview? {
+        let result=try AtlasFlyby.preview(source,atlas:atlas,profile:profile,allowAircraftChange:allowAircraftChange)
+        let view=result.frame
+        let fix=AtlasCoordinate.from(latitude:view.lat,longitude:view.lon)
+        let alert=NSAlert()
+        alert.messageText=result.label
+        alert.informativeText=(fix?.formatted ?? "Flyby origin")+" · "+view.aircraft+" · "+String(Int(view.altM)) +
+            " m · camera "+String(view.shotId) + "\nThe link is read locally. Flying requires supplied terrain."
+        alert.addButton(withTitle:"Check terrain and fly")
+        alert.addButton(withTitle:"Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? result:nil
+    }
+    static func prompt(initial:String)->String? {
+        let alert=NSAlert()
+        alert.messageText="Load a Flyby"
+        alert.informativeText="Paste a Tailfin code or link. No website will open."
+        let input=NSTextField(string:initial)
+        input.frame=NSRect(x:0,y:0,width:410,height:25)
+        alert.accessoryView=input;alert.window.initialFirstResponder=input
+        alert.addButton(withTitle:"Review");alert.addButton(withTitle:"Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else {return nil}
+        return input.stringValue
+    }
+}
+
+
 @MainActor final class AtlasPicker:NSObject,NSSearchFieldDelegate {
     private let atlas:LocalAtlas,stateFile:URL?
     private var state:AtlasPreferences
@@ -80,7 +112,8 @@ import AppKit
         case 1: matches=atlas.linked(state.saved)
         case 2: matches=atlas.linked(state.recent)
         default:
-            if let point=AtlasCoordinate.parse(query.stringValue),let fix=point.destination() {matches=[fix]}
+            if AtlasFlyby.sharedInput(query.stringValue) {matches=[]}
+            else if let point=AtlasCoordinate.parse(query.stringValue),let fix=point.destination() {matches=[fix]}
             else {matches=atlas.search(query.stringValue,filter:group)}
         }
         query.isEnabled=collection.indexOfSelectedItem==0
@@ -88,8 +121,14 @@ import AppKit
         results.removeAllItems()
         results.addItems(withTitles:matches.map {$0.label+" · "+$0.localizedRegion})
         if let previous,let index=matches.firstIndex(where:{$0.id==previous}) {results.selectItem(at:index)}
-        selectButton.isEnabled = !matches.isEmpty
+        let pasted=AtlasFlyby.sharedInput(query.stringValue)
+        selectButton.isEnabled = !matches.isEmpty || pasted
+        selectButton.title=pasted ? "Review Flyby":"Check terrain and fly"
         selectionChanged()
+        if pasted {
+            notice.stringValue="Flight link or code · reviewed locally before loading"
+            return
+        }
         if selection?.id==AtlasCoordinate.previewID {
             notice.stringValue="Coordinate preview only · terrain coverage not checked"
             return
@@ -115,12 +154,13 @@ import AppKit
     private var selection:LocalAtlas.Destination? {
         matches.indices.contains(results.indexOfSelectedItem) ? matches[results.indexOfSelectedItem] : nil
     }
-    static func choose(_ atlas:LocalAtlas,state:AtlasPreferences,stateFile:URL?)->(LocalAtlas.Destination,LocalAtlas.Mode)? {
+    static func choose(_ atlas:LocalAtlas,state:AtlasPreferences,stateFile:URL?)->AtlasSelection? {
         let alert=NSAlert()
         alert.messageText="Tailfin Offline Atlas"
         alert.informativeText="Browse the local catalog. The selected location will only open if the supplied terrain covers it."
         let select=alert.addButton(withTitle:"Check terrain and fly")
         alert.addButton(withTitle:"Cancel")
+        alert.addButton(withTitle:"Load a Flyby…")
         let picker=AtlasPicker(atlas,button:select,state:state,stateFile:stateFile)
         let stack=NSStackView(views:[picker.collection,picker.query,picker.filter,picker.results,picker.mode,picker.save,picker.surprise,picker.notice])
         stack.orientation = .vertical
@@ -132,9 +172,14 @@ import AppKit
         alert.accessoryView=stack
         alert.window.initialFirstResponder=picker.query
         NSApp.activate(ignoringOtherApps:true)
-        guard alert.runModal() == .alertFirstButtonReturn else {return nil}
+        let action=alert.runModal()
+        if action == .alertThirdButtonReturn {
+            return AtlasFlybyReview.prompt(initial:picker.query.stringValue).map(AtlasSelection.flyby)
+        }
+        guard action == .alertFirstButtonReturn else {return nil}
+        if AtlasFlyby.sharedInput(picker.query.stringValue) {return .flyby(picker.query.stringValue)}
         guard let selection=picker.selection else {return nil}
-        return (selection,LocalAtlas.Mode.allCases[picker.mode.indexOfSelectedItem])
+        return .destination(selection,LocalAtlas.Mode.allCases[picker.mode.indexOfSelectedItem])
     }
 }
 #endif
