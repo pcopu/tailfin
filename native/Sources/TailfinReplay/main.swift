@@ -1115,7 +1115,7 @@ if CommandLine.arguments.contains("--flight-soundscape") {
     exit(0)
 }
 
-if CommandLine.arguments.contains("--flight-audio-controls") {
+if CommandLine.arguments.contains("--flight-audio-controls") || CommandLine.arguments.contains("--flight-air-motion") {
     var rows=[FlightAudio.Targets]()
     let aircraft:[FlightAirframe?]=[nil,.light,.heavy]
     for (kind,vehicle) in aircraft.enumerated() {
@@ -1127,7 +1127,29 @@ if CommandLine.arguments.contains("--flight-audio-controls") {
             }
         }
     }
-    FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+    if CommandLine.arguments.contains("--flight-air-motion") {
+        struct Snapshot:Encodable {
+            let state:FlightAirMotion
+            let pitch:[Double]
+            let target:FlightSlipstream.Target
+        }
+        struct Report:Encodable {let snapshots:[Snapshot],channels:[Data]}
+        let brown=FlightThunder.noise(sampleRate:48000,color:.brown,seed:875)
+        let wind=SlipstreamChannel(FlightSlipstream(brown:brown,sampleRate:48000)!)
+        var snapshots=[Snapshot](),motion=FlightAirMotion(),left=Data(),right=Data()
+        for (i,t) in rows.enumerated() {
+            let target=FlightSlipstream.Target(t,aircraft:aircraft[i/84])
+            wind.publish(target)
+            let count=[2400,2880,3840][i%3]
+            var l=[Float](repeating:0,count:count),r=l
+            wind.render(count:count,left:&l,right:&r)
+            l.withUnsafeBytes {left.append(contentsOf:$0)}
+            r.withUnsafeBytes {right.append(contentsOf:$0)}
+            motion.advance(toward:t,seconds:Double(count)/48000)
+            snapshots.append(.init(state:motion,pitch:[motion.detunedHz(0),motion.detunedHz(1)],target:target))
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Report(snapshots:snapshots,channels:[left,right])))
+    } else { FileHandle.standardOutput.write(try JSONEncoder().encode(rows)) }
 }
 
 if CommandLine.arguments.contains("--flight-audio-loops") {

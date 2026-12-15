@@ -12,6 +12,15 @@ const model=new Function(strip('src/config/audio-profiles.ts')+'\n'+strip('src/c
 const originalLayers=new Function('flightRecordings','AudioBufferSourceNode',
   strip('src/audio/airframe.ts')+';return airframeLayers;');
 const actual=JSON.parse(execFileSync('swift',['run','--package-path','native','TailfinReplay','--flight-audio-controls'],{cwd:root,encoding:'utf8'}));
+const motion=JSON.parse(execFileSync('swift',['run','--package-path','native','TailfinReplay','--flight-air-motion'],
+  {cwd:root,encoding:'utf8',maxBuffer:12e6}));
+const transitions=[],frames=[];
+let elapsed=0,worst=0,checks=0;
+function transition(v,goal) {
+  worst=Math.max(worst,Math.abs(v-goal));
+  assert(Math.abs(v-goal)<1e-10,v+' vs '+goal);
+  checks++;
+}
 const shots=['chase','cockpit','wing','airToAir','valley','survey','formation'];
 let index=0,max=0,compared=0;
 function numeric(observed,expected,label) {
@@ -25,25 +34,87 @@ for(const [kind,aircraft] of [null,'sr22t','a350-1000'].entries()) {
     const row=actual[index++];
     assert.equal(row.cabin,expected.cabin);
     for(const key of ['speed','windGain','rain','rpm','throttle'])numeric(row[key],expected[key],key);
-    const calls=[];
-    const param=()=>({value:0,setTargetAtTime(v){calls.push(v);}});
+    const calls=[],events=[],oscillators=[],sources=[];
+    const param=()=>({value:0,setTargetAtTime(v,now,tau){calls.push(v);events.push({initial:this.value,tau});}});
     class AudioBufferSourceNode {
       constructor(){for(const n of ['gain','pan','frequency','Q','playbackRate'])this[n]=param();}
-      connect(other){return other;} start(){} setPeriodicWave(){}
+      connect(other){this.output=other;return other;} start(now,offset){this.offset=offset;} setPeriodicWave(){}
     }
     const make=()=>new AudioBufferSourceNode();
     const ctx={createStereoPanner:make,createGain:make,createBufferSource:make,createBiquadFilter:make,
-               createOscillator:make,createPeriodicWave(){}};
-    const graph=originalLayers(()=>({update(){}}),AudioBufferSourceNode)(ctx,make(),make(),{}, {}, {}, []);
+               createOscillator(){const node=make();oscillators.push(node);return node;},createPeriodicWave(){}};
+    const graph=originalLayers(()=>({update(){}}),AudioBufferSourceNode)(ctx,make(),make(),{}, {}, {}, sources);
     graph.update(0,expected,{inCloud:i/16,rollDeg:i*7-20},0);
     const fanKeys=['pan','level','hz','tone','jetHz','jetGain','shearHz','shearGain','inletHz','inletGain','spoolHz','spoolGain'];
     assert.equal(calls.length,30);
+    const count=[2400,2880,3840][(index-1)%3],dt=count/48000;
+    elapsed+=dt;
+    const {state,pitch,target}=motion.snapshots[index-1];
+    events.forEach(({initial,tau},n)=>{
+      transitions[n]=calls[n]+((transitions[n]??initial)-calls[n])*Math.exp(-dt/tau);
+    });
+    transition(state.elapsed,elapsed);
+    transition(state.glass,transitions[29]);
+    state.fans.forEach((fan,side)=>{
+      fanKeys.forEach((key,j)=>transition(fan[key],transitions[side*12+j]));
+      const lfo=oscillators[side*2+1];
+      transition(pitch[side],fan.hz+lfo.output.gain.value*Math.sin(2*Math.PI*elapsed*lfo.frequency.value));
+    });
+    ['gust','hz','flow','chop','depth'].forEach((key,j)=>transition(target[key],calls[24+j]));
+    frames.push({count,goals:calls.slice(24,29),params:events.slice(24,29),wind:sources.at(-3),flutter:sources.at(-1)});
     row.fans.forEach((fan,side)=>fanKeys.forEach((k,j)=>numeric(fan[k],calls[side*12+j],k)));
     for(const [key,j] of [['windHz',25],['flow',26],['chopHz',27],['glassGain',29]])numeric(row[key],calls[j],key);
   }
 }
 assert.equal(actual.length,index);
 console.log(index+' upstream listener/airframe cases, '+compared+' numeric targets; max delta '+max+'. Includes light, heavy, detached, all seven views, storm, wind and both fans.');
+
+assert.equal(index,motion.snapshots.length);
+console.log(checks+' source air-motion states including both fan LFOs and layer transitions; max delta '+worst+'.');
+compareWind(motion.channels,frames);
+
+function compareWind(channels,frames) {
+  const measured=channels.map(c=>Buffer.from(c,'base64'));
+  const sr=48000, tau=2*Math.PI;
+  let seed=875,at=0,phase=0,delta=0;
+  const math=Object.create(Math);
+  math.random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+  const noise=new Function('Math',strip('src/audio/engine-synth.ts')+';return createSeamlessNoiseBuffer;')(math);
+  const source=noise({sampleRate:sr,createBuffer(channels,n) {
+    const pcm=Array.from({length:channels},()=>new Float32Array(n));
+    return {pcm,getChannelData:i=>pcm[i]};
+  }},10,'brown').pcm;
+  const {wind,flutter,params}=frames[0],length=source[0].length;
+  const offset1=Math.round(sr*wind.offset),offset2=Math.round(sr*flutter.offset);
+  const gain=params.map(e=>e.initial);
+  // Direct-form I biquads use the source cutoff, Q, and offsets. This is a
+  // numerical reference, not an assertion about a browser audio device.
+  function filter() {
+    let old=0,older=0,y=0,z=0;
+    return (x,hz,q,lowpass=false)=>{
+      const angle=tau*hz/sr,c=Math.cos(angle),a=Math.sin(angle)/(2*q);
+      const drive=lowpass?(1-c)/2*(x+2*old+older):a*(x-older);
+      const out=(drive+2*c*y-(1-a)*z)/(1+a);
+      older=old;old=x;z=y;y=out;return out;
+    };
+  }
+  const low=filter(),bands=[filter(),filter()];
+  const cut=flutter.output.frequency.value,q=wind.output.Q.value;
+  const factors=params.map(e=>Math.exp(-1/(e.tau*sr)));
+  for(const {count,goals} of frames)for(let j=0;j<count;j++,at++){
+    const pos=(at+offset1)%length,mod=(at+offset2)%length;
+    const gust=low((source[0][mod]+source[1][mod])/2,cut,10**(1/20),true);
+    const volume=gain[2]+Math.sin(phase)*gain[4]+gust*gain[0];
+    for(let side=0;side<2;side++){
+      const value=bands[side](source[side][pos],gain[1],q)*volume;
+      delta=Math.max(delta,Math.abs(measured[side].readFloatLE(at*4)-value));
+    }
+    phase=(phase+tau*gain[3]/sr)%tau;
+    for(let k=0;k<5;k++)gain[k]=goals[k]+(gain[k]-goals[k])*factors[k];
+  }
+  assert(measured.every(x=>x.length===at*4)&&delta<1e-6,"slipstream delta "+delta);
+  console.log(2*at+' slipstream PCM samples, both seed offsets wrapped; max delta '+delta+'.');
+}
 
 const loopCode=strip('src/audio/flight-recordings.ts');
 const makeLoop=new Function(loopCode.slice(0,loopCode.indexOf('function flightRecordings'))+';return overlapLoop;')();

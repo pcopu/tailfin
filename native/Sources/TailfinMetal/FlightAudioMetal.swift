@@ -3,6 +3,20 @@ import Foundation
 import AVFoundation
 import TailfinCore
 
+// Created outside the main actor: AVAudioEngine calls this block on the render thread.
+private func windSource(format:AVAudioFormat, channel:SlipstreamChannel)->AVAudioSourceNode {
+    AVAudioSourceNode(format:format) { silence, _, frames, buffers in
+        let list=UnsafeMutableAudioBufferListPointer(buffers)
+        let bytes=Int(frames)*MemoryLayout<Float>.stride
+        guard list.count==2,Int(list[0].mDataByteSize)>=bytes,Int(list[1].mDataByteSize)>=bytes,
+              let left=list[0].mData,let right=list[1].mData else {return -50}
+        silence.pointee=false
+        channel.render(count:Int(frames),left:left.assumingMemoryBound(to:Float.self),
+                       right:right.assumingMemoryBound(to:Float.self))
+        return 0
+    }
+}
+
 /// Local by default. Only a separately authorized live station can start a stream.
 @MainActor final class FlightAudioMetal {
     private struct Voice {
@@ -23,9 +37,12 @@ import TailfinCore
     }
     private let engine:AVAudioEngine
     private let isolation:AVAudioUnitEQ
-    private let fan:[Voice],nacelles:[[Voice]],wind:Voice,piston:Voice?,cabin:Voice,glass:Voice
+    private let fan:[Voice],nacelles:[[Voice]],piston:Voice?,cabin:Voice,glass:Voice
     private let crank:Voice,turbo:Voice,air:Voice,cloud:Voice,rainfall:Voice,beep:Voice,avionics:Voice
     private let hasCabin:Bool
+    private let wind:SlipstreamChannel
+    private var motion=FlightAirMotion()
+    private var previousMix:FlightAudio.Targets?
     private let localAssets:URL?
     private var radio=CabinRadio()
     private var radioPlayer:AVAudioPlayer?
@@ -159,7 +176,11 @@ import TailfinCore
             ])
         }
         nacelles=pairs
-        wind=make(try texture(brown,5.13),q:0.82)
+        guard let slip=FlightSlipstream(brown:brown) else {throw Issue.format}
+        let slipChannel=SlipstreamChannel(slip)
+        wind=slipChannel
+        let draft=windSource(format:stereo,channel:slipChannel)
+        engine.attach(draft);engine.connect(draft,to:outside,format:stereo)
         glass=make(try pcm(droplets.left,droplets.right),inside:true)
         if let recordedPiston {piston=make(recordedPiston)} else {piston=nil}
         if let recordedCabin {cabin=make(recordedCabin,inside:true)}
@@ -185,7 +206,7 @@ import TailfinCore
         }
         try engine.start()
         var voices=fan+nacelles.flatMap({$0})
-        voices += [wind,cabin,glass,crank,turbo,air,cloud,rainfall,beep,avionics]
+        voices += [cabin,glass,crank,turbo,air,cloud,rainfall,beep,avionics]
         if let piston {voices.append(piston)}
         for v in voices where !v.player.isPlaying {v.player.play()}
         playing=true;muted=false
@@ -355,9 +376,12 @@ import TailfinCore
         let gain=flightMix.update(now:now,playingRadio:radio.phase == .playing,radioVolume:radio.volume,paused:paused,muted:false)
         // Keep the established native default level; upstream nodes and mixer differ.
         engine.mainMixerNode.outputVolume=Float(gain*(0.25/(FlightAudioMix.master*FlightAudioMix.defaultEffects)))
+        if let previousMix {motion.advance(toward:previousMix,seconds:gap)}
+        previousMix=t
+        wind.publish(.init(t,aircraft:aircraft))
         for i in fan.indices {
-            let f=t.fans[i]
-            fan[i].aim(volume:f.level*f.tone,rate:f.hz/40,pan:f.pan)
+            let f=motion.fans[i]
+            fan[i].aim(volume:f.level*f.tone,rate:motion.detunedHz(i)/40,pan:f.pan)
             let gains=[f.jetGain,f.shearGain,f.inletGain,f.spoolGain]
             let frequencies=[f.jetHz,f.shearHz,f.inletHz,f.spoolHz]
             for j in 0..<4 {nacelles[i][j].aim(volume:f.level*gains[j]*0.07,pan:f.pan,hz:frequencies[j])}
@@ -371,10 +395,9 @@ import TailfinCore
         rainfall.aim(volume:next.rainGain,hz:next.rainHz,q:next.rainQ)
         beep.aim(volume:next.stallGain,hz:2350)
         avionics.aim(volume:next.avionicsGain)
-        wind.aim(volume:t.flow*t.windGain,hz:t.windHz)
-        piston?.aim(volume:t.pistonGain*0.40,rate:t.pistonRate)
-        cabin.aim(volume:t.cabinGain*(hasCabin ? 0.30 : 0.10),hz:165)
-        glass.aim(volume:t.glassGain)
+        piston?.aim(volume:motion.piston*0.40,rate:motion.pistonRate)
+        cabin.aim(volume:motion.cabin*(hasCabin ? 0.30 : 0.10),hz:165)
+        glass.aim(volume:motion.glass)
     }
 }
 #endif
