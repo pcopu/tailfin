@@ -46,6 +46,7 @@ import TailfinCore
     private let terrain=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let ocean=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let weatherFx=NSButton(checkboxWithTitle:"",target:nil,action:nil)
+    private var widgetLabels:[(NSView,String)]=[]
     private var labels:[(NSTextField,String)]=[],choices:[(NSPopUpButton,[String])]=[]
     private var toggleLabels:[(NSButton,String)]=[]
     private var readouts:[(NSSlider,NSTextField)]=[]
@@ -59,6 +60,7 @@ import TailfinCore
     private let previousPage:FlightHubPage
     private(set) var chosenPage:FlightHubPage = .atlas
     private var localAction:Action?
+    private let wasPaused:Bool
     private let instruments:FlightHUD
     private let place:String?
     private let terrainFloor:Double
@@ -67,8 +69,8 @@ import TailfinCore
     private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
 
-    init(_ draft:FlightHubSettings,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas) {
-        self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
+    init(_ draft:FlightHubSettings,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas) {
+        self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
@@ -96,8 +98,8 @@ import TailfinCore
     }
     private func row(_ key:String,_ widget:NSView)->NSStackView {
         var fields=[label(key) as NSView,widget]
+        widgetLabels.append((widget,key))
         if let slider=widget as? NSSlider {
-            slider.setAccessibilityLabel(t(key))
             slider.target=self;slider.action=#selector(sliderChanged(_:))
             let amount=NSTextField(labelWithString:"")
             readouts.append((slider,amount));fields.append(amount)
@@ -141,12 +143,13 @@ import TailfinCore
             else {number=(value*100).rounded();unit="%"}
             amount.stringValue=(slider === coverage && !coverage.isEnabled) ? t("sky.clear") :
                 (fmt.string(from:NSNumber(value:number)) ?? String(number))+unit
+            slider.setAccessibilityValueDescription(amount.stringValue)
         }
     }
     @objc private func changedLanguage(){
         language.item(at:0)?.title=t("language.system")
         box.messageText=t("menu.settings")
-        box.buttons.first?.title=t("menu.return")
+        box.buttons.first?.title=t(wasPaused ? "menu.return":"menu.resume")
         if box.buttons.count>1 {box.buttons[1].title=t("studio.cancel")}
         autoAtlasWeather.toolTip=t("sky.onArrival")
         let model=heavy ? "Airbus A350-1000" : "Cirrus SR22T G7"
@@ -157,11 +160,8 @@ import TailfinCore
         shareButton?.title=t("flyby.share")
         for (l,key) in labels {l.stringValue=t(key)}
         for (b,key) in toggleLabels {b.title=t(key)}
-        for (slider,_) in readouts {
-            if let group=slider.superview as? NSStackView,let name=group.arrangedSubviews.first as? NSTextField {
-                slider.setAccessibilityLabel(name.stringValue)
-            }
-        }
+        for (widget,key) in widgetLabels {widget.setAccessibilityLabel(t(key))}
+        tabs.setAccessibilityLabel(t("menu.settings"))
         for (p,keys) in choices {
             let selected=p.indexOfSelectedItem
             p.removeAllItems();p.addItems(withTitles:keys.map(t));p.selectItem(at:selected)
@@ -209,6 +209,9 @@ import TailfinCore
     private func localTab(_ page:FlightHubPage, action:Selector) {
         tab(page.rawValue,[button("tabs."+page.rawValue,action:action)])
     }
+    @objc private func openKeyboard() {
+        FlightShortcutSheet.present(locale:locale,audio:original.effects != nil,album:hasAlbum,share:hasShare)
+    }
     @objc private func takePhoto(){localAction = .photograph;NSApp.stopModal()}
     @objc private func openAtlas(){localAction = .atlas;NSApp.stopModal()}
     @objc private func openHangar(){localAction = .hangar;NSApp.stopModal()}
@@ -219,7 +222,7 @@ import TailfinCore
         language.selectItem(at:original.flight.language.flatMap {FlightLanguage.tags.firstIndex(of:$0)}.map {$0+1} ?? 0)
         language.target=self;language.action=#selector(changedLanguage)
         box.messageText=t("menu.settings")
-        box.addButton(withTitle:t("menu.return"))
+        box.addButton(withTitle:t(wasPaused ? "menu.return":"menu.resume"))
         box.addButton(withTitle:t("studio.cancel")).keyEquivalent="\u{1b}"
         if hasShare {shareButton=box.addButton(withTitle:t("flyby.share"))}
         let mode=FlightHandling.Response.allCases
@@ -244,7 +247,8 @@ import TailfinCore
         if hasAtlas {localTab(.atlas,action:#selector(openAtlas))}
         if hasHangar {localTab(.hangar,action:#selector(openHangar))}
         tab("flight",[autopilot,row("flight.response",trim),level,row("flight.flaps",flaps),
-                      row("flight.selected",altitude),row("flight.rate",rate),row("flight.camera",camera)])
+                      row("flight.selected",altitude),row("flight.rate",rate),row("flight.camera",camera),
+                      button("keys.title",action:#selector(openKeyboard))])
         toggle(autoAtlasWeather,"sky.lighting",original.atlasWeather)
         autoAtlasWeather.toolTip=t("sky.onArrival")
         tab("conditions",[row("sky.weather",weather),autoAtlasWeather,row("sky.time",daylight),row("sky.elevation",elevation),

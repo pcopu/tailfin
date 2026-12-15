@@ -2652,7 +2652,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var terrainIssue=false
     private var nextStreamRequest=0.0
     private var keys = FlightKeyLatch()
-    private var flightPaused=false, showControls=true
+    private var flightPaused=false
     private var flightRate=FlightPlaybackRate.standard
     private var layers=FlightLayers()
     private let localOcean,distantOcean,waterReflections:Bool
@@ -2766,7 +2766,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let controls=NSTextField(labelWithString:"A/D or ←/→ bank · W/S or ↑/↓ throttle · Shift/Ctrl throttle\nQ/E rudder · L level · G flaps · P autopilot · [/] altitude\n1–7 camera · M weather · T daylight · Space pause · R reset\nH HUD · C controls · Y handling · F fullscreen · Esc shows controls\nJ location code · Shift+J framed code (local real-world terrain)\nWith album enabled: K photo · Shift+K flash · I preview/export · O open folder · V revisit latest\nWith audio enabled: U engine audio · Shift+U audio mix · B radio · −/= radio volume")
     fileprivate var handling=FlightHandling(),handlingURL:URL?
     private var last: TimeInterval?
     private var elapsed = 0.0
@@ -3029,12 +3028,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
         addSubview(hud)
         NSLayoutConstraint.activate([hud.leadingAnchor.constraint(equalTo:leadingAnchor,constant:16),
                                      hud.topAnchor.constraint(equalTo:topAnchor,constant:16)])
-        controls.font = .monospacedSystemFont(ofSize:12,weight:.regular)
-        controls.textColor = .white
-        controls.translatesAutoresizingMaskIntoConstraints=false
-        self.addSubview(controls)
-        NSLayoutConstraint.activate([controls.leadingAnchor.constraint(equalTo:leadingAnchor,constant:16),
-                                      controls.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-16)])
         navigationBadge.translatesAutoresizingMaskIntoConstraints=false
         navigationBadge.font = .monospacedSystemFont(ofSize:13,weight:.medium)
         navigationBadge.textColor = .white;navigationBadge.isHidden=true
@@ -3048,7 +3041,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     required init(coder: NSCoder) { fatalError("Use init(gpu:)") }
     private var quickMenuOpen = false
-    private var quickLabelState:(language:String?,armed:Bool)?
+    private let quickRow=NSStackView()
+    private var quickLabelState:(language:String?,armed:Bool,hud:Bool,full:Bool)?
     private var quickButtons:[FlightQuickControls.Action:NSButton] = [:]
     private func installQuickControls() {
         let items:[(FlightQuickControls.Action,String,Selector)] = [
@@ -3056,11 +3050,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             (.album,"Album",#selector(quickAlbum)),(.hud,"HUD",#selector(quickHUD)),
             (.fullscreen,"Full screen",#selector(quickFullscreen)),(.menu,"Flight menu",#selector(quickMenu)),
             (.resume,"Resume flight",#selector(quickResume))]
-        let row=NSStackView()
+        let row=quickRow
         row.orientation = .horizontal;row.spacing=6
         for (action,title,selector) in items {
             let button=NSButton(title:title,target:self,action:selector)
             button.bezelStyle = .rounded
+            if action == .hud || action == .flash {button.setButtonType(.pushOnPushOff)}
             row.addArrangedSubview(button);quickButtons[action]=button
         }
         row.translatesAutoresizingMaskIntoConstraints=false;addSubview(row)
@@ -3076,23 +3071,40 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let hidden = !shown.contains(action)
             if hidden != button.isHidden {button.isHidden=hidden}
         }
-        if let previous=quickLabelState,previous.language==handling.language,previous.armed==shutter.armed {return}
-        quickLabelState=(handling.language,shutter.armed)
+        let visibleHUD = !hud.isHidden,full=window?.styleMask.contains(.fullScreen)==true
+        // Restore the model's state even if an unavailable action was just
+        // clicked. In particular, arming the shutter may be rejected.
+        if let button=quickButtons[.flash],(button.state == .on) != shutter.armed {
+            button.state=shutter.armed ? .on:.off
+        }
+        if let button=quickButtons[.hud],(button.state == .on) != visibleHUD {
+            button.state=visibleHUD ? .on:.off
+        }
+        if let previous=quickLabelState,previous.language==handling.language,previous.armed==shutter.armed,
+           previous.hud==visibleHUD,previous.full==full {return}
+        quickLabelState=(handling.language,shutter.armed,visibleHUD,full)
         let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
         func t(_ id:String)->String {FlightLanguage.text(id,locale:locale)}
-        func label(_ action:FlightQuickControls.Action,_ title:String,_ help:String,_ shortcut:String="") {
+        quickRow.setAccessibilityLabel(t("hud.shortcuts"))
+        hud.setAccessibilityLabel(t("hud.title"))
+        func label(_ action:FlightQuickControls.Action,_ symbol:String,_ name:String,_ hint:String,_ shortcut:String="") {
             guard let button=quickButtons[action] else {return}
-            button.title=t(title)
-            button.toolTip=t(help)+shortcut
-            button.setAccessibilityLabel(t(help))
+            let icon=NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
+            button.image=icon
+            button.imagePosition=icon == nil ? .noImage : (action == .menu || action == .resume ? .imageLeading:.imageOnly)
+            button.title=action == .menu && icon != nil ? "Esc" : t(name)
+            button.toolTip=t(hint)+shortcut
+            button.setAccessibilityLabel(t(name))
+            button.setAccessibilityHelp(t(hint)+shortcut)
         }
-        label(.photo,"album.take","album.take"," (K)")
-        label(.flash,shutter.armed ? "hud.cancelFlash":"hud.shutter",shutter.armed ? "hud.cancelFlash":"hud.nextFlash"," (⇧K)")
-        label(.album,"compact.album","hud.album")
-        label(.hud,"flight.hud","hud.toggle"," (H)")
-        label(.fullscreen,"keys.fullscreen","hud.fullscreen"," (F)")
-        label(.menu,"menu.title","hud.open"," (Esc)")
-        label(.resume,"menu.resume","menu.resume")
+        label(.photo,"camera","album.take","album.take"," (K)")
+        label(.flash,"bolt.fill","hud.shutter",shutter.armed ? "hud.cancelFlash":"hud.nextFlash"," (⇧K)")
+        label(.album,"photo.on.rectangle","hud.album","hud.album")
+        label(.hud,visibleHUD ? "eye.slash":"eye","hud.toggle","flight.hud"," (H)")
+        label(.fullscreen,full ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right",
+              "hud.fullscreen","keys.fullscreen"," (F)")
+        label(.menu,"slider.horizontal.3","hud.open","menu.title"," (Esc · C)")
+        label(.resume,"play.fill","hud.paused","menu.resume"," (Space)")
     }
     private func focusFlight() {window?.makeFirstResponder(self)}
     @objc private func quickPhoto() {requestFlightPhoto(armFlash:false);focusFlight()}
@@ -3132,7 +3144,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let current=FlightHUD(tasKnots:telemetry.tasKnots,headingDegrees:telemetry.headingDegrees,
             altitudeMeters:flight.position.y,verticalFeetPerMinute:telemetry.verticalFeetPerMinute,
             terrainFloor:flight.msaFloor,selectedAltitude:flight.selectedAltitude,autopilot:flight.autopilot)
-        let menu=NativeFlightHub(draft,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
+        let menu=NativeFlightHub(draft,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
                                  quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
         do {
@@ -3187,8 +3199,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
     override func keyDown(with event: NSEvent) {
         guard framedWarmup==nil else {return}
         guard showcase==nil else {return}
-        if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
-        if !event.isARepeat {
+        let flags=event.modifierFlags
+        guard FlightKeyboardMetal.accepts(command:flags.contains(.command),control:flags.contains(.control),
+                                           option:flags.contains(.option),repeating:event.isARepeat) else {
+            if !event.isARepeat {super.keyDown(with:event)}
+            return
+        }
+        do {
             if let flightSound,event.keyCode==11 {
                 photoStatus="\n"+flightSound.nextStation()
                 return
@@ -3256,8 +3273,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if event.keyCode==30 {flight.selectAltitude(flight.selectedAltitude+1000);return}
         }
         guard let key=FlightKeyboardMetal.browser[event.keyCode] else {super.keyDown(with:event);return}
-        keys.press(key,paused:flightPaused,repeatKey:event.isARepeat)
-        guard !event.isARepeat, let action=FlightKeyboard.discrete(key) else {return}
+        keys.press(key,paused:flightPaused)
+        guard let action=FlightKeyboard.discrete(key) else {return}
         switch action {
         case .camera(let mode): cutCamera(mode)
         case .autopilot: flight.setAutopilot(!flight.autopilot)
@@ -3270,8 +3287,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let a=Weather.allCases; weather=a[(a.firstIndex(of:weather)!+1)%a.count]
         case .pause: flightPaused.toggle(); keys.clear()
         case .hud: hud.isHidden.toggle()
-        case .controls: showControls.toggle();controls.isHidden = !showControls
-        case .showControls: openFlightMenu(nil)
+        case .controls,.showControls: openFlightMenu(nil)
         case .fullscreen: window?.toggleFullScreen(nil)
         case .reset:
             resetFlight();course=courseStart
@@ -3663,6 +3679,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
         // A change of shot resets the orbit, not the Flyby/Atlas landmark.
         // Only a world/scene replacement or a rebase changes its coordinates.
+    }
+    override func mouseDown(with event:NSEvent) {
+        // A click on the flight surface returns keyboard control from a
+        // toolbar button. Text inputs in other windows retain their own focus.
+        guard showcase==nil,!quickMenuOpen else {return}
+        focusFlight()
     }
     override func mouseDragged(with event: NSEvent) {
         guard showcase==nil else {return}
@@ -4662,6 +4684,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         showcaseView?.cancelShowcase()
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        FlightEditingMenu.install()
         Task { await openFlightWindow() }
     }
 

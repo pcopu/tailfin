@@ -10,12 +10,26 @@ not a claim of native render or screenshot parity.
 | Flyby | Import at launch, from the in-flight Atlas or from Share when the catalog is loaded. Review the destination coordinates, not the offset flight start. Invalid input returns to editing; Back and Cancel do not launch. | Check Paste, Back, Escape and aircraft mismatch. A valid code is not proof that local terrain or a matching aircraft is available. |
 | Hangar | Disable planes with no local choices, distinguish the current aircraft, keep a paint selection per aircraft while browsing and identify paints by ID. | Switch planes and back; check draft choices, Save, Cancel and camera reset in flight. |
 
+## Keyboard and accessibility
+
+Esc, C and the native Y shortcut all open Flight Menu. Its Flight tab has
+a **Keyboard** guide instead of a permanent wall of text over the scene.
+Toolbar buttons have labels even in icon-only mode. Toggle state reflects
+the live HUD and shutter, rather than the last button press. Menu labels
+distinguish returning to an already paused session from resuming a running
+one. Standard Edit commands target the focused text field. Check this on
+Mac by pasting into Atlas and Flyby, pressing Escape to cancel, and clicking
+the scene before checking the flight controls again.
+
 Run `SWIFT_JOBS=1 bash native/scripts/accept-flight-ui.sh` from the repo
 root with the original source revision present. It builds TailfinCore,
 exercises portable source comparisons including all 322 catalog links, and
 parses the macOS app syntax. The Atlas review probe separately checks 506
 precision pairs, an arbitrary coordinate, a framed A350 share, and stale
-navigation completions. It never opens a network link or reads the clipboard.
+navigation completions. The stage-key probe compares six physical key
+bindings under sixteen repeat/modifier combinations with the original
+handler, plus the guide across four audio/album profiles. These probes
+never open a network link or read the clipboard.
 
 These are *not* AppKit clicks, an Apple-SDK typecheck, or a Metal flight.
 The native controls use panels and pop-ups instead of the browser overlays
