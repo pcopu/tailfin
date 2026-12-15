@@ -2,6 +2,18 @@
 import Foundation
 
 public enum AirframeOptics {
+    public static func airbusCoating(_ material:String?)->Int {
+        switch material {
+        case "Seat":1
+        case "Leather":2
+        case "Glare","Grip","Panel":3
+        default:0
+        }
+    }
+    public static func airbusDraw(group:Int,inside:Bool)->Bool {
+        group == (inside ? 2:1)
+    }
+
     public enum Prop:Int,Codable,Sendable {case none,blade,blur}
     public enum Lamp:Int,Codable,Sendable {case none,tail,navigation,landing}
     public struct Binding:Sendable {

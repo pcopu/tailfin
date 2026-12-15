@@ -1308,8 +1308,8 @@ if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--inspect-airfra
         let args=CommandLine.arguments
         guard let wet=Float(args[3]),(0...1).contains(wet),["standard","cirrus"].contains(args[4]) else {throw AirframeMesh.Issue.format}
         let model=try AirframeMesh.read(file:URL(fileURLWithPath:args[2]),optics:true)
-        struct Entry:Encodable {let color:Int?, maps:AirframeOptics.SurfaceMaps?, factors:SIMD4<Float>?, cockpit:AirframeMesh.CockpitSurface?, metric:SIMD4<Float>?,tangent:SIMD4<Float>?;let cirrusLayer:Int}
-        let entries=model.surfaces.map {Entry(color:$0.paint,maps:$0.maps,factors:$0.maps?.factors(cirrus:args[4]=="cirrus",wet:wet),cockpit:$0.cockpit,metric:$0.cockpit == nil ? nil:model.vertices[$0.start].cockpitLocal,tangent:$0.cockpit?.role == .metal ? model.vertices[$0.start].cockpitTangent:nil,cirrusLayer:$0.cirrusLayer)}
+        struct Entry:Encodable {let color:Int?, maps:AirframeOptics.SurfaceMaps?, factors:SIMD4<Float>?, cockpit:AirframeMesh.CockpitSurface?, metric:SIMD4<Float>?,tangent:SIMD4<Float>?;let cirrusLayer,airbusGroup,airbusCoating:Int}
+        let entries=model.surfaces.map {Entry(color:$0.paint,maps:$0.maps,factors:$0.maps?.factors(cirrus:args[4]=="cirrus",wet:wet),cockpit:$0.cockpit,metric:$0.cockpit == nil ? nil:model.vertices[$0.start].cockpitLocal,tangent:$0.cockpit?.role == .metal ? model.vertices[$0.start].cockpitTangent:nil,cirrusLayer:$0.cirrusLayer,airbusGroup:$0.airbusGroup,airbusCoating:$0.airbusCoating)}
         FileHandle.standardOutput.write(try JSONEncoder().encode(entries));print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -1661,6 +1661,33 @@ private enum Scene {
                     aircraftEnv,aircraftDFG,1.f,1.f,cabinAnisotropicN(n,b,v,metal.rough));
                 const float3 direct=cabinAnisotropicDirect(n,t,b,v,optics.coatLightDirection.xyz,optics.coatLight.xyz,metal.rgb,metal.rough);
                 return half4(half3(indirect+direct+metal.rgb*.28f*cabin+emissive),half(alpha));
+            }
+        }
+        #endif
+        #ifdef TAILFIN_AIRCRAFT_IBL
+        if(optics.env.x>.5f && optics.cabin.w>.5f) {
+            const bool fabric=optics.cabin.w<1.5f,leather=optics.cabin.w<2.5f && !fabric;
+            const float3 local=s.cockpitLocal.xyz*float3(1.f,1.f,fabric ? 1.6f:1.f);
+            const float3 q=clamp(select(float3(0.f),local,isfinite(local)),-8192.f,8192.f);
+            const float fp=length(fwidth(local));
+            const float micro=cabinNoise(q*(fabric ? 630.f:875.f))*(1.f-smoothstep(.0006f,.0024f,fp));
+            const float grain=cabinNoise(q*(fabric ? 145.f:242.f))*(1.f-smoothstep(.002f,.009f,fp));
+            const float pattern=micro*.8f+grain*.64f;
+            const float dye=cabinNoise(q*41.f)*(fabric ? .11f:.036f);
+            const float3 base=s.cockpitNormal*(1.f+pattern*(fabric ? .32f:.134f)+dye);
+            const float rough=clamp(optics.coat.z+pattern*.15f,.0525f,1.f);
+            const float3 n=cabinBump(dfdx(s.viewRay),dfdy(s.viewRay),normalize(s.normal),
+                float2(dfdx(pattern),dfdy(pattern)),fabric ? .00038f:leather ? .00014f:.000054f,front);
+            if(all(isfinite(local)) && all(abs(local)<8192.f)) {
+                const float3 pigment=fabric ? cabinAtlasSRGB(float3(182,177,171)/255.f)*.6f:
+                    leather ? cabinAtlasSRGB(float3(104,113,132)/255.f)*.27f:float3(0.f);
+                const float3 v=normalize(-s.viewRay);
+                const float intensity=optics.env.y*.36f;
+                const CabinSheen sheen=cabinAtlasSheen(n,v,optics.coatLightDirection.xyz,optics.coatLight.xyz,
+                    pigment,1.f,intensity,aircraftEnv,.74f);
+                const float3 ibl=aircraftIbl(n,v,base,rough,0.f,1.f,.04f,intensity,aircraftEnv,aircraftDFG,1.f,sheen.iblKeep);
+                const float3 key=base*.7f*max(0.f,dot(n,p.sun.xyz))*clamp(p.sun.w,0.f,1.f)*sheen.diffuseKeep;
+                return half4(half3(ibl+key+sheen.added),half(alpha));
             }
         }
         #endif
@@ -3684,7 +3711,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let cirrusRoot=materialOptics && profile == .light && visiblePaintModel != nil
                 // The source Cirrus uses one actual aircraft root in and out of cockpit.
                 // Never substitute the preview shell for an absent licensed interior.
-                let indexed=Array(aircraftDraws.enumerated()).filter { ((!cockpit || cirrusRoot) && !(profile == .heavy && ($0.element.optics.airbusReadout || $0.element.optics.airbusPanes))) || $0.element.optics.prop != .none || $0.element.optics.canopy || ($0.element.optics.pfd && displays.pfd != nil) || ($0.element.optics.mfd && displays.mfd != nil) || ($0.element.optics.airbusReadout && readoutTexture != nil) || ($0.element.optics.airbusPanes && panesTexture != nil) }
+                let originalAirbus=materialOptics && profile == .heavy && aircraftDraws.contains {$0.airbusGroup==1} &&
+                    aircraftDraws.contains {$0.airbusGroup==2}
+                let indexed=Array(aircraftDraws.enumerated()).filter {
+                    if originalAirbus {
+                        let surface=$0.element
+                        guard AirframeOptics.airbusDraw(group:surface.airbusGroup,inside:cockpit) else {return false}
+                        return (!surface.optics.airbusReadout || readoutTexture != nil) &&
+                            (!surface.optics.airbusPanes || panesTexture != nil)
+                    }
+                    return ((!cockpit || cirrusRoot) && !(profile == .heavy && ($0.element.optics.airbusReadout || $0.element.optics.airbusPanes))) || $0.element.optics.prop != .none || $0.element.optics.canopy || ($0.element.optics.pfd && displays.pfd != nil) || ($0.element.optics.mfd && displays.mfd != nil) || ($0.element.optics.airbusReadout && readoutTexture != nil) || ($0.element.optics.airbusPanes && panesTexture != nil) }
                 let opaque=indexed.filter {!$0.element.decal && $0.element.optics.prop == .none && !$0.element.optics.canopy}
                 let decals=indexed.filter {$0.element.decal}
                 let props=indexed.filter { !$0.element.decal && ($0.element.optics.prop != .none || $0.element.optics.canopy) }
@@ -3740,17 +3776,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     case .metal?: cabinRole=4
                     default: cabinRole=0
                     }
-                    let admitted=committedAircraftCube != nil && (circuit || glass || carbon || cabinRole>0)
+                    let deckCoating=originalAirbus && cockpit ? surface.airbusCoating:0
+                    let admitted=committedAircraftCube != nil && (circuit || glass || carbon || cabinRole>0 || deckCoating>0)
                     let acrylicF0=Float(pow((1.49-1)/(1.49+1),2))
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
                         controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0),
                         cabin:SIMD4(Float(panelLight.panelBounce),Float(panelLight.mapLight),
-                                    cirrusRoot && !surface.decal && prop == .none ? 1:0,0),
+                                    cirrusRoot && !surface.decal && prop == .none ? 1:0,Float(deckCoating)),
                         pbr:maps?.factors(cirrus:cirrusRoot,wet:Float(style.rainWetness)) ?? .zero,
                         slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,circuit ? 1:0),
                         env:SIMD4(admitted ? 1:0,(glass ? Float(canopy.environment):1)*environmentStrength,Float(canopy.roughness),glass ? acrylicF0:0.04),
                         coat:SIMD4(cirrusRoot && circuit && maps?.cirrusFuselage==true ? 0.8:0,
-                                  Float(AircraftIBL.cirrusCoatRoughness(wet:style.rainWetness)),0,0),
+                                  Float(AircraftIBL.cirrusCoatRoughness(wet:style.rainWetness)),surface.airbusRoughness,0),
                         coatLight:coatRadiance,coatLightDirection:coatKey,
                         trim:SIMD4(cirrusRoot && circuit && surface.cockpit?.atlas==true ? 1:0,
                                    surface.cockpit?.vertexAO==true ? 1:0,carbon ? 1:0,cabinRole))

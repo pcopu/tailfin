@@ -27,6 +27,9 @@ public struct AirframeMesh: Sendable {
         public var optics:AirframeOptics.Binding
         public var maps:AirframeOptics.SurfaceMaps?
         public var cockpit:CockpitSurface?
+        public let airbusGroup:Int
+        public let airbusCoating:Int
+        public let airbusRoughness:Float
         public let cirrusLayer:Int
         let node:Int
         let material:Int?
@@ -427,8 +430,13 @@ public struct AirframeMesh: Sendable {
                                                vertexAO:part.attributes["COLOR_0"] != nil)
                     } else {cockpit=nil}
                     guard surfaces.count<4096 else {throw Issue.limits}
+                    let groups=Set((ancestors+[i]).compactMap { d.nodes[$0].name }.filter { $0=="Airframe" || $0=="FlightDeck" })
+                    let airbusGroup=optics && groups.count==1 ? (groups.contains("FlightDeck") ? 2:1):0
+                    let airbusCoating=airbusGroup==2 && m.primitives.count==1 ? AirframeOptics.airbusCoating(material?.name):0
+                    let airbusRoughness=material?.pbrMetallicRoughness?.roughnessFactor ?? 1
+                    guard airbusCoating==0 || (0...1).contains(airbusRoughness) else {throw Issue.geometry}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
-                                            optics:binding,maps:maps,cockpit:cockpit,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
+                                            optics:binding,maps:maps,cockpit:cockpit,airbusGroup:airbusGroup,airbusCoating:airbusCoating,airbusRoughness:airbusRoughness,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
                     let authoredTangent:Slice?
                     if cockpit?.role == .metal,let id=part.attributes["TANGENT"] {
                         let accessor=try access(id,type:"VEC4",dimensions:4,kinds:[5126])
@@ -489,7 +497,7 @@ public struct AirframeMesh: Sendable {
                             }
                         }
                         out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate,localY:localY,cockpitLocal:SIMD4(metric,vertexAO),
-                                          cockpitNormal:SIMD4(SIMD3<Float>(localNormal),0),cockpitTangent:SIMD4<Float>(brush)))
+                                          cockpitNormal:airbusCoating>0 ? SIMD4(factor[0],factor[1],factor[2],0):SIMD4(SIMD3<Float>(localNormal),0),cockpitTangent:SIMD4<Float>(brush)))
                     }
                 }
             }

@@ -185,6 +185,20 @@ try {
      assert.equal(dataQuery('0','cirrus')[index].cockpit.atlas,false);
    }
  }
+ const a350=src('src/aircraft/models/a350/assemble.ts');
+ const originalRoles=[...a350.match(/group === deck[\s\S]*?\[([^\]]+)\]\.includes\(mesh.material.name\)/)[1].matchAll(/'([^']+)'/g)].map(r=>r[1]);
+ assert.deepEqual(originalRoles,['Seat','Leather','Glare','Grip','Panel']);
+ for(const [name,coating] of [...originalRoles.map((n,i)=>[n,Math.min(i+1,3)]),['PanelLike',0]]) {
+   fixture(d=>{
+     d.materials[5].name=name;
+     d.scenes[0].nodes=[7,8,6];
+     d.nodes.push({name:'Airframe',children:[0]},{name:'FlightDeck',children:[5]});
+   });
+   const a=dataQuery('0','standard');
+   assert.deepEqual(a.map(v=>v.airbusGroup),[1,2,0]);
+   assert.deepEqual(a.map(v=>v.airbusCoating),[0,coating,0]);
+ }
+ console.log('A350 nested Airframe/FlightDeck, all original deck coatings, same material outside its deck and unsupported names verified through actual local GLB import.');
  console.log('Five original SR22T cockpit roles, nested metric scale, three atlas slots, hull and misnamed-map rejection on actual GLB data.');
  fixture(d=>{
    d.nodes[5].name='Canopy_Glass';d.materials[5].name='Mat_CanopyGlass';
