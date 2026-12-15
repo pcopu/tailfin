@@ -2331,6 +2331,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         framebufferOnly=(album==nil)
         self.cityReflections=cityReflections
         if cityShadows {cityShadow=try CityShadowMetal(gpu)}
+        else if startingAncillary != nil {cityShadow=try? CityShadowMetal(gpu)}
+        let indexedCityShadow=cityShadow != nil
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
         queue = gpu.makeCommandQueue()
@@ -2344,13 +2346,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,(MTLRenderPipelineState,MTLRenderPipelineState)?) {
             let scene=try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:cityShadows,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil),options:nil)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil),options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
-                ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:cityShadows,cloudShadows:shadows):nil
+                ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows):nil
             return (scene,buildings)
         }
         let lib:MTLLibrary
-        let wanted=(cloudSurfaceShadows && experimentalHDR,terrainHorizonShadows && experimentalHDR)
+        let wanted=((cloudSurfaceShadows || startingAncillary != nil) && experimentalHDR,terrainHorizonShadows && experimentalHDR)
         if terrainBiome,experimentalHDR,let staged=try? makeScene(wanted.0,wanted.1,true) {
             lib=staged.0;vectorBuildingPipelines=staged.1
             self.cloudSurfaceShadows=wanted.0;self.terrainHorizonShadows=wanted.1;self.terrainBiome=true;self.hydrothermal=hydrothermal
@@ -3279,12 +3281,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil) throws {
             var shadow=CityShadowMetal.Params()
-            if let cityShadow,let surface,let caster=surface.buildingVertices,
+            let caster:MTLBuffer?,casterCount:Int
+            if let capture=directedAncillary {
+                caster=capture.buildings;casterCount=capture.count
+            } else {
+                caster=surface?.buildingVertices;casterCount=surface?.snapshot.buildings.count ?? 0
+            }
+            if let cityShadow,let caster,casterCount>0,
                let projection=CityShadowProjection(focus:SIMD3(flight.position.x,localHeight,flight.position.z),
                    sun:SIMD3(Double(sun.x),Double(sun.y),Double(sun.z)),terrainVisible:visible.terrain && blend==nil,hasCaster:true),
                projection.active {
                 let params=CityShadowMetal.Params(projection)
-                if cityShadow.encode(command:buffer,positions:caster,count:surface.snapshot.buildings.count,params:params) {shadow=params}
+                if cityShadow.encode(command:buffer,positions:caster,count:casterCount,params:params) {shadow=params}
             }
             guard let encoder=buffer.makeRenderCommandEncoder(descriptor:target) else {throw CloudRenderGraph.Issue.encoder}
             if cloudSurfaceShadows {
