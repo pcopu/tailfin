@@ -1480,7 +1480,7 @@ private enum Scene {
     }
     static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -1788,6 +1788,26 @@ private enum Scene {
         const float2 uv=((xz-p.grid.xy)/p.grid.z+0.5f)/p.grid.w;
         return mix(previous.sample(rock,uv).rgb,current.sample(rock,uv).rgb,p.surface.y);
     }
+    #if defined(TAILFIN_LOCAL_HARBOR) || defined(TAILFIN_CAPTURE_ANCILLARY)
+    struct HarborWaterUniforms {float4x4 projection;float4 state;};
+    float3 harborEnvironment(float3 sky,float3 wp,float3 n,float shore,
+                              constant HarborWaterUniforms &h,texture2d<float> reflections) {
+        if(h.state.x<=.5f || wp.y>=24.f) return sky;
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float2 ripple=n.xz*clamp(shore*1.4f,30.f,250.f);
+        const float4 q=h.projection*float4(wp.x+ripple.x,0.f,wp.z+ripple.y,1.f);
+        const float2 ndc=q.xy/max(q.w,.01f),edge=abs(ndc);
+        const float fade=(1.f-smoothstep(.87f,.995f,max(edge.x,edge.y)))*(1.f-smoothstep(5.f,24.f,wp.y));
+        const float4 sight=reflections.sample(linear,ndc*float2(.5f,-.5f)+.5f,level(0.f));
+        return mix(sky,sky*(1.f-sight.a)+sight.rgb,fade);
+    }
+    #endif
+
+    #ifdef TAILFIN_CAPTURE_ANCILLARY
+    #define CAPTURE_WATER_REFLECTIONS ,constant WaterCloudUniforms &mappedCloud [[buffer(3)]],constant HarborWaterUniforms &mappedHarbor [[buffer(4)]],texture3d<float> mappedNearField [[texture(7)]],texture3d<float> mappedFarField [[texture(8)]],texture3d<float> mappedNearLight [[texture(9)]],texture3d<float> mappedFarLight [[texture(10)]],texture2d<float> mappedHarborMap [[texture(11)]]
+    #else
+    #define CAPTURE_WATER_REFLECTIONS
+    #endif
     #ifdef TAILFIN_LOCAL_OCEAN
     float3 coastNeighborhood(float2 xz,float span,constant Pose &p,texture2d<float> current,texture2d<float> previous) {
         const float r=span*p.grid.z;
@@ -1822,18 +1842,6 @@ private enum Scene {
         return mask<=.001f ? land : mix(land,oceanComposite(water,water.sky),mask);
     }
     #ifdef TAILFIN_LOCAL_HARBOR
-    struct HarborWaterUniforms {float4x4 projection;float4 state;};
-    float3 harborEnvironment(float3 sky,float3 wp,float3 n,float shore,
-                              constant HarborWaterUniforms &h,texture2d<float> reflections) {
-        if(h.state.x<=.5f || wp.y>=24.f) return sky;
-        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
-        const float2 ripple=n.xz*clamp(shore*1.4f,30.f,250.f);
-        const float4 q=h.projection*float4(wp.x+ripple.x,0.f,wp.z+ripple.y,1.f);
-        const float2 ndc=q.xy/max(q.w,.01f),edge=abs(ndc);
-        const float fade=(1.f-smoothstep(.87f,.995f,max(edge.x,edge.y)))*(1.f-smoothstep(5.f,24.f,wp.y));
-        const float4 sight=reflections.sample(linear,ndc*float2(.5f,-.5f)+.5f,level(0.f));
-        return mix(sky,sky*(1.f-sight.a)+sight.rgb,fade);
-    }
     fragment half4 hdrHarborLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
         constant HarborWaterUniforms &harborUniform [[buffer(4)]],
         texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]],
@@ -1884,7 +1892,7 @@ private enum Scene {
     #define CITY_SUN 1.f
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY CAPTURE_WATER_REFLECTIONS) {
         #if defined(TAILFIN_TERRAIN_CLIPMAP) && !defined(TAILFIN_OUTER_SKIRT)
         if(outsideClipmapData(s.world.xz,p)) discard_fragment();
         #endif
@@ -1987,7 +1995,10 @@ private enum Scene {
                         mappedBank,mapped.a,sunTransmission,true);
                     const float3 boltDelta=s.world-biomeSky.flash.xyz;
                     const float flash=biomeSky.flash.w/(1.f+dot(boltDelta,boltDelta)/40000000.f);
-                    mappedWaterColor=oceanComposite(water,water.sky)
+                    const float3 clouded=waterCloudReflection(s.world,water.ray,water.sky,mappedCloud,
+                        mappedNearField,mappedFarField,mappedNearLight,mappedFarLight);
+                    const float3 environment=harborEnvironment(clouded,s.world,water.normal,mappedBank,mappedHarbor,mappedHarborMap);
+                    mappedWaterColor=oceanComposite(water,environment)
                         +oceanSRGB(float3(182,214,255)/255.f)*flash*(water.fresnel*.65f+.04f);
                     if(p.sun.y>.08f) {
                         const float4 cast=captureMask(s.world.xz+p.sun.xz*(41.f/p.sun.y),captureMap,captureMasks,.68f);
@@ -2468,6 +2479,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if harborScene != nil || cityReflections {
                     hdrHarborPSO=try pso("terrain","hdrHarborLandscape")
                     harborRenderer=try HarborReflectionMetal(gpu:gpu,scene:harborScene)
+                }
+                if startingAncillary != nil && harborRenderer == nil {
+                    // A missing optional reflection cache must not disable covered HDR.
+                    harborRenderer=try? HarborReflectionMetal(gpu:gpu,scene:nil)
                 }
                 hdrSkyPSO=try pso("skyVertex","hdrSky")
                 hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
@@ -3314,24 +3329,28 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
             if visible.terrain || (localOcean && layers.ocean) {
-            if waterReflections,layers.ocean,let cloudSurface,let hdrReflectionPSO,let palette {
+            if waterReflections,layers.ocean,cloudSurface != nil,let hdrReflectionPSO,palette != nil {
                 encoder.setRenderPipelineState(hdrReflectionPSO)
-                func v(_ rgb:SIMD3<Double>)->SIMD4<Float> {SIMD4(SIMD3<Float>(rgb),0)}
-                var reflected=WaterCloudUniform(camera:SIMD4(eye,1),
-                    layer:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.densityMultiplier),Float(style.extinctionSigma)),
-                    wind:SIMD4(Float(weatherTravel.x),Float(weatherTravel.y),0,0),
-                    nearPlacement:cloudSurface.nearPlacement,farPlacement:cloudSurface.farPlacement,
-                    tint:v(palette.cloudBase*0.55+palette.ground*0.11),lightColor:v(palette.sun),lightDir:v(light))
-                encoder.setFragmentBytes(&reflected,length:MemoryLayout<WaterCloudUniform>.stride,index:3)
-                encoder.setFragmentTexture(cloudSurface.nearField,index:7)
-                encoder.setFragmentTexture(cloudSurface.farField,index:8)
-                encoder.setFragmentTexture(cloudSurface.nearLight,index:9)
-                encoder.setFragmentTexture(cloudSurface.farLight,index:10)
             } else if harborView != nil,let hdrHarborPSO {encoder.setRenderPipelineState(hdrHarborPSO)}
             else {encoder.setRenderPipelineState(land)}
-            if var harborView,let harborRenderer {
-                encoder.setFragmentBytes(&harborView,length:MemoryLayout<HarborReflectionMetal.View>.stride,index:4)
-                encoder.setFragmentTexture(harborRenderer.texture,index:11)
+            if waterReflections || directedAncillary != nil {
+                let admitted=layers.ocean && palette != nil ? cloudSurface:nil
+                func v(_ rgb:SIMD3<Double>)->SIMD4<Float> {SIMD4(SIMD3<Float>(rgb),0)}
+                var reflected=WaterCloudUniform(camera:SIMD4(eye,admitted == nil ? 0:1),
+                    layer:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.densityMultiplier),Float(style.extinctionSigma)),
+                    wind:SIMD4(Float(weatherTravel.x),Float(weatherTravel.y),0,0),
+                    nearPlacement:admitted?.nearPlacement ?? .zero,farPlacement:admitted?.farPlacement ?? .zero,
+                    tint:v((palette?.cloudBase ?? .zero)*0.55+(palette?.ground ?? .zero)*0.11),lightColor:v(palette?.sun ?? .zero),lightDir:v(light))
+                encoder.setFragmentBytes(&reflected,length:MemoryLayout<WaterCloudUniform>.stride,index:3)
+                encoder.setFragmentTexture(admitted?.nearField ?? cloudTexture,index:7)
+                encoder.setFragmentTexture(admitted?.farField ?? cloudTexture,index:8)
+                encoder.setFragmentTexture(admitted?.nearLight ?? cloudTexture,index:9)
+                encoder.setFragmentTexture(admitted?.farLight ?? cloudTexture,index:10)
+            }
+            if harborView != nil || directedAncillary != nil {
+                var map=harborView ?? HarborReflectionMetal.View(matrix:matrix_identity_float4x4,state:.zero)
+                encoder.setFragmentBytes(&map,length:MemoryLayout<HarborReflectionMetal.View>.stride,index:4)
+                encoder.setFragmentTexture(harborRenderer?.texture ?? terrainPlaceholder,index:11)
             }
             encoder.setDepthStencilState(depth)
             encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
@@ -3534,12 +3553,20 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     right:SIMD4(r*cos(bank)-up*sin(bank),0),up:SIMD4(up*cos(bank)+r*sin(bank),0),forward:SIMD4(f,0))
             }
             do {
-                let harborView=try harborRenderer?.encode(command,camera:bridge,elapsed:elapsed,
-                    fov:Double(fov),aspect:Double(aspect),visible:layers.terrain && layers.ocean && (!cityReflections || blend==nil),
-                    surface:cityReflections ? surface:nil,sun:SIMD3(sun.x,sun.y,sun.z))
+                let harborView:HarborReflectionMetal.View?
+                if let capture=directedAncillary {
+                    harborView=try? harborRenderer?.encode(command,camera:bridge,elapsed:elapsed,
+                        fov:Double(fov),aspect:Double(aspect),visible:layers.terrain && layers.ocean && blend==nil,
+                        indexed:.init(cut:stagedShowcaseCut,vertices:capture.buildings,count:capture.count),
+                        sun:SIMD3(sun.x,sun.y,sun.z))
+                } else {
+                    harborView=try harborRenderer?.encode(command,camera:bridge,elapsed:elapsed,
+                        fov:Double(fov),aspect:Double(aspect),visible:layers.terrain && layers.ocean && (!cityReflections || blend==nil),
+                        surface:cityReflections ? surface:nil,sun:SIMD3(sun.x,sun.y,sun.z))
+                }
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:heroPosition,quality:showcase == nil ? renderQuality.level : .balanced,flash:transient,
-                                     waterReflection:waterReflections && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,renderScene:{ target,palette,cloudSurface in
+                                     waterReflection:(waterReflections || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,renderScene:{ target,palette,cloudSurface in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,harborView)
                 }) else {throw CloudRenderGraph.Issue.encoder}
                 presentedLight=work.presentedLight;useLegacy=false

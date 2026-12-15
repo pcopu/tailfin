@@ -47,7 +47,7 @@ return row=>{
   const far={uvw:p=>v((p.v[0]-row.placement[0])/row.span+.5,(p.v[2]-row.placement[1])/row.span+.5,0)};
   const sampleField=(p,b)=>{seen.push([p.v,b.v[0]]);return v(0,0,0,row.fields[samples++]);};
   const sampleLight=()=>n(row.lights[lighting++]);
-  const active=n(row.enabled?1:0),matrix={mul:point=>{shifts.push(point.v);return n(row.screen)}};
+  const active=n((row.harborEnabled ?? row.enabled)?1:0),matrix={mul:point=>{shifts.push(point.v);return n(row.screen)}};
   const map={texture:{}};
   const texture=(_t,uv)=>{uvs.push(uv.v);return n(row.reflectance);};
   `+strip(helpers+cascade+cloud+city)+`
@@ -68,6 +68,38 @@ for(const [sequence,row] of rows.entries()){
 }
 const main=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 assert(main.includes('const float3 rgb=pairedPhoto;')&&!main.includes('rgb=pairedPhoto('));
+const oceanMetal=readFileSync('native/Sources/TailfinMetal/OceanMetal.swift','utf8');
+const scene=readFileSync('native/Sources/TailfinMetal/CloudScenePipeline.swift','utf8');
+const cache=readFileSync('native/Sources/TailfinMetal/HarborReflectionMetal.swift','utf8');
+const opaqueBlend=oceanMetal.match(/return (mix\(mix\(water\.body,[^;]+);/)[1];
+const nativeBlend=new Function('water','environment','mix','add','return '+opaqueBlend.replace(')+water.glint', '),water.glint)').replace('mix(mix(', 'mix(add(mix('));
+const originalOrder=[
+ 'const reflectedSky = sampleReflection(position, envRay, sky)',
+ 'const environment = sampleHarbor(reflectedSky, position, n, bank)',
+ 'const surface = mix(body, environment, fresnel)',
+ 'surface.addAssign(reflectedLight',
+ 'return mix(surface, upLight.mul(0.78), foam)',
+];
+assert(originalOrder.every((token,i,all)=>ocean.indexOf(token)>=0 && (!i || ocean.indexOf(token)>ocean.indexOf(all[i-1]))));
+const nativeOrder=['const float3 clouded=waterCloudReflection','harborEnvironment(clouded,s.world,water.normal,mappedBank','mappedWaterColor=oceanComposite(water,environment)','mappedWaterColor*=1.f-cast','mappedWaterColor+=shore'];
+assert(nativeOrder.every((token,i,all)=>main.indexOf(token)>=0 && (!i || main.indexOf(token)>main.indexOf(all[i-1]))));
+assert(scene.indexOf('try note(.bake)')<scene.indexOf('try renderScene(buffer.pass(clear:sky),light,baked)'));
+assert.match(main,/waterReflection:\(waterReflections \|\| directedAncillary != nil\) && layers.ocean/);
+assert.match(main,/admitted == nil \? 0:1/);
+assert.match(main,/indexed:\.init\(cut:stagedShowcaseCut,vertices:capture.buildings,count:capture.count\)/);
+assert.match(cache,/if previousGeometry != key \{invalidate\(\);previousGeometry=key\}/);
+assert.match(cache,/indexed == nil \? surface\?\.buildingVertices:indexed\?\.vertices/);
+assert.match(cache,/if !active \{invalidate\(\);return View\(matrix:last,state:\.zero\)\}/);
+for(const [sequence,base] of rows.entries()) for (const enabled of [false,true]) for (const harborEnabled of [false,true]) {
+ const row={...base,sequence,enabled,harborEnabled};
+ const optical=original(row), sky=n(optical.harbor);
+ if(!enabled) {close(optical.sky,row.clear);assert.equal(optical.seen.length,0);}
+ if(!harborEnabled) {close(optical.harbor,optical.sky);assert.equal(optical.uvs.length,0);}
+ const w={body:v(.008,.021,.033),glint:v(.1,.05,.01),foamLight:v(.24,.42,.69),fresnel:(sequence%25)/25,foam:(sequence%11)/20};
+ const upstream=mix(mix(w.body,sky,w.fresnel).add(w.glint),w.foamLight,w.foam);
+ close(nativeBlend(w,sky,mix,(a,b)=>a.add(b)).v,upstream.v);
+}
+console.log('1,024 covered-water blend paths with independently enabled cloud and harbor resources, including no-resource identity and admission wiring.');
 console.log('Water reflection: 256 pinned cloud/harbor shader-expression replays, same-scene band and cache coordinates, sky composition, and projected sample UV/alpha.');
 const cam=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--harbor-camera-source']));
 assert.equal(cam.rows.length,128);

@@ -8,9 +8,15 @@ import TailfinCore
         var matrix:simd_float4x4
         var state:SIMD4<Float>
     }
+    struct Indexed {
+        let cut:Int
+        let vertices:MTLBuffer?
+        let count:Int
+    }
+    private enum Geometry:Equatable {case live(UInt64), indexed(Int)}
     private let target,depth:MTLTexture
     private let vertices:MTLBuffer?
-    private var previousGeneration:UInt64?
+    private var previousGeometry:Geometry?
     private let count:Int
     private let pipeline:MTLRenderPipelineState
     private let depthState:MTLDepthStencilState
@@ -50,11 +56,15 @@ import TailfinCore
     }
     func invalidate() {serial &+= 1;timing.invalidate();available=false}
     func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
-                visible:Bool,surface:SurfaceMetal?=nil,sun:SIMD3<Float> = SIMD3(0,1,0))throws -> View {
+                visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0))throws -> View {
         let dynamic=vertices==nil
-        if dynamic && previousGeneration != surface?.snapshot.generation {invalidate();previousGeneration=surface?.snapshot.generation}
-        let buffer=vertices ?? surface?.buildingVertices
-        let vertexCount=dynamic ? surface?.snapshot.buildings.count ?? 0:count
+        if dynamic {
+            let key=indexed.map {Geometry.indexed($0.cut)} ?? surface.map {Geometry.live($0.snapshot.generation)}
+            if previousGeometry != key {invalidate();previousGeometry=key}
+        }
+        // An admitted empty indexed cut cannot borrow the live or previous city's geometry.
+        let buffer=vertices ?? (indexed == nil ? surface?.buildingVertices:indexed?.vertices)
+        let vertexCount=dynamic ? (indexed?.count ?? surface?.snapshot.buildings.count ?? 0):count
         let active=visible && camera.eye.y<9600 && buffer != nil && vertexCount>0
         let fresh=timing.plan(elapsed:elapsed,height:camera.eye.y,fov:fov,aspect:aspect,visible:visible,geometry:vertexCount>0)
         if !active {invalidate();return View(matrix:last,state:.zero)}
@@ -64,6 +74,7 @@ import TailfinCore
         p.colorAttachments[0].storeAction = .store;p.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0)
         p.depthAttachment.texture=depth;p.depthAttachment.loadAction = .clear
         p.depthAttachment.storeAction = .dontCare;p.depthAttachment.clearDepth=0
+        available=false
         guard let e=command.makeRenderCommandEncoder(descriptor:p) else {throw CloudRenderGraph.Issue.encoder}
         let transform=Self.matrix(LocalHarbor.mirror(camera))
         var uniform=transform
