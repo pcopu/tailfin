@@ -12,6 +12,25 @@ enum TerrainPackedDEMMetal {
         const float2 box=abs(uv-.5f)*2.f;
         return 1.f-smoothstep(feather.x,feather.y,mix(max(box.x,box.y),length(box),radial));
     }
+    // The receiver and all occluders use red in the identical admitted mid texture.
+    // Probe UVs intentionally clamp at its edge like the original source texture.
+    float packedMidTerrainSun(float2 xz,float3 sun,float4 mid,texture2d<float> height) {
+        if(mid.z<=0.f || mid.w<2.f || height.get_width()!=1024u || height.get_height()!=1024u) return 1.f;
+        const float2 raw=(xz-mid.xy)*mid.z;
+        const float weight=packedDEMWeight(raw,.5f,float2(.72f,.98f));
+        if(weight<=0.f) return 1.f;
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float2 uv=(raw*1023.f+.5f)/1024.f;
+        const float eye=max(height.sample(linear,uv,level(0)).r,0.f)+5.f;
+        constexpr float offsets[8]={125.f,260.f,510.f,950.f,1600.f,2600.f,4100.f,6400.f};
+        float horizon=-1.f;
+        for(uint i=0;i<8;++i) {
+            const float d=offsets[i];
+            const float elevation=height.sample(linear,uv+(sun.xz*mid.z)*d,level(0)).r;
+            horizon=max(horizon,(elevation-eye)/d);
+        }
+        return mix(1.f,smoothstep(-.055f,.055f,sun.y-horizon),weight*.8f);
+    }
     float4 packedTerrain(float2 xz,float4 base,float4 mid,float4 fine,
                          texture2d<float> farDEM,texture2d<float> midDEM,texture2d<float> detailDEM) {
         constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);

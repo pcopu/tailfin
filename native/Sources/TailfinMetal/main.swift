@@ -1906,7 +1906,14 @@ private enum Scene {
         materialHeight=packed.x;
         #endif
 
-        const float shadow=CITY_SUN*CLOUD_DIRECT_SUN(float3(s.world.x,max(s.world.y,0.f),s.world.z))*TERRAIN_DIRECT_SUN(s.world.xz,p.sun.xyz);
+        #if defined(TAILFIN_CAPTURE_ANCILLARY) && defined(TAILFIN_PACKED_DEM)
+        const float terrainSun=packedMidTerrainSun(s.world.xz,p.sun.xyz,rings.mid,midDEM);
+        const float shadow=clamp(CLOUD_DIRECT_SUN(float3(s.world.x,max(materialHeight,0.f),s.world.z)),.24f,1.f)
+            *terrainSun*CITY_SUN;
+        #else
+        const float terrainSun=TERRAIN_DIRECT_SUN(s.world.xz,p.sun.xyz);
+        const float shadow=CITY_SUN*CLOUD_DIRECT_SUN(float3(s.world.x,max(s.world.y,0.f),s.world.z))*terrainSun;
+        #endif
         float light=.38f+.62f*max(0.0f,dot(normal,p.sun.xyz)*p.sun.w)*shadow;
         float3 grass=mix(float3(.16,.29,.15),float3(.53,.48,.40),smoothstep(1600.0f,2800.0f,s.world.y));
         float3 photo=p.surface.x>0.5f && s.coastal.z<.5f ? terrainImage(s.world.xz,p,current,previous) : grass;
@@ -1988,7 +1995,7 @@ private enum Scene {
                     const float3 survey=mix(far.center,atlasMid.sample(waterTap,uvMid,level(5.05f)).rgb,wMid);
                     const float3 view=(p.eye.xyz-s.world)/max(distance,.001f);
                     const float sunTransmission=clamp(CLOUD_DIRECT_SUN(float3(s.world.x,max(materialHeight,0.f),s.world.z)),.24f,1.f)
-                        *TERRAIN_DIRECT_SUN(s.world.xz,p.sun.xyz)*CITY_SUN;
+                        *terrainSun*CITY_SUN;
                     const OceanOptics water=oceanColor(s.world.xz+p.cloudOrigin.xy,packed.x,view,footprint,p.wind.z,
                         p.ocean.z,p.ocean.w,waterClass.x,capturePhoto,far.center,nearReference,survey,tropical,
                         p.sun.xyz,biomeSky.sun.xyz,biomeSky.horizon.xyz,p.waterWarm.xyz,biomeSky.sky.xyz,

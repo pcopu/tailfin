@@ -28,7 +28,7 @@ console.log('32 same-frame pass schedules and guarded direct-light-only shader w
 assert.match(shader,/let wanted=\(\(cloudSurfaceShadows \|\| startingAncillary != nil\) && experimentalHDR/);
 assert.match(shader,/if let capture=directedAncillary \{\s*caster=capture.buildings;casterCount=capture.count\s*\} else \{/);
 assert.match(shader,/var shadow=CityShadowMetal.Params\(\)[\s\S]*if cityShadow.encode\(command:buffer,positions:caster,count:casterCount,params:params\) \{shadow=params\}/);
-assert.match(shader,/clamp\(CLOUD_DIRECT_SUN\(float3\(s.world.x,max\(materialHeight,0.f\),s.world.z\)\),.24f,1.f\)\s*\*TERRAIN_DIRECT_SUN\(s.world.xz,p.sun.xyz\)\*CITY_SUN/);
+assert.match(shader,/clamp\(CLOUD_DIRECT_SUN\(float3\(s.world.x,max\(materialHeight,0.f\),s.world.z\)\),.24f,1.f\)\s*\*terrainSun\*CITY_SUN/);
 assert.match(shader,/mappedBank,mapped.a,sunTransmission,true/);
 assert.match(shader,/p.waterWarm.xyz,biomeSky.sky.xyz/);
 console.log('Covered indexed scene: cloud/city direct-only admission, no prior geometry on empty cut, upstream water attenuation order.');
