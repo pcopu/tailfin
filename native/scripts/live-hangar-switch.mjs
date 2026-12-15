@@ -121,6 +121,46 @@ try{
  assert.equal(linked('--cancelled').target,undefined);
  writeFileSync(join(airbus,'stock.glb'),fixture('heavy','FlightDeck'));
  const invalid=linked();assert.equal(invalid.target,undefined);assert(invalid.unchanged&&invalid.isolated);
+ writeFileSync(join(airbus,'stock.glb'),fixture('heavy'));
+ const photoID='008F2DE0-310B-49C8-A6E7-F49C3D2E0BA3',album=join(root,'album'),entry=join(album,photoID);
+ mkdirSync(entry,{recursive:true});
+ const originalPNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64');
+ for(const name of ['original.png','thumbnail.png'])writeFileSync(join(entry,name),originalPNG);
+ const photo={id:photoID,captured:1714500000123,width:1,height:1,version:1,
+   frame:{lat:to[0]+.0000001,lon:to[1]-.0000001,altM:6438.321,headingDeg:182.107,aircraft:'heavy',
+          weather:'golden-cumulus',daylight:'midday',shotId:7,orbit:{yaw:.14567891,pitch:.42361928,zoom:1.117652},
+          conditions:{sunElevation:19.717124,sunAzimuth:241.956789,coverage:.511234,
+                      subject:{latitude:68.018789,longitude:13.021345,fov:32.0123,elevation:261.134}}}};
+ const manifest=join(entry,'photo.json'),bytes=JSON.stringify(photo);writeFileSync(manifest,bytes);
+ const sourceRestore=read('navigation/flight-frame').slice(read('navigation/flight-frame').indexOf('export async function restoreFrame'));
+ const originalRestore=new Function(strip(sourceRestore).replaceAll('export ','')+';return restoreFrame;')();
+ const calls=[],originalInput={...photo.frame,aircraft:'a350-1000',view:photo.frame.orbit,
+   sunElevation:photo.frame.conditions.sunElevation,sunAzimuth:photo.frame.conditions.sunAzimuth,cloudCoverage:photo.frame.conditions.coverage};
+ let profile='sr22t';
+ await originalRestore({
+   getMetrics:()=>({aircraft:profile}),setAircraft:(arg)=>{profile=arg;calls.push(['aircraft',arg]);},
+   setShot:arg=>calls.push(['shot',arg]),teleportToLocation:arg=>calls.push(['location',arg]),
+   setCloudCoverage:arg=>calls.push(['coverage',arg]),setWeather:arg=>calls.push(['weather',arg]),
+   setTimeOfDay:(a,b)=>calls.push(['sun',[a,b]])
+ },originalInput);
+ assert.deepEqual(calls.map(row=>row[0]),['aircraft','shot','location','coverage','weather','sun']);
+ const revisit=(...more)=>JSON.parse(execFileSync(cli,['--check-album-regional-revisit',album,photoID,terrain,from.join(','),'light',root,...more]));
+ const restored=revisit();
+ assert(restored.unchanged&&restored.isolated);assert.equal(restored.aircraft,calls[0][1]);
+ assert.equal(restored.shot,calls[1][1]);assert.deepEqual(restored.orbit,calls[2][1].view);
+ assert.equal(restored.position[1],calls[2][1].recommendedAltM);close(restored.yaw,-calls[2][1].headingDeg*Math.PI/180);
+ assert.equal(restored.weather,calls[4][1]);assert.equal(restored.conditions.coverage,calls[3][1]);
+ assert.deepEqual([restored.conditions.sunElevation,restored.conditions.sunAzimuth],calls[5][1]);
+ assert.deepEqual(restored.conditions.subject,photo.frame.conditions.subject);
+ assert.equal(revisit('--cancelled').aircraft,undefined);
+ writeFileSync(join(airbus,'stock.glb'),fixture('heavy','Pilot_Eye_Anchor'));
+ const wrong=revisit();assert(wrong.unchanged&&wrong.isolated);assert.equal(wrong.aircraft,undefined);
+ writeFileSync(join(airbus,'stock.glb'),fixture('heavy'));
+ const far=structuredClone(photo);far.frame.conditions.subject.latitude=64;writeFileSync(manifest,JSON.stringify(far));
+ const unframed=revisit();assert(unframed.unchanged&&unframed.isolated);assert.equal(unframed.aircraft,undefined);
+ writeFileSync(manifest,bytes);
+ assert.equal(revisit().orbit.yaw,photo.frame.orbit.yaw);
+ console.log('Original album restoration: exact unrounded saved pose/conditions across airframes/regions; missing look target, incompatible aircraft and cancellation isolate the old scene.');
  console.log('Pinned A350 Flyby verified with disjoint local DEM+imagery and compatible GLB; cancellation, missing imagery and wrong airframe keep old snapshot.');
  console.log('42 original in-flight model transitions and focus resets, both directions, complete named local GLB on both sides and six incompatible candidates rejected.');
 }finally{rmSync(root,{recursive:true,force:true});}

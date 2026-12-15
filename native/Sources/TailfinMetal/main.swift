@@ -12,6 +12,48 @@ if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--f
     }
 }
 
+if [8,9].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--check-album-regional-revisit" {
+    struct AlbumProof:Encodable {
+        let unchanged,isolated:Bool
+        let aircraft:String?
+        let position:[Double]?
+        let yaw:Double?
+        let weather:String?
+        let shot:Int?
+        let orbit:CameraInput.Saved?
+        let conditions:FlightAlbum.Conditions?
+    }
+    do {
+        let a=CommandLine.arguments
+        guard let id=UUID(uuidString:a[3]),let point=TerrainStart.parse(a[5]),let profile=FlightAirframe(rawValue:a[6])
+        else {throw FlightAlbum.Issue.badFrame}
+        let album=try FlightAlbum(directory:URL(fileURLWithPath:a[2],isDirectory:true)),photo=try album.photo(id)
+        let terrain=try LocalSurfaceInput.open(URL(fileURLWithPath:a[4],isDirectory:true))
+        let old=try await terrain.initial(point).surface
+        let hangar=try LocalHangar(root:URL(fileURLWithPath:a[7],isDirectory:true))
+        let candidate:LocalAlbumRevisit.Candidate?
+        if a.last=="--cancelled" {
+            let job=Task {
+                withUnsafeCurrentTask {$0?.cancel()}
+                return try await LocalAlbumRevisit.stage(photo,current:profile,input:terrain,hangar:hangar,finishes:HangarFinishes(),optics:true)
+            }
+            candidate=try? await job.value
+        } else {
+            candidate=try? await LocalAlbumRevisit.stage(photo,current:profile,input:terrain,hangar:hangar,finishes:HangarFinishes(),optics:true)
+        }
+        let held=await terrain.stream.current,plan=candidate?.viewed
+        let summary=AlbumProof(unchanged:held?.rgba==old.rgba && held?.mesh.origin==old.mesh.origin,
+                               isolated:candidate.map {$0.staged.stream !== terrain.stream} ?? true,
+                               aircraft:plan.map {HangarFinishes.id($0.aircraft)},
+                               position:plan.map {[$0.position.x,$0.position.y,$0.position.z]},
+                               yaw:plan?.yaw,weather:plan?.weather.rawValue,shot:plan?.camera.rawValue,
+                               orbit:plan?.orbit,conditions:plan?.conditions)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(summary));exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if [7,8].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--check-cross-aircraft-atlas" {
     struct Proof:Encodable {let unchanged,isolated:Bool;let target:String?;let frame:PreparedFlyby.Report?}
     do {
@@ -2885,7 +2927,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             if event.keyCode==9,let album {
                 if let photo=(try? album.list())?.first {
-                    _=revisit(photo)
+                    do {try revisitFromAlbum(photo)} catch {photoStatus="\nPhoto not revisited · "+error.localizedDescription}
                 } else {photoStatus="\nNo local photo available to revisit"}
                 return
             }
@@ -2908,7 +2950,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     case .hangar: try swapLiveFinish()
                     case .share: try showFlybyShare()
                     case .album:
-                        if let album,let path=try LocalPhotoHandoff(album:album).run(){photoStatus="\nSaved "+path.lastPathComponent}
+                        if let album {try handleAlbumOutcome(LocalPhotoHandoff(album:album).run())}
                     case .apply(let next):
                         if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
                         if next.flight.quality != handling.quality {
@@ -2945,7 +2987,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 paused=true;keys.removeAll()
                 defer {paused=wasPaused;last=nil}
                 do {
-                    if let path=try LocalPhotoHandoff(album:album).run() {photoStatus="\nSaved "+path.lastPathComponent}
+                    try handleAlbumOutcome(LocalPhotoHandoff(album:album).run())
                 } catch {photoStatus="\nPhoto export failed: "+error.localizedDescription}
                 return
             }
@@ -3005,12 +3047,65 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     fileprivate func showRadio(_ status:String) {photoStatus="\n"+status}
 
+    private func handleAlbumOutcome(_ outcome:LocalPhotoHandoff.Outcome?)throws {
+        switch outcome {
+        case .exported(let path)?:photoStatus="\nSaved "+path.lastPathComponent
+        case .revisit(let photo)?:try revisitFromAlbum(photo)
+        case nil:break
+        }
+    }
+
     fileprivate func revisit(_ photo:FlightAlbum.Photo)->Bool {
         guard let anchor=geoAnchor,let mesh,
-              let plan=try? FlightAlbum.revisit(photo,anchor:anchor,mesh:mesh,aircraft:profile)
+              let plan=try? LocalAlbumRevisit.prepare(photo,anchor:anchor,mesh:mesh,profile:profile)
         else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
-        course=nil;shutter.cancel();thunder=FlightThunder.Clock();lightningCell=nil;flightSound?.clearThunder(stop:true)
-        resetGeneration+=1;atlasTask?.cancel()
+        atlasTask?.cancel();atlasSequence+=1;airframeTask?.cancel()
+        applyAlbumRevisit(plan,photo:photo,admitted:nil)
+        return true
+    }
+
+    private func revisitFromAlbum(_ photo:FlightAlbum.Photo)throws {
+        guard let model=FlightAirframe(rawValue:photo.frame.aircraft),let anchor=geoAnchor else {throw FlightAlbum.Issue.badFrame}
+        if let mesh,model==profile,let plan=try? LocalAlbumRevisit.prepare(photo,anchor:anchor,mesh:mesh,profile:profile) {
+            atlasTask?.cancel();atlasSequence+=1;airframeTask?.cancel()
+            applyAlbumRevisit(plan,photo:photo,admitted:nil)
+            return
+        }
+        guard let input=surfaceInput,airframeTask==nil,showcase==nil,!photographInFlight else {throw LocalAtlas.Issue.terrain}
+        if model != profile {
+            guard flightHangar != nil,controlRigEnabled,airframeClip==nil else {throw LocalHangar.Issue.unavailable}
+        }
+        let hangar=flightHangar,finishes=try flightHangarState.map(HangarFinishes.load) ?? HangarFinishes()
+        atlasTask?.cancel();atlasSequence+=1
+        let sequence=atlasSequence,generation=resetGeneration,revision=paintRevision,prior=profile,optics=materialOptics
+        photoStatus="\nPreparing saved view from local terrain · current flight unchanged"
+        atlasTask=Task { [weak self] in
+            defer {if self?.atlasSequence==sequence {self?.atlasTask=nil}}
+            do {
+                let stage=try await LocalAlbumRevisit.stage(photo,current:prior,input:input,hangar:hangar,finishes:finishes,optics:optics)
+                guard let self,self.atlasSequence==sequence,self.resetGeneration==generation,self.paintRevision==revision,
+                      self.profile==prior,self.airframeTask==nil,!self.photographInFlight,!Task.isCancelled,let gpu=self.device else {return}
+                let aircraft=try stage.aircraft.map {try self.uploadAirframe($0,gpu:gpu)}
+                let surface=try SurfaceMetal(stage.surface.surface,gpu:gpu)
+                if let aircraft {self.commitAirframe(aircraft)}
+                self.applyAlbumRevisit(stage.viewed,photo:photo,admitted:(stage.staged,surface))
+            } catch {
+                if let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled {
+                    self.photoStatus="\nPhoto not revisited · compatible local aircraft, launch and framing terrain required"
+                }
+            }
+        }
+    }
+
+    private func applyAlbumRevisit(_ plan:FlightAlbum.Revisit,photo:FlightAlbum.Photo,
+                                   admitted:(LocalSurfaceInput,SurfaceMetal)?) {
+        course=nil;courseStart=nil;shutter.cancel();precipitation.resetMotion()
+        rainWeather=nil;rainLocalCloud=0;thunder=FlightThunder.Clock();lightningCell=nil;flightSound?.clearThunder(stop:true)
+        resetGeneration+=1;worldTask?.cancel();streamTask?.cancel()
+        if let (provider,installed)=admitted {
+            surfaceInput=provider;surface=installed;mesh=installed.snapshot.mesh;samples=installed.heights
+            oldSurface=nil;surfaceBlend=nil
+        }
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
         weather=plan.weather;daylight=plan.daylight
         flybySun=plan.conditions.map {SIMD2($0.sunElevation,$0.sunAzimuth)}
@@ -3019,8 +3114,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let orbit=plan.orbit {_=camera.restore(orbit,mode:plan.camera)}
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=plan.subject
         keys.removeAll();weatherDisplacement = .zero;terrainIssue=false;nextStreamRequest=0
+        invalidateLayerHistory=true;harborRenderer?.invalidate()
         photoStatus="\nRevisited photo location · camera controls restored"
-        return true
     }
 
     private func swapLiveFinish()throws {

@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 /// A local preview and explicit Save panel. It never contacts a share recipient.
 @MainActor final class LocalPhotoHandoff:NSObject {
+    enum Outcome {case exported(URL),revisit(FlightAlbum.Photo)}
+    private var revisitButton:NSButton?
     private let album:FlightAlbum,photos:[FlightAlbum.Photo]
     private let picker=NSPopUpButton(frame:.zero,pullsDown:false),mode=NSPopUpButton(frame:.zero,pullsDown:false)
     private let resolution=NSPopUpButton(frame:.zero,pullsDown:false)
@@ -70,6 +72,7 @@ import UniformTypeIdentifiers
     @objc private func refresh() {
         let collage=mode.indexOfSelectedItem==1 && selected.count==4
         picker.isHidden=collage;resolution.isHidden = !collage
+        revisitButton?.isEnabled = !collage
         for (i,slot) in slots.enumerated(){
             slot.isHidden = !collage
             tiles[i].isHidden = !collage && i>0
@@ -84,13 +87,14 @@ import UniformTypeIdentifiers
             "Preview uses the album thumbnail. Export saves the original PNG unchanged."
     }
 
-    /// Return only a local path after an explicit save; no output on Cancel.
-    func run()throws -> URL? {
+    /// Cancellation has no output; only the selected photo may be revisited.
+    func run()throws -> Outcome? {
         let alert=NSAlert()
         alert.messageText="Flight album"
-        alert.informativeText="Preview and save a local photo or collage."
+        alert.informativeText="Preview, export or revisit a saved local flight view."
         alert.addButton(withTitle:"Choose Save Location…")
         alert.addButton(withTitle:"Cancel")
+        revisitButton=alert.addButton(withTitle:"Revisit selected photo")
         let layout=NSStackView();layout.orientation = .vertical;layout.alignment = .leading;layout.spacing=10
         let header=NSStackView(views:[mode,picker,resolution])
         header.orientation = .horizontal;header.spacing=8
@@ -109,9 +113,12 @@ import UniformTypeIdentifiers
         layout.addArrangedSubview(note);refresh()
         layout.frame.size=layout.fittingSize
         alert.accessoryView=layout
-        guard alert.runModal() == .alertFirstButtonReturn else {return nil}
+        let action=alert.runModal()
         let collage=mode.indexOfSelectedItem==1
+        guard photos.indices.contains(picker.indexOfSelectedItem) else {return nil}
         let photo=photos[picker.indexOfSelectedItem]
+        if action == .alertThirdButtonReturn && !collage {return .revisit(photo)}
+        guard action == .alertFirstButtonReturn else {return nil}
         let panel=NSSavePanel()
         panel.allowedContentTypes=collage ? [.jpeg] : [.png]
         panel.nameFieldStringValue=try PhotoCollage.suggestedName(milliseconds:collage ? Date().timeIntervalSince1970*1000 : photo.captured,collage:collage)
@@ -126,7 +133,7 @@ import UniformTypeIdentifiers
             let bytes=try album.image(photo.id)
             try PhotoCollage.atomicExport(bytes,to:url,extensions:["png"])
         }
-        return url
+        return .exported(url)
     }
 }
 #endif
