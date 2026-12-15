@@ -172,6 +172,11 @@ try {
    assert.deepEqual(selected.metric,[0,0,0,1]);
    if(role==='metal') {
      assert.deepEqual(selected.tangent.map(x=>x+0),[0,1,0,1]);
+     fixture(d=>{cabinFixture(d,material,parent);d.nodes[5].rotation=[0,0,Math.SQRT1_2,Math.SQRT1_2];});
+     const rotated=dataQuery('0','cirrus')[index].tangent;
+     assert(Math.abs(rotated[0]+1)<1e-6 && Math.abs(rotated[1])<1e-6 && rotated[3]===1);
+     fixture(d=>{cabinFixture(d,material,parent);d.nodes[5].scale=[2,-3,.5];});
+     assert.deepEqual(dataQuery('0','cirrus')[index].tangent.map(x=>x+0),[0,-1,0,-1]);
      fixture(d=>{cabinFixture(d,material,parent);d.meshes[5].primitives[0].attributes.TANGENT=1;});
      assert.notEqual(spawnSync(shell,['--inspect-airframe-data-maps',file,'0','cirrus']).status,0,'VEC3 cannot masquerade as authored VEC4 tangent');
    }

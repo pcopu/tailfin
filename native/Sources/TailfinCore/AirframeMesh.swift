@@ -189,6 +189,10 @@ public struct AirframeMesh: Sendable {
             guard let basis else {return rotate(v*scale)+translation}
             return basis[0]*v.x+basis[1]*v.y+basis[2]*v.z+translation
         }
+        func direction(_ v: SIMD3<Double>) -> SIMD3<Double> {
+            guard let basis else {return rotate(v*scale)}
+            return basis[0]*v.x+basis[1]*v.y+basis[2]*v.z
+        }
         var affine:AirframeAffine {
             let x=SIMD3<Double>(1,0,0),y=SIMD3<Double>(0,1,0),z=SIMD3<Double>(0,0,1)
             return AirframeAffine(x:basis?[0] ?? rotate(x*scale),y:basis?[1] ?? rotate(y*scale),
@@ -453,6 +457,12 @@ public struct AirframeMesh: Sendable {
                         var vertexAO:Float=1
                         guard localY.isFinite else {throw Issue.geometry}
                         for transform in chain.reversed() { p=transform.position(p); n=transform.normal(n) }
+                        if brush.w != 0 {
+                            var direction=SIMD3(brush.x,brush.y,brush.z)
+                            for transform in chain.reversed() { direction=transform.direction(direction) }
+                            let width=sqrt(direction.x*direction.x+direction.y*direction.y+direction.z*direction.z)
+                            brush=width.isFinite && width>1e-12 ? SIMD4(direction/width,mirrored ? -brush.w:brush.w):.zero
+                        }
                         let length=sqrt(n.x*n.x+n.y*n.y+n.z*n.z)
                         guard length.isFinite, length>0, [p.x,p.y,p.z].allSatisfy({$0.isFinite && abs($0)<100_000})
                         else { throw Issue.geometry }

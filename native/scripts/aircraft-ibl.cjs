@@ -44,7 +44,7 @@ assert.match(host,/setFragmentTexture\(committedAircraftCube \?\? aircraftEnviro
 assert.match(cache,/guard !busy,let ticket=cadence.begin\(stamp\)/);
 assert.match(cache,/guard self.cadence.finish\(ticket,succeeded:success\) else \{return\}\s*if success \{self.current=work.cube\}/);
 assert.match(cache,/committed.weather==stamp.weather,\s*stamp.elapsed>=committed.elapsed,abs\(stamp.elevation-committed.elevation\)<=6/);
-assert.match(gpu,/rough\*rough[\s\S]*reflect\(-v,n\),n,r2\*r2/);
+assert.match(gpu,/rough\*rough[\s\S]*reflect\(-v,specN\),specN,r2\*r2/);
 assert.match(gpu,/sky.sample\(cubeSampler,n,level\(5.f\)\)/);
 console.log('Aircraft IBL admission: bounded single-job source, committed success, no unready or wrong-weather material sampling.');
 const coatRows=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--aircraft-clearcoat-source']));
@@ -72,3 +72,9 @@ for(const {n,v,l,wet,ao,intensity,base,key,got,roughness,isCoated} of coatRows) 
 }
 assert(coatRows.length>=300 && coatRows.some(r=>r.isCoated && r.got[0]>r.base[0]));
 console.log(coatRows.length+' original wet clearcoat stack probes, separate geometric-normal reflection, RGB GGX light, occluded environment and zero-amount identity.');
+
+assert.match(gpu,/dot\(radianceNormal,radianceNormal\)>\.5f \? radianceNormal:n/);
+assert.match(gpu,/cross\(cross\(b,v\),b\)/);
+assert.match(gpu,/mix\(ab,1\.f,\.49f\*\.49f\)/);
+assert.match(host,/case \.metal\?: cabinRole=4/);
+assert.match(host,/dot\(t0,t0\)>1e-10f && abs\(s\.cockpitTangent\.w\)>\.99f/);

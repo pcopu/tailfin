@@ -1513,7 +1513,7 @@ private enum Scene {
     struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; float localY; float4 cockpitLocal,cockpitNormal,cockpitTangent; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct NodePose { float4 x,y,z,t,nx,ny,nz; };
-    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; float localY; float3 viewRay; float3 part,partNormal; float4 cockpitLocal; float3 cockpitNormal; };
+    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; float localY; float3 viewRay; float3 part,partNormal; float4 cockpitLocal; float3 cockpitNormal; float4 cockpitTangent; };
     vertex ModelSurface aircraftVertex(uint id [[vertex_id]], constant Pose &p [[buffer(0)]],
                              device const ModelVertex *vertices [[buffer(1)]],
                              constant ModelPose &m [[buffer(2)]],constant NodePose &node [[buffer(3)]]) {
@@ -1524,9 +1524,13 @@ private enum Scene {
             node.nx.xyz*v.normal.x+node.ny.xyz*v.normal.y+node.nz.xyz*v.normal.z;
         float3 world=m.origin.xyz + m.right.xyz*part.x + m.up.xyz*part.y - m.forward.xyz*part.z;
         float3 normal=m.right.xyz*n.x + m.up.xyz*n.y - m.forward.xyz*n.z;
+        const float3 tangent=v.cockpitTangent.xyz;
+        const float3 partT=node.t.w==0.f ? tangent:node.x.xyz*tangent.x+node.y.xyz*tangent.y+node.z.xyz*tangent.z;
+        const float3 worldT=m.right.xyz*partT.x+m.up.xyz*partT.y-m.forward.xyz*partT.z;
+        const float hand=dot(cross(m.right.xyz,m.up.xyz),-m.forward.xyz)<0.f ? -1.f:1.f;
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
-        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n,v.cockpitLocal,v.cockpitNormal.xyz};
+        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n,v.cockpitLocal,v.cockpitNormal.xyz,float4(worldT,v.cockpitTangent.w*hand)};
     }
     struct OpticalMaterial {float4 emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection,trim;};
     float3 airframeSurfaceNormal(float3 world,float2 uv,float3 n,float3 raw,float scale) {
@@ -1639,6 +1643,24 @@ private enum Scene {
                                             aircraftEnv,aircraftDFG,soft.spec,sheen.iblKeep);
                 const float3 key=soft.rgb*(.7f*max(0.f,dot(n,p.sun.xyz))*clamp(p.sun.w,0.f,1.f))*sheen.diffuseKeep;
                 return half4(half3(ibl+key+soft.rgb*cabin+sheen.added+emissive),half(alpha));
+            }
+        }
+        #endif
+        #ifdef TAILFIN_AIRCRAFT_IBL
+        if(optics.env.x>.5f && optics.trim.w>3.5f) {
+            const float3 p3=s.cockpitLocal.xyz,geometry=normalize(s.normal);
+            const CabinGunmetal metal=cabinGunmetal(clamp(select(float3(0.f),p3,isfinite(p3)),-8192.f,8192.f),
+                                                     s.cockpitNormal,length(fwidth(p3)));
+            const float3 n=cabinBump(dfdx(s.viewRay),dfdy(s.viewRay),geometry,
+                float2(dfdx(metal.height),dfdy(metal.height)),.00008f,front);
+            const float3 t0=s.cockpitTangent.xyz-geometry*dot(geometry,s.cockpitTangent.xyz);
+            if(all(isfinite(p3)) && all(abs(p3)<8192.f) && dot(t0,t0)>1e-10f && abs(s.cockpitTangent.w)>.99f) {
+                const float3 t=normalize(t0),b=normalize(cross(geometry,t))*sign(s.cockpitTangent.w),v=normalize(-s.viewRay);
+                const float ao=optics.trim.y>.5f ? s.cockpitLocal.w:1.f;
+                const float3 indirect=aircraftIbl(n,v,metal.rgb,metal.rough,.72f,ao,.04f,optics.env.y*.9f,
+                    aircraftEnv,aircraftDFG,1.f,1.f,cabinAnisotropicN(n,b,v,metal.rough));
+                const float3 direct=cabinAnisotropicDirect(n,t,b,v,optics.coatLightDirection.xyz,optics.coatLight.xyz,metal.rgb,metal.rough);
+                return half4(half3(indirect+direct+metal.rgb*.28f*cabin+emissive),half(alpha));
             }
         }
         #endif
@@ -3715,6 +3737,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     case .hull?: cabinRole=1
                     case .interior?: cabinRole=2
                     case .trim?: cabinRole=3
+                    case .metal?: cabinRole=4
                     default: cabinRole=0
                     }
                     let admitted=committedAircraftCube != nil && (circuit || glass || carbon || cabinRole>0)

@@ -11,7 +11,7 @@ enum AircraftIBLMetal {
         return {single,single*avg/(1.f-missing*avg)*missing};
     }
     float3 aircraftIbl(float3 n,float3 v,float3 base,float rough,float metal,float ao,float f0,float intensity,
-                       texturecube<float> sky,texture2d<float> lut,float f90=1.f,float sheenRetention=1.f) {
+                       texturecube<float> sky,texture2d<float> lut,float f90=1.f,float sheenRetention=1.f,float3 radianceNormal=float3(0.f)) {
         constexpr sampler cubeSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
         constexpr sampler dfgSampler(coord::normalized,address::clamp_to_edge,filter::linear);
         const float nv=clamp(dot(n,v),0.f,1.f);
@@ -19,7 +19,8 @@ enum AircraftIBLMetal {
         const AirframeScatter d=aircraftScatter(float3(f0),fab,f90),m=aircraftScatter(base,fab,f90);
         const float3 singleScatter=mix(d.single,m.single,metal),multi=mix(d.multi,m.multi,metal);
         const float r2=rough*rough;
-        const float3 ray=normalize(mix(reflect(-v,n),n,r2*r2));
+        const float3 specN=dot(radianceNormal,radianceNormal)>.5f ? radianceNormal:n;
+        const float3 ray=normalize(mix(reflect(-v,specN),specN,r2*r2));
         const float lod=5.f*(1.f-(1.f-rough)*(1.f-rough));
         // The environment's irradiance path multiplies by pi; the physical
         // shader divides by pi, leaving this normalized roughest-level sample.
@@ -144,6 +145,35 @@ enum AircraftIBLMetal {
     float aircraftCoatFresnel(float c) {
         const float f=exp2((-5.55473f*c-6.98316f)*c);
         return .04f*(1.f-f)+f;
+    }
+    struct CabinGunmetal {float3 rgb;float rough,height;};
+    CabinGunmetal cabinGunmetal(float3 p,float3 localN,float footprint) {
+        const float fine=cabinNoise(p*float3(20,4000,4000))*cabinAA(.00025f,footprint);
+        const float mid=cabinNoise(p*float3(14,1200,1200))*cabinAA(.00083f,footprint);
+        const float lines=fine*.55f+mid*.45f,bevel=1.f-smoothstep(.72f,.96f,abs(localN.z));
+        const float3 rgb=mix(cabinAtlasSRGB(float3(80,82,88)/255.f),cabinAtlasSRGB(float3(97,99,106)/255.f),bevel);
+        return {rgb*(1.f+.08f*lines),clamp(.43f+lines*.12f-bevel*.08f,.26f,.54f),lines};
+    }
+    float3 cabinAnisotropicN(float3 n,float3 b,float3 v,float rough) {
+        const float3 perpendicular=cross(cross(b,v),b);
+        if(dot(perpendicular,perpendicular)<1e-12f) return n;
+        const float w=1.f-.49f*(1.f-rough), w2=w*w;
+        const float3 bent=mix(normalize(perpendicular),n,w2*w2);
+        return dot(bent,bent)>1e-12f ? normalize(bent):n;
+    }
+    float3 cabinAnisotropicDirect(float3 n,float3 t,float3 b,float3 v,float3 l,float3 energy,float3 base,float rough) {
+        const float nv=clamp(dot(n,v),0.f,1.f),nl=clamp(dot(n,l),0.f,1.f);
+        if(nl==0.f) return float3(0.f);
+        const float3 hv=v+l,h=dot(hv,hv)>1e-12f ? normalize(hv):n;
+        const float ab=rough*rough,at=mix(ab,1.f,.49f*.49f);
+        const float g=nl*length(float3(at*dot(t,v),ab*dot(b,v),nv))+
+                      nv*length(float3(at*dot(t,l),ab*dot(b,l),nl));
+        const float prod=at*ab;
+        const float3 dv=float3(ab*dot(t,h),at*dot(b,h),prod*clamp(dot(n,h),0.f,1.f));
+        const float d=prod/max(dot(dv,dv),1e-12f);
+        const float c=clamp(dot(v,h),0.f,1.f),f=exp2((-5.55473f*c-6.98316f)*c);
+        const float3 f0=mix(float3(.04f),base,.72f);
+        return energy*nl*(mix(f0,float3(1.f),f)*(prod*d*d*.5f/max(g,1e-6f))+base*.28f)/3.14159265359f;
     }
     float3 aircraftClearcoat(float3 outgoing,float3 n,float3 v,float3 l,float3 lightColor,
                             float rough,float amount,float ao,float intensity,texturecube<float> sky,texture2d<float> lut) {
