@@ -1,6 +1,7 @@
 # Acceptance remaining for the native Tailfin port
 
 Use the original pinned browser code for expected behavior. A portable planner
+Run `bash native/scripts/accept-flight-ui.sh` from a checkout with the pinned upstream Git objects to reproduce the portable flight UI checks.
 or a Swift syntax parse does **not** certify the corresponding AppKit, Metal,
 audio, or video path. Leave experimental renderer defaults unchanged until
 their native passes are checked.

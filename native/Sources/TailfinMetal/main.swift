@@ -2559,7 +2559,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var showcaseCutTask:Task<Void,Never>?
     fileprivate var coveredShowcaseReady:Bool {hdrPolicy.enabled && rollingPackedDEM && rollingAtlas != nil}
     fileprivate func recordShowcase(_ take:ShowcasePreflight.Take,writer:ShowcaseVideoMetal,policy:ShowcaseExportPolicy) {
-        showcase=take;showcaseWriter=writer
+        showcase=take;showcaseWriter=writer;updateQuickControls()
         surveySubject=take.start.subject
         weather=Weather(rawValue:take.report.weather) ?? take.start.weather
         flybySun=SIMD2(take.report.sun[0],take.report.sun[1])
@@ -2886,11 +2886,113 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.addSubview(controls)
         NSLayoutConstraint.activate([controls.leadingAnchor.constraint(equalTo:leadingAnchor,constant:16),
                                       controls.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-16)])
+        installQuickControls()
         preferredFramesPerSecond = 60
         delegate = self
     }
 
     required init(coder: NSCoder) { fatalError("Use init(gpu:)") }
+    private var quickMenuOpen = false
+    private var quickButtons:[FlightQuickControls.Action:NSButton] = [:]
+    private func installQuickControls() {
+        let items:[(FlightQuickControls.Action,String,Selector)] = [
+            (.photo,"Photo",#selector(quickPhoto)),(.flash,"Lightning shutter",#selector(quickFlash)),
+            (.album,"Album",#selector(quickAlbum)),(.hud,"HUD",#selector(quickHUD)),
+            (.fullscreen,"Full screen",#selector(quickFullscreen)),(.menu,"Flight menu",#selector(quickMenu)),
+            (.resume,"Resume flight",#selector(quickResume))]
+        let row=NSStackView()
+        row.orientation = .horizontal;row.spacing=6
+        for (action,title,selector) in items {
+            let button=NSButton(title:title,target:self,action:selector)
+            button.bezelStyle = .rounded
+            row.addArrangedSubview(button);quickButtons[action]=button
+        }
+        row.translatesAutoresizingMaskIntoConstraints=false;addSubview(row)
+        NSLayoutConstraint.activate([row.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-16),
+                                     row.topAnchor.constraint(equalTo:topAnchor,constant:60)])
+        updateQuickControls()
+    }
+    private func updateQuickControls() {
+        let shown=FlightQuickControls.visible(open:quickMenuOpen,clean:showcase != nil,
+                                               album:album != nil,flash:flashShutterAvailable,paused:paused)
+        for (action,button) in quickButtons {
+            let hidden = !shown.contains(action)
+            if hidden != button.isHidden {button.isHidden=hidden}
+        }
+        let title=shutter.armed ? "Cancel lightning shutter" : "Lightning shutter"
+        if let button=quickButtons[.flash],button.title != title {button.title=title}
+    }
+    private func focusFlight() {window?.makeFirstResponder(self)}
+    @objc private func quickPhoto() {requestFlightPhoto(armFlash:false);focusFlight()}
+    @objc private func quickFlash() {requestFlightPhoto(armFlash:true);focusFlight()}
+    @objc private func quickAlbum() {openFlightMenu(.album)}
+    @objc private func quickHUD() {hud.isHidden.toggle();focusFlight()}
+    @objc private func quickFullscreen() {window?.toggleFullScreen(nil);focusFlight()}
+    @objc private func quickMenu() {openFlightMenu(nil)}
+    @objc private func quickResume() {paused=false;last=nil;keys.clear();updateQuickControls();focusFlight()}
+
+    private func requestFlightPhoto(armFlash:Bool) {
+        guard showcase==nil,!quickMenuOpen,album != nil else {return}
+        if armFlash {
+            switch shutter.toggle(available:flashShutterAvailable) {
+            case .waiting: photoStatus="\nWaiting for a lightning frame"
+            case .cancelled: photoStatus="\nLightning shutter disarmed"
+            case .unavailable: photoStatus="\nLightning shutter needs active storm lightning and full flashes"
+            }
+        } else if !photographInFlight {photographRequested=true}
+        updateQuickControls()
+    }
+    private func openFlightMenu(_ page:FlightHubPage?) {
+        guard showcase==nil,!quickMenuOpen else {return}
+        if let page {hubPage=page}
+        quickMenuOpen=true;updateQuickControls()
+        defer {quickMenuOpen=false;updateQuickControls();focusFlight()}
+        let wasPaused=paused;paused=true;keys.clear()
+        defer {paused=wasPaused;last=nil}
+        var preferences=handling
+        if let flashOverride {preferences.reduceFlashes=flashOverride}
+        let draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
+            altitude:flight.selectedAltitude,camera:camera.mode,weather:weather,daylight:daylight,
+            sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
+            effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
+        let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
+                                 rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
+                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
+        do {
+            let result=menu.run();hubPage=menu.chosenPage
+            switch result {
+            case .cancel: break
+            case .atlas: try openLiveAtlas()
+            case .hangar: try swapLiveFinish()
+            case .share: try showFlybyShare()
+            case .album:
+                if let album {try handleAlbumOutcome(LocalPhotoHandoff(album:album).run())}
+            case .apply(let next):
+                if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
+                if next.flight.quality != handling.quality {
+                    renderQuality.select(next.flight.quality == .auto ? nil : next.flight.quality?.manual ?? .balanced)
+                    invalidateLayerHistory=true
+                }
+                handling=next.flight;flashOverride=nil;flightRate=next.rate
+                if layers.clouds != next.layers.clouds {invalidateLayerHistory=true}
+                if layers.weatherEffects && !next.layers.weatherEffects {
+                    flightSound?.clearThunder(stop:true);shutter.cancel()
+                }
+                layers=next.layers
+                flight.setAutopilot(next.autopilot)
+                flight.setFlaps(next.flaps)
+                if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
+                cutCamera(next.camera)
+                weather=next.weather;daylight=next.daylight
+                if next.sun != draft.sun || next.daylight != draft.daylight {flybySun=next.sun}
+                if next.coverage != draft.coverage {flybyCoverage=next.coverage}
+                hud.isHidden = !next.hud
+                if let flightSound,let effects=next.effects,let music=next.music {
+                    flightSound.changeEffectsVolume(effects);_=flightSound.changeRadioVolume(music)
+                }
+            }
+        } catch {photoStatus="\nFlight options: "+error.localizedDescription}
+    }
     override func keyDown(with event: NSEvent) {
         guard showcase==nil else {return}
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
@@ -2917,13 +3019,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return
             }
             if event.keyCode==40,!event.modifierFlags.contains(.control),album != nil {
-                if event.modifierFlags.contains(.shift) {
-                    switch shutter.toggle(available:flashShutterAvailable) {
-                    case .waiting: photoStatus="\nWaiting for a lightning frame"
-                    case .cancelled: photoStatus="\nLightning shutter disarmed"
-                    case .unavailable: photoStatus="\nLightning shutter needs active storm lightning and full flashes"
-                    }
-                } else if !photographInFlight {photographRequested=true}
+                requestFlightPhoto(armFlash:event.modifierFlags.contains(.shift))
                 return
             }
             if event.keyCode==9,let album {
@@ -2933,51 +3029,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return
             }
             if event.keyCode==16 {
-                let wasPaused=paused;paused=true;keys.clear()
-                defer {paused=wasPaused;last=nil}
-                var preferences=handling
-                if let flashOverride {preferences.reduceFlashes=flashOverride}
-                let draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
-                    altitude:flight.selectedAltitude,camera:camera.mode,weather:weather,daylight:daylight,
-                    sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
-                    effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
-                let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
-                                         rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
-                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
-                do {
-                    let result=menu.run();hubPage=menu.chosenPage
-                    switch result {
-                    case .cancel: break
-                    case .atlas: try openLiveAtlas()
-                    case .hangar: try swapLiveFinish()
-                    case .share: try showFlybyShare()
-                    case .album:
-                        if let album {try handleAlbumOutcome(LocalPhotoHandoff(album:album).run())}
-                    case .apply(let next):
-                        if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
-                        if next.flight.quality != handling.quality {
-                            renderQuality.select(next.flight.quality == .auto ? nil : next.flight.quality?.manual ?? .balanced)
-                            invalidateLayerHistory=true
-                        }
-                        handling=next.flight;flashOverride=nil;flightRate=next.rate
-                        if layers.clouds != next.layers.clouds {invalidateLayerHistory=true}
-                        if layers.weatherEffects && !next.layers.weatherEffects {
-                            flightSound?.clearThunder(stop:true);shutter.cancel()
-                        }
-                        layers=next.layers
-                        flight.setAutopilot(next.autopilot)
-                        flight.setFlaps(next.flaps)
-                        if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
-                        cutCamera(next.camera)
-                        weather=next.weather;daylight=next.daylight
-                        if next.sun != draft.sun || next.daylight != draft.daylight {flybySun=next.sun}
-                        if next.coverage != draft.coverage {flybyCoverage=next.coverage}
-                        hud.isHidden = !next.hud
-                        if let flightSound,let effects=next.effects,let music=next.music {
-                            flightSound.changeEffectsVolume(effects);_=flightSound.changeRadioVolume(music)
-                        }
-                    }
-                } catch {photoStatus="\nFlight options: "+error.localizedDescription}
+                openFlightMenu(nil)
                 return
             }
             if event.keyCode==34,let album {
@@ -3027,7 +3079,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case .pause: paused.toggle(); keys.clear()
         case .hud: hud.isHidden.toggle()
         case .controls: showControls.toggle();controls.isHidden = !showControls
-        case .showControls: showControls=true;controls.isHidden=false
+        case .showControls: openFlightMenu(nil)
         case .fullscreen: window?.toggleFullScreen(nil)
         case .reset:
             resetFlight();course=courseStart
@@ -4335,6 +4387,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             display.mode == .autopilot ? "AP" : FlightLanguage.text("flight.manual",locale:locale)
         hud.setAccessibilityLabel(FlightLanguage.text("hud.title",locale:locale))
         let type=profile == .heavy ? "AIRBUS A350-1000" : "CIRRUS SR22T G7"
+        updateQuickControls()
         hud.stringValue="\(type) · TAS \(display.tas) kt · HDG \(display.heading)° · ALT \(display.altitude.formatted(.number.locale(numeric))) m · V/S \(display.vertical.formatted(.number.locale(numeric))) fpm · \(mode)\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
     }
 }

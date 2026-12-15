@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Portable flight UI/source oracle only. Not a substitute for native acceptance.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+swift build --package-path native --target TailfinCore -j "${SWIFT_JOBS:-2}"
+for probe in flight-key-latch flight-hub-pages flight-quick-controls flight-hud camera-cuts atlas-preview atlas-copy-link; do
+    node "native/scripts/$probe.mjs"
+done
+swiftc -frontend -parse -target arm64-apple-macosx13.0 native/Sources/TailfinMetal/*.swift
+printf '%s\n' 'Portable flight UI acceptance passed. AppKit and Metal were not executed.'
