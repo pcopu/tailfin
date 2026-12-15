@@ -23,6 +23,7 @@ import UniformTypeIdentifiers
         let options:SIMD2<Float>
         var data:DataMaps?=nil
         var cockpit:AirframeMesh.CockpitSurface?=nil
+        var cirrusLayer:Int=0
     }
 
     static func generated(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,art:LocalSponsorArt,current:[Draw])throws->[Draw] {
@@ -49,7 +50,7 @@ import UniformTypeIdentifiers
             }
             result[slot.surface]=Draw(start:baseline.start,count:baseline.count,decal:baseline.decal,texture:tex,
                 sampler:baseline.sampler,emissionMap:baseline.emissionMap,emissionSampler:baseline.emissionSampler,
-                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data,cockpit:baseline.cockpit)
+                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data,cockpit:baseline.cockpit,cirrusLayer:baseline.cirrusLayer)
         }
         return result
     }
@@ -88,7 +89,7 @@ import UniformTypeIdentifiers
                 maps[key]=tex
             }
             result[slot.surface]=Draw(start:old.start,count:old.count,decal:old.decal,texture:tex,sampler:old.sampler,
-                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data,cockpit:old.cockpit)
+                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data,cockpit:old.cockpit,cirrusLayer:old.cirrusLayer)
         }
         return result
     }
@@ -149,7 +150,7 @@ import UniformTypeIdentifiers
                 return .init(inputs:inputs,normal:n.0,arm:mr.0,ao:ao.0,normalSampler:n.1,armSampler:mr.1,aoSampler:ao.1)
             }
             var center=SIMD3<Float>.zero
-            if surface.optics.prop != .none && surface.count>0 {
+            if (surface.optics.prop != .none || surface.optics.canopy) && surface.count>0 {
                 var lo=model.vertices[surface.start].position,hi=lo
                 for i in surface.start..<(surface.start+surface.count) {
                     let p=model.vertices[i].position
@@ -160,7 +161,7 @@ import UniformTypeIdentifiers
             }
             return Draw(start:surface.start,count:surface.count,decal:surface.decal,texture:selected?.0 ?? white,sampler:selected?.1 ?? whiteSampler,
                         emissionMap:emission?.0 ?? white,emissionSampler:emission?.1 ?? whiteSampler,optics:surface.optics,center:center,
-                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data,cockpit:surface.cockpit)
+                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data,cockpit:surface.cockpit,cirrusLayer:surface.cirrusLayer)
         }
     }
 }

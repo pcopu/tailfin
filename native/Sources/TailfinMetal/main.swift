@@ -1308,8 +1308,8 @@ if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--inspect-airfra
         let args=CommandLine.arguments
         guard let wet=Float(args[3]),(0...1).contains(wet),["standard","cirrus"].contains(args[4]) else {throw AirframeMesh.Issue.format}
         let model=try AirframeMesh.read(file:URL(fileURLWithPath:args[2]),optics:true)
-        struct Entry:Encodable {let color:Int?, maps:AirframeOptics.SurfaceMaps?, factors:SIMD4<Float>?, cockpit:AirframeMesh.CockpitSurface?, metric:SIMD4<Float>?}
-        let entries=model.surfaces.map {Entry(color:$0.paint,maps:$0.maps,factors:$0.maps?.factors(cirrus:args[4]=="cirrus",wet:wet),cockpit:$0.cockpit,metric:$0.cockpit == nil ? nil:model.vertices[$0.start].cockpitLocal)}
+        struct Entry:Encodable {let color:Int?, maps:AirframeOptics.SurfaceMaps?, factors:SIMD4<Float>?, cockpit:AirframeMesh.CockpitSurface?, metric:SIMD4<Float>?;let cirrusLayer:Int}
+        let entries=model.surfaces.map {Entry(color:$0.paint,maps:$0.maps,factors:$0.maps?.factors(cirrus:args[4]=="cirrus",wet:wet),cockpit:$0.cockpit,metric:$0.cockpit == nil ? nil:model.vertices[$0.start].cockpitLocal,cirrusLayer:$0.cirrusLayer)}
         FileHandle.standardOutput.write(try JSONEncoder().encode(entries));print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -3636,7 +3636,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
                 let ordered=opaque+decals+props.sorted { a,b in
                     let da=propDepth(a),db=propDepth(b)
-                    return da==db ? a.offset<b.offset : da>db
+                    return CirrusDrawOrder.before(layer:cirrusRoot ? a.element.cirrusLayer:0,depth:da,index:a.offset,
+                        otherLayer:cirrusRoot ? b.element.cirrusLayer:0,otherDepth:db,otherIndex:b.offset)
                 }
                 for (index,surface) in ordered {
                     let prop=surface.optics.prop

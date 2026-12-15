@@ -176,4 +176,14 @@ try {
    }
  }
  console.log('Five original SR22T cockpit roles, nested metric scale, three atlas slots, hull and misnamed-map rejection on actual GLB data.');
+ fixture(d=>{
+   d.nodes[5].name='Canopy_Glass';d.materials[5].name='Mat_CanopyGlass';
+   d.nodes[6].name='CustomGlass'; // shared material, different authored node order
+ });
+ const order=dataQuery('0','cirrus').map(x=>x.cirrusLayer);
+ assert.deepEqual(order,[0,11,0,0,0,12,0]);
+ const authored=get('src/aircraft/models/sr22t/materials.ts');
+ assert.match(authored,/AIRCRAFT_NODES.Canopy_Glass\) \{\s*obj.renderOrder = 12/);
+ assert.match(authored,/AIRCRAFT_NODES.Prop_BlurDisk\) \{\s*obj.renderOrder = 11/);
+ console.log('Actual GLB: authored canopy-after-blur transparency order; shared glass material does not acquire its node priority.');
 }finally{rmSync(root,{recursive:true,force:true});}

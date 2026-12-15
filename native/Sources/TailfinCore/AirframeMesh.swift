@@ -25,6 +25,7 @@ public struct AirframeMesh: Sendable {
         public var optics:AirframeOptics.Binding
         public var maps:AirframeOptics.SurfaceMaps?
         public var cockpit:CockpitSurface?
+        public let cirrusLayer:Int
         let node:Int
         let material:Int?
         let materialName:String?
@@ -421,7 +422,7 @@ public struct AirframeMesh: Sendable {
                     } else {cockpit=nil}
                     guard surfaces.count<4096 else {throw Issue.limits}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
-                                            optics:binding,maps:maps,cockpit:cockpit,node:i,material:part.material,materialName:material?.name))
+                                            optics:binding,maps:maps,cockpit:cockpit,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3
