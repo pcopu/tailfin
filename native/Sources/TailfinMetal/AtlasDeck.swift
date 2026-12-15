@@ -35,7 +35,7 @@ import AppKit
     init(_ atlas:LocalAtlas,button:NSButton,state:AtlasPreferences,stateFile:URL?) {
         self.atlas=atlas;selectButton=button;self.state=state;self.stateFile=stateFile
         super.init()
-        query.placeholderString="Search places, aliases, ICAO or country"
+        query.placeholderString="Search places, ICAO, or enter coordinates"
         query.delegate=self
         query.sendsSearchStringImmediately=true
         mode.addItems(withTitles:["Fly here · Chase","Survey · Frame landmark","Formation · Follow aircraft"])
@@ -79,7 +79,9 @@ import AppKit
         switch collection.indexOfSelectedItem {
         case 1: matches=atlas.linked(state.saved)
         case 2: matches=atlas.linked(state.recent)
-        default: matches=atlas.search(query.stringValue,filter:group)
+        default:
+            if let point=AtlasCoordinate.parse(query.stringValue),let fix=point.destination() {matches=[fix]}
+            else {matches=atlas.search(query.stringValue,filter:group)}
         }
         query.isEnabled=collection.indexOfSelectedItem==0
         filter.isEnabled=query.isEnabled
@@ -88,10 +90,14 @@ import AppKit
         if let previous,let index=matches.firstIndex(where:{$0.id==previous}) {results.selectItem(at:index)}
         selectButton.isEnabled = !matches.isEmpty
         selectionChanged()
+        if selection?.id==AtlasCoordinate.previewID {
+            notice.stringValue="Coordinate preview only · terrain coverage not checked"
+            return
+        }
         notice.stringValue=matches.isEmpty ? "No local catalog match." : "\(matches.count) matches · terrain coverage not checked"
     }
     @objc private func selectionChanged() {
-        save.isEnabled=selection != nil
+        save.isEnabled=selection != nil && selection?.id != AtlasCoordinate.previewID
         let canDirect=selection?.direct != nil
         mode.item(at:0)?.isEnabled=canDirect
         mode.item(at:1)?.isEnabled=canDirect
@@ -99,7 +105,7 @@ import AppKit
         save.title=selection.map {state.saved.contains($0.id)} == true ? "Remove from saved" : "Save place"
     }
     @objc private func toggleSave() {
-        guard let stateFile,let selection else {return}
+        guard let stateFile,let selection,selection.id != AtlasCoordinate.previewID else {return}
         var updated=state
         updated.toggle(selection.id)
         do {try updated.write(stateFile);state=updated;refresh()}

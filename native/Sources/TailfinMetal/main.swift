@@ -105,6 +105,14 @@ if CommandLine.arguments.dropFirst().first=="--inspect-livery-draft" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.count>2 && CommandLine.arguments[1]=="--atlas-coordinate-preview" {
+    struct CoordinateRow:Encodable {let fix:AtlasCoordinate?;let destination:LocalAtlas.Destination?}
+    let rows=CommandLine.arguments.dropFirst(2).map { input in
+        let fix=AtlasCoordinate.parse(input)
+        return CoordinateRow(fix:fix,destination:fix?.destination())
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
 if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-live-finish" {
     do {
         let a=CommandLine.arguments
@@ -454,7 +462,8 @@ if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--atlas-search" 
 if [6,7].contains(CommandLine.arguments.count) && ["--atlas-check","--atlas-world-check"].contains(CommandLine.arguments[1]) {
     do {
         let a=try LocalAtlas(file:URL(fileURLWithPath:CommandLine.arguments[2]))
-        guard let place=a.destinations.first(where:{$0.id==CommandLine.arguments[4]}),
+        let selection=CommandLine.arguments[4]
+        guard let place=a.destinations.first(where:{$0.id==selection}) ?? AtlasCoordinate.parse(selection)?.destination(),
               let profile=FlightAirframe(rawValue:CommandLine.arguments[5]) else {throw LocalAtlas.Issue.invalid}
         let rawMode=CommandLine.arguments.count==7 ? CommandLine.arguments[6] : "formation"
         guard let mode=LocalAtlas.Mode(rawValue:rawMode) else {throw LocalAtlas.Issue.invalid}
@@ -3004,7 +3013,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let flightAtlas,let anchor=surfaceInput?.anchor ?? geoAnchor else {throw LocalAtlas.Issue.terrain}
         let state=try flightAtlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
         guard let (place,mode)=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState) else {return}
-        if let file=flightAtlasState {
+        if let file=flightAtlasState,place.id != AtlasCoordinate.previewID {
             // The original remembers a selected place even if the later scene load fails.
             var latest=try AtlasPreferences.load(file);latest.remember(place.id);try latest.write(file)
         }
@@ -4233,7 +4242,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     guard let value=AtlasPicker.choose(atlas,state:preferences,stateFile:atlasState) else {NSApp.terminate(nil);return}
                     (place,approach)=value
                 }
-                if let atlasState,landmark==nil {
+                if let atlasState,landmark==nil,place.id != AtlasCoordinate.previewID {
                     // The source remembers a choice when Fly is tapped, not on terrain success.
                     var updated=try AtlasPreferences.load(atlasState)
                     updated.remember(place.id)

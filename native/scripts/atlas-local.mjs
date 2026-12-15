@@ -68,5 +68,18 @@ try {
   assert.match(run('--atlas-world-check',file,paired,p.id,'heavy').stderr,/needs local terrain coverage/);
   writeFileSync(join(paired,'imagery','0','0-0.rgb'),tile);
   assert.deepEqual(result('--atlas-world-check',file,paired,p.id,'heavy'),result('--atlas-check',file,terrain,p.id,'heavy'));
+  const coordinate='19.75°N 37.50°W',input=result('--atlas-coordinate-preview',coordinate)[0].destination;
+  const typed=join(root,'typed');mkdirSync(join(typed,'tiles','0'),{recursive:true});
+  writeFileSync(join(typed,'stream.json'),JSON.stringify({latitude:input.launch.lat,longitude:input.launch.lon,zoom:0,spacing:450}));
+  assert.match(run('--atlas-check',file,typed,coordinate,'heavy').stderr,/needs local terrain coverage/);
+  writeFileSync(join(typed,'tiles','0','0-0.rgb'),tile);
+  for(const [mode,shot] of [['chase',1],['survey',6],['formation',7]]) {
+    const prepared=result('--atlas-check',file,typed,coordinate,'heavy',mode);
+    const expected=mode==='formation' ? input.launch:input.direct;
+    assert.equal(prepared.frame.shotId,shot);
+    assert.equal(prepared.frame.headingDeg,expected.headingDeg);
+    assert(Math.abs(prepared.frame.lat-expected.lat)<1e-9 && Math.abs(prepared.frame.lon-expected.lon)<1e-9);
+    if(shot!==1)assert.equal(prepared.subjectPosition[1],2000,'Local admitted flat synthetic DEM, not a fabricated landmark elevation.');
+  }
   console.log(`322 pinned destinations × 13 locales, ${assertions} exact ranking/filter lists; Lofoten launch and terrain refusal verified, no generated catalog stored.`);
 } finally {rmSync(root,{recursive:true,force:true});}
