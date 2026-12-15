@@ -37,6 +37,15 @@ public struct CameraInput: Sendable {
 
     public init() {}
 
+    /// User camera cuts never reset an already selected shot. Forced scene
+    /// restores still use select/restoreFlyby and intentionally reset motion.
+    @discardableResult
+    public mutating func cut(to next: FlightCameraMode, cockpitPitchDegrees: Double = 0) -> Bool {
+        guard next != mode else { return false }
+        select(next,cockpitPitchDegrees:cockpitPitchDegrees)
+        return true
+    }
+
     public mutating func select(_ mode: FlightCameraMode, cockpitPitchDegrees: Double = 0) {
         self.mode = mode
         orbitYaw = 0; orbitPitch = 0; zoom = 1

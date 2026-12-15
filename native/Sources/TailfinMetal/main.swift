@@ -2968,11 +2968,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         flight.setAutopilot(next.autopilot)
                         flight.setFlaps(next.flaps)
                         if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
-                        if next.camera != draft.camera {
-                            camera.select(next.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
-                            exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
-                            surveySubject=flight.route.map { .init(point:$0.current.point) }
-                        }
+                        cutCamera(next.camera)
                         weather=next.weather;daylight=next.daylight
                         if next.sun != draft.sun || next.daylight != draft.daylight {flybySun=next.sun}
                         if next.coverage != draft.coverage {flybyCoverage=next.coverage}
@@ -3019,10 +3015,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         keys.press(key,paused:paused,repeatKey:event.isARepeat)
         guard !event.isARepeat, let action=FlightKeyboard.discrete(key) else {return}
         switch action {
-        case .camera(let mode):
-            camera.select(mode,cockpitPitchDegrees:profile.cockpitPitchDegrees)
-            exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
-            surveySubject=flight.route.map { .init(point:$0.current.point) }
+        case .camera(let mode): cutCamera(mode)
         case .autopilot: flight.setAutopilot(!flight.autopilot)
         case .flaps: flight.setFlaps(FlightKeyboard.nextFlaps(flight.flapsTarget))
         case .daylight:
@@ -3394,6 +3387,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         survey=SurveyCamera();surveySubject=nil
         keys.clear();flybySun=nil;flybyCoverage=nil
         if let openingFlyby {applyFlyby(openingFlyby)}
+    }
+    private func cutCamera(_ mode:FlightCameraMode) {
+        guard camera.cut(to:mode,cockpitPitchDegrees:profile.cockpitPitchDegrees) else {return}
+        exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
+        // A change of shot resets the orbit, not the Flyby/Atlas landmark.
+        // Only a world/scene replacement or a rebase changes its coordinates.
     }
     override func mouseDragged(with event: NSEvent) {
         guard showcase==nil else {return}
