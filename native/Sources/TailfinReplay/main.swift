@@ -1984,3 +1984,65 @@ if CommandLine.arguments.contains("--nasa-night-source") {
     } catch {}
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
+
+if CommandLine.arguments.contains("--aircraft-environment-source") {
+    struct Probe:Encodable {
+        let ray,light,constant,ground,clearSky,radiance:SIMD3<Double>
+        let level:Int
+        let taps:Int
+    }
+    struct Event:Encodable {
+        let stamp:AircraftEnvironment.Stamp
+        let began,success:Bool
+    }
+    struct Result:Encodable {
+        let levels:[AircraftEnvironment.Level];let probes:[Probe];let events:[Event]
+        let staleRefused:Bool;let transmission,positions:[Double]
+    }
+    let probes=(0..<216).map { i -> Probe in
+        let level=AircraftEnvironment.levels[i%6]
+        let weather=Weather.allCases[(i/6)%6]
+        let ray=SIMD3(cos(Double(i)*0.81),Double(i%37)/18-1,sin(Double(i)*0.81))
+        let state=AircraftEnvironment.Radiance(weather:weather,enabled:i%11 != 0,effects:true,cockpit:i%3==0,
+            coverage:0.62,camera:SIMD3(Double(i*70),Double(i*911%15000),Double(i*(-26))),elevation:Double(i%44)-16,
+            azimuth:Double(i*19%360),elapsed:Double(i)*1.65,wind:SIMD2(620,-370))
+        let w:(SIMD2<Double>)->SIMD4<Double>={p in SIMD4(0.52+0.43*sin(p.x*43+p.y*30),0.34+0.25*cos(p.y*31),0.65,0.4)}
+        let t:(SIMD3<Double>)->SIMD4<Double>={p in SIMD4(0.7+0.27*sin(p.x*55-p.z*11),0.4,0.65,0.5)}
+        var taps=0
+        let light=AircraftEnvironment.filtered(level,ray:ray) { q,lod in
+            taps+=1
+            return SIMD3(q.x*q.x+0.11*lod,q.y*q.y+0.07*lod,q.z*q.z+0.031*lod)
+        }
+        let constant=AircraftEnvironment.filtered(level,ray:ray) { _,_ in SIMD3(0.19,0.7,1.3) }
+        let clearSky=SkyRadiance.evaluate(state.sky,ray:ray,disc:false,cirrus:true,weather:w,detail:t)
+        let radiance=state.sample(ray,weather:w,detail:t)
+        return Probe(ray:ray,light:light,constant:constant,ground:state.ground,clearSky:clearSky,radiance:radiance,level:level.index,taps:taps)
+    }
+    var cadence=AircraftEnvironment.Cadence()
+    let events=(0..<541).map { i -> Event in
+        let stamp=AircraftEnvironment.Stamp(weather:Weather.allCases[(i/97)%6].rawValue,
+            elevation:7.85+sin(Double(i)*0.17)*2+Double((i%17==0) ? 7:0),azimuth:Double(i%19)*2,
+            elapsed:i==131 ? 0 : Double(i)*0.026)
+        let ticket=cadence.begin(stamp),ok=i%13 != 0
+        if let ticket {cadence.finish(ticket,succeeded:ok)}
+        return Event(stamp:stamp,began:ticket != nil,success:ok)
+    }
+    let new=AircraftEnvironment.Stamp(weather:"test",elevation:1,azimuth:31,elapsed:0)
+    let old=cadence.begin(new)!
+    cadence.invalidate()
+    let replacement=cadence.begin(new)!
+    let stale = !cadence.finish(old,succeeded:true) && cadence.committed == nil &&
+                cadence.finish(replacement,succeeded:true) && cadence.committed == new
+    var positions=[Double]()
+    let values=(0..<120).map { i -> Double in
+        let key=Daylight.direction(for:SIMD2(Double(i%53)-18,Double(i*59%360)))
+        return AircraftEnvironment.transmission(origin:SIMD3(Double(i*11),Double(i*213%6800),Double(i*(-29))),
+                                                key:key,top:3500) { p in
+            positions += [p.x,p.y,p.z]
+            return (sin(p.y*0.0005)+1)*0.019+abs(cos(p.x*0.00073))*0.032
+        }
+    }
+    let result=Result(levels:AircraftEnvironment.levels,probes:probes,events:events,
+                      staleRefused:stale,transmission:values,positions:positions)
+    print(String(decoding:try JSONEncoder().encode(result),as:UTF8.self));exit(0)
+}
