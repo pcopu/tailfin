@@ -47,3 +47,28 @@ assert.match(cache,/committed.weather==stamp.weather,\s*stamp.elapsed>=committed
 assert.match(gpu,/rough\*rough[\s\S]*reflect\(-v,n\),n,r2\*r2/);
 assert.match(gpu,/sky.sample\(cubeSampler,n,level\(5.f\)\)/);
 console.log('Aircraft IBL admission: bounded single-job source, committed success, no unready or wrong-weather material sampling.');
+const coatRows=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--aircraft-clearcoat-source']));
+const pinned=(path)=>execFileSync('git',['show','522c6550e0181cd64bef41434d4a724f6037a105:src/aircraft/models/sr22t/'+path+'.ts'],{encoding:'utf8'});
+const wetLaw=pinned('assemble').match(/clearcoatRoughness = THREE.MathUtils.lerp\(([^,]+), ([^,]+), rainWetness\)/).slice(1).map(Number);
+const amount=+pinned('materials').match(/clearcoat = (0\.8)/)[1];
+assert.match(host,/cirrusRoot && circuit && maps\?\.cirrusFuselage==true \? 0.8:0/);
+assert.match(host,/aircraftClearcoat\(sum,geometric,v,/);
+assert.match(gpu,/outgoing\*\(1.f-amount\*aircraftCoatFresnel\(nv\)\)\+\(direct\+indirect\)\*amount/);
+const dot=(a,b)=>a.reduce((acc,v,i)=>acc+v*b[i],0),unit=v=>v.map(x=>x/Math.hypot(...v));
+for(const {n,v,l,wet,ao,intensity,base,key,got,roughness,isCoated} of coatRows) {
+ const r=blend(wetLaw[0],wetLaw[1],wet),nv=clamp(dot(n,v)),nl=clamp(dot(n,l));
+ assert(Math.abs(r-roughness)<1e-13);
+ const H=unit(v.map((x,i)=>x+l[i])),nh=clamp(dot(n,H)),vh=clamp(dot(v,H));
+ const a2=Math.max(.045,r)**4;
+ const g1=x=>Math.sqrt(a2+(1-a2)*x*x);
+ const directCoeff=nl*(.5/Math.max(nl*g1(nv)+nv*g1(nl),1e-6))
+      * (a2/(Math.PI*(1-nh*nh*(1-a2))**2));
+ const f=x=>blend(.04,1,2**(-5.55473*x*x-6.98316*x));
+ const env=unit(n.map((x,j)=>blend(x*(2*dot(n,v))-v[j],x,r**4)));
+ const [scale,bias]=fetchDFG(r,nv),lod=5*r*(2-r),coat=isCoated?amount:0;
+ const optics=base.map((x,j)=>x*(1-coat*f(nv))+coat*(
+  key[j]*directCoeff*f(vh)+(env[j]**2+[.33,.14,.01][j]*lod+.09)*(.04*scale+bias)*intensity*ao));
+ expect(got,optics);
+}
+assert(coatRows.length>=300 && coatRows.some(r=>r.isCoated && r.got[0]>r.base[0]));
+console.log(coatRows.length+' original wet clearcoat stack probes, separate geometric-normal reflection, RGB GGX light, occluded environment and zero-amount identity.');

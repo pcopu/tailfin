@@ -61,5 +61,28 @@ public enum AircraftIBL {
         let specular=(radiance*single+multi*irradiance)*specAO
         return Result(ray:ray,diffuse:diffuse,specular:specular,dfg:fabric)
     }
+    public static func cirrusCoatRoughness(wet:Double)->Double {0.17+(0.065-0.17)*wet}
+    public static func clearcoat(outgoing:SIMD3<Double>,normal n:SIMD3<Double>,view v:SIMD3<Double>,
+                                 light l:SIMD3<Double>,lightColor:SIMD3<Double>,roughness r:Double,
+                                 amount:Double,ao:Double,intensity:Double,
+                                 sample:(SIMD3<Double>,Double)->SIMD3<Double>)->SIMD3<Double> {
+        func saturate(_ v:Double)->Double {max(0,min(1,v))}
+        func fresnel(_ x:Double)->Double {let q=exp2((-5.55473*x-6.98316)*x);return 0.04*(1-q)+q}
+        func unit(_ x:SIMD3<Double>,fallback:SIMD3<Double>)->SIMD3<Double> {
+            let length=sqrt(dot(x,x))
+            return length>1e-12 ? x/length:fallback
+        }
+        let nv=saturate(dot(n,v)),nl=saturate(dot(n,l))
+        let h=unit(v+l,fallback:n),nh=saturate(dot(n,h)),vh=saturate(dot(v,h))
+        let a2=pow(max(0.045,r),4)
+        let d=1-nh*nh*(1-a2),D=a2/(Double.pi*d*d)
+        let g=nl*sqrt(a2+(1-a2)*nv*nv)+nv*sqrt(a2+(1-a2)*nl*nl)
+        let direct=lightColor*(nl*fresnel(vh)*D*0.5/max(1e-6,g))
+        let base = n*(2*dot(n,v))-v
+        let bend=pow(r,4),ray=unit(base*(1-bend)+n*bend,fallback:n)
+        let lookup=dfg(roughness:r,dotNV:nv)
+        let indirect=sample(ray,AircraftEnvironment.lod(roughness:r))*(intensity*ao*(0.04*lookup.x+lookup.y))
+        return outgoing*(1-amount*fresnel(nv))+(direct+indirect)*amount
+    }
     private static func dot(_ a:SIMD3<Double>,_ b:SIMD3<Double>)->Double {a.x*b.x+a.y*b.y+a.z*b.z}
 }

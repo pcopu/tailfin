@@ -29,6 +29,28 @@ enum AircraftIBLMetal {
         return (radiance*singleScatter+multi*irradiance)*specAO
              + base*(1.f-metal)*(1.f-d.single-d.multi)*irradiance*ao;
     }
+    float aircraftCoatFresnel(float c) {
+        const float f=exp2((-5.55473f*c-6.98316f)*c);
+        return .04f*(1.f-f)+f;
+    }
+    float3 aircraftClearcoat(float3 outgoing,float3 n,float3 v,float3 l,float3 lightColor,
+                            float rough,float amount,float ao,float intensity,texturecube<float> sky,texture2d<float> lut) {
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        const float nv=clamp(dot(n,v),0.f,1.f),nl=clamp(dot(n,l),0.f,1.f);
+        const float3 hv=v+l,h=dot(hv,hv)>1e-12f ? normalize(hv):n;
+        const float nh=clamp(dot(n,h),0.f,1.f),vh=clamp(dot(v,h),0.f,1.f);
+        const float r=max(.045f,rough),r2=r*r,a2=r2*r2;
+        const float denom=1.f-nh*nh*(1.f-a2),D=a2/(3.14159265359f*denom*denom);
+        const float g=nl*sqrt(a2+(1.f-a2)*nv*nv)+nv*sqrt(a2+(1.f-a2)*nl*nl);
+        const float3 direct=lightColor*(nl*aircraftCoatFresnel(vh)*D*.5f/max(1e-6f,g));
+        const float f=rough*rough;
+        const float3 bent=mix(reflect(-v,n),n,f*f);
+        const float3 ray=dot(bent,bent)>1e-12f ? normalize(bent):n;
+        const float lod=5.f*(1.f-(1.f-rough)*(1.f-rough));
+        const float2 fab=lut.sample(linear,float2(rough,nv),level(0.f)).rg;
+        const float3 indirect=sky.sample(linear,ray,level(lod)).rgb*(intensity*ao*(.04f*fab.x+fab.y));
+        return outgoing*(1.f-amount*aircraftCoatFresnel(nv))+(direct+indirect)*amount;
+    }
     """
     static let disabled="#define TAILFIN_AIRCRAFT_ENV\n"
 }

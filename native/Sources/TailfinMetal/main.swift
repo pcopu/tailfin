@@ -1528,7 +1528,7 @@ private enum Scene {
         float z=dot(d,p.forward.xyz);
         return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n};
     }
-    struct OpticalMaterial {float4 emission,controls,cabin,pbr,slots,env;};
+    struct OpticalMaterial {float4 emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection;};
     float3 airframeSurfaceNormal(float3 world,float2 uv,float3 n,float3 raw,float scale) {
         const float3 dx=dfdx(world),dy=dfdy(world);
         const float2 ux=dfdx(uv),uy=dfdy(uv);
@@ -1617,7 +1617,12 @@ private enum Scene {
         #ifdef TAILFIN_AIRCRAFT_IBL
         if(optics.env.x>.5f) {
             const float3 indirect=aircraftIbl(normal,v,color.rgb,rough,metal,ao,optics.env.w,optics.env.y,aircraftEnv,aircraftDFG);
-            return half4(half3(indirect+color.rgb*(.7f*nl*sun*(1.f-metal))+spec+emissive+color.rgb*cabin*(1.f-metal)),half(alpha));
+            float3 sum=indirect+color.rgb*(.7f*nl*sun*(1.f-metal))+spec+color.rgb*cabin*(1.f-metal);
+            if(optics.coat.x>0.f) {
+                sum=aircraftClearcoat(sum,geometric,v,optics.coatLightDirection.xyz,optics.coatLight.xyz,optics.coat.y,optics.coat.x,
+                                      ao,optics.env.y,aircraftEnv,aircraftDFG);
+            }
+            return half4(half3(sum+emissive),half(alpha));
         }
         #endif
         const float3 reflected=color.rgb*(.3f*ao+.7f*nl*sun*(1.f-metal));
@@ -2222,7 +2227,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var visiblePaintModel:AirframeMesh?,sessionPaint:AircraftFinish?
     private var paintRevision=0
     private let controlRigEnabled,materialOptics:Bool
-    private struct OpticalMaterial {var emission,controls,cabin,pbr,slots,env:SIMD4<Float>}
+    private struct OpticalMaterial {var emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection:SIMD4<Float>}
     private var aircraftEnvironment:AircraftEnvironmentMetal.Live?
     private var aircraftMoisture:CloudMoisture?,aircraftLocalCloud=AircraftEnvironment.LocalCloud()
     private var controlsRig=AirframeControls()
@@ -3303,6 +3308,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let stamp=AircraftEnvironment.Stamp(weather:regime,elevation:solarAngles.x,azimuth:solarAngles.y,elapsed:elapsed)
         let committedAircraftCube:MTLTexture?
         var environmentStrength:Float=1
+        var coatKey=SIMD4<Float>(SIMD3<Float>(light),0),coatRadiance=SIMD4<Float>.zero
         if let aircraftEnvironment,visible.aircraft,visiblePaintModel != nil,
            let weatherTexture,let detailTexture,let field=originalCloudField,let moisture=aircraftMoisture {
             let eyes=SIMD3<Double>(eye)
@@ -3317,6 +3323,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let sunKey=AircraftEnvironment.lightDirection(elevation:solarAngles.x,sun:light)
             let transmission=env.enabled ? AircraftEnvironment.transmission(origin:flight.position,key:sunKey,top:style.cloudTop,density:density):1
             environmentStrength=Float(AircraftEnvironment.intensity(transmission:transmission,localInCloud:local))
+            coatKey=SIMD4(SIMD3<Float>(sunKey),0)
+            let direct=min(transmission,1-local*0.88)
+            let t=min(1,max(0,(solarAngles.x+11)/7)),moon=1-t*t*(3-2*t)
+            let rgb=moon>0 ? SIMD3(0.52,0.68,1.0)*(0.41*moon*style.sunVisibility*direct)
+                : env.palette.sun*(env.palette.sunIntensity*direct)
+            coatRadiance=SIMD4(SIMD3<Float>(rgb),0)
             let r=AircraftEnvironment.Radiance(weather:weather,enabled:env.enabled,effects:layers.weatherEffects,
                 cockpit:cockpit,coverage:rawCoverage,camera:eyes,elevation:solarAngles.x,
                 azimuth:solarAngles.y,elapsed:elapsed,wind:weatherTravel)
@@ -3643,7 +3655,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                     cirrusRoot && !surface.decal && prop == .none ? 1:0,0),
                         pbr:maps?.factors(cirrus:cirrusRoot,wet:Float(style.rainWetness)) ?? .zero,
                         slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,circuit ? 1:0),
-                        env:SIMD4(admitted ? 1:0,(glass ? Float(canopy.environment):1)*environmentStrength,Float(canopy.roughness),glass ? acrylicF0:0.04))
+                        env:SIMD4(admitted ? 1:0,(glass ? Float(canopy.environment):1)*environmentStrength,Float(canopy.roughness),glass ? acrylicF0:0.04),
+                        coat:SIMD4(cirrusRoot && circuit && maps?.cirrusFuselage==true ? 0.8:0,
+                                  Float(AircraftIBL.cirrusCoatRoughness(wet:style.rainWetness)),0,0),
+                        coatLight:coatRadiance,coatLightDirection:coatKey)
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)

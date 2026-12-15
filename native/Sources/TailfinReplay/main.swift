@@ -2097,3 +2097,30 @@ if CommandLine.arguments.contains("--aircraft-density-source") {
     }
     print(String(decoding:try JSONEncoder().encode(rows),as:UTF8.self));exit(0)
 }
+
+if CommandLine.arguments.contains("--aircraft-clearcoat-source") {
+    struct Probe:Encodable {
+        let n,v,l,base,key,got:SIMD3<Double>
+        let wet,ao,intensity,roughness:Double
+        let isCoated:Bool
+    }
+    var rows=[Probe]()
+    for i in 0..<320 {
+        let x=Double(i)
+        let a=x*0.13,b=x*0.31
+        let n=SIMD3<Double>(0,1,0)
+        let v=SIMD3<Double>(sin(a)*0.7,sqrt(1-0.49*sin(a)*sin(a)),0)
+        let l=SIMD3<Double>(cos(b)*0.8,0.6,sin(b)*0.8)
+        let wet=Double(i%11)/10,ao=Double(i%19)/18,intensity=0.2+Double(i%17)/20
+        let r=AircraftIBL.cirrusCoatRoughness(wet:wet),enabled=i%4 != 0
+        let base=SIMD3<Double>(0.12+x/1500,0.4,0.22),key=SIMD3<Double>(2.1,1.9,1.1)
+        func sample(_ p:SIMD3<Double>,_ lod:Double)->SIMD3<Double> {
+            let r=p.x*p.x+0.33*lod+0.09,g=p.y*p.y+0.14*lod+0.09,b=p.z*p.z+0.01*lod+0.09
+            return SIMD3(r,g,b)
+        }
+        let got=AircraftIBL.clearcoat(outgoing:base,normal:n,view:v,light:l,lightColor:key,roughness:r,
+                                        amount:enabled ? 0.8:0,ao:ao,intensity:intensity,sample:sample)
+        rows.append(Probe(n:n,v:v,l:l,base:base,key:key,got:got,wet:wet,ao:ao,intensity:intensity,roughness:r,isCoated:enabled))
+    }
+    print(String(decoding:try JSONEncoder().encode(rows),as:UTF8.self));exit(0)
+}
