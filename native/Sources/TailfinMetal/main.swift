@@ -4512,9 +4512,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
-                        self.photographInFlight=false
+                        defer {self.photographInFlight=false}
                         switch result {
                         case .success: self.photoStatus="\nPhoto saved · O opens album"
+                        case .failure(let original as FlightPhotoMetal.OriginalOnly): self.photoStatus=original.offerSave()
                         case .failure(let error): self.photoStatus="\nPhoto failed: "+error.localizedDescription
                         }
                     }
