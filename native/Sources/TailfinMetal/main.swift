@@ -1,6 +1,35 @@
 import Foundation
 import TailfinCore
 
+if [7,8].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--check-cross-aircraft-atlas" {
+    struct Proof:Encodable {let unchanged,isolated:Bool;let target:String?;let frame:PreparedFlyby.Report?}
+    do {
+        let a=CommandLine.arguments,hangar=try LocalHangar(root:URL(fileURLWithPath:a[2],isDirectory:true))
+        let terrain=try LocalSurfaceInput.open(URL(fileURLWithPath:a[3],isDirectory:true))
+        guard let start=TerrainStart.parse(a[4]),let view=FlightPlaceCode.decodeFrame(a[5]),
+              let from=FlightAirframe(rawValue:a[6]) else {throw LocalAtlas.Issue.invalid}
+        let old=try await terrain.initial(start).surface
+        let candidate:CrossAircraftAtlas.Candidate?
+        if a.last=="--cancelled" {
+            let work=Task {
+                withUnsafeCurrentTask {$0?.cancel()}
+                return try await CrossAircraftAtlas.stage(frame:view,from:from,hangar:hangar,finishes:HangarFinishes(),optics:true,surface:terrain)
+            }
+            candidate=try? await work.value
+        } else {
+            candidate=try? await CrossAircraftAtlas.stage(frame:view,from:from,hangar:hangar,finishes:HangarFinishes(),optics:true,surface:terrain)
+        }
+        let held=await terrain.stream.current
+        let r=Proof(unchanged:old.mesh.origin==held?.mesh.origin && old.rgba==held?.rgba,
+                    isolated:candidate.map {$0.move.staged.stream !== terrain.stream} ?? true,
+                    target:candidate.map {HangarFinishes.id($0.aircraft.choice.aircraft)},
+                    frame:candidate?.move.destination.report(view))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(r));exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if CommandLine.arguments.count==6 && CommandLine.arguments[1]=="--check-hangar-switch" {
     do {
         let a=CommandLine.arguments
@@ -3124,8 +3153,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             frame=try place.frame(profile,mode:approach);label=place.label;mode=approach.rawValue
         case .flyby(let source):
+            let canSwitch=flightHangar != nil && surfaceInput != nil && controlRigEnabled && airframeClip==nil
             guard let preview=try AtlasFlybyReview.confirm(source,atlas:flightAtlas,profile:profile,
-                                                           allowAircraftChange:false) else {return}
+                                                           allowAircraftChange:canSwitch) else {return}
+            if preview.frame.airframe != profile {
+                try beginCrossAircraftFlyby(preview)
+                return
+            }
             frame=preview.frame;label=preview.label;mode="Flyby"
         }
         atlasTask?.cancel();atlasTask=nil;atlasSequence+=1
@@ -3146,6 +3180,34 @@ private final class FlightView: MTKView, MTKViewDelegate {
             } catch {
                 if let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled {
                     self.photoStatus="\nCan't fly to "+label+": local data does not cover the launch and framing target"
+                }
+            }
+        }
+    }
+
+    private func beginCrossAircraftFlyby(_ preview:AtlasFlyby.Preview)throws {
+        guard let input=surfaceInput,let hangar=flightHangar,airframeTask==nil,showcase==nil,
+              airframeClip==nil,controlRigEnabled,!photographInFlight else {throw LocalHangar.Issue.switchIncompatible}
+        let finishes=try flightHangarState.map(HangarFinishes.load) ?? HangarFinishes()
+        atlasTask?.cancel();atlasSequence+=1
+        let sequence=atlasSequence,generation=resetGeneration,revision=paintRevision,prior=profile,optics=materialOptics
+        photoStatus="\nPreparing the local Flyby and aircraft · current flight unchanged"
+        atlasTask=Task { [weak self] in
+            defer {if self?.atlasSequence==sequence {self?.atlasTask=nil}}
+            do {
+                let candidate=try await CrossAircraftAtlas.stage(frame:preview.frame,from:prior,hangar:hangar,
+                                                                finishes:finishes,optics:optics,surface:input)
+                guard let self,self.atlasSequence==sequence,self.resetGeneration==generation,self.paintRevision==revision,
+                      self.profile==prior,self.airframeTask==nil,!self.photographInFlight,!Task.isCancelled,let gpu=self.device else {return}
+                let aircraft=try self.uploadAirframe(candidate.aircraft,gpu:gpu)
+                let surface=try SurfaceMetal(candidate.move.terrain.surface,gpu:gpu)
+                // No await or throwing operation separates these two visible changes.
+                self.commitAirframe(aircraft)
+                self.installAtlas(candidate.move.destination,label:preview.label,mode:"Flyby",
+                                  admitted:(candidate.move.staged,surface))
+            } catch {
+                if let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled {
+                    self.photoStatus="\nFlyby not applied · "+error.localizedDescription
                 }
             }
         }

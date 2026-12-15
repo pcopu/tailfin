@@ -95,5 +95,32 @@ try{
    writeFileSync(join(airbus,'stock.glb'),bad);assert.notEqual(run('light','heavy').status,0);
    assert.equal(run('heavy','light').status,0,'Opposite compatible local aircraft remains usable.');
  }
+ writeFileSync(join(airbus,'stock.glb'),fixture('heavy'));
+ const code=execFileSync('git',['show',pin+':docs/sharing.md'],{encoding:'utf8'}).split('\n').find(x=>x.startsWith('tf:'));
+ const terrain=join(root,'surface'),from=[46.7,8.02],to=[67.98178,12.90236],zoom=7,count=2**zoom;
+ const pair=(point,metres,includeImagery)=>{
+   const [lat,lon]=point,tx=Math.floor((lon+180)/360*count),ty=Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*count);
+   for(const layer of includeImagery ? ['elevation','imagery']:['elevation']){
+     const folder=join(terrain,layer,String(zoom));mkdirSync(folder,{recursive:true});
+     const tile=Buffer.alloc(256*256*3);
+     for(let i=0;i<tile.length;i+=3)tile.set(layer==='elevation'?[128+Math.floor(metres/256),metres%256,0]:[30,84,115],i);
+     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)writeFileSync(join(folder,(tx+dx)+'-'+(ty+dy)+'.rgb'),tile);
+   }
+ };
+ pair(from,1400,true);pair(to,260,false);
+ writeFileSync(join(terrain,'surface.json'),JSON.stringify({latitude:from[0],longitude:from[1],spacing:450,baseDEM:zoom,baseColor:zoom}));
+ const linked=(...more)=>JSON.parse(execFileSync(cli,['--check-cross-aircraft-atlas',root,terrain,from.join(','),code,'light',...more]));
+ for(const incomplete of [linked(),linked('--cancelled')]){
+   assert.equal(incomplete.target,undefined);assert(incomplete.unchanged&&incomplete.isolated);
+ }
+ pair(to,260,true);
+ const admitted=linked();
+ assert(admitted.unchanged&&admitted.isolated);assert.equal(admitted.target,'a350-1000');
+ assert.equal(admitted.frame.frame.shotId,7);assert.equal(admitted.frame.frame.view.target.fov,32);
+ assert.equal(admitted.frame.frame.weather,'golden-cumulus');assert.equal(admitted.frame.frame.view.target.z,5479);
+ assert.equal(linked('--cancelled').target,undefined);
+ writeFileSync(join(airbus,'stock.glb'),fixture('heavy','FlightDeck'));
+ const invalid=linked();assert.equal(invalid.target,undefined);assert(invalid.unchanged&&invalid.isolated);
+ console.log('Pinned A350 Flyby verified with disjoint local DEM+imagery and compatible GLB; cancellation, missing imagery and wrong airframe keep old snapshot.');
  console.log('42 original in-flight model transitions and focus resets, both directions, complete named local GLB on both sides and six incompatible candidates rejected.');
 }finally{rmSync(root,{recursive:true,force:true});}
