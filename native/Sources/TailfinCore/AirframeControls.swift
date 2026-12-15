@@ -96,6 +96,47 @@ extension AirframeMesh {
         return RigCoverage(bound:actual.sorted(),absent:expected.subtracting(actual).sorted(),wheelsAreStatic:true)
     }
 
+    /// Match the original registry's required node sets and fail closed on
+    /// incomplete, ambiguous or wrong-aircraft assets in a live switch.
+    public func admitsSwitch(to profile:FlightAirframe,optics:Bool)->Bool {
+        var names=[String:Int]()
+        for node in nodeOrder {if let name=nodeNames[node] {names[name,default:0]+=1}}
+        let required:Set<String>
+        switch profile {
+        case .light:
+            required=AirframeControls.cirrusNodes.union(["Fuselage_Body","Canopy_Glass","MFD_PFD_Screen","MFD_Nav_Screen",
+                "NavLight_Port","NavLight_Stbd","NavLight_Tail","LandingLight_L","LandingLight_R","Pilot_Eye_Anchor"])
+        case .heavy:
+            required=["Airframe","FlightDeck","Pilot_Eye_Anchor","Rotor_L","Rotor_R","JetFlapL1","JetFlapL2","JetFlapR1",
+                "JetFlapR2","JetRollL3","JetRollL4","JetRollR3","JetRollR4","JetPitchL","JetPitchR","JetYaw"]
+        }
+        guard pilotEye != nil,required.allSatisfy({names[$0]==1}),rigCoverage(profile).absent.isEmpty else {return false}
+        // The deck and exterior must contain real triangles, not just the
+        // marker nodes used by navigation or the camera reference.
+        func inGroup(_ surface:Surface,_ name:String)->Bool {
+            var node:Int?=surface.node
+            while let id=node {
+                if nodeNames[id]==name {return true}
+                node=parents[id]
+            }
+            return false
+        }
+        if profile == .heavy {
+            guard surfaces.contains(where:{inGroup($0,"Airframe")}),surfaces.contains(where:{inGroup($0,"FlightDeck")})
+            else {return false}
+            if optics {
+                return ["Panes","Readout","Lamps","Glass","Beacon","Skin","Wing"].allSatisfy { key in
+                    surfaces.contains { surface in
+                        surface.materialName==key && surface.airbusGroup != 0 &&
+                        (key != "Panes" || surface.optics.airbusPanes) && (key != "Readout" || surface.optics.airbusReadout)
+                    }
+                }
+            }
+            return true
+        }
+        return surfaces.contains {inGroup($0,"Fuselage_Body")}
+    }
+
     private func rigIndices(_ profile:FlightAirframe)->[Int] {
         var seen=Set<String>()
         return nodeOrder.filter { index in

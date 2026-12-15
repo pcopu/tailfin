@@ -1,9 +1,9 @@
 import Foundation
 import TailfinCore
 
-struct LocalHangar {
+struct LocalHangar:Sendable {
     static let source="522c6550e0181cd64bef41434d4a724f6037a105"
-    struct Choice:Encodable {
+    struct Choice:Encodable,Sendable {
         let id:String,aircraft:FlightAirframe,finish:AircraftFinish
         let bound,unbound:[String]
         fileprivate let bytes:Int?,path:URL
@@ -25,15 +25,16 @@ struct LocalHangar {
         var cirrusBase:URL?=nil
         enum CodingKeys:String,CodingKey {case id,name,tag,profile,wingspan,cruise,choices,selected,savedFinish}
     }
-    struct Board {
+    struct Board:Sendable {
         let aircraft:AirframeMesh,choice:Choice
     }
     enum Issue:LocalizedError {
-        case directory,unavailable,integrity
+        case directory,unavailable,integrity,switchIncompatible
         var errorDescription:String? {
             switch self {
             case .directory:"Choose a regular local Hangar directory without symlinks."
             case .unavailable:"No matching local Hangar model. Prepare the paint variant or select the stock GLB explicitly."
+            case .switchIncompatible:"The local aircraft is missing original geometry, camera, controls or required optical surfaces. Current aircraft retained."
             case .integrity:"The local aircraft or paint-package manifest failed its integrity check."
             }
         }
@@ -100,6 +101,12 @@ struct LocalHangar {
                 cirrusBase:light ? root.appendingPathComponent(id,isDirectory:true).appendingPathComponent("cirrus-base.png"):nil)
         }
     }
+    func switching(to profile:FlightAirframe,id:String,optics:Bool)throws->Board {
+        let candidate=try board(profile:profile,id:id,optics:optics)
+        guard candidate.aircraft.admitsSwitch(to:profile,optics:optics) else {throw Issue.switchIncompatible}
+        return candidate
+    }
+
     func board(profile:FlightAirframe,id:String,optics:Bool=false)throws -> Board {
         guard let choice=try choices(profile).first(where:{$0.id==id}) else {throw Issue.unavailable}
         let image=try HangarFinishes.read(choice.path,cap:32*1024*1024)

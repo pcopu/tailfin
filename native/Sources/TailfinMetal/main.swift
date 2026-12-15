@@ -1,6 +1,18 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.count==6 && CommandLine.arguments[1]=="--check-hangar-switch" {
+    do {
+        let a=CommandLine.arguments
+        guard let from=FlightAirframe(rawValue:a[3]),let to=FlightAirframe(rawValue:a[4]) else {throw LocalHangar.Issue.unavailable}
+        let root=try LocalHangar(root:URL(fileURLWithPath:a[2],isDirectory:true))
+        let proof=try HangarSwitchAudit.run(root,from:from,to:to,id:a[5],optics:true)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(proof));exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--inspect-aircraft-finish" {
     struct Report:Encodable {let finish:AircraftFinish;let accents:Int?;let colors:[[Float]]?}
     do {
@@ -2397,16 +2409,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
             nz=SIMD4(Float(inv.x.z),Float(inv.y.z),Float(inv.z.z),0)
         }
     }
-    private let animatedAircraft:AirframeMesh?,airframeClip:String?
+    private var animatedAircraft:AirframeMesh?
+    private let airframeClip:String?
     private var visiblePaintModel:AirframeMesh?,sessionPaint:AircraftFinish?
     private var paintRevision=0
+    private var airframeTask:Task<Void,Never>?
     private let controlRigEnabled,materialOptics:Bool
     private struct OpticalMaterial {var emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection,trim:SIMD4<Float>}
     private var aircraftEnvironment:AircraftEnvironmentMetal.Live?
     private var aircraftMoisture:CloudMoisture?,aircraftLocalCloud=AircraftEnvironment.LocalCloud()
     private var controlsRig=AirframeControls()
     private var rigStatus=""
-    private let pilotEye:SIMD3<Double>
+    private var pilotEye:SIMD3<Double>
     private var pfdDisplay=CirrusPFDMetal(),airbusPanel=AirbusReadoutMetal(),airbusPanes=AirbusPanesMetal()
     private var aircraftBuffer: MTLBuffer?
     private var aircraftDraws=[AirframePaintMetal.Draw]()
@@ -2535,7 +2549,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var surveySubject: SurveyCamera.Subject?
     private let hud = NSTextField(labelWithString: "")
     private var flight: FixedWing
-    private let profile: FlightAirframe
+    private var profile: FlightAirframe
+    private let initialProfile:FlightAirframe
     override var acceptsFirstResponder: Bool { true }
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
@@ -2581,7 +2596,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.album=album
         self.flightSound=flightSound
         self.openingFlyby=openingFlyby
-        self.profile=profile
+        self.profile=profile;initialProfile=profile
         let mesh = terrain?.mesh
         self.mesh = mesh
         initialMesh=mesh
@@ -2969,11 +2984,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func swapLiveFinish()throws {
         guard let hangar=flightHangar,let original=animatedAircraft,let gpu=device else {throw LocalHangar.Issue.unavailable}
         let state=try flightHangarState.map(HangarFinishes.load) ?? HangarFinishes()
-        let cards=try hangar.inventory(state).filter {$0.profile==profile}
+        let cards=try hangar.inventory(state)
         let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
         let nativeDraft:(()->Void)?
         let revision=paintRevision
-        if let card=cards.first,let old=visiblePaintModel,let stamp=old.sealedPaint,let start=try? stamp.forAircraft(profile) {
+        if let card=cards.first(where:{$0.profile==profile}),let old=visiblePaintModel,let stamp=old.sealedPaint,let start=try? stamp.forAircraft(profile) {
             var stripped=AircraftFinish.Draft(sessionPaint ?? start)
             stripped.github.visible=false;stripped.x.visible=false
             let possible:Bool
@@ -3004,6 +3019,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
             } else {nativeDraft=nil}
         } else {nativeDraft=nil}
         guard let choice=LocalHangarPicker.select(cards,profile:profile,locale:locale,live:true,liveDraft:nativeDraft) else {return}
+        if choice.aircraft != profile {
+            try beginAircraftSwitch(hangar:hangar,choice:choice)
+            return
+        }
         let proposed=try hangar.board(profile:profile,id:choice.id,optics:materialOptics)
         try AirframeLiveFinish.verify(aircraft:original,variant:proposed.aircraft)
         let vertices=proposed.aircraft.vertices
@@ -3019,6 +3038,75 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // All checks, resource creation and persistence precede the single visible commit.
         aircraftBuffer=buffer;aircraftDraws=draws;visiblePaintModel=proposed.aircraft;sessionPaint=nil;paintRevision+=1
         photoStatus="\nApplied local paint · "+proposed.choice.label
+    }
+
+    private struct UploadedAirframe {
+        let board:LocalHangar.Board
+        let buffer:MTLBuffer
+        let draws:[AirframePaintMetal.Draw]
+    }
+    private func uploadAirframe(_ board:LocalHangar.Board,gpu:MTLDevice)throws->UploadedAirframe {
+        let vertices=board.aircraft.vertices
+        guard !vertices.isEmpty,let buffer=vertices.withUnsafeBytes({
+            gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+        }) else {throw AirframeMesh.Issue.limits}
+        let draws=try AirframePaintMetal.draws(gpu:gpu,model:board.aircraft,count:vertices.count,
+            generateCarrier:materialOptics && board.choice.aircraft == .heavy)
+        return UploadedAirframe(board:board,buffer:buffer,draws:draws)
+    }
+    private func persistAirframeFinish(_ board:LocalHangar.Board)throws {
+        if let store=flightHangarState {
+            var saved=try HangarFinishes.load(store)
+            try saved.saveFinish(board.choice.finish,for:board.choice.aircraft)
+            try saved.save(store)
+        }
+    }
+    private func commitAirframe(_ loaded:UploadedAirframe) {
+        let board=loaded.board,next=board.choice.aircraft
+        let point=SIMD2(flight.position.x,flight.position.z)
+        let ground=terrainCascade?.rings.flightHeight(at:point) ?? mesh?.height(at:point) ??
+            (mesh==nil ? Scene.height(point.x,point.y):nil)
+        flight=flight.reattached(next.tuning,ground:ground)
+        profile=next;animatedAircraft=board.aircraft;visiblePaintModel=board.aircraft
+        aircraftBuffer=loaded.buffer;aircraftDraws=loaded.draws;sessionPaint=nil;paintRevision+=1
+        pilotEye=board.aircraft.pilotEye ?? .zero
+        controlsRig=AirframeControls()
+        let coverage=board.aircraft.rigCoverage(next)
+        rigStatus="\nControl rig: "+String(coverage.bound.count)+" bound, "+String(coverage.absent.count)+" missing"
+        pfdDisplay=CirrusPFDMetal();airbusPanel=AirbusReadoutMetal();airbusPanes=AirbusPanesMetal()
+        // Source: keep the valid camera mode and fixed subject, reinitialize
+        // camera smoothing and offsets for the incoming aircraft.
+        camera.select(camera.mode,cockpitPitchDegrees:next.cockpitPitchDegrees)
+        exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
+        course=nil;courseStart=nil;keys.removeAll()
+        aircraftEnvironment?.suspend();aircraftLocalCloud=AircraftEnvironment.LocalCloud()
+        invalidateLayerHistory=true
+    }
+    private func beginAircraftSwitch(hangar:LocalHangar,choice:LocalHangar.Choice)throws {
+        guard airframeTask==nil,showcase==nil,airframeClip==nil,controlRigEnabled,!photographInFlight else {
+            throw LocalHangar.Issue.switchIncompatible
+        }
+        let prior=profile,revision=paintRevision,generation=resetGeneration,optics=materialOptics
+        photoStatus="\nPreparing local aircraft · current flight unchanged"
+        airframeTask=Task { [weak self] in
+            defer {self?.airframeTask=nil}
+            do {
+                let board=try await Task.detached(priority:.userInitiated) {
+                    try hangar.switching(to:choice.aircraft,id:choice.id,optics:optics)
+                }.value
+                guard let self,!Task.isCancelled,self.profile==prior,self.paintRevision==revision,
+                      self.resetGeneration==generation,!self.photographInFlight,let gpu=self.device else {return}
+                let uploaded=try self.uploadAirframe(board,gpu:gpu)
+                try self.persistAirframeFinish(board)
+                self.atlasTask?.cancel();self.atlasSequence+=1
+                self.commitAirframe(uploaded)
+                self.photoStatus="\nBoarded "+HangarFinishes.id(choice.aircraft)+" · retained current flight"
+            } catch {
+                if let self,!Task.isCancelled,self.profile==prior,self.resetGeneration==generation {
+                    self.photoStatus="\nAircraft unchanged · "+error.localizedDescription
+                }
+            }
+        }
     }
 
     /// A current-window choice is immediate. Otherwise stage only the existing local source;
@@ -3108,8 +3196,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             _=flightSound.selectStation(.off)
             _=flightSound.changeRadioVolume(0.55)
         }
-        flight=startingFlight;weather=startingWeather;daylight = .midday
-        resetGeneration+=1;atlasTask?.cancel();mesh=initialMesh;samples=initialSamples
+        flight=profile==initialProfile ? startingFlight : startingFlight.reattached(profile.tuning,preserveRPM:false)
+        weather=startingWeather;daylight = .midday
+        resetGeneration+=1;atlasTask?.cancel();airframeTask?.cancel();mesh=initialMesh;samples=initialSamples
         worldTask?.cancel()
         renderBasis=TerrainRenderBasis();geoAnchor=startingAnchor;cloudOrigin = .zero
         invalidateLayerHistory=true

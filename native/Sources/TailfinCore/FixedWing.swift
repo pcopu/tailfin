@@ -57,7 +57,7 @@ public struct FixedWing: Sendable {
     public var bank: Double { lateral.bankRight }
     private var heading: Double
     public private(set) var route: ScenicRoute?
-    public let tuning: FixedWingTuning
+    public private(set) var tuning: FixedWingTuning
 
     public init(tuning: FixedWingTuning, position: SIMD3<Double>, yaw: Double, altitude: Double, autopilot: Bool = true) {
         self.position = position
@@ -69,6 +69,21 @@ public struct FixedWing: Sendable {
         selectedAltitude = Altitude.target(selected: altitude, terrainPeak: 0).selected
         effectiveAltitude = selectedAltitude
         syncVelocity()
+    }
+
+    /// The upstream replacement solver copies the active pose and controls,
+    /// then rebuilds its cruise propulsion and resets transient lateral controls.
+    public func reattached(_ next:FixedWingTuning,ground:Double?=nil,preserveRPM:Bool=true)->Self {
+        var candidate=self
+        candidate.tuning=next
+        let track=velocity.x != 0 || velocity.z != 0 ? atan2(-velocity.x,-velocity.z):yaw
+        candidate.lateral.reset(trackYaw:track,bankRight:bank)
+        candidate.engine=Propulsion(cruise:next.propulsion)
+        if preserveRPM {candidate.engine.carryRPM(engine.rpm)}
+        if let ground,ground.isFinite {candidate.groundHeight=max(0,ground)}
+        candidate.loadFactor=Propulsion.bankLoadFactor(bank)
+        candidate.syncVelocity()
+        return candidate
     }
 
     /// The upstream active actor translates without changing kinematics and

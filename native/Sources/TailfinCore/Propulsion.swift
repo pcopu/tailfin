@@ -52,6 +52,7 @@ public struct Propulsion: Sendable {
         throttle = p.trim ?? Self.clamp(Self.curve(p, p.clean.cruise, p.clean.min, p.clean.max), 0.24, 1)
         rpm = p.rpm.initial
     }
+    mutating func carryRPM(_ value:Double) {rpm=value}
     public static func bankLoadFactor(_ bank: Double) -> Double { 1 / max(0.55, cos(bank)) }
 
     @discardableResult
