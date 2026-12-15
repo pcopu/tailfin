@@ -7,6 +7,7 @@ struct FlightCapture: Sendable {
     let hdr, fallback, cloudy: Bool
     let draws: Int
     let modelDigest: String?
+    let paint: LocalAirlinerPaint.Evidence?
     let rig, optics: Bool
     let snapshot: SurfaceStream.Snapshot?
     let blending, cockpit: Bool
@@ -48,6 +49,7 @@ struct FlightCapture: Sendable {
             let loadedAirframe: Bool
             let airframeSHA256: String?
             let airframeDraws: Int
+            let paint: LocalAirlinerPaint.Evidence?
             let rig, optics, pairedSurface, blending, cockpit: Bool
             let surface: Surface?
             let eye, forward, up: SIMD3<Float>
@@ -62,6 +64,7 @@ struct FlightCapture: Sendable {
             cloudField: cloudy ? (hdr ? "original" : "legacy") : "none",
             fallback: fallback, airframe: photo.frame.aircraft,
             loadedAirframe: model != nil, airframeSHA256: model, airframeDraws: draws,
+            paint: model == nil || cockpit ? nil : paint,
             rig: model != nil && rig, optics: model != nil && optics,
             pairedSurface: snapshot != nil, blending: blending, cockpit: cockpit,
             surface: snapshot.map(Surface.init),

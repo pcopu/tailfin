@@ -4,6 +4,9 @@ import TailfinCore
 struct LocalSponsorArt {
     let github,x:[SponsorPath.Segment]?
     init() {github=nil;x=nil}
+    init(github:[SponsorPath.Segment]?,x:[SponsorPath.Segment]?) {
+        self.github=github;self.x=x
+    }
     init(_ aircraft:URL) {
         func read(_ service:SponsorPaint.Service)->[SponsorPath.Segment]? {
             let path=aircraft.appendingPathComponent(service.rawValue+"-mark.path")

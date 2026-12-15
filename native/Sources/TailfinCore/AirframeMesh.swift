@@ -65,6 +65,8 @@ public struct AirframeMesh: Sendable {
     public let vertices:[Vertex]
     public let paints:[Paint]
     public let appliedFinishAccents:Int
+    /// Unbaked UV0 maps admitted for explicit native painting only.
+    public let airlinerMaps:[Int:String]
     public let surfaces:[Surface]
     public let clips:[Clip]
     public let pilotEye:SIMD3<Double>?
@@ -213,7 +215,7 @@ public struct AirframeMesh: Sendable {
         }
     }
 
-    public static func read(file:URL,finish:AircraftFinish?=nil,optics:Bool=false)throws -> AirframeMesh {
+    public static func read(file:URL,finish:AircraftFinish?=nil,optics:Bool=false,paintAirliner:Bool=false)throws -> AirframeMesh {
         guard file.isFileURL else {throw Issue.format}
         let props=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard props.isRegularFile==true,props.isSymbolicLink != true,
@@ -222,10 +224,10 @@ public struct AirframeMesh: Sendable {
         defer {try? f.close()}
         let bytes=try f.read(upToCount:size+1) ?? Data()
         guard bytes.count==size else {throw Issue.format}
-        return try AirframeMesh(data:bytes,finish:finish,optics:optics)
+        return try AirframeMesh(data:bytes,finish:finish,optics:optics,paintAirliner:paintAirliner)
     }
 
-    public init(data: Data,finish:AircraftFinish?=nil,optics:Bool=false) throws {
+    public init(data: Data,finish:AircraftFinish?=nil,optics:Bool=false,paintAirliner:Bool=false) throws {
         guard data.count >= 28, data.count <= 32*1024*1024 else { throw Issue.limits }
         sourceSHA256=LocalDigest.sha256(data)
         let data=Array(data)
@@ -269,6 +271,11 @@ public struct AirframeMesh: Sendable {
             let p=s.start+s.stride*i
             return SIMD3(Double(Float(bitPattern:word(p))),Double(Float(bitPattern:word(p+4))),
                          Double(Float(bitPattern:word(p+8))))
+        }
+        let namedMaps:Set<String>=["Skin","Wing","Fin"]
+        var dynamicMaps=[Int:String](),accents=Set<String>()
+        if paintAirliner,(!optics || finish?.paintAirframe != .heavy || sealedPaint != nil) {
+            throw AirframeLiveFinish.Issue.material
         }
         var paints=[Paint](),surfaces=[Surface](),paintIndices=[Int:Int](),paintBytes=0,finishAccents=0
         func texture(_ id:Int)throws -> Int {
@@ -332,7 +339,12 @@ public struct AirframeMesh: Sendable {
                     let factor=material?.pbrMetallicRoughness?.baseColorFactor ?? [1,1,1,1]
                     guard factor.count==4,factor.allSatisfy({(0...1).contains($0)}) else {throw Issue.geometry}
                     let color:SIMD4<Float>
-                    if let tint=finish?.accent(material?.name) {
+                    let liveMap=paintAirliner && namedMaps.contains(material?.name ?? "")
+                    if liveMap {
+                        // The source bindPaint replaces the material factor with white.
+                        color=SIMD4(repeating:1)
+                    } else if let tint=finish?.accent(material?.name) {
+                        if paintAirliner,let name=material?.name {accents.insert(name)}
                         color=SIMD4(tint,factor[3]);finishAccents+=1
                     } else {color=SIMD4(factor[0],factor[1],factor[2],factor[3])}
                     let groups=Set((ancestors+[i]).compactMap { d.nodes[$0].name }.filter { $0=="Airframe" || $0=="FlightDeck" })
@@ -365,7 +377,12 @@ public struct AirframeMesh: Sendable {
                         guard slice.count==positions.count else {throw Issue.geometry}
                         uv=slice;imageIndex=try texture(info.index)
                     }
-                    if (pfd || mfd || readout || panes || airbusSpecial == .plate),uv==nil,let index=part.attributes["TEXCOORD_0"] {
+                    if liveMap,let name=material?.name {
+                        guard airbusGroup==1,alpha=="OPAQUE",paint==nil,imageIndex==nil,
+                              part.attributes["TEXCOORD_0"] != nil,count>0,dynamicMaps.count<256 else {throw AirframeLiveFinish.Issue.material}
+                        dynamicMaps[surfaces.count]=name
+                    }
+                    if (liveMap || pfd || mfd || readout || panes || airbusSpecial == .plate),uv==nil,let index=part.attributes["TEXCOORD_0"] {
                         let t=try at(d.accessors,index)
                         let slice=try access(index,type:"VEC2",dimensions:2,kinds:[5121,5123,5126],normalized:t.componentType != 5126)
                         guard slice.count==positions.count else {throw Issue.geometry}
@@ -514,6 +531,10 @@ public struct AirframeMesh: Sendable {
         }
         for i in root.nodes { try visit(i,[],[]) }
         guard !out.isEmpty else { throw Issue.geometry }
+        if paintAirliner,Set(dynamicMaps.values) != namedMaps || accents != ["Nacelle","Gold"] {
+            throw AirframeLiveFinish.Issue.material
+        }
+        self.airlinerMaps=dynamicMaps
         let identity=try Transform(Document.Node(name:nil,extras:nil,mesh:nil,children:nil,translation:nil,rotation:nil,scale:nil,matrix:nil,skin:nil))
         var parsed=[Clip](),known=Set<String>(),totalKeys=0
         func clip(_ spec:Document.Animation,_ index:Int)throws -> Clip {

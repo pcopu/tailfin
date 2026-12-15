@@ -11,6 +11,7 @@ struct FramedCapture {
     let frame: FlightPlaceCode.Frame
     let view: PreparedFlyby
     let model: AirframeMesh
+    let paint: LocalAirlinerPaint?
     let pair: SurfaceStream.Snapshot
     let albumFolder: URL
     let ocean, classifiedWater: Bool
@@ -22,7 +23,7 @@ struct FramedCapture {
 
     static func prepare(_ args: [String]) async throws -> Self {
         let error = Issue("Framed capture requires local surface, Flyby, model with rig and optics, experimental HDR and a new or empty album.")
-        guard args.count == 16 || args.count == 18 else { throw error }
+        guard [16,18,20].contains(args.count) else { throw error }
         var fields: [String:String] = [:]
         for i in stride(from: 0, to: args.count, by: 2) {
             guard fields[args[i]] == nil, !args[i+1].isEmpty else { throw error }
@@ -30,7 +31,8 @@ struct FramedCapture {
         }
         let extra = Set(fields.keys).subtracting(expected)
         guard expected.isSubset(of: fields.keys),
-              extra.isEmpty || (extra == ["--ocean-surface"] && fields["--ocean-surface"] == "experimental"),
+              extra.isSubset(of: ["--ocean-surface","--airliner-paint"]),
+              fields["--ocean-surface"] == nil || fields["--ocean-surface"] == "experimental",
               fields["--capture-framed-once"] == "enabled", fields["--renderer"] == "experimental-hdr",
               fields["--airframe-rig"] == "enabled", fields["--airframe-optics"] == "experimental",
               let code = fields["--framed-flyby"], let frame = FlightPlaceCode.decodeFrame(code),
@@ -53,24 +55,34 @@ struct FramedCapture {
               detailed.status == .detail, detailed.surface.level == expectedLevel,
               let ground = detailed.surface.mesh.height(at: SIMD2(flight.position.x,flight.position.z)),
               flight.position.y >= ground + 65 else { throw Issue("A complete local detail pair and clear launch position are required.") }
-        let mesh = try AirframeMesh.read(file: URL(fileURLWithPath: modelFile), optics: true)
+        let mesh: AirframeMesh, paint: LocalAirlinerPaint?
+        let file = URL(fileURLWithPath: modelFile)
+        if let folder = fields["--airliner-paint"] {
+            guard frame.airframe == .heavy else {throw AirframeLiveFinish.Issue.material}
+            let painted = try LocalAirlinerPaint.load(URL(fileURLWithPath: folder, isDirectory: true), file: file)
+            mesh = painted.0; paint = painted.1
+        } else {
+            mesh = try AirframeMesh.read(file: file, optics: true)
+            paint = nil
+        }
         guard mesh.admitsSwitch(to: frame.airframe, optics: true) else {
             throw Issue("The supplied rig, optics or aircraft do not match the Flyby.")
         }
-        return FramedCapture(frame: frame, view: flight, model: mesh, pair: detailed.surface,
-                             albumFolder: folder, ocean: !extra.isEmpty, classifiedWater: input.hasWaterCoverage)
+        return FramedCapture(frame: frame, view: flight, model: mesh, paint: paint, pair: detailed.surface,
+                             albumFolder: folder, ocean: fields["--ocean-surface"] != nil, classifiedWater: input.hasWaterCoverage)
     }
 
     struct Report: Encodable {
         let rendered = false
         let airframeSHA256: String
         let bindings: Int
+        let paint: LocalAirlinerPaint.Evidence?
         let surface: FlightCapture.Surface
         let flyby: PreparedFlyby.Report
     }
 
     var report: Report {
         Report(airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
-               surface: .init(pair), flyby: view.report(frame))
+               paint: paint?.evidence, surface: .init(pair), flyby: view.report(frame))
     }
 }

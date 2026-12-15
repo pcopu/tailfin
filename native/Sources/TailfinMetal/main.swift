@@ -2748,6 +2748,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     // temporal history; the shutter frame itself is proved by FlightPhotoMetal.
     private var framedWarmup:Int?
     private var framedWaterCoverage=false
+    private let paintedAirliner:LocalAirlinerPaint.Evidence?
     fileprivate func beginFramedCapture(classifiedWater:Bool) throws {
         guard hdrPolicy.enabled,openingFlyby != nil,album != nil,surface != nil,
               controlRigEnabled,materialOptics,animatedAircraft != nil else {
@@ -2784,7 +2785,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil) throws {
+        paintedAirliner=airlinerPaint?.evidence
         self.rollingAtlasSource=rollingAtlasSource;self.rollingPackedDEM=rollingPackedDEM
         directedAncillary=startingAncillary
         self.startingAtlas=startingAtlas;self.rollingAtlas=startingAtlas
@@ -2922,6 +2924,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             guard aircraftBuffer != nil else { throw NSError(domain:"TailfinMetal",code:5) }
             aircraftDraws=try AirframePaintMetal.draws(gpu:gpu,model:aircraft,count:vertices.count,plate:airbusPlate,generateCarrier:materialOptics && profile == .heavy)
+            if let airlinerPaint {
+                guard let aircraft,profile == .heavy,controlRig,materialOptics else {throw AirframeLiveFinish.Issue.material}
+                aircraftDraws=try AirframePaintMetal.unbaked(gpu:gpu,model:aircraft,paint:airlinerPaint,current:aircraftDraws)
+            }
             // A Hangar switch from an opaque Airbus to a Cirrus must not leave
             // the replacement model without a transparent canopy/prop pipeline.
             if materialOptics || controlRig || aircraftDraws.contains(where: {$0.decal || $0.airbusBlend || $0.optics.prop != .none || $0.optics.canopy}) {
@@ -4608,7 +4614,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             do {
                 let capture=FlightCapture(hdr:!useLegacy,fallback:useLegacy && hdrRequested,
                     cloudy:useLegacy ? visible.clouds : renderedClouds,draws:encodedDraws,
-                    modelDigest:visiblePaintModel?.sourceSHA256,rig:controlRigEnabled && animated != nil,
+                    modelDigest:visiblePaintModel?.sourceSHA256,paint:paintedAirliner,rig:controlRigEnabled && animated != nil,
                     optics:materialOptics,snapshot:encodedSurface,blending:blend != nil,cockpit:cockpit,
                     eye:eye,forward:forward,up:up,fov:Double(fov))
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
@@ -4718,6 +4724,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var launchAtlas:LocalAtlas?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var airframeURL:URL?,finishURL:URL?,airbusPlate:URL?
+            var paintDirectory:URL?,airlinerPaint:LocalAirlinerPaint?
             var flybyShareBase:String?
             var hangarURL:URL?,hangarState:URL?,hangarChoice:LocalHangar.Choice?
             var profile: FlightAirframe?
@@ -4860,6 +4867,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     controlRig=true
                 case "--airframe-clip" where airframeClip == nil:
                     airframeClip=args[i+1]
+                case "--airliner-paint" where paintDirectory == nil:
+                    paintDirectory=url
                 case "--aircraft-finish" where finishURL == nil:
                     finishURL=url
                 case "--a350-plate" where airbusPlate == nil:
@@ -4868,6 +4877,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     airframeURL=url
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
+            }
+            if paintDirectory != nil && (airframeURL==nil || hangarURL != nil || finishURL != nil || !materialOptics || !controlRig) {
+                throw AirframeLiveFinish.Issue.material
             }
             if let hangarURL {
                 guard hubRoot==nil,airframeURL==nil,finishURL==nil,photoID==nil else {throw LocalHangar.Issue.unavailable}
@@ -5044,7 +5056,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 originalClouds=true
             }
             let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory,internetRadio:internetRadio) : nil
-            if let airframeURL {
+            if let paintDirectory,let airframeURL {
+                guard profile == .heavy else {throw AirframeLiveFinish.Issue.material}
+                let painted=try LocalAirlinerPaint.load(paintDirectory,file:airframeURL)
+                aircraft=painted.0;airlinerPaint=painted.1
+            } else if let airframeURL {
                 let finish=try finishURL.map {try AircraftFinish.read($0,aircraft:profile ?? .light)}
                 aircraft=try AirframeMesh.read(file:airframeURL,finish:finish,optics:materialOptics)
                 if finish != nil,aircraft?.appliedFinishAccents==0 {throw AircraftFinish.Issue.unbound}
@@ -5109,7 +5125,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint)
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let initialAtlasLabel {view.setInitialLocation(initialAtlasLabel,destinationID:initialAtlasID)}
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
@@ -5163,7 +5179,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         // checked pair or shift the base-resolved landmark during warmup.
         let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:input.model,profile:input.frame.airframe,
             useOriginalClouds:true,album:album,openingFlyby:start,experimentalHDR:true,controlRig:true,
-            worldInitial:input.pair,localOcean:input.ocean,materialOptics:true)
+            worldInitial:input.pair,localOcean:input.ocean,materialOptics:true,airlinerPaint:input.paint)
         try view.beginFramedCapture(classifiedWater:input.classifiedWater)
         let win=NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),styleMask:[.titled],backing:.buffered,defer:false)
         win.title="Tailfin Metal · Framed flight"

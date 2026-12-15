@@ -13,7 +13,7 @@ On macOS with Xcode and a Metal device, run from the repository root:
 swift run --package-path native TailfinMetal
 ```
 
-A/D or left/right arrows bank; W/S, up/down arrows, or Shift/Ctrl change throttle. Q/E rudder, L level, G flaps, P autopilot, M weather, T daylight, and [/] selected altitude. 1 chase, 2 development cockpit, 3 wing, 4 air-to-air, 5 valley, 6 survey, and 7 formation. Drag to look and scroll to zoom. Space pauses, R restarts, H toggles the HUD, C toggles the key guide, Esc opens the Flight Hub, and F toggles fullscreen. The Flight Hub offers Atlas, Hangar, Flight, Conditions, Audio, Graphics, and Album where their local inputs are configured. Optional radio is described below.
+A/D or left/right arrows bank; W/S, up/down arrows, or Shift/Ctrl change throttle. Q/E rudder, L level, G flaps, P autopilot, M weather, T daylight, and [/] selected altitude. 1 chase, 2 development cockpit, 3 wing, 4 air-to-air, 5 valley, 6 survey, and 7 formation. Drag to look and scroll to zoom. Space pauses, R restarts, H toggles the HUD, C or Esc opens the Flight Hub and its keyboard guide, and F toggles fullscreen. The Flight Hub offers Atlas, Hangar, Flight, Conditions, Audio, Graphics, and Album where their local inputs are configured. Optional radio is described below.
 
 Run `swift run --package-path native TailfinMetal --list-destinations` to list the Swiss Alps, Norway Fjords and SF Bay local terrain presets. Swiss starts at Brienz; the HUD gives the active leg, distance and bearing. Toggle autopilot back on to rejoin the route using the original distance-and-heading selection. Reset returns to the original spawn and terrain window. The portable replay matches all 32,768 manual key combinations and the original Swiss tour through all eight waypoints over a 24,000-step synthetic-terrain flight (including manual flight and re-engagement; max trajectory difference 3.64e-12 m). AppKit input and rendering still need an Apple-native run.
 The developing Metal view uses an original procedural landscape and adjustable
@@ -21,8 +21,8 @@ haze and a developmental 16-step volumetric cloud pass. It is not Tailfin's stre
 for the original heavy-cruise dynamics, exterior camera scaling, cabin window
 and cockpit framing. `--aircraft light` explicitly selects the default.
 These flags select the flight profile and a simple original preview silhouette.
-The app does not bundle the original aircraft models. The app has not yet
-been compiled against the Apple SDK or exercised on an Apple GPU.
+The app does not bundle the original aircraft models. For the actual offline aircraft, paired scenery and HDR setup see [acceptance](ACCEPTANCE.md).
+Apple SDK and GPU verification is revision-specific; a prior smoke run is not evidence for this revision.
 
 To try the original density graph on Apple Metal, using the same simplified
 lighting and integrator, build the opt-in preview in release mode:
@@ -31,8 +31,7 @@ lighting and integrator, build the opt-in preview in release mode:
 swift run -c release --package-path native TailfinMetal --cloud-field original
 ```
 
-Default launch retains the existing development clouds. Neither path has been
-run on Apple hardware for this port.
+Default launch retains the existing development clouds. The current revision needs the Apple checks described below.
 
 ## Offline flight library
 
@@ -323,6 +322,39 @@ To open a specific photo rather than the latest, use `--album DIRECTORY --revisi
 ### Framed Flyby codes (local terrain)
 
 Use `--terrain-stream DIRECTORY --framed-flyby 'CODE_OR_LINK'` to restore aircraft, initial position/heading and altitude (subject to ground clearance), weather, coverage, sun angles, shot, orbit and optional survey target. The local terrain pack must cover the launch point and provide ground at the subject unless the code specifies its elevation. This uses the original density field; it does not open the link or download terrain. `--check-framed-flyby DIRECTORY 'CODE_OR_LINK'` returns the prepared pose, subject and canonical re-export without a window. The Dot test uses the exact upstream Lofoten example in [sharing.md](../docs/sharing.md) with synthetic local elevations. The original three-second live visual acceptance has not been run on Apple hardware.
+
+**Fly the Lofoten pilot (macOS, offline).** Build the debug executable with
+`swift build --package-path native --product TailfinMetal`. Set `WORLD` to your
+[paired pilot](LOFOTEN-SURFACE.md), `MODEL` to the authorized decoded A350, and
+`ALBUM` to a separate private photo directory. To start in the original
+formation view and then take over the controls, run from the repo root:
+
+```sh
+code=$(grep '^tf:version=1;lat=67[.]98178;' docs/sharing.md)
+native/.build/debug/TailfinMetal --framed-flyby "$code" \
+  --world-surface "$WORLD" --airframe "$MODEL" --airframe-rig enabled \
+  --airframe-optics experimental --renderer experimental-hdr \
+  --ocean-surface experimental --album "$ALBUM"
+```
+
+**Optional native paint for a raw A350.** Add `--airliner-paint "$DIR"`
+to this interactive launch or the frozen launch below. The directory must
+contain a valid `finish.json`; this example deliberately disables sponsor
+art and does not reproduce the factory markings:
+
+```json
+{"livery":"midnight","airline":{"visible":true,"text":"TAILFIN"},"github":{"visible":false,"text":"pilot"},"x":{"visible":false,"text":"pilot"}}
+```
+
+All four keys are required. For visible sponsor marks add the corresponding
+authorized `github-mark.path` or `x-mark.path` in the same directory. The
+native path rejects missing or altered requested art, incomplete paint UVs,
+pre-baked models, or conflicting finish/Hangar flags. It uses the supplied
+model's existing UVs and geometry, with one native map for each of Skin,
+Wing and Fin plus separate Nacelle and Gold colors. No source GLB is
+modified. Exterior photo receipts identify the finish and any requested
+sponsor files by SHA-256, separately from the geometry file. The preflight
+checks bindings, not the Apple texture upload or visible result.
 
 **One reproducible live-renderer still (macOS, offline).** Use a local
 paired world with complete base and detail, a matching authorized rigged GLB

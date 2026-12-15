@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import ImageIO
 import MetalKit
 import TailfinCore
@@ -13,14 +14,14 @@ import UniformTypeIdentifiers
         }
         let start,count:Int
         let decal:Bool
-        let texture:MTLTexture
-        let sampler:MTLSamplerState
+        var texture:MTLTexture
+        var sampler:MTLSamplerState
         let emissionMap:MTLTexture
         let emissionSampler:MTLSamplerState
         let optics:AirframeOptics.Binding
         let center:SIMD3<Float>
         /// texture-present and cutoff (negative means opaque).
-        let options:SIMD2<Float>
+        var options:SIMD2<Float>
         var data:DataMaps?=nil
         var cockpit:AirframeMesh.CockpitSurface?=nil
         var airbusGroup=0,airbusCoating=0
@@ -28,6 +29,35 @@ import UniformTypeIdentifiers
         var airbusBlend=false
         var airbusRoughness:Float=1,airbusMetalness:Float=1
         var cirrusLayer:Int=0
+    }
+
+    /// The raw model has no texture or sampler per role. Allocate each
+    /// sRGB map once at flight admission; animated draws reuse that map.
+    static func unbaked(gpu:MTLDevice,model:AirframeMesh,paint:LocalAirlinerPaint,current:[Draw])throws->[Draw] {
+        guard current.count==model.surfaces.count,Set(model.airlinerMaps.values)==["Skin","Wing","Fin"],
+              let scheme=AircraftFinish.Scheme(rawValue:paint.finish.livery) else {throw AirframeLiveFinish.Issue.material}
+        let d=MTLSamplerDescriptor()
+        d.minFilter = .linear;d.magFilter = .linear;d.mipFilter = .linear;d.maxAnisotropy=16
+        guard let sampler=gpu.makeSamplerState(descriptor:d) else {throw AirframeMesh.Issue.format}
+        let loader=MTKTextureLoader(device:gpu)
+        var result=current
+        for role in ["Skin","Wing","Fin"] {
+            let image:NSImage?
+            switch role {
+            case "Skin": image=AirlinerWingPreview.body(paint.finish,art:paint.art)
+            case "Wing": image=AirlinerWingPreview.raster(scheme)
+            default: image=AirlinerWingPreview.fin(paint.finish)
+            }
+            guard let cg=image?.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                  cg.width==(role=="Skin" ? 4096:2048),cg.height==1024 else {throw AirframeLiveFinish.Issue.material}
+            let map=try loader.newTexture(cgImage:cg,options:[.SRGB:true,.origin:MTKTextureLoader.Origin.topLeft.rawValue,
+                                                               .generateMipmaps:true])
+            for (index,name) in model.airlinerMaps where name==role {
+                guard result[index].options.x==0,result[index].airbusGroup==1 else {throw AirframeLiveFinish.Issue.material}
+                result[index].texture=map;result[index].sampler=sampler;result[index].options.x=1
+            }
+        }
+        return result
     }
 
     static func generated(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,art:LocalSponsorArt,current:[Draw])throws->[Draw] {
