@@ -1,6 +1,15 @@
 import Foundation
 import TailfinCore
 
+if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-offline-library" {
+    do {
+        let library=try OfflineFlightLibrary(root:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(library.report));exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--flyby-caption" {
     do {
         let a=CommandLine.arguments
@@ -4431,7 +4440,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private func openFlightWindow() async {
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
-            let args = Array(CommandLine.arguments.dropFirst())
+            let supplied = Array(CommandLine.arguments.dropFirst())
+            let args:[String]
+            if supplied.contains("--offline-library") {
+                guard supplied.count==2,supplied.first=="--offline-library" else {throw OfflineFlightLibrary.Issue.directory}
+                args=try OfflineFlightLibrary(root:URL(fileURLWithPath:supplied[1],isDirectory:true)).arguments
+            } else {args=supplied}
             if ["--record-showcase-experimental","--record-showcase-director-experimental"].contains(args.first ?? "") {
                 try await openShowcase(args,gpu:gpu)
                 return

@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,readdirSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const binary='native/.build/debug/TailfinMetal';
+const root=mkdtempSync(join(tmpdir(),'tailfin-offline-library-'));
+try {
+ const library=join(root,'private sample'),world=join(library,'world');
+ mkdirSync(world,{recursive:true});
+ const test=path=>spawnSync(binary,['--check-offline-library',path],{encoding:'utf8'});
+ const check=path=>JSON.parse(execFileSync(binary,['--check-offline-library',path],{encoding:'utf8'}));
+ assert.equal(test(library).status,1);
+ writeFileSync(join(world,'surface.json'),'{}');
+ assert.deepEqual(check(library),{world:true,atlas:false,hangar:false,album:false,preferences:false});
+ for(const name of ['hangar','album','state'])mkdirSync(join(library,name));
+ writeFileSync(join(library,'atlas.json'),'{}');
+ writeFileSync(join(library,'ignored.json'),'{"provider":"https://example.invalid","token":"fictional-not-used"}');
+ assert.deepEqual(check(library),{world:true,atlas:true,hangar:true,album:true,preferences:true});
+ assert.deepEqual(readdirSync(join(library,'state')),[]);
+ assert(!test(library).stdout.includes(root));
+ const target=join(root,'outside.json');writeFileSync(target,'{}');
+ symlinkSync(target,join(library,'state','handling.json'));
+ assert.equal(test(library).status,1);
+ rmSync(join(library,'state','handling.json'));
+ symlinkSync(join(root,'missing.json'),join(library,'state','handling.json'));
+ assert.equal(test(library).status,1);
+ rmSync(join(library,'state','handling.json'));
+ rmSync(join(library,'atlas.json'));mkdirSync(join(library,'atlas.json'));
+ assert.equal(test(library).status,1);
+ rmSync(join(library,'atlas.json'),{recursive:true});
+ symlinkSync(library,join(root,'alias'));
+ assert.equal(test(join(root,'alias')).status,1);
+ assert.deepEqual(readdirSync(join(library,'state')),[]);
+ console.log('Offline library CLI verified minimal/complete layout, read-only state, path privacy, and unsafe layout refusal.');
+}finally{rmSync(root,{recursive:true,force:true});}

@@ -34,6 +34,35 @@ swift run -c release --package-path native TailfinMetal --cloud-field original
 Default launch retains the existing development clouds. Neither path has been
 run on Apple hardware for this port.
 
+## Offline flight library
+
+If you use local scenery, Atlas, aircraft and the album together, group them
+under one explicitly selected directory instead of passing each path:
+
+```text
+My Flights/
+  world/surface.json and its authorized local DEM/imagery
+  atlas.json       optional exported Atlas catalog
+  hangar/          optional compatible, locally supplied aircraft
+  album/           optional existing album folder
+  state/           optional preferences folder
+```
+
+```sh
+swift run --package-path native TailfinMetal --check-offline-library "/absolute/path/My Flights"
+swift run --package-path native TailfinMetal --offline-library "/absolute/path/My Flights"
+```
+
+The first command only checks the directory layout and reports present
+features, not scenery coverage, aircraft validity, or live readiness.
+The second uses the existing paired-world, Atlas, and Hangar checks before
+flight. With a Hangar it enables the existing local rig controls. With
+`state/`, it uses `atlas.json`, `hangar.json`, and `handling.json` inside
+that folder as applicable. Omitting it avoids persisting those settings.
+Use a canonical path with no symlinks. This shorthand cannot be mixed with
+other launch options; use the individual switches for experimental paths.
+No assets are bundled or fetched and no provider configuration is read.
+
 ## Verified in the cloud
 
 Run `node native/scripts/replay-parity.mjs` from the repository root to
