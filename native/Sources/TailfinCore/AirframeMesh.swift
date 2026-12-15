@@ -31,7 +31,7 @@ public struct AirframeMesh: Sendable {
         public let airbusCoating:Int
         public let airbusSpecial:AirframeOptics.AirbusSpecial
         public let airbusBlend,airbusCarrier:Bool
-        public let airbusRoughness:Float
+        public let airbusRoughness,airbusMetalness:Float
         public let cirrusLayer:Int
         let node:Int
         let material:Int?
@@ -438,9 +438,11 @@ public struct AirframeMesh: Sendable {
                     guard surfaces.count<4096 else {throw Issue.limits}
                     let airbusCoating=airbusGroup==2 && m.primitives.count==1 ? AirframeOptics.airbusCoating(material?.name):0
                     let airbusRoughness=material?.pbrMetallicRoughness?.roughnessFactor ?? 1
-                    guard airbusCoating==0 || (0...1).contains(airbusRoughness) else {throw Issue.geometry}
+                    let airbusMetalness=material?.pbrMetallicRoughness?.metallicFactor ?? 1
+                    guard airbusCoating==0 || (0...1).contains(airbusRoughness),
+                          airbusSpecial.wetRoughness(0)==nil || (0...1).contains(airbusMetalness) else {throw Issue.geometry}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
-                                            optics:binding,maps:maps,cockpit:cockpit,airbusGroup:airbusGroup,airbusCoating:airbusCoating,airbusSpecial:airbusSpecial,airbusBlend:airbusBlend,airbusCarrier:airbusSpecial == .plate && imageIndex==nil && uv != nil,airbusRoughness:airbusRoughness,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
+                                            optics:binding,maps:maps,cockpit:cockpit,airbusGroup:airbusGroup,airbusCoating:airbusCoating,airbusSpecial:airbusSpecial,airbusBlend:airbusBlend,airbusCarrier:airbusSpecial == .plate && imageIndex==nil && uv != nil,airbusRoughness:airbusRoughness,airbusMetalness:airbusMetalness,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
                     let authoredTangent:Slice?
                     if cockpit?.role == .metal,let id=part.attributes["TANGENT"] {
                         let accessor=try access(id,type:"VEC4",dimensions:4,kinds:[5126])

@@ -26,7 +26,7 @@ import UniformTypeIdentifiers
         var airbusGroup=0,airbusCoating=0
         var airbusSpecial:AirframeOptics.AirbusSpecial = .none
         var airbusBlend=false
-        var airbusRoughness:Float=1
+        var airbusRoughness:Float=1,airbusMetalness:Float=1
         var cirrusLayer:Int=0
     }
 
@@ -54,7 +54,7 @@ import UniformTypeIdentifiers
             }
             result[slot.surface]=Draw(start:baseline.start,count:baseline.count,decal:baseline.decal,texture:tex,
                 sampler:baseline.sampler,emissionMap:baseline.emissionMap,emissionSampler:baseline.emissionSampler,
-                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data,cockpit:baseline.cockpit,airbusGroup:baseline.airbusGroup,airbusCoating:baseline.airbusCoating,airbusSpecial:baseline.airbusSpecial,airbusBlend:baseline.airbusBlend,airbusRoughness:baseline.airbusRoughness,cirrusLayer:baseline.cirrusLayer)
+                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data,cockpit:baseline.cockpit,airbusGroup:baseline.airbusGroup,airbusCoating:baseline.airbusCoating,airbusSpecial:baseline.airbusSpecial,airbusBlend:baseline.airbusBlend,airbusRoughness:baseline.airbusRoughness,airbusMetalness:baseline.airbusMetalness,cirrusLayer:baseline.cirrusLayer)
         }
         return result
     }
@@ -93,7 +93,7 @@ import UniformTypeIdentifiers
                 maps[key]=tex
             }
             result[slot.surface]=Draw(start:old.start,count:old.count,decal:old.decal,texture:tex,sampler:old.sampler,
-                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data,cockpit:old.cockpit,airbusGroup:old.airbusGroup,airbusCoating:old.airbusCoating,airbusSpecial:old.airbusSpecial,airbusBlend:old.airbusBlend,airbusRoughness:old.airbusRoughness,cirrusLayer:old.cirrusLayer)
+                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data,cockpit:old.cockpit,airbusGroup:old.airbusGroup,airbusCoating:old.airbusCoating,airbusSpecial:old.airbusSpecial,airbusBlend:old.airbusBlend,airbusRoughness:old.airbusRoughness,airbusMetalness:old.airbusMetalness,cirrusLayer:old.cirrusLayer)
         }
         return result
     }
@@ -198,7 +198,7 @@ import UniformTypeIdentifiers
             }
             return Draw(start:surface.start,count:surface.count,decal:surface.decal,texture:selected?.0 ?? white,sampler:selected?.1 ?? whiteSampler,
                         emissionMap:emission?.0 ?? white,emissionSampler:emission?.1 ?? whiteSampler,optics:surface.optics,center:center,
-                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data,cockpit:surface.cockpit,airbusGroup:surface.airbusGroup,airbusCoating:surface.airbusCoating,airbusSpecial:surface.airbusSpecial,airbusBlend:surface.airbusBlend,airbusRoughness:surface.airbusRoughness,cirrusLayer:surface.cirrusLayer)
+                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data,cockpit:surface.cockpit,airbusGroup:surface.airbusGroup,airbusCoating:surface.airbusCoating,airbusSpecial:surface.airbusSpecial,airbusBlend:surface.airbusBlend,airbusRoughness:surface.airbusRoughness,airbusMetalness:surface.airbusMetalness,cirrusLayer:surface.cirrusLayer)
         }
     }
 }

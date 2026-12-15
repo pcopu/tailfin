@@ -5,12 +5,23 @@ import Foundation
 
 public enum AirframeOptics {
     public enum AirbusSpecial:Int,Codable,Sendable {
-        case none,plate,backlit,lamps,glass,skylight
+        case none,plate,backlit,lamps,glass,skylight,beacon,skin,wing
         public var doubleSided:Bool {self == .glass || self == .skylight}
-        public func glow(sun:Double,inside:Bool,base:Float)->Float {
+        public func wetRoughness(_ wet:Double)->Float? {
+            let w=min(1,max(0,wet))
+            switch self {
+            case .skin:return Float(0.255-0.092*w)
+            case .wing:return Float(0.32-0.095*w)
+            default:return nil
+            }
+        }
+        public func glow(sun:Double,inside:Bool,base:Float,elapsed:Double=0,allowFlashes:Bool=true)->Float {
             let d=AirframeOptics.smooth(sun,-5,19)
             if self == .lamps && inside {return Float(0.4+0.75*d)}
             if self == .glass && !inside {return Float((1-d)*0.69)}
+            if self == .beacon && !inside {
+                return allowFlashes && elapsed.truncatingRemainder(dividingBy:1.28)<0.105 ? 7:0.02
+            }
             return base
         }
         public var emission:SIMD3<Float>? {
@@ -33,6 +44,9 @@ public enum AirframeOptics {
         case "Lamps":return .lamps
         case "Glass":return .glass
         case "Skylight":return .skylight
+        case "Beacon" where group==1:return .beacon
+        case "Skin" where group==1:return .skin
+        case "Wing" where group==1:return .wing
         default:return .none
         }
     }

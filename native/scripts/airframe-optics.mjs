@@ -242,6 +242,12 @@ try {
    params.cameraMode='chase';upstream.update({},0,0,0);
    assert.equal(deck.visible,false);assert.equal(body.visible,true);
    assert(Math.abs(sourceMats.Glass.emissiveIntensity-row[9])<1e-7);
+   const wet=i/80,t=[0.104999,0.105,1.28,1.384999,1.385001,i*.073][i%6];
+   upstream.update({},0,t,wet);
+   assert(Math.abs(sourceMats.Beacon.emissiveIntensity-row[24])<1e-7);
+   assert(Math.abs(row[25]-.02)<1e-7);
+   assert(Math.abs(sourceMats.Skin.roughness-row[26])<1e-7);
+   assert(Math.abs(sourceMats.Wing.roughness-row[27])<1e-7);
    assert.deepEqual(row.slice(2,8),[0,1,0,0,0,1]);
    const rgb=['Backlit','Lamps','Glass','Skylight'].flatMap(role=>{
      const hex=sourceMats[role].emissive.hex??0;

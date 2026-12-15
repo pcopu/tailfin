@@ -1313,7 +1313,23 @@ if CommandLine.arguments == [CommandLine.arguments[0],"--inspect-airbus-cabin"] 
         let colors=roles.map {$0.emission ?? .zero}.flatMap {[$0.x,$0.y,$0.z]}
         let lamps=AirframeOptics.AirbusSpecial.lamps.glow(sun:Double(angle),inside:true,base:1)
         let glass=AirframeOptics.AirbusSpecial.glass.glow(sun:Double(angle),inside:false,base:1)
-        return [light.x,light.y]+visible+[lamps,glass]+colors
+        let wet=Double(angle+40)/80
+        let t:Double
+        switch (angle+40)%6 {
+        case 0:t=0.104999
+        case 1:t=0.105
+        case 2:t=1.28
+        case 3:t=1.384999
+        case 4:t=1.385001
+        default:t=Double(angle+40)*0.073
+        }
+        let beacon=AirframeOptics.AirbusSpecial.beacon
+        let surface:[Float]=[Float(t),Float(wet),
+            beacon.glow(sun:0,inside:false,base:1,elapsed:t),
+            beacon.glow(sun:0,inside:false,base:1,elapsed:t,allowFlashes:false),
+            AirframeOptics.AirbusSpecial.skin.wetRoughness(wet) ?? -1,
+            AirframeOptics.AirbusSpecial.wing.wetRoughness(wet) ?? -1]
+        return [light.x,light.y]+visible+[lamps,glass]+colors+surface
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
@@ -3792,10 +3808,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let defaultGlow=display != nil ? Float(surface.optics.airbusReadout ? AirbusReadout.gain(sun:oceanElevation) : surface.optics.airbusPanes ? AirbusPanes.gain(sun:oceanElevation) : panelLight.display) : surface.optics.backlight ? Float(panelLight.backlight) :
                         (materialEffects.map {surface.optics.intensity($0)} ?? surface.optics.baseIntensity)
                     let special=originalAirbus ? surface.airbusSpecial:AirframeOptics.AirbusSpecial.none
-                    let glow=special.glow(sun:oceanElevation,inside:cockpit,base:defaultGlow)
+                    let glow=special.glow(sun:oceanElevation,inside:cockpit,base:defaultGlow,elapsed:elapsed,allowFlashes:!reducedFlashes)
                     let data=surface.data
                     let maps=data?.inputs
-                    let circuit=materialOptics && !surface.decal && prop == .none && maps != nil
+                    let wetRough=originalAirbus && !cockpit ? special.wetRoughness(style.rainWetness):nil
+                    let circuit=materialOptics && !surface.decal && prop == .none && (maps != nil || wetRough != nil)
+                    var pbr=maps?.factors(cirrus:cirrusRoot,wet:Float(style.rainWetness)) ?? .zero
+                    if let wetRough {
+                        pbr.z=wetRough
+                        if maps==nil {pbr.w=surface.airbusMetalness}
+                    }
                     let glass=cirrusRoot && surface.optics.canopy
                     let carbon=cirrusRoot && surface.cockpit?.role == .carbon
                     let cabinRole:Float
@@ -3817,7 +3839,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0),
                         cabin:SIMD4(pointLights.x,pointLights.y,
                                     deckLamp ? 2:cirrusRoot && !surface.decal && prop == .none ? 1:0,Float(deckCoating)),
-                        pbr:maps?.factors(cirrus:cirrusRoot,wet:Float(style.rainWetness)) ?? .zero,
+                        pbr:pbr,
                         slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,circuit ? 1:0),
                         env:SIMD4(admitted ? 1:0,(glass ? Float(canopy.environment):modelEnv)*environmentStrength,Float(canopy.roughness),glass ? acrylicF0:0.04),
                         coat:SIMD4(cirrusRoot && circuit && maps?.cirrusFuselage==true ? 0.8:0,
