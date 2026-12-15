@@ -7,9 +7,14 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const read = name => readFileSync(new URL('../../' + name, import.meta.url), 'utf8');
-const run = (...args) => JSON.parse(execFileSync('swift', [
-  'run', '--package-path', 'native', 'TailfinReplay', ...args
-], {cwd:root,encoding:'utf8',maxBuffer:4*1024*1024}));
+// The acceptance runner has just built both configurations with its chosen
+// worker count. A second implicit SwiftPM build can relink the full release
+// executable, invalidate that worker limit and change the binary being tested.
+const replay = (mode, args, options) => process.argv.includes('--prebuilt')
+  ? execFileSync(fileURLToPath(new URL(`../.build/${mode}/TailfinReplay`, import.meta.url)), args, options)
+  : execFileSync('swift', ['run', '-c', mode, '--package-path', 'native', 'TailfinReplay', ...args], options);
+const run = (...args) => JSON.parse(replay('debug', args,
+  {cwd:root,encoding:'utf8',maxBuffer:4*1024*1024}));
 const extract = (s,n) => {
   const m = s.match(new RegExp('export function ' + n + '\\([^]*?\\n}'));
   assert(m, 'Missing original function ' + n);
@@ -144,7 +149,7 @@ const NOISE_3D_SIZE=96,DETAIL_3D_SIZE=64,WEATHER_TEX_SIZE=256;
 const base=cloudOracle.createCloudNoise3DTexture().data;
 const map=cloudOracle.createWeatherMapTexture().bytes;
 const detail=cloudOracle.createCloudDetail3DTexture().data;
-const swiftCloud=execFileSync('swift',['run','-c','release','--package-path','native','TailfinReplay','--cloud-texture-bytes'],
+const swiftCloud=replay('release',['--cloud-texture-bytes'],
   {cwd:root,maxBuffer:8*1024*1024});
 assert.equal(swiftCloud.length,base.length+map.length+detail.length);
 assert(swiftCloud.subarray(0,base.length).equals(Buffer.from(base)));
@@ -202,7 +207,7 @@ for(const id of ids){
     fieldExpected.push(...field(vector(i*1919-34100,1700+i*937%14900,i*(-1711)+27800)).v);
   }
 }
-const fieldActual=JSON.parse(execFileSync('swift',['run','-c','release','--package-path','native','TailfinReplay','--cloud-field'],{cwd:root,encoding:'utf8'}));
+const fieldActual=JSON.parse(replay('release',['--cloud-field'],{cwd:root,encoding:'utf8'}));
 console.log(fieldExpected.length+' cloud field components, delta '+close(fieldActual,fieldExpected,1e-11));
 const rankOracle=new Function('const THREE={DataTexture:class{constructor(a){this.data=a;}}};'
   +strip(noImports(read('src/atmosphere/cloud-sampling.ts')))+';return {createCloudSamplingTexture,setCloudSubpixel}')();
@@ -272,7 +277,7 @@ for(const id of ids){
       vector(i%41/40,0.45,i%57/56,0.7)).v[0]);
   }
 }
-const actualMoisture=JSON.parse(execFileSync('swift',['run','-c','release','--package-path','native','TailfinReplay','--cloud-moisture'],{cwd:root,encoding:'utf8'}));
+const actualMoisture=JSON.parse(replay('release',['--cloud-moisture'],{cwd:root,encoding:'utf8'}));
 console.log(expectedMoisture.length+' cloud moisture/detail values, delta '+close(actualMoisture,expectedMoisture,1e-12));
 
 // Run the actual resolve graph with analytic fixture textures and controlled

@@ -86,8 +86,9 @@ def portable():
         "appkit-source": ["bash", "native/scripts/accept-flight-ui.sh"],
         **{name: [sys.executable, f"native/scripts/{name}.py"] for name in (
             "lint-metal-graph", "check-cloud-field-msl", "check-cloud-light-filter")},
+        "replay-parity": ["node", "native/scripts/replay-parity.mjs", "--prebuilt"],
         **{name: ["node", f"native/scripts/{name}.mjs"] for name in (
-            "replay-parity", "airframe-controls", "airframe-optics", "livery-glb",
+            "airframe-controls", "airframe-optics", "livery-glb",
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff",
             "flyby-local", "offline-library", "surface-stream", "lightning-shutter",
             "audio-controls", "flight-soundscape", "showcase-plan", "showcase-preflight")},
