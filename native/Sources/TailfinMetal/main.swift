@@ -1653,13 +1653,12 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-terr
     }
 }
 
-if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--check-framed-flyby" {
+if CommandLine.arguments.count==4 && ["--check-framed-flyby","--check-world-flyby"].contains(CommandLine.arguments[1]) {
     do {
         guard let frame=FlightPlaceCode.decodeFrame(CommandLine.arguments[3]) else {throw TerrainStream.Issue.configuration}
-        let input=try TerrainStreamInput.open(directory:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true),
-                                              geographicStart:SIMD2(frame.lat,frame.lon))
-        let window=try await input.stream.update(around:input.start)
-        let plan=try PreparedFlyby.make(frame,anchor:input.anchor,mesh:window.mesh)
+        let directory=URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)
+        let plan=CommandLine.arguments[1]=="--check-world-flyby" ? try await AtlasDeck.preflight(frame,surface:directory)
+            : try await AtlasDeck.preflight(frame,terrain:directory)
         FileHandle.standardOutput.write(try JSONEncoder().encode(plan.report(frame)))
         print("")
         exit(0)

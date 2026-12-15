@@ -10,6 +10,7 @@ struct LocalSurfaceInput:Sendable {
         let revision:String?
         let offlineAlternates:Bool?
         let cascadeGrid:Int?
+        let surfaceGrid:Int?
         let vectorSurfaceZoom:Int?
     }
     let anchor:GeoAnchor
@@ -44,7 +45,11 @@ struct LocalSurfaceInput:Sendable {
             let source=try LocalVectorSurface(root:root.appendingPathComponent("vectors",isDirectory:true),zoom:zoom)
             overlay={anchor,mesh,rgba in try source.paint(anchor:anchor,mesh:mesh,rgba:rgba)}
         } else {overlay=nil}
-        let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,count:allowCascade ? m.cascadeGrid ?? 129 : 129,overlay:overlay,source:{ key in
+        // Local paired imagery is sampled at the mesh vertices. Let a prepared
+        // flight keep twice as many samples per axis without changing defaults.
+        let count=allowCascade ? m.cascadeGrid ?? 129 : m.surfaceGrid ?? 129
+        guard allowCascade || count==129 || count==257 else {throw SurfaceStream.Issue.invalid}
+        let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,count:count,overlay:overlay,source:{ key in
             let slot=LocalTileDiskCache.Key(layer:key.layer == .elevation ? .dem : .satNative,
                                           z:key.address.zoom,x:key.address.x,y:key.address.y)
             if let diskCache,let slot,let data=await diskCache.get(slot),data.count==256*256*3 {return data}
