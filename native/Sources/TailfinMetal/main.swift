@@ -3246,7 +3246,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func openLiveAtlas()throws {
         guard let flightAtlas,let anchor=surfaceInput?.anchor ?? geoAnchor else {throw LocalAtlas.Issue.terrain}
         let state=try flightAtlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
-        guard let selection=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState) else {return}
+        guard let selection=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState,deployment:flybyShareBase) else {return}
         let frame:FlightPlaceCode.Frame,label:String,mode:String
         switch selection {
         case .destination(let place,let approach):
@@ -4553,7 +4553,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     selection = .destination(value,atlasMode ?? .formation)
                 } else {
                     guard atlasMode==nil else {throw LocalAtlas.Issue.invalid}
-                    guard let value=AtlasPicker.choose(atlas,state:preferences,stateFile:atlasState) else {NSApp.terminate(nil);return}
+                    guard let value=AtlasPicker.choose(atlas,state:preferences,stateFile:atlasState,deployment:flybyShareBase) else {NSApp.terminate(nil);return}
                     selection=value
                 }
                 let frame:FlightPlaceCode.Frame
