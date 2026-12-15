@@ -198,6 +198,29 @@ try {
    assert.deepEqual(a.map(v=>v.airbusGroup),[1,2,0]);
    assert.deepEqual(a.map(v=>v.airbusCoating),[0,coating,0]);
  }
+ const lampObjects=[];
+ class PointLight {constructor(color,intensity,distance){Object.assign(this,{color,intensity,distance,position:{set(){}}});lampObjects.push(this)}}
+ const a350Assemble=new Function('THREE','createAirbusDisplays','airlinerRig',a350+';return assemble;')(
+   {...three,PointLight,MathUtils:{smoothstep(x,a,b){const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}}},
+   ()=>({update(){},screen:null,readout:null}),()=>null);
+ const part=names=>({visible:true,add(){},traverse(cb){names.forEach(name=>{
+   const material=new Material({name});material.color={set(){}};material.emissive={set(){}};
+   cb(new Mesh('',material));
+ })}});
+ const body=part(['Glass','Beacon','Skin','Wing']),deck=part(['Panes','Readout','Lamps']);
+ const rootModel={getObjectByName:name=>name==='Airframe'?body:deck},params={cameraMode:'cockpit',sunElevation:0};
+ const upstream=await a350Assemble({bag:{track:v=>v},params,card:{},loadModel:async()=>({scene:rootModel})});
+ assert.deepEqual(lampObjects.map(l=>[l.color,l.distance]),[[0xabcff7,2.3],[0xffcb98,2.6]]);
+ const rows=JSON.parse(execFileSync(shell,['--inspect-airbus-cabin']));
+ for(const [i,row] of rows.entries()) {
+   params.cameraMode='cockpit';params.sunElevation=i-40;upstream.update({},0,0,0);
+   assert.equal(deck.visible,true);assert.equal(body.visible,false);
+   assert(Math.abs(lampObjects[0].intensity-row[0])<1e-7 && Math.abs(lampObjects[1].intensity-row[1])<1e-7);
+   params.cameraMode='chase';upstream.update({},0,0,0);
+   assert.equal(deck.visible,false);assert.equal(body.visible,true);
+   assert.deepEqual(row.slice(2),[0,1,0,0,0,1]);
+ }
+ assert.equal(rows.length,81);
  console.log('A350 nested Airframe/FlightDeck, all original deck coatings, same material outside its deck and unsupported names verified through actual local GLB import.');
  console.log('Five original SR22T cockpit roles, nested metric scale, three atlas slots, hull and misnamed-map rejection on actual GLB data.');
  fixture(d=>{

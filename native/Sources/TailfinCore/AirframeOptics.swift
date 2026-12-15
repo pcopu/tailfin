@@ -2,6 +2,11 @@
 import Foundation
 
 public enum AirframeOptics {
+    public static func airbusCabin(sun:Double)->SIMD2<Float> {
+        let t=min(1,max(0,(sun+5)/24))
+        let d=t*t*(3-2*t)
+        return SIMD2(Float(0.08+0.64*d),Float(0.61+0.28*d))
+    }
     public static func airbusCoating(_ material:String?)->Int {
         switch material {
         case "Seat":1
