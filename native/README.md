@@ -324,6 +324,28 @@ To open a specific photo rather than the latest, use `--album DIRECTORY --revisi
 
 Use `--terrain-stream DIRECTORY --framed-flyby 'CODE_OR_LINK'` to restore aircraft, initial position/heading and altitude (subject to ground clearance), weather, coverage, sun angles, shot, orbit and optional survey target. The local terrain pack must cover the launch point and provide ground at the subject unless the code specifies its elevation. This uses the original density field; it does not open the link or download terrain. `--check-framed-flyby DIRECTORY 'CODE_OR_LINK'` returns the prepared pose, subject and canonical re-export without a window. The Dot test uses the exact upstream Lofoten example in [sharing.md](../docs/sharing.md) with synthetic local elevations. The original three-second live visual acceptance has not been run on Apple hardware.
 
+**One reproducible live-renderer still (macOS, offline).** Use a local
+paired world with complete base and detail, a matching authorized rigged GLB
+and a new or empty private album. For the [Lofoten pilot](LOFOTEN-SURFACE.md)
+use the A350, not the Cirrus. From the repository root:
+
+```sh
+code=$(grep '^tf:version=1;lat=67[.]98178;' docs/sharing.md)
+native/.build/debug/TailfinMetal --capture-framed-once enabled \
+  --framed-flyby "$code" --world-surface "$WORLD" --airframe "$MODEL" \
+  --airframe-rig enabled --airframe-optics experimental \
+  --renderer experimental-hdr --album "$NEW_ALBUM"
+```
+
+Add `--ocean-surface experimental` for local water. Prefix the arguments with
+`--check-framed-capture` to resolve and hash the exact inputs without rendering
+or writing to the album on either host. It will report `rendered: false`.
+The actual still uses the flight renderer with input and movement frozen, the
+base-resolved subject and a sealed detail pair. Eight successful HDR warmup
+frames precede one shutter frame. Missing draws, fallback, GPU or storage
+failure, or a timeout are failures, not successful photos. A saved UUID and
+its receipt identify that frame only, not sustained flight or visual parity.
+
 On local real-world terrain, **Shift+J** copies a framed Flyby of the current flight. It includes the current conditions and the subject’s resolved elevation when available. No host is visited and the app does not send the code anywhere. The headless Lofoten fixture compares the pinned code, exact canonical re-export, and actual flight-state re-export (which adds its known subject elevation).
 
 ### Optional flight sound

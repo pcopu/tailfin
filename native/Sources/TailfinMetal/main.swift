@@ -4,6 +4,14 @@ import TailfinCore
 import FoundationNetworking
 #endif
 
+if CommandLine.arguments.dropFirst().first=="--check-framed-capture" {
+    do {
+        let input=try await FramedCapture.prepare(Array(CommandLine.arguments.dropFirst(2)))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(input.report))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-offline-library" {
     do {
         let library=try OfflineFlightLibrary(root:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
@@ -2736,6 +2744,24 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var lightningCell:LightningChannel.Cell?
     private let album:FlightAlbum?
     private var photographRequested=false,photographInFlight=false
+    // nil for interactive flight. Only completed HDR frames count toward
+    // temporal history; the shutter frame itself is proved by FlightPhotoMetal.
+    private var framedWarmup:Int?
+    private var framedWaterCoverage=false
+    fileprivate func beginFramedCapture(classifiedWater:Bool) throws {
+        guard hdrPolicy.enabled,openingFlyby != nil,album != nil,surface != nil,
+              controlRigEnabled,materialOptics,animatedAircraft != nil else {
+            throw FramedCapture.Issue("Cannot arm a complete HDR flight capture.")
+        }
+        flightPaused=true;framedWarmup=8;framedWaterCoverage=classifiedWater
+        DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self] in
+            if self?.framedWarmup != nil { self?.abortCapture("Timed out waiting for the HDR flight photo.") }
+        }
+    }
+    private func abortCapture(_ message:String) -> Never {
+        FileHandle.standardError.write(Data((message+"\n").utf8))
+        exit(1)
+    }
     private var shutter=LightningShutter()
     private var photoStatus=""
     private let startingFlight:FixedWing
@@ -3159,6 +3185,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } catch {photoStatus="\nFlight options: "+error.localizedDescription}
     }
     override func keyDown(with event: NSEvent) {
+        guard framedWarmup==nil else {return}
         guard showcase==nil else {return}
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {super.keyDown(with:event);return}
         if !event.isARepeat {
@@ -3809,6 +3836,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        if framedWarmup != nil,photographInFlight {return}
         showcaseWriter?.deadline()
         if let writer=showcaseWriter,!writer.ready {return}
         let plannedFrame=showcaseWriter?.next
@@ -3884,7 +3912,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // step an unloaded cell. A missing window cannot reset height to zero.
         let nextPoint=point+travel*max(0.1,dt)
         let waitingForTerrain=(terrainStream != nil || surfaceInput != nil || terrainCascade != nil) && mesh?.height(at:nextPoint)==nil
-        if !waitingForTerrain,showcase==nil {
+        if !waitingForTerrain,showcase==nil,framedWarmup==nil {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axes.roll,
                           rudder:axes.rudder, throttle:axes.throttle,responseScale:handling.turnResponse.scale,
                           level:axes.level,autoLevel:handling.autoLevel),
@@ -4111,7 +4139,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
             cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)),
             surface:SIMD4(surface == nil ? 0 : 1,Float(blend == nil ? 1 : SurfaceTransition.weight(time)),0,
-                          surfaceInput?.hasWaterCoverage==true ? 1:0),
+                          (framedWaterCoverage || surfaceInput?.hasWaterCoverage==true) ? 1:0),
             ocean:SIMD4(layers.terrain ? 1 : 0,layers.ocean ? 1 : 0,Float(OceanReef.wind(SIMD2(style.windX,style.windZ))),Float(style.rainWetness)),
             waterSun:SIMD4(SIMD3<Float>((oceanPalette?.sun ?? .zero)*OceanReef.sunScale(elevation:oceanElevation,styleScale:style.sunIntensityScale)),0),waterSky:SIMD4(SIMD3<Float>(oceanPalette?.mid ?? .zero),0),
             waterHorizon:SIMD4(SIMD3<Float>(oceanPalette?.horizon ?? .zero),0),waterWarm:SIMD4(SIMD3<Float>(oceanPalette?.warm ?? .zero),Float(tropical)),
@@ -4508,6 +4536,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     Task { @MainActor in
                         guard let self else {return}
                         self.hdrPolicy.finish(ticket,succeeded:ok)
+                        if let remaining=self.framedWarmup {
+                            guard ok else {self.abortCapture("HDR command buffer failed.")}
+                            if remaining>0 {self.framedWarmup=remaining-1}
+                        }
                         if !ok {self.hdrStatus="\nExperimental HDR failed · using legacy renderer"}
                     }
                 }
@@ -4521,6 +4553,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
         }
         if useLegacy {
+            if framedWarmup != nil {abortCapture("Framed capture refuses a legacy renderer fallback.")}
             if showcase?.capturedTerrain != nil {showcaseWriter?.fail(ShowcasePlan.Issue.detail);return}
             if photographRequested || captureIndex != nil {pass.colorAttachments[0].storeAction = .store}
             pass.depthAttachment.clearDepth = 0
@@ -4535,6 +4568,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if triggered == .capture {photographRequested=true}
         else if triggered == .busy {photoStatus="\nLightning shutter disarmed: a photo is already being saved"}
         else if wasArmed && !shutter.armed {photoStatus="\nLightning shutter disarmed"}
+        if framedWarmup==0 {
+            guard encodedDraws>0,encodedSurface != nil,blend==nil,animated != nil else {
+                abortCapture("Incomplete aircraft, rig or surface on shutter frame.")
+            }
+            photographRequested=true
+        }
         if photographRequested,let album {
             photographRequested=false
             let location=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))
@@ -4552,6 +4591,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
+                        if self.framedWarmup != nil {
+                            switch result {
+                            case .success(let photo): print(photo.id.uuidString);exit(0)
+                            case .failure(let error): self.abortCapture(error.localizedDescription)
+                            }
+                        }
                         defer {self.photographInFlight=false}
                         switch result {
                         case .success: self.photoStatus="\nPhoto saved · O opens album"
@@ -4561,6 +4606,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     }
                 }
             } catch {
+                if framedWarmup != nil {abortCapture(error.localizedDescription)}
                 photographInFlight=false;photoStatus="\nPhoto unavailable at this drawable size"
             }
         }
@@ -4622,6 +4668,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let supplied = Array(CommandLine.arguments.dropFirst())
+            if supplied.contains("--capture-framed-once") {
+                try await openFramedCapture(supplied,gpu:gpu)
+                return
+            }
             let args:[String]
             if supplied.contains("--offline-library") {
                 guard supplied.count==2,supplied.first=="--offline-library" else {throw OfflineFlightLibrary.Issue.directory}
@@ -5069,12 +5119,31 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             window = win
             NSApp.activate(ignoringOtherApps:true)
         } catch {
-            if ["--record-showcase-experimental","--record-showcase-director-experimental"].contains(CommandLine.arguments.dropFirst().first ?? "") {
+            if CommandLine.arguments.contains("--capture-framed-once") ||
+                ["--record-showcase-experimental","--record-showcase-director-experimental"].contains(CommandLine.arguments.dropFirst().first ?? "") {
                 FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
             }
             NSAlert(error:error).runModal()
             NSApp.terminate(nil)
         }
+    }
+    private func openFramedCapture(_ args:[String],gpu:MTLDevice) async throws {
+        let input=try await FramedCapture.prepare(args)
+        let start=input.view
+        let terrain=OfflineTerrain.SceneData(anchor:start.anchor,mesh:input.pair.mesh,
+            spawn:SIMD2(start.position.x,start.position.z),yaw:start.yaw,route:[],region:nil)
+        let album=try FlightAlbum(directory:input.albumFolder)
+        // A sealed detail snapshot, not a live stream: do not replace the
+        // checked pair or shift the base-resolved landmark during warmup.
+        let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:input.model,profile:input.frame.airframe,
+            useOriginalClouds:true,album:album,openingFlyby:start,experimentalHDR:true,controlRig:true,
+            worldInitial:input.pair,localOcean:input.ocean,materialOptics:true)
+        try view.beginFramedCapture(classifiedWater:input.classifiedWater)
+        let win=NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),styleMask:[.titled],backing:.buffered,defer:false)
+        win.title="Tailfin Metal · Framed flight"
+        win.ignoresMouseEvents=true
+        win.contentView=view;win.center();win.makeKeyAndOrderFront(nil);window=win
+        NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
         guard (9...16).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
