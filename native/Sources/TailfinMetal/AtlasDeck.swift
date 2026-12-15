@@ -63,6 +63,7 @@ enum AtlasSelection {
     private let query=NSSearchField(frame:.zero),filter=NSPopUpButton(frame:.zero,pullsDown:false)
     private let results=NSPopUpButton(frame:.zero,pullsDown:false),notice=NSTextField(labelWithString:"")
     private var matches=[LocalAtlas.Destination]()
+    private let preview = AtlasPreviewView(directory: ProcessInfo.processInfo.environment["TAILFIN_ATLAS_PREVIEW_DIRECTORY"])
     private let selectButton:NSButton
     init(_ atlas:LocalAtlas,button:NSButton,state:AtlasPreferences,stateFile:URL?) {
         self.atlas=atlas;selectButton=button;self.state=state;self.stateFile=stateFile
@@ -136,6 +137,7 @@ enum AtlasSelection {
         notice.stringValue=matches.isEmpty ? "No local catalog match." : "\(matches.count) matches · terrain coverage not checked"
     }
     @objc private func selectionChanged() {
+        preview.select(selection)
         save.isEnabled=selection != nil && selection?.id != AtlasCoordinate.previewID
         let canDirect=selection?.direct != nil
         mode.item(at:0)?.isEnabled=canDirect
@@ -162,13 +164,16 @@ enum AtlasSelection {
         alert.addButton(withTitle:"Cancel")
         alert.addButton(withTitle:"Load a Flyby…")
         let picker=AtlasPicker(atlas,button:select,state:state,stateFile:stateFile)
-        let stack=NSStackView(views:[picker.collection,picker.query,picker.filter,picker.results,picker.mode,picker.save,picker.surprise,picker.notice])
+        let stack=NSStackView(views:[picker.collection,picker.query,picker.filter,picker.results,picker.mode,picker.save,picker.surprise,picker.notice,picker.preview])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing=8
         stack.frame=NSRect(x:0,y:0,width:420,height:228)
         picker.query.widthAnchor.constraint(equalToConstant:380).isActive=true
         picker.results.widthAnchor.constraint(equalToConstant:380).isActive=true
+        picker.preview.widthAnchor.constraint(equalToConstant:380).isActive=true
+        picker.preview.heightAnchor.constraint(equalToConstant:140).isActive=true
+        if !picker.preview.isHidden { stack.frame.size.height += 148 }
         alert.accessoryView=stack
         alert.window.initialFirstResponder=picker.query
         NSApp.activate(ignoringOtherApps:true)
