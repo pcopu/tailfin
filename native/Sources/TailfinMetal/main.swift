@@ -293,6 +293,20 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--showcase-plan"
     }
 }
 
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-mapped-night"] {
+    struct Row:Encodable {let inputs:MappedNightEmission.Inputs;let values:[Double]}
+    var rows=[Row]()
+    for sun in [-0.3,-0.125,-0.04,0.024,0.025,0.085] {for w in [0.0,0.18,0.72,1.0] {
+        for i in 0..<36 {
+            func v(_ k:Int)->Double {Double((i*k+7)%37)/36}
+            let input=MappedNightEmission.Inputs([v(11)*0.31,v(21)*0.078,v(23)*w,v(29)*w,w,
+                     v(9)*0.51,v(13),v(15)*0.18,0.67+v(17)*0.33,sun,v(19),v(22),v(25),v(33)])
+            let color=MappedNightEmission.evaluate(input)
+            rows.append(.init(inputs:input,values:[color.x,color.y,color.z]))
+        }
+    }}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
 if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--bake-surface-mask" {
     do {
         let a=CommandLine.arguments
@@ -1892,6 +1906,7 @@ private enum Scene {
         photo=ringColor(s.world.xz,photo,rings,middleColor,fineColor);
         #endif
         float3 land=photo*light;
+        float3 capturePhoto=photo;float2 captureGrad=float2(0);
         #ifdef TAILFIN_TERRAIN_BIOME
         if(p.surface.x>.5f && s.coastal.z<.5f) {
             const float distance=length(s.world-p.eye.xyz);
@@ -1933,6 +1948,7 @@ private enum Scene {
             }
             #endif
             const float2 satSlope=clamp(slopeColor*max(.45f*baseWeight,max(wMid,wDetail)),-.26f,.26f);
+            capturePhoto=clamp(sharpened*float3(1.07,1.035,1.02),0.f,1.f);captureGrad=satSlope;
             land=biomeLand(s.world,materialHeight,sharpened,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,p.waterWarm.w,p.ocean.w,shadow,satSlope,biomeSky);
             const float footprint=max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz)));
             const float2 basin=s.world.xz-biomeSky.thermal.xy;
@@ -1951,18 +1967,11 @@ private enum Scene {
         #else
         #ifdef TAILFIN_NASA_NIGHT
         #ifdef TAILFIN_CAPTURE_ANCILLARY
-        const float4 local=captureMask(s.world.xz,captureMap,captureMasks,-1.f);
-        const float4 network=captureMask(s.world.xz,captureMap,captureMasks,5.2f);
-        const float dusk=1.f-smoothstep(-.125f,.025f,p.sun.y);
-        const float road=local.g*local.a,bridge=local.b*local.a;
-        const float district=nightNoise(s.world.xz*.00185f);
-        const float3 laneTint=mix(mix(float3(1,.405f,.092f),float3(1,.76f,.52f),smoothstep(.18f,.82f,district)),
-                                  float3(1,.59f,.27f),bridge*.78f);
-        const float3 lanes=laneTint*road*(road+.38f)*mix(.55f,1.12f,district);
-        const float settlement=smoothstep(.007f,.033f,network.g*network.a)*.51f;
-        land+=lanes*settlement*dusk*smoothstep(.69f,.95f,normal.y)*local.a;
-        #endif
+        return half4(half3(land+captureNight(s.world.xz,capturePhoto,captureGrad,p.sun.y,normal.y,nightView,
+                                           nightMask,captureMap,captureMasks)),1);
+        #else
         return half4(half3(land+viirsEmission(s.world.xz,photo,p.sun.y,normal.y,nightView,nightMask)),1);
+        #endif
         #else
         return half4(half3(land),1);
         #endif

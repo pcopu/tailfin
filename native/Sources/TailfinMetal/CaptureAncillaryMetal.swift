@@ -83,6 +83,33 @@ enum CaptureAncillaryShader {
         const float weight=(1.f-smoothstep(.96f,1.47f,max(edge.x,edge.y)))*smoothstep(0.f,16.f/255.f,raw.a);
         return float4(raw.r,raw.g,raw.b,weight);
     }
+    float3 captureNight(float2 p,float3 photo,float2 grad,float sunY,float slope,
+                        constant float4 &view,texture2d<float> alpha,
+                        constant CaptureSurfacePlacement &map,texture2d_array<float> masks) {
+        const float footprint=max(length(dfdx(p)),length(dfdy(p)));
+        const float4 mapped=captureMask(p,map,masks,-1.f),network=captureMask(p,map,masks,5.2f);
+        const float2 uv=p*view.z+view.xy;
+        if(view.w<.5f || any(uv<0.f) || any(uv>1.f)) return float3(0.f);
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float radiance=alpha.sample(linear,uv,level(0.f)).r;
+        const float settlement=max(radiance,smoothstep(.007f,.033f,network.g*network.a)*.51f);
+        const float strength=settlement*(1.f-smoothstep(-.125f,.025f,sunY))*smoothstep(.69f,.95f,slope);
+        const float luma=dot(photo,float3(.2126f,.7152f,.0722f));
+        const float chroma=max(max(photo.x,photo.y),photo.z)-min(min(photo.x,photo.y),photo.z);
+        const float masonry=smoothstep(.046f,.25f,luma)*(1.f-smoothstep(.24f,.58f,chroma));
+        const float developed=masonry*.61f+smoothstep(.018f,.12f,abs(grad.x)+abs(grad.y))*.38f+.012f;
+        const float district=nightNoise(p*.00185f);
+        const float3 warm=float3(1,.76f,.52f);
+        const float3 street=mix(float3(1,.405f,.092f),warm,smoothstep(.18f,.82f,district));
+        const float3 windows=mix(warm,float3(.51f,.75f,1),smoothstep(.54f,.82f,nightNoise(p*.009f)));
+        const float3 a=street*(nightLamps(p,footprint,40.f,3.2f)*2.45f+.036f);
+        const float3 b=windows*(nightLamps(float2(p.x+.57f*p.y,p.y-.57f*p.x),footprint,25.f,1.35f)*2.2f+.024f)*masonry;
+        const float road=mapped.g*mapped.a, bridge=mapped.b*mapped.a;
+        const float3 lanes=mix(street,float3(1,.59f,.27f),bridge*.78f)
+            *road*(road+.38f)*mix(.55f,1.12f,district);
+        const float3 local=(b*.78f+a*.14f)*developed+lanes;
+        return mix((a+b)*developed,local,mapped.a)*strength;
+    }
     """
     static let disabled="#define CAPTURE_ANCILLARY\n"
 }
