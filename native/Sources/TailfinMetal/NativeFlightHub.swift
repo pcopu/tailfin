@@ -28,13 +28,17 @@ import TailfinCore
     private let original:FlightHubSettings
     private let heavy:Bool
     private let hasAlbum,hasAtlas,hasHangar,hasShare:Bool
-    private var atlasButton:NSButton?,albumButton:NSButton?,hangarButton:NSButton?,shareButton:NSButton?
+    private var shareButton:NSButton?
+    private let previousPage:FlightHubPage
+    private(set) var chosenPage:FlightHubPage = .atlas
+    private var localAction:Result?
     private let rendering:String
     private let quality:FlightQuality.Controller?
     private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
 
-    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false) {
+    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas) {
+        self.previousPage=previousPage
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
@@ -137,6 +141,15 @@ import TailfinCore
         guard let tileCache else {return}
         Task { @MainActor in await TileCachePanel.open(tileCache) }
     }
+    private func localTab(_ page:FlightHubPage, action:Selector) {
+        let button=NSButton(title:t("tabs."+page.rawValue),target:self,action:action)
+        button.bezelStyle = .rounded
+        tab(page.rawValue,[button])
+    }
+    @objc private func openAtlas(){localAction = .atlas;NSApp.stopModal()}
+    @objc private func openHangar(){localAction = .hangar;NSApp.stopModal()}
+    @objc private func openAlbum(){localAction = .album;NSApp.stopModal()}
+
     func run()->Result {
         language.addItems(withTitles:["System"]+FlightLanguage.names)
         language.selectItem(at:original.flight.language.flatMap {FlightLanguage.tags.firstIndex(of:$0)}.map {$0+1} ?? 0)
@@ -144,9 +157,6 @@ import TailfinCore
         box.messageText=t("menu.settings")
         box.addButton(withTitle:t("menu.return"))
         box.addButton(withTitle:"Cancel")
-        if hasAtlas {atlasButton=box.addButton(withTitle:t("tabs.atlas"))}
-        if hasAlbum {albumButton=box.addButton(withTitle:t("tabs.album"))}
-        if hasHangar {hangarButton=box.addButton(withTitle:t("tabs.hangar"))}
         if hasShare {shareButton=box.addButton(withTitle:t("flyby.share"))}
         let mode=FlightHandling.Response.allCases
         choose(trim,mode.map {"response."+$0.rawValue},mode.firstIndex(of:original.flight.turnResponse) ?? 1)
@@ -167,6 +177,8 @@ import TailfinCore
         for slider in [altitude,elevation,azimuth,coverage,effects,music] {
             slider.widthAnchor.constraint(equalToConstant:230).isActive=true
         }
+        if hasAtlas {localTab(.atlas,action:#selector(openAtlas))}
+        if hasHangar {localTab(.hangar,action:#selector(openHangar))}
         tab("flight",[autopilot,row("flight.response",trim),level,row("flight.flaps",flaps),
                       row("flight.selected",altitude),row("flight.rate",rate),row("flight.camera",camera)])
         tab("conditions",[row("sky.weather",weather),row("sky.time",daylight),row("sky.elevation",elevation),
@@ -189,19 +201,20 @@ import TailfinCore
             }
         }
         tab("graphics",renderingControls)
-        if hasAlbum {tab("album",[label("tabs.album"),label("menu.photograph")])}
+        if hasAlbum {localTab(.album,action:#selector(openAlbum))}
         tabs.widthAnchor.constraint(equalToConstant:520).isActive=true
         tabs.heightAnchor.constraint(equalToConstant:360).isActive=true
         let outer=NSStackView(views:[row("language.title",language),tabs])
         outer.orientation = .vertical;outer.alignment = .leading;outer.spacing=10
         outer.frame.size=outer.fittingSize;box.accessoryView=outer;changedLanguage()
+        let pages=FlightHubPage.available(atlas:hasAtlas,hangar:hasHangar,audio:original.effects != nil,album:hasAlbum)
+        let opening=FlightHubPage.opening(previous:previousPage,available:pages)
+        if let index=pages.firstIndex(of:opening) {tabs.selectTabViewItem(at:index)}
+        box.window.initialFirstResponder=tabs
         let result=box.runModal()
-        if let atlasButton,let slot=box.buttons.firstIndex(where:{$0 === atlasButton}),
-           result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .atlas}
-        if let albumButton,let slot=box.buttons.firstIndex(where:{$0 === albumButton}),
-           result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .album}
-        if let hangarButton,let slot=box.buttons.firstIndex(where:{$0 === hangarButton}),
-           result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .hangar}
+        let slot=tabs.selectedTabViewItem.map {tabs.indexOfTabViewItem($0)}
+        chosenPage=slot.flatMap {pages.indices.contains($0) ? pages[$0] : nil} ?? opening
+        if let localAction {return localAction}
         if let shareButton,let slot=box.buttons.firstIndex(where:{$0 === shareButton}),
            result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .share}
         guard result == .alertFirstButtonReturn,

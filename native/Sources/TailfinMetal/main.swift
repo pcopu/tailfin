@@ -2549,6 +2549,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var geoAnchor:GeoAnchor?
     private let startingAnchor:GeoAnchor?
     private var renderBasis=TerrainRenderBasis()
+    private var hubPage:FlightHubPage = .atlas
     private var courseStart:TimedCourse?,course:TimedCourse?
     private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
     private var stagedShowcaseCut=0
@@ -2942,9 +2943,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
                                          rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
-                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil)
+                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
                 do {
-                    switch menu.run() {
+                    let result=menu.run();hubPage=menu.chosenPage
+                    switch result {
                     case .cancel: break
                     case .atlas: try openLiveAtlas()
                     case .hangar: try swapLiveFinish()
