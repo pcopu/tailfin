@@ -1538,10 +1538,12 @@ if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--insp
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
-if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--inspect-airframe-rig" {
+if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--inspect-airframe-rig" {
     do {
-        guard let profile=FlightAirframe(rawValue:CommandLine.arguments[3]) else {throw AirframeMesh.Issue.geometry}
-        let model=try AirframeMesh.read(file:URL(fileURLWithPath:CommandLine.arguments[2]))
+        let args=CommandLine.arguments
+        guard args.count==4 || args[4]=="--experimental",
+              let profile=FlightAirframe(rawValue:args[3]) else {throw AirframeMesh.Issue.geometry}
+        let model=try AirframeMesh.read(file:URL(fileURLWithPath:args[2]),optics:args.count==5)
         FileHandle.standardOutput.write(try JSONEncoder().encode(model.rigCoverage(profile)))
         print("")
         exit(0)

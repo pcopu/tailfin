@@ -172,13 +172,26 @@ They load only the chosen local grid with the original spawn and heading; their
 autopilot holds heading rather than stitching into the Swiss route. All three
 presets passed synthetic-mosaic checks; no map imagery is included.
 
-To replace the original preview silhouette with a local static model, pass `--airframe /path/to/model.glb`.
-Use an uncompressed glTF 2.0 GLB you have permission to use, with inline mesh
-buffers, triangle positions and normals, and node TRS transforms. The importer
-uses base material colors; it does not apply textures, skinning or animations.
-The original two GLBs require Draco decompression in a local converter first.
-The Apple draw is not yet verified; cloud validation used a synthetic GLB and
-confirmed rejects for an invalid index, a cycle and the original Draco form.
+To replace the preview silhouette use an authorized local, uncompressed glTF 2.0
+GLB with inline buffers, triangle positions and normals. For Draco-only geometry
+matching the original airframes, prepare the mesh **outside this checkout**:
+
+```sh
+# In a private directory containing your input. Install the offline converter dependency once.
+npm install --ignore-scripts --no-audit --no-fund draco3d@1.5.7
+node /path/to/tailfin/native/scripts/prepare-airframe.mjs input.glb decoded.glb
+# From the repository root; use light for the Cirrus, heavy for the Airbus.
+swift run --package-path native TailfinMetal --inspect-airframe-rig /path/to/decoded.glb heavy --experimental
+swift run --package-path native TailfinMetal --aircraft heavy --airframe /path/to/decoded.glb --airframe-rig enabled --airframe-optics experimental
+```
+
+The converter does not download anything, overwrite files, or synthesize missing
+textures. It retains node hierarchy, materials, UVs and normalized vertex colors.
+It accepts only embedded, all-Draco indexed triangle geometry (16-bit indices;
+no image payloads, animation tracks, morphs or skinning). The Cirrus canopy and
+prop use transparent materials; inspect them in experimental mode just as in
+the flight renderer. Preserve source attribution and keep assets local.
+Rig admission is not a GPU or visual parity result.
 
 ## Rolling terrain assembly
 
