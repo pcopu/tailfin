@@ -2586,6 +2586,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         courseStart=opening;course=opening
     }
     private var openingFlyby:PreparedFlyby?
+    private var atlasWeatherPolicy=AtlasWeatherPolicy()
     private var navigationStatus=FlightNavigationStatus()
     private let navigationBadge=NSTextField(labelWithString:"")
     fileprivate func setInitialLocation(_ label:String) {navigationStatus.arrive(at:label)}
@@ -2978,10 +2979,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         defer {paused=wasPaused;last=nil}
         var preferences=handling
         if let flashOverride {preferences.reduceFlashes=flashOverride}
-        let draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
+        var draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
             altitude:flight.selectedAltitude,camera:camera.mode,weather:weather,daylight:daylight,
             sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
             effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
+        draft.atlasWeather=atlasWeatherPolicy.automatic
         let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
                                  quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
@@ -3010,6 +3012,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 flight.setFlaps(next.flaps)
                 if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
                 cutCamera(next.camera)
+                atlasWeatherPolicy.chooseAutomatically(next.atlasWeather)
                 weather=next.weather;daylight=next.daylight
                 if next.sun != draft.sun || next.daylight != draft.daylight {flybySun=next.sun}
                 if next.coverage != draft.coverage {flybyCoverage=next.coverage}
@@ -3098,10 +3101,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case .autopilot: flight.setAutopilot(!flight.autopilot)
         case .flaps: flight.setFlaps(FlightKeyboard.nextFlaps(flight.flapsTarget))
         case .daylight:
-            flybySun=nil
+            atlasWeatherPolicy.editConditions();flybySun=nil
             let a=Daylight.allCases; daylight=a[(a.firstIndex(of:daylight)!+1)%a.count]
         case .weather:
-            flybyCoverage=nil
+            atlasWeatherPolicy.editConditions();flybyCoverage=nil
             let a=Weather.allCases; weather=a[(a.firstIndex(of:weather)!+1)%a.count]
         case .pause: paused.toggle(); keys.clear()
         case .hud: hud.isHidden.toggle()
@@ -3182,7 +3185,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             oldSurface=nil;surfaceBlend=nil
         }
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
-        navigationStatus=FlightNavigationStatus()
+        navigationStatus=FlightNavigationStatus();atlasWeatherPolicy.editConditions()
         weather=plan.weather;daylight=plan.daylight
         flybySun=plan.conditions.map {SIMD2($0.sunElevation,$0.sunAzimuth)}
         flybyCoverage=plan.conditions?.coverage
@@ -3328,14 +3331,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let flightAtlas,let anchor=surfaceInput?.anchor ?? geoAnchor else {throw LocalAtlas.Issue.terrain}
         let state=try flightAtlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
         guard let selection=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState,deployment:flybyShareBase) else {return}
-        let frame:FlightPlaceCode.Frame,label:String,mode:String
+        let frame:FlightPlaceCode.Frame,label:String,mode:String,arrival:AtlasWeatherPolicy.Arrival
         switch selection {
         case .destination(let place,let approach):
             if let file=flightAtlasState,place.id != AtlasCoordinate.previewID {
                 // As upstream, remember the chosen catalog place before terrain stages.
                 var latest=try AtlasPreferences.load(file);latest.remember(place.id);try latest.write(file)
             }
-            frame=try place.frame(profile,mode:approach);label=place.label;mode=approach.rawValue
+            frame=try place.frame(profile,mode:approach);label=place.label;mode=approach.rawValue;arrival = .atlasDestination
         case .flyby(let source):
             let canSwitch=flightHangar != nil && surfaceInput != nil && controlRigEnabled && airframeClip==nil
             guard let preview=try AtlasFlybyReview.confirm(source,atlas:flightAtlas,profile:profile,
@@ -3344,11 +3347,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 try beginCrossAircraftFlyby(preview)
                 return
             }
-            frame=preview.frame;label=preview.label;mode="Flyby"
+            frame=preview.frame;label=preview.label;mode="Flyby";arrival = .savedView
         }
         atlasTask?.cancel();atlasTask=nil;atlasSequence+=1;navigationStatus.cancel()
         if let mesh,let destination=try? LiveAtlasPreflight.prepare(frame,profile:profile,anchor:anchor,mesh:mesh) {
-            installAtlas(destination,label:label,mode:mode,admitted:nil)
+            installAtlas(destination,label:label,mode:mode,arrival:arrival,admitted:nil)
             return
         }
         guard let input=surfaceInput else {throw LocalAtlas.Issue.terrain}
@@ -3360,7 +3363,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let move=try await LiveAtlasPreflight.stage(frame,profile:profile,from:input)
                 guard let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled,let gpu=self.device else {return}
                 let uploaded=try SurfaceMetal(move.terrain.surface,gpu:gpu)
-                self.installAtlas(move.destination,label:label,mode:mode,admitted:(move.staged,uploaded))
+                self.installAtlas(move.destination,label:label,mode:mode,arrival:arrival,admitted:(move.staged,uploaded))
             } catch {
                 if let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled {
                     self.photoStatus="\nCan't fly to "+label+": local data does not cover the launch and framing target"
@@ -3387,7 +3390,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let surface=try SurfaceMetal(candidate.move.terrain.surface,gpu:gpu)
                 // No await or throwing operation separates these two visible changes.
                 self.commitAirframe(aircraft)
-                self.installAtlas(candidate.move.destination,label:preview.label,mode:"Flyby",
+                self.installAtlas(candidate.move.destination,label:preview.label,mode:"Flyby",arrival:.savedView,
                                   admitted:(candidate.move.staged,surface))
             } catch {
                 if let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled {
@@ -3397,8 +3400,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
 
-    private func installAtlas(_ destination:PreparedFlyby,label:String,mode:String,
+    private func installAtlas(_ next:PreparedFlyby,label:String,mode:String,arrival:AtlasWeatherPolicy.Arrival,
                               admitted:(LocalSurfaceInput,SurfaceMetal)?) {
+        let destination=atlasWeatherPolicy.arrive(arrival) ? next :
+            next.retainingConditions(weather:weather,sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51)
         course=nil;courseStart=nil;shutter.cancel();precipitation.resetMotion()
         rainWeather=nil;rainLocalCloud=0;thunder=FlightThunder.Clock();lightningCell=nil
         flightSound?.clearThunder(stop:true)

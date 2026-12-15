@@ -12,6 +12,11 @@ struct PreparedFlyby:Sendable {
     let orbit:FlightPlaceCode.Frame.Orbit?
     let subject:SurveyCamera.Subject?
 
+    func retainingConditions(weather:Weather,sun:SIMD2<Double>,coverage:Double)->Self {
+        Self(anchor:anchor,position:position,yaw:yaw,weather:weather,sun:sun,coverage:coverage,
+             camera:camera,orbit:orbit,subject:subject)
+    }
+
     struct Report:Encodable {
         let frame:FlightPlaceCode.Frame
         let position:[Double]

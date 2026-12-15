@@ -1,6 +1,8 @@
 // Generated from the MIT Tailfin project at 522c6550e0181cd64bef41434d4a724f6037a105. Do not edit by hand.
 enum FlightHubStrings { static let local:[String:[String:String]] = [
     "en": [
+        "sky.lighting": "Landmark lighting",
+        "sky.onArrival": "Use clear daylight on arrival. Changing weather or time turns this off.",
         "hud.title": "Flight instruments",
         "hud.terrain": "Terrain limit",
         "flight.manual": "Manual",
@@ -94,6 +96,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "zh-CN": [
+        "sky.lighting": "地标光照",
+        "sky.onArrival": "抵达地标时自动切换到晴朗白天。手动调整天气或时间后关闭。",
         "hud.title": "飞行仪表",
         "hud.terrain": "地形保护",
         "flight.manual": "手动",
@@ -187,6 +191,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "超高",
     ],
     "zh-TW": [
+        "sky.lighting": "地標光照",
+        "sky.onArrival": "抵達地標時自動切換至晴朗白天。手動調整天氣或時間後關閉。",
         "hud.title": "飛行儀表",
         "hud.terrain": "地形保護",
         "flight.manual": "手動",
@@ -280,6 +286,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "極高",
     ],
     "ja": [
+        "sky.lighting": "名所の光の設定",
+        "sky.onArrival": "到着時に晴れた昼間に設定します。天候や時刻を変更すると解除されます。",
         "hud.title": "飛行計器",
         "hud.terrain": "地形保護",
         "flight.manual": "手動",
@@ -373,6 +381,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "最高",
     ],
     "ko": [
+        "sky.lighting": "명소 조명",
+        "sky.onArrival": "도착 시 맑은 낮으로 전환합니다. 날씨나 시간을 변경하면 해제됩니다.",
         "hud.title": "비행 계기",
         "hud.terrain": "지형 보호",
         "flight.manual": "수동",
@@ -466,6 +476,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "최고",
     ],
     "fr": [
+        "sky.lighting": "Éclairage des sites",
+        "sky.onArrival": "À l’arrivée, le ciel est clair et il fait jour. Changer la météo ou l’heure désactive ce réglage.",
         "hud.title": "Instruments de vol",
         "hud.terrain": "Garde au sol",
         "flight.manual": "Manuel",
@@ -559,6 +571,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "de": [
+        "sky.lighting": "Licht am Ziel",
+        "sky.onArrival": "Am Ziel ist es hell und klar. Eine manuelle Wetter- oder Zeitänderung schaltet dies aus.",
         "hud.title": "Fluginstrumente",
         "hud.terrain": "Geländeschutz",
         "flight.manual": "Manuell",
@@ -652,6 +666,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "es": [
+        "sky.lighting": "Iluminación del destino",
+        "sky.onArrival": "Al llegar habrá sol y cielo despejado. Cambiar el clima o la hora desactiva esta opción.",
         "hud.title": "Instrumentos de vuelo",
         "hud.terrain": "Límite del terreno",
         "flight.manual": "Manual",
@@ -745,6 +761,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "pt-BR": [
+        "sky.lighting": "Iluminação do destino",
+        "sky.onArrival": "Ao chegar, o dia estará claro. Alterar o clima ou a hora desativa esta opção.",
         "hud.title": "Instrumentos de voo",
         "hud.terrain": "Limite do terreno",
         "flight.manual": "Manual",
@@ -838,6 +856,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "it": [
+        "sky.lighting": "Luce sul luogo",
+        "sky.onArrival": "All’arrivo troverai il cielo sereno di giorno. Cambiando meteo o ora disattivi l’opzione.",
         "hud.title": "Strumenti di volo",
         "hud.terrain": "Limite terreno",
         "flight.manual": "Manuale",
@@ -931,6 +951,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "nl": [
+        "sky.lighting": "Licht op bestemming",
+        "sky.onArrival": "Kies helder daglicht bij aankomst. Als je het weer of de tijd aanpast, gaat dit uit.",
         "hud.title": "Vlieginstrumenten",
         "hud.terrain": "Terreingrens",
         "flight.manual": "Handmatig",
@@ -1024,6 +1046,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "pl": [
+        "sky.lighting": "Oświetlenie celu",
+        "sky.onArrival": "Na miejscu będzie pogodny dzień. Zmiana pogody lub pory dnia wyłącza tę opcję.",
         "hud.title": "Przyrządy pokładowe",
         "hud.terrain": "Ochrona terenu",
         "flight.manual": "Ręcznie",
@@ -1117,6 +1141,8 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "ru": [
+        "sky.lighting": "Освещение у цели",
+        "sky.onArrival": "При прибытии будет ясный день. Если изменить погоду или время, настройка отключится.",
         "hud.title": "Пилотажные приборы",
         "hud.terrain": "Рельеф",
         "flight.manual": "Вручную",

@@ -69,6 +69,7 @@ public struct FlightHubSettings {
     public var daylight:Daylight
     public var sun:SIMD2<Double>
     public var coverage:Double
+    public var atlasWeather=true
     public var hud:Bool
     public var rate:Double
     public var layers:FlightLayers

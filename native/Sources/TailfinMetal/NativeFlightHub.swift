@@ -12,6 +12,7 @@ import TailfinCore
     private let rate=NSPopUpButton(frame:.zero,pullsDown:false)
     private let camera=NSPopUpButton(frame:.zero,pullsDown:false),weather=NSPopUpButton(frame:.zero,pullsDown:false)
     private let daylight=NSPopUpButton(frame:.zero,pullsDown:false),flashes=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let autoAtlasWeather=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let autopilot=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let level=NSButton(checkboxWithTitle:"",target:nil,action:nil),hud=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let qualityMenu=NSPopUpButton(frame:.zero,pullsDown:false)
@@ -68,7 +69,7 @@ import TailfinCore
         var fields=[label(key) as NSView,widget]
         if let slider=widget as? NSSlider {
             slider.setAccessibilityLabel(t(key))
-            slider.target=self;slider.action=#selector(showValues)
+            slider.target=self;slider.action=#selector(sliderChanged(_:))
             let amount=NSTextField(labelWithString:"")
             readouts.append((slider,amount));fields.append(amount)
         }
@@ -88,7 +89,11 @@ import TailfinCore
                                     column.topAnchor.constraint(equalTo:wrapper.topAnchor,constant:16)])
         item.view=wrapper;tabs.addTabViewItem(item)
     }
-    @objc private func showValues() {
+    @objc private func sliderChanged(_ sender:NSSlider) {
+        if sender === elevation || sender === azimuth || sender === coverage {autoAtlasWeather.state = .off}
+        showValues()
+    }
+    private func showValues() {
         let fmt=NumberFormatter();fmt.locale=Locale(identifier:locale);fmt.maximumFractionDigits=1
         for (slider,amount) in readouts {
             let value=slider.doubleValue
@@ -132,9 +137,12 @@ import TailfinCore
         let i=daylight.indexOfSelectedItem
         guard Daylight.allCases.indices.contains(i) else {return}
         let values=Daylight.allCases[i].anglesDegrees
-        elevation.doubleValue=values.x;azimuth.doubleValue=values.y;showValues()
+        elevation.doubleValue=values.x;azimuth.doubleValue=values.y;autoAtlasWeather.state = .off;showValues()
     }
     @objc private func changedWeather(){
+        autoAtlasWeather.state = .off;updateCoverageAvailability()
+    }
+    private func updateCoverageAvailability(){
         coverage.isEnabled=weather.indexOfSelectedItem != 0;showValues()
     }
     @objc private func manageCache(){
@@ -168,7 +176,7 @@ import TailfinCore
         toggle(level,"flight.level",original.flight.autoLevel)
         toggle(hud,"flight.hud",original.hud)
         choose(weather,FlightHubSettings.weather.map {"weather."+$0.rawValue},FlightHubSettings.weather.firstIndex(of:original.weather) ?? 0)
-        weather.target=self;weather.action=#selector(changedWeather);changedWeather()
+        weather.target=self;weather.action=#selector(changedWeather);updateCoverageAvailability()
         choose(daylight,Daylight.allCases.map {"time."+$0.rawValue},Daylight.allCases.firstIndex(of:original.daylight) ?? 0)
         daylight.target=self;daylight.action=#selector(changedDaylight)
         choose(flashes,["language.system","sky.reduce","sky.soften"],original.flight.reduceFlashes.map {$0 ? 1 : 2} ?? 0)
@@ -181,7 +189,9 @@ import TailfinCore
         if hasHangar {localTab(.hangar,action:#selector(openHangar))}
         tab("flight",[autopilot,row("flight.response",trim),level,row("flight.flaps",flaps),
                       row("flight.selected",altitude),row("flight.rate",rate),row("flight.camera",camera)])
-        tab("conditions",[row("sky.weather",weather),row("sky.time",daylight),row("sky.elevation",elevation),
+        toggle(autoAtlasWeather,"sky.lighting",original.atlasWeather)
+        autoAtlasWeather.toolTip=t("sky.onArrival")
+        tab("conditions",[row("sky.weather",weather),autoAtlasWeather,row("sky.time",daylight),row("sky.elevation",elevation),
                            row("sky.direction",azimuth),row("sky.cover",coverage),row("sky.reduce",flashes)])
         if original.effects != nil {tab("audio",[row("radio.effects",effects),row("radio.music",music)])}
         toggle(aircraft,"layers.aircraft",original.layers.aircraft)
@@ -232,6 +242,7 @@ import TailfinCore
         next.autopilot=autopilot.state == .on;next.flaps=wing
         if altitude.doubleValue != original.altitude {next.altitude=min(12000,max(4000,(altitude.doubleValue/1000).rounded()*1000))}
         next.camera=camera;next.weather=weather;next.daylight=day
+        next.atlasWeather=autoAtlasWeather.state == .on
         if elevation.doubleValue != original.sun.x || azimuth.doubleValue != min(359,original.sun.y) {
             let el=elevation.doubleValue==original.sun.x ? original.sun.x : (elevation.doubleValue*2).rounded()/2
             let az=azimuth.doubleValue==min(359,original.sun.y) ? original.sun.y : azimuth.doubleValue.rounded()
