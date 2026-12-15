@@ -170,6 +170,11 @@ try {
    const selected=dataQuery('0','cirrus')[index];
    assert.deepEqual(selected.cockpit,{role,metricScale:parent?[2.5,6,1.5]:[2,3,.5],atlas,vertexAO:false});
    assert.deepEqual(selected.metric,[0,0,0,1]);
+   if(role==='metal') {
+     assert.deepEqual(selected.tangent.map(x=>x+0),[0,1,0,1]);
+     fixture(d=>{cabinFixture(d,material,parent);d.meshes[5].primitives[0].attributes.TANGENT=1;});
+     assert.notEqual(spawnSync(shell,['--inspect-airframe-data-maps',file,'0','cirrus']).status,0,'VEC3 cannot masquerade as authored VEC4 tangent');
+   }
    if(parent==='Cockpit_Interior') {
      fixture(d=>{cabinFixture(d,material,parent);d.images[2].name='not_the_cockpit_arm';});
      assert.equal(dataQuery('0','cirrus')[index].cockpit.atlas,false);

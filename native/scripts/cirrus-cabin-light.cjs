@@ -9,7 +9,7 @@ const host=fs.readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 assert.match(assemble,/return \{\s*root,\s*exterior: root/);
 assert.match(host,/cirrusRoot=materialOptics && profile == .light && visiblePaintModel != nil/);
 assert.match(host,/\(!cockpit \|\| cirrusRoot\)/);
-assert.match(host,/normal,v.color,v.uv,v.localY,d,part,n,v.cockpitLocal/);
+assert.match(host,/normal,v.color,v.uv,v.localY,d,part,n,v.cockpitLocal,v.cockpitNormal/);
 assert.match(host,/cabin:SIMD4\(Float\(panelLight.panelBounce\),Float\(panelLight.mapLight\)/);
 assert.match(host,/cirrusRoot && !surface.decal && prop == .none/);
 const xyz=(m)=>m[1].split(',').map(Number);

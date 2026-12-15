@@ -51,6 +51,30 @@ enum AircraftIBLMetal {
         const float3 irradiance=sky.sample(linear,n,level(5.f)).rgb*intensity;
         return {pigment*(key*(nl*d*vis)+irradiance*(av*ao)),1.f-peak*max(av,al),1.f-peak*av};
     }
+    struct CabinCarbon {float3 rgb;float rough,height,ao;};
+    CabinCarbon cabinCarbon(float3 p,float3 localN,float footprint,float vertexAO) {
+        const float3 n=abs(localN);
+        const float2 q=(n.y>n.z && n.y>n.x ? p.xz:n.x>n.z && n.x>=n.y ? p.zy:p.xy)/.003f;
+        const float2 f=fract(q);
+        const float row=floor(q.x)+floor(q.y);
+        const bool warp=(row-floor(row*.25f)*4.f)<2.f;
+        const float u=sin(f.x*3.14159265359f),v=sin(f.y*3.14159265359f);
+        const float h=warp ? u*(.76f+v*.24f):v*(.76f+u*.24f)*.84f;
+        const float tow=warp ? .35f+u*.65f:v*.48f;
+        const float aa=1.f-smoothstep(.0009f,.0024f,footprint);
+        const float2 bezel=float2(abs(p.x+.05f)-.205f,p.y-.154f);
+        const float recess=smoothstep(0.f,.026f,length(max(abs(bezel)-float2(.176f,.122f),0.f)));
+        const float ao=mix(.48f,1.f,recess)*(1.f-.52f*smoothstep(.25f,.34f,p.y))*vertexAO;
+        const float3 color=mix(cabinAtlasSRGB(float3(31,32,35)/255.f),cabinAtlasSRGB(float3(69,70,74)/255.f),mix(.42f,tow,aa));
+        return {color,clamp(.32f+(.5f-h)*aa*.08f,.26f,.38f),h*aa,ao};
+    }
+    float3 cabinBump(float3 dx,float3 dy,float3 n,float2 dh,float relief,bool front) {
+        const float3 a=cross(dy,n),b=cross(n,dx);
+        const float det=dot(dx,a)*(front ? 1.f:-1.f);
+        const float3 raw=(a*dh.x+b*dh.y)*relief*sign(det)/max(abs(det),1e-7f);
+        const float l=length(raw);
+        return normalize(n-raw*(min(l,1.1f)/max(l,1e-6f)));
+    }
     float aircraftCoatFresnel(float c) {
         const float f=exp2((-5.55473f*c-6.98316f)*c);
         return .04f*(1.f-f)+f;

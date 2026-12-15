@@ -8,6 +8,8 @@ public struct AirframeMesh: Sendable {
         public var uv:SIMD2<Float> = .zero
         public var localY:Float = 0
         public var cockpitLocal:SIMD4<Float> = .zero
+        public var cockpitNormal:SIMD4<Float> = .zero
+        public var cockpitTangent:SIMD4<Float> = .zero
     }
     public struct Paint:Sendable {
         public struct Sampler:Sendable {
@@ -423,6 +425,12 @@ public struct AirframeMesh: Sendable {
                     guard surfaces.count<4096 else {throw Issue.limits}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
                                             optics:binding,maps:maps,cockpit:cockpit,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
+                    let authoredTangent:Slice?
+                    if cockpit?.role == .metal,let id=part.attributes["TANGENT"] {
+                        let accessor=try access(id,type:"VEC4",dimensions:4,kinds:[5126])
+                        guard accessor.count==positions.count else {throw Issue.geometry}
+                        authoredTangent=accessor
+                    } else {authoredTangent=nil}
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3
@@ -430,6 +438,16 @@ public struct AirframeMesh: Sendable {
                         let k = index.map { Int(word($0.start+$0.stride*j,$0.component==5121 ? 1 : ($0.component==5123 ? 2 : 4))) } ?? j
                         guard k<positions.count else { throw Issue.geometry }
                         var p=vector(positions,k), n=vector(normals,k)
+                        let m=sqrt(n.x*n.x+n.y*n.y+n.z*n.z)
+                        let localNormal=m>0 ? n/m:.zero
+                        var brush=SIMD4<Double>.zero
+                        if let authoredTangent {
+                            let t=authoredTangent.start+authoredTangent.stride*k
+                            brush=SIMD4(Double(Float(bitPattern:word(t))),Double(Float(bitPattern:word(t+4))),
+                                        Double(Float(bitPattern:word(t+8))),Double(Float(bitPattern:word(t+12))))
+                            guard [brush.x,brush.y,brush.z].allSatisfy({$0.isFinite && abs($0)<=1.001}),
+                                  abs(brush.w)==1 else {throw Issue.geometry}
+                        } else if cockpit?.role == .metal {brush=CirrusProceduralCabin.brushedTangent(n)}
                         let localY=Float(p.y)
                         let metric=SIMD3<Float>(p)*(cockpit?.metricScale ?? .one)
                         var vertexAO:Float=1
@@ -460,7 +478,8 @@ public struct AirframeMesh: Sendable {
                                 coordinate[axis]=u
                             }
                         }
-                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate,localY:localY,cockpitLocal:SIMD4(metric,vertexAO)))
+                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate,localY:localY,cockpitLocal:SIMD4(metric,vertexAO),
+                                          cockpitNormal:SIMD4(SIMD3<Float>(localNormal),0),cockpitTangent:SIMD4<Float>(brush)))
                     }
                 }
             }

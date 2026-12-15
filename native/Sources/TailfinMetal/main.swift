@@ -1308,8 +1308,8 @@ if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--inspect-airfra
         let args=CommandLine.arguments
         guard let wet=Float(args[3]),(0...1).contains(wet),["standard","cirrus"].contains(args[4]) else {throw AirframeMesh.Issue.format}
         let model=try AirframeMesh.read(file:URL(fileURLWithPath:args[2]),optics:true)
-        struct Entry:Encodable {let color:Int?, maps:AirframeOptics.SurfaceMaps?, factors:SIMD4<Float>?, cockpit:AirframeMesh.CockpitSurface?, metric:SIMD4<Float>?;let cirrusLayer:Int}
-        let entries=model.surfaces.map {Entry(color:$0.paint,maps:$0.maps,factors:$0.maps?.factors(cirrus:args[4]=="cirrus",wet:wet),cockpit:$0.cockpit,metric:$0.cockpit == nil ? nil:model.vertices[$0.start].cockpitLocal,cirrusLayer:$0.cirrusLayer)}
+        struct Entry:Encodable {let color:Int?, maps:AirframeOptics.SurfaceMaps?, factors:SIMD4<Float>?, cockpit:AirframeMesh.CockpitSurface?, metric:SIMD4<Float>?,tangent:SIMD4<Float>?;let cirrusLayer:Int}
+        let entries=model.surfaces.map {Entry(color:$0.paint,maps:$0.maps,factors:$0.maps?.factors(cirrus:args[4]=="cirrus",wet:wet),cockpit:$0.cockpit,metric:$0.cockpit == nil ? nil:model.vertices[$0.start].cockpitLocal,tangent:$0.cockpit?.role == .metal ? model.vertices[$0.start].cockpitTangent:nil,cirrusLayer:$0.cirrusLayer)}
         FileHandle.standardOutput.write(try JSONEncoder().encode(entries));print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -1510,10 +1510,10 @@ private enum Scene {
     #define CLOUD_ARGS
     #endif
     struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; float4 surface; float4 ocean; float4 waterSun; float4 waterSky; float4 waterHorizon; float4 waterWarm; float4 cloudOrigin; };
-    struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; float localY; float4 cockpitLocal; };
+    struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; float localY; float4 cockpitLocal,cockpitNormal,cockpitTangent; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct NodePose { float4 x,y,z,t,nx,ny,nz; };
-    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; float localY; float3 viewRay; float3 part,partNormal; float4 cockpitLocal; };
+    struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; float localY; float3 viewRay; float3 part,partNormal; float4 cockpitLocal; float3 cockpitNormal; };
     vertex ModelSurface aircraftVertex(uint id [[vertex_id]], constant Pose &p [[buffer(0)]],
                              device const ModelVertex *vertices [[buffer(1)]],
                              constant ModelPose &m [[buffer(2)]],constant NodePose &node [[buffer(3)]]) {
@@ -1526,7 +1526,7 @@ private enum Scene {
         float3 normal=m.right.xyz*n.x + m.up.xyz*n.y - m.forward.xyz*n.z;
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
-        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n,v.cockpitLocal};
+        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n,v.cockpitLocal,v.cockpitNormal.xyz};
     }
     struct OpticalMaterial {float4 emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection,trim;};
     float3 airframeSurfaceNormal(float3 world,float2 uv,float3 n,float3 raw,float scale) {
@@ -1562,7 +1562,7 @@ private enum Scene {
             +float3(1.f,.723055f,.491021f)
                 *(intensities.y*max(0.f,dot(normal,mn))*spot*cockpitLightFalloff(ml,1.48f)))/pi;
     }
-    fragment half4 aircraftFragment(ModelSurface s [[stage_in]],constant Pose &p [[buffer(0)]],
+    fragment half4 aircraftFragment(ModelSurface s [[stage_in]],bool front [[front_facing]],constant Pose &p [[buffer(0)]],
                                     constant float2 &paint [[buffer(1)]],
                                     texture2d<float> pattern [[texture(0)]],sampler paintSampler [[sampler(0)]],
                                     constant OpticalMaterial &optics [[buffer(2)]],
@@ -1602,6 +1602,20 @@ private enum Scene {
         // The dependency's full physical material/sky BRDF is not ported.
         const float3 cabin=optics.cabin.z>.5f
             ? cirrusCockpitLight(s.part,normalize(s.partNormal),optics.cabin.xy):float3(0.f);
+        #ifdef TAILFIN_AIRCRAFT_IBL
+        if(optics.env.x>.5f && optics.trim.z>.5f) {
+            const float3 geometry=normalize(s.normal),v=normalize(-s.viewRay);
+            const CabinCarbon panel=cabinCarbon(s.cockpitLocal.xyz,s.cockpitNormal,length(fwidth(s.cockpitLocal.xyz)),
+                                                optics.trim.y>.5f ? s.cockpitLocal.w:1.f);
+            const float3 n=cabinBump(dfdx(s.viewRay),dfdy(s.viewRay),geometry,float2(dfdx(panel.height),dfdy(panel.height)),.00018f,front);
+            const float intensity=optics.env.y*.9f;
+            const float3 base=aircraftIbl(n,v,panel.rgb,panel.rough,.14f,panel.ao,.04f,intensity,aircraftEnv,aircraftDFG);
+            const float3 simple=panel.rgb*(.7f*max(0.f,dot(n,p.sun.xyz))*clamp(p.sun.w,0.f,1.f)*.86f+cabin);
+            const float3 result=aircraftClearcoat(base+simple,geometry,v,optics.coatLightDirection.xyz,optics.coatLight.xyz,
+                                                 .29f,.37f,panel.ao,intensity,aircraftEnv,aircraftDFG);
+            return half4(half3(result+emissive),half(alpha));
+        }
+        #endif
         if(optics.slots.w<.5f) return half4(half3(color.rgb*light+emissive+color.rgb*cabin),half(alpha));
         const float3 geometric=normalize(s.normal);
         #ifdef TAILFIN_AIRCRAFT_IBL
@@ -3669,7 +3683,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let maps=data?.inputs
                     let circuit=materialOptics && !surface.decal && prop == .none && maps != nil
                     let glass=cirrusRoot && surface.optics.canopy
-                    let admitted=committedAircraftCube != nil && (circuit || glass)
+                    let carbon=cirrusRoot && surface.cockpit?.role == .carbon
+                    let admitted=committedAircraftCube != nil && (circuit || glass || carbon)
                     let acrylicF0=Float(pow((1.49-1)/(1.49+1),2))
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
                         controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0),
@@ -3682,7 +3697,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                   Float(AircraftIBL.cirrusCoatRoughness(wet:style.rainWetness)),0,0),
                         coatLight:coatRadiance,coatLightDirection:coatKey,
                         trim:SIMD4(cirrusRoot && circuit && surface.cockpit?.atlas==true ? 1:0,
-                                   surface.cockpit?.vertexAO==true ? 1:0,0,0))
+                                   surface.cockpit?.vertexAO==true ? 1:0,carbon ? 1:0,0))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)
