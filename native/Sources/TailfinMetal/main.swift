@@ -4613,10 +4613,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                         aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved,conditions:conditions)
             photographInFlight=true
             do {
+                // Local ocean runs inside the paired terrain pass. A supplied
+                // mask alone is not evidence that its shader branch was enabled.
+                let encodedOcean=localOcean && layers.ocean && encodedSurface != nil
                 let capture=FlightCapture(hdr:!useLegacy,fallback:useLegacy && hdrRequested,
                     cloudy:useLegacy ? visible.clouds : renderedClouds,draws:encodedDraws,
                     modelDigest:visiblePaintModel?.sourceSHA256,paint:paintedAirliner,rig:controlRigEnabled && animated != nil,
                     optics:materialOptics,snapshot:encodedSurface,blending:blend != nil,cockpit:cockpit,
+                    ocean:encodedOcean,classifiedWater:encodedOcean && uniform.surface.w>0,
                     eye:eye,forward:forward,up:up,fov:Double(fov))
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in

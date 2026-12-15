@@ -74,6 +74,7 @@ struct FramedCapture {
 
     struct Report: Encodable {
         let rendered = false
+        let ocean, classifiedWater: Bool
         let airframeSHA256: String
         let bindings: Int
         let paint: LocalAirlinerPaint.Evidence?
@@ -82,7 +83,8 @@ struct FramedCapture {
     }
 
     var report: Report {
-        Report(airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
+        Report(ocean: ocean, classifiedWater: ocean && classifiedWater,
+               airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
                paint: paint?.evidence, surface: .init(pair), flyby: view.report(frame))
     }
 }
