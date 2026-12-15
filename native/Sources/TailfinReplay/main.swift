@@ -407,9 +407,12 @@ if CommandLine.arguments.contains("--terrain-peak") {
         let i=Int(($0.x+3200)/50),j=Int(($0.y+3200)/50)
         return Double((i*643+j*577)%1931)-200
     }!
-    let cases=(0..<160).map { i in
-        grid.maximum(near:SIMD2(Double(i*313%13000-6500),Double(i*113%9800-4900)),
-                     radius:Double(i*103%4120))
+    let cases:[Double?]=(0..<160).map { i in
+        let x:Double=Double((i*313)%13000-6500)
+        let z:Double=Double((i*113)%9800-4900)
+        let center=SIMD2<Double>(x,z)
+        let radius:Double=Double((i*103)%4120)
+        return grid.maximum(near:center,radius:radius)
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(cases))
 }

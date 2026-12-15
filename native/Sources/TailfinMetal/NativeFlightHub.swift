@@ -111,7 +111,7 @@ import TailfinCore
         language.item(at:0)?.title=t("language.system")
         box.messageText=t("menu.settings")
         box.buttons.first?.title=t("menu.return")
-        atlasButton?.title=t("tabs.atlas");albumButton?.title=t("tabs.album");shareButton?.title=t("flyby.share")
+        shareButton?.title=t("flyby.share")
         for (l,key) in labels {l.stringValue=t(key)}
         for (b,key) in toggleLabels {b.title=t(key)}
         for (p,keys) in choices {

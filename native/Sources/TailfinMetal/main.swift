@@ -2599,7 +2599,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var terrainIssue=false
     private var nextStreamRequest=0.0
     private var keys = FlightKeyLatch()
-    private var paused=false, showControls=true
+    private var flightPaused=false, showControls=true
     private var flightRate=FlightPlaybackRate.standard
     private var layers=FlightLayers()
     private let localOcean,distantOcean,waterReflections:Bool
@@ -2993,7 +2993,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func updateQuickControls() {
         updateNavigationBadge()
         let shown=FlightQuickControls.visible(open:quickMenuOpen,clean:showcase != nil,
-                                               album:album != nil,flash:flashShutterAvailable,paused:paused)
+                                               album:album != nil,flash:flashShutterAvailable,paused:flightPaused)
         for (action,button) in quickButtons {
             let hidden = !shown.contains(action)
             if hidden != button.isHidden {button.isHidden=hidden}
@@ -3008,7 +3008,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     @objc private func quickHUD() {hud.isHidden.toggle();focusFlight()}
     @objc private func quickFullscreen() {window?.toggleFullScreen(nil);focusFlight()}
     @objc private func quickMenu() {openFlightMenu(nil)}
-    @objc private func quickResume() {paused=false;last=nil;keys.clear();updateQuickControls();focusFlight()}
+    @objc private func quickResume() {flightPaused=false;last=nil;keys.clear();updateQuickControls();focusFlight()}
 
     private func requestFlightPhoto(armFlash:Bool) {
         guard showcase==nil,!quickMenuOpen,album != nil else {return}
@@ -3026,8 +3026,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let page {hubPage=page}
         quickMenuOpen=true;updateQuickControls()
         defer {quickMenuOpen=false;updateQuickControls();focusFlight()}
-        let wasPaused=paused;paused=true;keys.clear()
-        defer {paused=wasPaused;last=nil}
+        let wasPaused=flightPaused;flightPaused=true;keys.clear()
+        defer {flightPaused=wasPaused;last=nil}
         var preferences=handling
         if let flashOverride {preferences.reduceFlashes=flashOverride}
         var draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
@@ -3088,8 +3088,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             if event.keyCode==32,let flightSound {
                 if event.modifierFlags.contains(.shift) {
-                    let wasPaused=paused;paused=true;keys.clear()
-                    defer {paused=wasPaused;last=nil}
+                    let wasPaused=flightPaused;flightPaused=true;keys.clear()
+                    defer {flightPaused=wasPaused;last=nil}
                     if let next=FlightAudioPanel.choose(effects:flightSound.effectsVolume,music:flightSound.radioVolume) {
                         flightSound.changeEffectsVolume(next.effects)
                         _=flightSound.changeRadioVolume(next.music)
@@ -3114,9 +3114,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return
             }
             if event.keyCode==34,let album {
-                let wasPaused=paused
-                paused=true;keys.clear()
-                defer {paused=wasPaused;last=nil}
+                let wasPaused=flightPaused
+                flightPaused=true;keys.clear()
+                defer {flightPaused=wasPaused;last=nil}
                 do {
                     try handleAlbumOutcome(LocalPhotoHandoff(album:album,deployment:flybyShareBase,locale:FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)).run())
                 } catch {photoStatus="\nPhoto export failed: "+error.localizedDescription}
@@ -3145,7 +3145,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if event.keyCode==30 {flight.selectAltitude(flight.selectedAltitude+1000);return}
         }
         guard let key=FlightKeyboardMetal.browser[event.keyCode] else {super.keyDown(with:event);return}
-        keys.press(key,paused:paused,repeatKey:event.isARepeat)
+        keys.press(key,paused:flightPaused,repeatKey:event.isARepeat)
         guard !event.isARepeat, let action=FlightKeyboard.discrete(key) else {return}
         switch action {
         case .camera(let mode): cutCamera(mode)
@@ -3157,7 +3157,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case .weather:
             atlasWeatherPolicy.editConditions();flybyCoverage=nil
             let a=Weather.allCases; weather=a[(a.firstIndex(of:weather)!+1)%a.count]
-        case .pause: paused.toggle(); keys.clear()
+        case .pause: flightPaused.toggle(); keys.clear()
         case .hud: hud.isHidden.toggle()
         case .controls: showControls.toggle();controls.isHidden = !showControls
         case .showControls: openFlightMenu(nil)
@@ -3169,8 +3169,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     override func flagsChanged(with event:NSEvent) {
         // The flight axes intentionally accept either physical Shift/Ctrl.
-        if event.modifierFlags.contains(.shift) {keys.press("ShiftLeft",paused:paused)} else {keys.release("ShiftLeft")}
-        if event.modifierFlags.contains(.control) {keys.press("ControlLeft",paused:paused)} else {keys.release("ControlLeft")}
+        if event.modifierFlags.contains(.shift) {keys.press("ShiftLeft",paused:flightPaused)} else {keys.release("ShiftLeft")}
+        if event.modifierFlags.contains(.control) {keys.press("ControlLeft",paused:flightPaused)} else {keys.release("ControlLeft")}
     }
 
     fileprivate func showRadio(_ status:String) {photoStatus="\n"+status}
@@ -3520,7 +3520,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         surface=initialSurface;oldSurface=nil;surfaceBlend=nil
         terrainIssue=false;nextStreamRequest=0
-        paused=false;elapsed=0;flightRate=FlightPlaybackRate.standard;last=nil;weatherDisplacement = .zero;thunder=FlightThunder.Clock();lightningCell=nil
+        flightPaused=false;elapsed=0;flightRate=FlightPlaybackRate.standard;last=nil;weatherDisplacement = .zero;thunder=FlightThunder.Clock();lightningCell=nil
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
         survey=SurveyCamera();surveySubject=nil
         keys.clear();flybySun=nil;flybyCoverage=nil
@@ -3740,15 +3740,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
             }
         } else {
-            dt=FlightPlaybackRate.delta(seconds:now-(last ?? now),rate:flightRate,paused:paused);elapsed+=dt
+            dt=FlightPlaybackRate.delta(seconds:now-(last ?? now),rate:flightRate,paused:flightPaused);elapsed+=dt
         }
-        if showcase==nil,hdrPolicy.enabled,!paused,let previous=last {
+        if showcase==nil,hdrPolicy.enabled,!flightPaused,let previous=last {
             let old=renderQuality.level
             _=renderQuality.observe((now-previous)*1000)
             if renderQuality.level != old {hdr?.resetHistory()}
         }
         last=now
-        let axes=FlightKeyboard.axes(keys.sample(dt:dt,paused:paused))
+        let axes=FlightKeyboard.axes(keys.sample(dt:dt,paused:flightPaused))
         let style=weather.style
         let rawCoverage=flybyCoverage ?? 0.51
         let visible=layers.plan(weather:weather,coverage:rawCoverage,reduceFlashes:reducedFlashes,rain:style.rainIntensity)
@@ -3865,7 +3865,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return FlightThunder.Arrival(distance:distance,pan:Double(pan))
             }
             flightSound.stormAudio(event:arrival,cabin:mix.cabin,dt:dt,active:electrical)
-            flightSound.update(mix,now:now,paused:paused,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget)
+            flightSound.update(mix,now:now,paused:flightPaused,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget)
         }
         let wing:WingLighting
         if wingSpill {
@@ -4410,7 +4410,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             catch {showcaseWriter?.fail(error);return}
         }
         let wasArmed=shutter.armed
-        let triggered=shutter.present(intensity:presentedLight,available:flashShutterAvailable,paused:paused,
+        let triggered=shutter.present(intensity:presentedLight,available:flashShutterAvailable,paused:flightPaused,
                                       cleanCapture:showcase != nil,presented:!useLegacy,
                                       busy:photographInFlight || photographRequested)
         if triggered == .capture {photographRequested=true}
@@ -4448,7 +4448,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if warmup != nil {showcaseWarmupIndex+=1}
         if let writer=showcaseWriter,let captureIndex {writer.consume(frame:captureIndex,command:submitted)}
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
-        let coverage=waitingForTerrain ? "\nFlight paused: no local tiles ahead" :
+        let coverageNotice=waitingForTerrain ? "\nFlight paused: no local tiles ahead" :
             (terrainIssue ? "\nNext terrain window unavailable; keeping last mesh" :
             (outside ? "\nOutside local terrain coverage" : ""))
         let waypoint = flight.route.map { route in
@@ -4459,7 +4459,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             return " · \(route.index+1)/\(route.waypoints.count) \(route.current.name) \(distance) nm \(track)°"
         } ?? ""
         let d=flight.instruments
-        let warning=(d.stallWarning ? " · STALL" : "")+(paused ? " · PAUSED" : "")
+        let warning=(d.stallWarning ? " · STALL" : "")+(flightPaused ? " · PAUSED" : "")
         let courseHUD=course.map { c in
             let t=String(format:"%.2f",c.status.elapsedSeconds)
             return "\nCourse \(c.status.phase) · \(c.status.completed)/\(c.status.total) gates · \(t)s"
@@ -4475,7 +4475,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let type=profile == .heavy ? "AIRBUS A350-1000" : "CIRRUS SR22T G7"
         updateQuickControls()
         let lead=navigationStatus.location.map {$0+" · "} ?? ""
-        hud.stringValue="\(lead)\(type) · TAS \(display.tas) kt · HDG \(display.heading)° · ALT \(display.altitude.formatted(.number.locale(numeric))) m · V/S \(display.vertical.formatted(.number.locale(numeric))) fpm · \(mode)\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
+        hud.stringValue="\(lead)\(type) · TAS \(display.tas) kt · HDG \(display.heading)° · ALT \(display.altitude.formatted(.number.locale(numeric))) m · V/S \(display.vertical.formatted(.number.locale(numeric))) fpm · \(mode)\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverageNotice)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
     }
 }
 
@@ -5020,7 +5020,7 @@ if CommandLine.arguments == [CommandLine.arguments[0],"--check-metal-cloud-pipel
 }
 
 let app = NSApplication.shared
-let delegate = AppDelegate()
+private let delegate = AppDelegate()
 app.setActivationPolicy(.regular)
 app.delegate = delegate
 app.run()
