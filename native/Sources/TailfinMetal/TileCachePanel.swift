@@ -3,21 +3,19 @@ import AppKit
 import TailfinCore
 
 @MainActor enum TileCachePanel {
-    static func open(_ cache:LocalTileDiskCache) async {
+    /// The surrounding panel measures usage. Keep the existing owner-scoped
+    /// cache actor as the only removal path; never clear on Return or Escape.
+    static func confirm(_ cache:LocalTileDiskCache,count:Int,locale:String)async -> String? {
+        guard count>0 else {return nil}
+        func t(_ key:String)->String {FlightLanguage.text(key,locale:locale)}
         let alert=NSAlert()
-        alert.messageText="Map cache"
-        let stats=await cache.usage()
-        if let stats {
-            let bytes=ByteCountFormatter.string(fromByteCount:Int64(stats.bytes),countStyle:.file)
-            alert.informativeText="\(stats.count) locally cached tiles · \(bytes)\nClearing this cache does not delete any supplied terrain, photo or settings file."
-            if stats.count>0 {alert.addButton(withTitle:"Clear map cache")}
-        } else {alert.informativeText="Cache usage unavailable."}
-        alert.addButton(withTitle:"Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn,(stats?.count ?? 0)>0 else {return}
-        let cleared=await cache.clear()
-        let note=NSAlert()
-        note.messageText=cleared ? "Map cache cleared" : "Some cache files could not be cleared"
-        note.addButton(withTitle:"Done");_=note.runModal()
+        alert.messageText=t("cache.clear")+" · "+count.formatted(.number.locale(Locale(identifier:locale)))
+        alert.informativeText=t("cache.detail")
+        alert.addButton(withTitle:t("studio.cancel")).keyEquivalent="\u{1b}"
+        alert.addButton(withTitle:t("space.confirm"))
+        guard alert.runModal() == .alertSecondButtonReturn else {return nil}
+        let success=await cache.clear()
+        return t(success ? "cache.cleared":"cache.failed")
     }
 }
 #endif

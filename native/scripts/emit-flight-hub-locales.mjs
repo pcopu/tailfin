@@ -4,9 +4,11 @@ import {stripTypeScriptTypes} from 'node:module';
 import {fileURLToPath} from 'node:url';
 export const tags=['en','zh-CN','zh-TW','ja','ko','fr','de','es','pt-BR','it','nl','pl','ru'];
 const keys=[
+ 'space.title','space.total','space.partial','space.na','space.settings','space.saved','space.places',
+ 'space.recent','space.confirm','space.removed','space.failed','space.manage',
  'menu.photograph','album.take','hud.shutter','hud.cancelFlash','hud.nextFlash','hud.album','hud.toggle','hud.fullscreen','hud.open','hud.loading',
  'hud.paused','hud.shortcuts','keys.title','keys.drag','keys.look','keys.scroll','keys.zoom','keys.bank','keys.level','keys.rudder',
- 'keys.throttle','keys.views','keys.radio','keys.hud','keys.pause','keys.fullscreen','cache.title','flight.speed','flight.heading','flight.altitude','flight.clearance',
+ 'keys.throttle','keys.views','keys.radio','keys.hud','keys.pause','keys.fullscreen','cache.title','cache.clear','cache.cleared','cache.failed','cache.detail','flight.speed','flight.heading','flight.altitude','flight.clearance',
  'compact.atlas','compact.hangar','compact.flight','compact.conditions','compact.audio','compact.graphics','compact.album',
  'flyby.load','flyby.back','flyby.placeholder','flyby.paste','flyby.invalid',
  'atlas.destinations','atlas.frame','atlas.follow','atlas.remove','atlas.bookmark','atlas.fly','atlas.coordinates',

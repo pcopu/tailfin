@@ -3150,7 +3150,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let current=FlightHUD(tasKnots:telemetry.tasKnots,headingDegrees:telemetry.headingDegrees,
             altitudeMeters:flight.position.y,verticalFeetPerMinute:telemetry.verticalFeetPerMinute,
             terrainFloor:flight.msaFloor,selectedAltitude:flight.selectedAltitude,autopilot:flight.autopilot)
-        let menu=NativeFlightHub(draft,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
+        let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
+        let menu=NativeFlightHub(draft,library:library,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
                                  quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
         do {

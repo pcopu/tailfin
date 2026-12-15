@@ -68,9 +68,11 @@ import TailfinCore
     private let quality:FlightQuality.Controller?
     private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
+    private let library:FlightLibraryStorage
+    private var measuring=false
 
-    init(_ draft:FlightHubSettings,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas) {
-        self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
+    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas) {
+        self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
@@ -196,9 +198,20 @@ import TailfinCore
     private func updateCoverageAvailability(){
         coverage.isEnabled=weather.indexOfSelectedItem != 0;showValues()
     }
-    @objc private func manageCache(){
-        guard let tileCache else {return}
-        Task { @MainActor in await TileCachePanel.open(tileCache) }
+    @objc private func manageStorage(){
+        guard !measuring else {return}
+        measuring=true
+        Task { @MainActor [weak self] in
+            guard let self else {return}
+            defer {self.measuring=false}
+            let open=await FlightStoragePanel.open(self.library,cache:self.tileCache,locale:self.locale,over:self.box.window)
+            if open,NSApp.modalWindow === self.box.window,self.hasAlbum {
+                if let item=self.tabs.tabViewItems.first(where:{($0.identifier as? String)=="album"}) {
+                    self.tabs.selectTabViewItem(item)
+                }
+                self.openAlbum()
+            }
+        }
     }
     private func button(_ key:String,action:Selector)->NSButton {
         let b=NSButton(title:t(key),target:self,action:action)
@@ -274,7 +287,7 @@ import TailfinCore
         tabs.widthAnchor.constraint(equalToConstant:620).isActive=true
         tabs.heightAnchor.constraint(equalToConstant:360).isActive=true
         var top:[NSView]=[row("language.title",language)]
-        if tileCache != nil {top.append(button("cache.title",action:#selector(manageCache)))}
+        if tileCache != nil || library.configured {top.append(button("space.title",action:#selector(manageStorage)))}
         if hasAlbum {
             let photo=button("menu.photograph",action:#selector(takePhoto))
             photo.toolTip="K"

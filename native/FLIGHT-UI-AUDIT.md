@@ -37,3 +37,22 @@ and gallery. Search and importing use local data, not a live geocoder. The
 Hangar needs prepared aircraft and paint choices. Local diagnostic messages
 are not all translated. Browser-style 3D preview, live camera response,
 layout at small sizes and localized keyboard handling need separate review.
+
+## Storage and navigation
+
+With local state configured, **Flight Menu → Local storage** shows the
+configured categories only: the cache actor's tile usage, album originals
+and thumbnails, recent places, and settings (including saved landmarks and
+finishes). Source terrain, supplied models and photo JSON are not counted.
+A failed measurement is marked unavailable rather than silently counted as
+zero. The recent ID payload and the other Atlas bytes share a single file;
+the total counts that file only once.
+
+The Album action goes directly to photo management. Clearing either the tile
+cache or recent places requires a separate confirmation. Clearing recent
+places rereads the record, refuses a changed visit list, and preserves
+bookmarks saved since the panel opened. The fixture journey verifies both
+image sizes against the original storage cursor and checks that old
+confirmations, malformed files and symlinks do not authorize a clear.
+No actual flight data is used by the probe. A native run still needs to
+check nested dialog focus, cancellation, and return to the selected tab.

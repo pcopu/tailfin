@@ -239,9 +239,17 @@ enum AtlasSelection {
     }
     @objc private func toggleSave() {
         guard let stateFile,let selection,selection.id != AtlasCoordinate.previewID else {return}
-        var updated=state
-        updated.toggle(selection.id)
-        do {try updated.write(stateFile);state=updated;refresh()}
+        do {
+            // Do not resurrect a separately cleared history, or overwrite
+            // bookmarks added elsewhere while the picker was open.
+            var updated=try AtlasPreferences.load(stateFile)
+            let wantsSave = !state.saved.contains(selection.id)
+            if updated.saved.contains(selection.id) != wantsSave {
+                updated.toggle(selection.id)
+                try updated.write(stateFile)
+            }
+            state=updated;refresh()
+        }
         catch {notice.stringValue="Could not save the local Atlas preferences."}
     }
 
