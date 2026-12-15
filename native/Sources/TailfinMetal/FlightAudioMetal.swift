@@ -3,7 +3,7 @@ import Foundation
 import AVFoundation
 import TailfinCore
 
-/// An opt-in local audio adapter. No asset URLs or outbound requests.
+/// Local by default. Only a separately authorized live station can start a stream.
 @MainActor final class FlightAudioMetal {
     private struct Voice {
         let player:AVAudioPlayerNode
@@ -29,6 +29,10 @@ import TailfinCore
     private let localAssets:URL?
     private var radio=CabinRadio()
     private var radioPlayer:AVAudioPlayer?
+    private let internetRadio:Bool
+    private var streamPlayer:AVPlayer?
+    private var streamMonitor:Task<Void,Never>?
+    private var streamNotice:String?
     private var flapPlayer:AVAudioPlayer?
     private var motor=FlightAudio.FlapMotor()
     private let flapAsset:URL?
@@ -44,8 +48,9 @@ import TailfinCore
     private var muted=false
     enum Issue:Error {case format,asset}
 
-    init(localAssets:URL?)throws {
+    init(localAssets:URL?,internetRadio:Bool=false)throws {
         self.localAssets=localAssets
+        self.internetRadio=internetRadio
         flapAsset=try localAssets.flatMap { base -> URL? in
             let url=base.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("flaps.mp3")
             guard FileManager.default.fileExists(atPath:url.path) else {return nil}
@@ -175,7 +180,7 @@ import TailfinCore
     func toggle()throws {
         if playing {
             clearThunder(stop:true);engine.pause();flapPlayer?.stop()
-            playing=false;muted=true;radioPlayer?.volume=0
+            playing=false;muted=true;applyRadioGain()
             return
         }
         try engine.start()
@@ -184,7 +189,7 @@ import TailfinCore
         if let piston {voices.append(piston)}
         for v in voices where !v.player.isPlaying {v.player.play()}
         playing=true;muted=false
-        radioPlayer?.volume=Float(radio.gain(muted:muted))
+        applyRadioGain()
         controls=nil;soundClock.resume()
     }
 
@@ -227,9 +232,18 @@ import TailfinCore
     var radioVolume:Double {radio.volume}
     var effectsVolume:Double {flightMix.effects}
     func changeEffectsVolume(_ value:Double) {flightMix.setEffectsVolume(value)}
+    private func applyRadioGain() {
+        radioPlayer?.volume=Float(radio.gain(muted:muted))
+        streamPlayer?.isMuted=muted
+        streamPlayer?.volume=Float(0.53*radio.volume)
+    }
+    func takeStreamNotice()->String? {
+        defer {streamNotice=nil}
+        return streamNotice
+    }
     func changeRadioVolume(_ volume:Double)->String {
         radio.setVolume(volume)
-        radioPlayer?.volume=Float(radio.gain(muted:muted))
+        applyRadioGain()
         return "Radio volume "+String(Int((radio.volume*100).rounded()))+"%"
     }
     func nextStation()->String {
@@ -244,13 +258,48 @@ import TailfinCore
         let label=radio.station.metadata.label
         switch radio.phase {
         case .off: return label
-        case .error: return label+" · no playable local file"
-        default: return label+" · local audio"
+        case .error: return label+(radio.station.streamURL(enabled:internetRadio) != nil ? " · stream unavailable":" · no playable local file")
+        case .connecting: return label+" · connecting"
+        case .playing: return label+(streamPlayer == nil ? " · local audio":" · live radio")
+        }
+    }
+    private func stopStream() {
+        streamMonitor?.cancel();streamMonitor=nil
+        streamPlayer?.pause()
+        streamPlayer?.replaceCurrentItem(with:nil)
+        streamPlayer=nil
+    }
+    private func startStream(_ url:URL,ticket:UInt64) {
+        let player=AVPlayer(url:url)
+        player.allowsExternalPlayback=false
+        streamPlayer=player
+        applyRadioGain()
+        var clock=CabinRadio.StreamClock(started:ProcessInfo.processInfo.systemUptime)
+        player.play()
+        streamMonitor=Task { @MainActor [weak self,weak player] in
+            while !Task.isCancelled {
+                do {try await Task.sleep(nanoseconds:100_000_000)} catch {return}
+                guard let self,let player,self.streamPlayer===player else {return}
+                let failed=player.status == .failed || player.currentItem == nil || player.currentItem?.status == .failed
+                let ended=player.timeControlStatus == .paused && self.radio.phase == .playing
+                let phase=clock.observe(now:ProcessInfo.processInfo.systemUptime,playing:player.timeControlStatus == .playing,
+                                        unavailable:failed || ended)
+                if phase != self.radio.phase {
+                    self.radio.report(phase,ticket:ticket)
+                    self.streamNotice=self.stationStatus
+                }
+                if phase == .error {self.stopStream();return}
+            }
         }
     }
     private func startStation(_ ticket:UInt64) {
+        stopStream();streamNotice=nil
         radioPlayer?.stop();radioPlayer=nil
         guard radio.station != .off else {return}
+        if let url=radio.station.streamURL(enabled:internetRadio) {
+            startStream(url,ticket:ticket)
+            return
+        }
         do {
             guard let directory=localAssets else {throw Issue.asset}
             let url=directory.standardizedFileURL.resolvingSymlinksInPath()

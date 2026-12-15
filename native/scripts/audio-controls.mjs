@@ -83,6 +83,33 @@ browserRadio.dispose();state();
 const nativeRadio=JSON.parse(execFileSync('swift',['run','--package-path','native','TailfinReplay','--cabin-radio'],{cwd:root,encoding:'utf8'}));
 assert.deepEqual(nativeRadio.catalog,catalog.RADIO_STATIONS.map(s=>[s.id,s.label,s.callsign,s.freqMhz]));
 assert.deepEqual(nativeRadio.states,expected);
+// Replay the source controller with deterministic transport events. No network or audio hardware.
+assert.deepEqual(nativeRadio.streams,catalog.RADIO_STATIONS.map(s=>s.streamUrl));
+assert.deepEqual(nativeRadio.offline,catalog.RADIO_STATIONS.map(()=>null));
+let receiver,deadline,timestamp=0;
+const clock={
+  setTimeout(fn,delay){deadline={fn,due:timestamp+delay};return 1;},
+  clearTimeout(){deadline=undefined;}
+};
+class EventReceiver {
+  constructor(){receiver=this;this.events={};}
+  addEventListener(name,fn){this.events[name]=fn;}
+  pause(){} removeAttribute(){} load(){} play(){return Promise.resolve();}
+}
+const liveRadio=new Function('getRadioStation','window','Audio',strip('src/audio/cabin-radio.ts')+';return createCabinRadio;')
+  (catalog.getRadioStation,clock,EventReceiver)(()=>false,()=>{},()=>null);
+liveRadio.setRadioStation('swiss-jazz');
+const streamStates=[];
+for(const [now,event] of [[0,null],[9000,'playing'],[10000,'waiting'],[11000,'waiting'],[23900,null],[24000,null],[25000,'playing']]){
+  timestamp=now;
+  if(deadline&&deadline.due<=now)deadline.fn();
+  if(event)receiver.events[event]();
+  const s=liveRadio.getRadioState();
+  streamStates.push({...s,duck:s.state==='playing'?1-s.volume*.93:1,gain:s.state==='playing'?receiver.volume:0});
+}
+assert.deepEqual(nativeRadio.observed,streamStates);
+liveRadio.dispose();
+console.log(nativeRadio.streams.filter(Boolean).length+' opt-in stream sources, none by default; '+streamStates.length+' offline states including rebuffer, timeout and late playback.');
 console.log('All '+nativeRadio.catalog.length+' original radio presets and '+expected.length+' exact state transitions, including stale requests, error, mute duck target and disposal.');
 
 let randomState=431;

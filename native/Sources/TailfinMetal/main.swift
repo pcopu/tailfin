@@ -3997,6 +3997,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let distance=simd_length(center-flight.position)
                 return FlightThunder.Arrival(distance:distance,pan:Double(pan))
             }
+            if let notice=flightSound.takeStreamNotice() {photoStatus="\n"+notice}
             flightSound.stormAudio(event:arrival,cabin:mix.cabin,dt:dt,active:electrical)
             flightSound.update(mix,now:now,dt:dt,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget,
                                altitudeFeet:d.altitudeFeet,inCloud:inCloud,weather:weather,stall:d.stallWarning)
@@ -4702,7 +4703,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var renderingRequested:Bool?,controlRig=false,materialOptics=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,exteriorRain=false,wingSpill=false,reducedFlashes:Bool?
             var tropicalOverride:Double?,harborFile:URL?
             var courseConfiguration:TimedCourse.Configuration?,handlingURL:URL?
-            var enableAudio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
+            var enableAudio=false,internetRadio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
@@ -4749,6 +4750,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 case "--renderer" where renderingRequested == nil:
                     guard let requested=LiveHDRPolicy.wantsExperimental(args[i+1]) else {throw CloudRenderGraph.Issue.layout}
                     renderingRequested=requested
+                case "--internet-radio" where !internetRadio && args[i+1]=="enabled":
+                    internetRadio=true
                 case "--radio" where radioStation == nil:
                     guard let station=CabinRadio.Station(rawValue:args[i+1]) else {throw FlightAudioMetal.Issue.asset}
                     radioStation=station
@@ -4998,7 +5001,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 profile=plan.aircraft
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
-            guard (audioDirectory==nil && radioStation==nil) || enableAudio else {throw FlightAudioMetal.Issue.asset}
+            guard (audioDirectory==nil && radioStation==nil && !internetRadio) || enableAudio else {throw FlightAudioMetal.Issue.asset}
             if (exteriorRain || wingSpill) && renderingRequested != true {throw NSError(domain:"Experimental rain and wing-light spill require experimental HDR.",code:3)}
             let harborScene:LocalHarbor?
             if let harborFile {
@@ -5017,7 +5020,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 guard originalClouds != false else {throw CloudRenderGraph.Issue.layout}
                 originalClouds=true
             }
-            let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory) : nil
+            let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory,internetRadio:internetRadio) : nil
             if let airframeURL {
                 let finish=try finishURL.map {try AircraftFinish.read($0,aircraft:profile ?? .light)}
                 aircraft=try AirframeMesh.read(file:airframeURL,finish:finish,optics:materialOptics)

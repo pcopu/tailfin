@@ -1174,8 +1174,18 @@ if CommandLine.arguments.contains("--cabin-radio") {
     radio.dispose()
     state()
     let catalog=CabinRadio.Station.allCases.map { [$0.rawValue,$0.metadata.label,$0.metadata.callsign,$0.metadata.frequency] }
-    struct Report:Encodable {public let catalog:[[String]];public let states:[Entry]}
-    FileHandle.standardOutput.write(try JSONEncoder().encode(Report(catalog:catalog,states:states)))
+    let streams=CabinRadio.Station.allCases.map {$0.streamURL(enabled:true)?.absoluteString}
+    let offline=CabinRadio.Station.allCases.map {$0.streamURL(enabled:false)?.absoluteString}
+    var waiting=CabinRadio.StreamClock(started:0),network=CabinRadio(),observed=[Entry]()
+    let request=network.select(.swissJazz)!
+    for (time,playing) in [(0.0,false),(9,true),(10,false),(11,false),(23.9,false),(24,false),(25,true)] {
+        network.report(waiting.observe(now:time,playing:playing,unavailable:false),ticket:request)
+        observed.append(Entry(stationId:network.station.rawValue,state:network.phase.rawValue,volume:network.volume,
+            duck:network.duck,gain:network.gain(muted:false)))
+    }
+    struct Report:Encodable {let catalog:[[String]],states:[Entry],streams,offline:[String?],observed:[Entry]}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Report(catalog:catalog,states:states,streams:streams,
+                                                                    offline:offline,observed:observed)))
 }
 
 if CommandLine.arguments.contains("--flight-rain-texture") {

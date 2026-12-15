@@ -7,6 +7,19 @@ public struct CabinRadio:Sendable {
         case firstLight="first-light",saltAir="salt-air",nocturne,driftwood
         case swissJazz="swiss-jazz",swissClassic="swiss-classic"
         case paradiseMellow="paradise-mellow",paradiseWorld="paradise-world",radioParadise="radio-paradise"
+        /// A launch-time opt-in, not a fallback for missing local files.
+        /// Only the five public HTTPS station entries from the source catalog.
+        public func streamURL(enabled:Bool)->URL? {
+            guard enabled else {return nil}
+            switch self {
+            case .swissJazz: return URL(string:"https://stream.srg-ssr.ch/m/rsj/mp3_128")
+            case .swissClassic: return URL(string:"https://stream.srg-ssr.ch/srgssr/rsc_de/mp3/128")
+            case .paradiseMellow: return URL(string:"https://stream.radioparadise.com/mellow-128")
+            case .paradiseWorld: return URL(string:"https://stream.radioparadise.com/world-128")
+            case .radioParadise: return URL(string:"https://stream.radioparadise.com/aac-128")
+            default: return nil
+            }
+        }
         public var metadata:(label:String,callsign:String,frequency:String) {
             switch self {
             case .off: ("Radio Off","STBY","121.50")
@@ -23,6 +36,21 @@ public struct CabinRadio:Sendable {
         }
     }
     public enum Phase:String,Sendable {case off,connecting,playing,error}
+    /// A fresh timeout for an initial connection or any later uninterrupted wait.
+    /// Repeated waiting events never push the deadline out. A retry owns a new clock.
+    public struct StreamClock:Sendable {
+        private var waitingSince:Double?
+        private var failed=false
+        public init(started:Double) {waitingSince=started}
+        public mutating func observe(now:Double,playing:Bool,unavailable:Bool)->Phase {
+            if failed || unavailable || !now.isFinite || waitingSince.map({now-$0>=14})==true {
+                failed=true;return .error
+            }
+            if playing {waitingSince=nil;return .playing}
+            if waitingSince==nil {waitingSince=now}
+            return .connecting
+        }
+    }
     public private(set) var station:Station = .off
     public private(set) var phase:Phase = .off
     public private(set) var volume=0.55
