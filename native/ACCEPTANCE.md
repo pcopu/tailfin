@@ -76,6 +76,13 @@ respective visible marks. The checker matches exact file bytes and requires
 one skin, nine wing, two fin and five accent bindings. These are local
 inputs, not bundled artwork or evidence of visual fidelity.
 
+The optional `--ocean-surface experimental` flag is also shared by
+`inputs`, `launch` and `verify`. For the Lofoten acceptance run, enable it
+only with the classified coastal pack. Dark water otherwise looks like land
+to the imagery heuristic. The frozen launch preflight checks the requested
+settings, whereas the capture receipt must confirm the masked ocean pass
+was actually encoded. Neither constitutes a pixel comparison.
+
 ### Frozen live-renderer evidence (authorized Mac only)
 
 From the same checkout, after the exact Apple build below, set `BUILD` to
