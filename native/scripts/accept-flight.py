@@ -76,11 +76,13 @@ def portable():
     require(__debug__ and not os.getenv("PYTHONOPTIMIZE"), "Enable Python assertions")
     git("cat-file", "-e", PIN + "^{commit}")
     command("swift", "build", "--package-path", "native", "-j", os.getenv("SWIFT_JOBS", "2"))
-    command("swift", "build", "--package-path", "native", "-c", "release",
-            "--product", "TailfinReplay", "-j", os.getenv("SWIFT_JOBS", "2"))
+    for tool in ("TailfinReplay", "TailfinStudio"):
+        command("swift", "build", "--package-path", "native", "-c", "release",
+                "--product", tool, "-j", os.getenv("SWIFT_JOBS", "2"))
     report("swift-build", revision=git("rev-parse", "HEAD"), upstream=PIN)
     synthetic(DEBUG)
     probes = {
+        "studio-music": ["node", "native/scripts/prepare-studio.mjs", "--check"],
         "appkit-source": ["bash", "native/scripts/accept-flight-ui.sh"],
         **{name: [sys.executable, f"native/scripts/{name}.py"] for name in (
             "lint-metal-graph", "check-cloud-field-msl", "check-cloud-light-filter")},
@@ -112,7 +114,7 @@ def apple(build):
             "Build is not the release staged from this HEAD")
     folder = Path(receipt["binary_directory"])
     expected = (build / "binary-sha256").read_text().splitlines()
-    for product in ("TailfinMetal", "TailfinReplay"):
+    for product in ("TailfinMetal", "TailfinReplay", "TailfinStudio"):
         path = folder / product
         require(path.resolve().is_relative_to((build / "build").resolve())
                 and f"{digest(path)}  {path}" in expected, f"Wrong binary: {product}")

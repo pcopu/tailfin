@@ -19,7 +19,11 @@ repo=$(git -C "$(dirname "$0")/../.." rev-parse --show-toplevel)
 native_tree=$(git -C "$repo" rev-parse "$pin:native")
 [[ $(git -C "$repo" cat-file -t "$native_tree") == tree ]]
 git -C "$repo" cat-file -e "$pin:native/Package.swift"
-printf 'commit=%s\nnative_tree=%s\nproducts=TailfinMetal TailfinReplay\nconfiguration=release\n' "$pin" "$native_tree"
+products=(TailfinMetal TailfinReplay)
+if git -C "$repo" cat-file -e "$pin:native/Sources/TailfinStudio/main.swift" 2>/dev/null; then
+    products+=(TailfinStudio)
+fi
+printf 'commit=%s\nnative_tree=%s\nproducts=%s\nconfiguration=release\n' "$pin" "$native_tree" "${products[*]}"
 if [[ $mode == --plan ]]; then exit 0; fi
 out=$3
 [[ ! -e $out && ! -L $out ]] || { echo "Output must be a new directory." >&2; exit 2; }
@@ -40,7 +44,7 @@ args=(build --package-path "$out/source/native" --scratch-path "$out/build" --ca
       --disable-dependency-cache --disable-automatic-resolution --skip-update --manifest-cache local -c release -j 2)
 run_swift "${args[@]}" > "$out/build.log" 2>&1
 bin=$(run_swift "${args[@]}" --show-bin-path)
-for product in TailfinMetal TailfinReplay; do
+for product in "${products[@]}"; do
     [[ -f "$bin/$product" && -x "$bin/$product" ]]
     /usr/bin/shasum -a 256 "$bin/$product"
 done > "$out/binary-sha256"

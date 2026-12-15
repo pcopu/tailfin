@@ -37,7 +37,7 @@ check its exit status. A successful lane does not imply any later lane ran.
 
 | Lane | Required evidence | Not established |
 | --- | --- | --- |
-| `portable` | Build both CLIs, synthesize a library, replay the original flight and cloud math, check Clang shader contracts, UI/source probes, controls, optics, Atlas, local streaming, Flyby, album, audio and capture plans | Apple type checking, native pixels, hardware events, all-features parity |
+| `portable` | Build all three CLIs, compare studio string samples and render four programs in memory, synthesize a library, replay the original flight and cloud math, check Clang shader contracts, UI/source probes, controls, optics, Atlas, local streaming, Flyby, album, audio and capture plans | Apple type checking, native pixels, hardware events, all-features parity |
 | `inputs` | Exact private A350 decode, 13 controls, 81 exterior and 23 cockpit surfaces; hashes for 22 pairs of real RGB tiles; Golden Cumulus launch and separate 180-pose clear control | A single frame rendered, original provider coverage or aircraft materials |
 | `apple` | Matching staged release binaries, actual Metal field and light readback (both ≤2 UNORM codes), injected clear/cloudy/IMC pipeline, synthetic local admission | Live terrain, full model or interactive flight |
 | `launch` | Repeat Apple and input gates, open one frozen A350 Lofoten frame, then verify its one new private photo and receipt | Browser parity, sustained performance, cockpit operation or worldwide scenery |
