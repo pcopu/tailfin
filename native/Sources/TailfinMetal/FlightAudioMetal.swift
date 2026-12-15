@@ -9,16 +9,23 @@ import TailfinCore
         let player:AVAudioPlayerNode
         let speed:AVAudioUnitVarispeed
         let band:AVAudioUnitEQ
-        func aim(volume:Double,rate:Double=1,pan:Double=0,hz:Double?=nil) {
+        static func width(_ q:Double)->Float {
+            // AVAudioUnitEQ uses octaves rather than the source biquad Q.
+            Float(max(0.05,min(5,2*asinh(0.5/q)/log(2.0))))
+        }
+        func aim(volume:Double,rate:Double=1,pan:Double=0,hz:Double?=nil,q:Double?=nil) {
             player.volume=Float(max(0,min(1,volume)))
             player.pan=Float(max(-1,min(1,pan)))
             speed.rate=Float(max(0.25,min(4,rate)))
             if let hz {band.bands[0].frequency=Float(max(20,min(18_000,hz)))}
+            if let q {band.bands[0].bandwidth=Self.width(q)}
         }
     }
     private let engine:AVAudioEngine
-    private let fan:[Voice],nacelles:[[Voice]],wind:Voice,piston:Voice,cabin:Voice,glass:Voice
-    private let hasPiston,hasCabin:Bool
+    private let isolation:AVAudioUnitEQ
+    private let fan:[Voice],nacelles:[[Voice]],wind:Voice,piston:Voice?,cabin:Voice,glass:Voice
+    private let crank:Voice,turbo:Voice,air:Voice,cloud:Voice,rainfall:Voice,beep:Voice,avionics:Voice
+    private let hasCabin:Bool
     private let localAssets:URL?
     private var radio=CabinRadio()
     private var radioPlayer:AVAudioPlayer?
@@ -32,7 +39,9 @@ import TailfinCore
     private var thunderRender:Task<Void,Never>?
     private var generation:UInt64=0
     private var burstSeed:UInt32=191
-    private var lastUpdate = -1.0
+    private var soundClock=FlightSoundscape.Clock()
+    private var controls:FlightSoundscape.Targets?
+    private var muted=false
     enum Issue:Error {case format,asset}
 
     init(localAssets:URL?)throws {
@@ -45,37 +54,59 @@ import TailfinCore
             else {throw Issue.asset}
             return url
         }
-        guard let format=AVAudioFormat(standardFormatWithSampleRate:48_000,channels:1),
-              let harmonic=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2400),
-              let noise=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:96_000),
-              let tone=harmonic.floatChannelData?[0],let air=noise.floatChannelData?[0]
+        guard let mono=AVAudioFormat(standardFormatWithSampleRate:48_000,channels:1),
+              let stereo=AVAudioFormat(standardFormatWithSampleRate:48_000,channels:2)
         else {throw Issue.format}
-        harmonic.frameLength=2400
-        for i in 0..<2400 {
+        // Offset each loop once, before playback. There is no PCM allocation on a draw.
+        func pcm(_ left:[Float],_ right:[Float]?=nil,offset:Double=0)throws->AVAudioPCMBuffer {
+            let n=left.count,at=Int((offset*48_000).rounded())
+            guard n>0,at>=0,at<n,right==nil || right?.count==n,
+                  let loop=AVAudioPCMBuffer(pcmFormat:right==nil ? mono:stereo,frameCapacity:AVAudioFrameCount(n)),
+                  let channels=loop.floatChannelData else {throw Issue.format}
+            loop.frameLength=AVAudioFrameCount(n)
+            func copy(_ values:[Float],_ channel:Int) {
+                values.withUnsafeBufferPointer { data in
+                    let source=data.baseAddress!,target=channels[channel]
+                    target.update(from:source.advanced(by:at),count:n-at)
+                    if at>0 {target.advanced(by:n-at).update(from:source,count:at)}
+                }
+            }
+            copy(left,0)
+            if let right {copy(right,1)}
+            return loop
+        }
+        var tone=[Float](repeating:0,count:2400)
+        for i in tone.indices {
             let phase=Double(i)*2*Double.pi*40/48_000
             tone[i]=Float(FlightAudio.fanPartials.reduce(0) { $0+$1.1*sin(phase*Double($1.0)) }*0.29)
         }
-        noise.frameLength=96_000
-        var state:UInt32=85,brown=0.0
-        for i in 0..<96_000 {
-            state=1664525 &* state &+ 1013904223
-            let n=Double(state>>8)/8_388_608-1
-            brown=(brown+0.025*n)/1.025
-            let edge=min(1,Double(min(i,95_999-i))/480)
-            air[i]=Float(2.8*brown*edge)
+        let harmonic=try pcm(tone)
+        let pink=FlightThunder.noise(sampleRate:48000,color:.pink,seed:85)
+        let brown=FlightThunder.noise(sampleRate:48000,color:.brown,seed:875)
+        let white=FlightThunder.noise(sampleRate:48000,seconds:8,color:.white,seed:113)
+        func texture(_ n:FlightThunder.Noise,_ offset:Double)throws->AVAudioPCMBuffer {
+            try pcm(n.left,n.right,offset:offset)
         }
-        let engine=AVAudioEngine()
-        self.engine=engine
-        func make(_ loop:AVAudioPCMBuffer,filter:Bool=false)->Voice {
+        let engine=AVAudioEngine(),outside=AVAudioMixerNode(),filter=AVAudioUnitEQ(numberOfBands:2)
+        self.engine=engine;isolation=filter
+        engine.attach(outside);engine.attach(filter)
+        filter.bands[0].filterType = .lowPass
+        filter.bands[0].frequency=3600;filter.bands[0].bypass=false
+        filter.bands[1].filterType = .parametric
+        filter.bands[1].frequency=108;filter.bands[1].bandwidth=Voice.width(1.4)
+        filter.bands[1].gain=0;filter.bands[1].bypass=false
+        engine.connect(outside,to:filter,format:stereo)
+        engine.connect(filter,to:engine.mainMixerNode,format:stereo)
+        func make(_ loop:AVAudioPCMBuffer,q:Double?=nil,lowpass:Bool=false,inside:Bool=false)->Voice {
             let player=AVAudioPlayerNode(),rate=AVAudioUnitVarispeed(),eq=AVAudioUnitEQ(numberOfBands:1)
             for node in [player,rate,eq] as [AVAudioNode] {engine.attach(node)}
-            eq.bands[0].filterType = .bandPass
+            eq.bands[0].filterType = lowpass ? .resonantLowPass : .bandPass
             eq.bands[0].frequency=109
-            eq.bands[0].bandwidth=1.25
-            eq.bands[0].bypass = !filter
+            eq.bands[0].bandwidth=Voice.width(q ?? 1)
+            eq.bands[0].bypass = q==nil
             engine.connect(player,to:rate,format:loop.format)
             engine.connect(rate,to:eq,format:loop.format)
-            engine.connect(eq,to:engine.mainMixerNode,format:loop.format)
+            engine.connect(eq,to:inside ? engine.mainMixerNode:outside,format:loop.format)
             player.volume=0
             player.scheduleBuffer(loop,at:nil,options:.loops)
             return Voice(player:player,speed:rate,band:eq)
@@ -111,18 +142,30 @@ import TailfinCore
         }
         let recordedPiston=try local("piston.mp3",overlap:0.59),recordedCabin=try local("cabin.mp3",overlap:1.12)
         let droplets=FlightAudio.droplets(sampleRate:48_000)
-        guard let stereo=AVAudioFormat(standardFormatWithSampleRate:48_000,channels:2),
-              let rain=AVAudioPCMBuffer(pcmFormat:stereo,frameCapacity:AVAudioFrameCount(droplets.left.count)),
-              let channels=rain.floatChannelData else {throw Issue.format}
-        rain.frameLength=AVAudioFrameCount(droplets.left.count)
-        for (channel,values) in [droplets.left,droplets.right].enumerated() {
-            values.withUnsafeBufferPointer {channels[channel].update(from:$0.baseAddress!,count:$0.count)}
-        }
-        hasPiston=recordedPiston != nil;hasCabin=recordedCabin != nil
+        hasCabin=recordedCabin != nil
         fan=[make(harmonic),make(harmonic)]
-        nacelles=(0..<2).map {_ in (0..<4).map {_ in make(noise,filter:true)}}
-        wind=make(noise,filter:true);glass=make(rain)
-        piston=make(recordedPiston ?? harmonic);cabin=make(recordedCabin ?? noise,filter:true)
+        var pairs=[[Voice]]()
+        for delay in [2.83,0] {
+            pairs.append([
+                make(try texture(brown,delay+0.27),q:0.72),
+                make(try texture(pink,delay+1.34),q:0.56),
+                make(try texture(pink,delay+2.09),q:1.4),
+                make(try texture(pink,delay+5.06),q:24)
+            ])
+        }
+        nacelles=pairs
+        wind=make(try texture(brown,5.13),q:0.82)
+        glass=make(try pcm(droplets.left,droplets.right),inside:true)
+        if let recordedPiston {piston=make(recordedPiston)} else {piston=nil}
+        if let recordedCabin {cabin=make(recordedCabin,inside:true)}
+        else {cabin=make(try texture(brown,0),q:1.1,inside:true)}
+        crank=make(try pcm(FlightSoundscape.tone(.piston)),q:1.1,lowpass:true)
+        turbo=make(try texture(pink,0.3),q:9)
+        air=make(try texture(pink,1.7),q:0.78)
+        cloud=make(try texture(brown,3.1),q:0.65)
+        rainfall=make(try texture(white,0.9),q:1.1,inside:true)
+        beep=make(try pcm(FlightSoundscape.tone(.stall)),q:2.6,inside:true)
+        avionics=make(try pcm(FlightSoundscape.tone(.avionics)),inside:true)
         engine.attach(thunderPlayer)
         guard let thunderFormat=AVAudioFormat(standardFormatWithSampleRate:24000,channels:2) else {throw Issue.format}
         engine.connect(thunderPlayer,to:engine.mainMixerNode,format:thunderFormat)
@@ -130,10 +173,19 @@ import TailfinCore
     }
 
     func toggle()throws {
-        if playing {clearThunder(stop:true);engine.pause();flapPlayer?.stop();playing=false;return}
+        if playing {
+            clearThunder(stop:true);engine.pause();flapPlayer?.stop()
+            playing=false;muted=true;radioPlayer?.volume=0
+            return
+        }
         try engine.start()
-        for v in fan+nacelles.flatMap({$0})+[wind,piston,cabin,glass] where !v.player.isPlaying {v.player.play()}
-        playing=true;lastUpdate = -1
+        var voices=fan+nacelles.flatMap({$0})
+        voices += [wind,cabin,glass,crank,turbo,air,cloud,rainfall,beep,avionics]
+        if let piston {voices.append(piston)}
+        for v in voices where !v.player.isPlaying {v.player.play()}
+        playing=true;muted=false
+        radioPlayer?.volume=Float(radio.gain(muted:muted))
+        controls=nil;soundClock.resume()
     }
 
     func clearThunder(stop:Bool=false) {
@@ -177,7 +229,7 @@ import TailfinCore
     func changeEffectsVolume(_ value:Double) {flightMix.setEffectsVolume(value)}
     func changeRadioVolume(_ volume:Double)->String {
         radio.setVolume(volume)
-        radioPlayer?.volume=Float(radio.gain(muted:false))
+        radioPlayer?.volume=Float(radio.gain(muted:muted))
         return "Radio volume "+String(Int((radio.volume*100).rounded()))+"%"
     }
     func nextStation()->String {
@@ -212,7 +264,7 @@ import TailfinCore
             player.volume=0
             guard player.prepareToPlay(),player.play() else {throw Issue.asset}
             radio.report(.playing,ticket:ticket)
-            player.volume=Float(radio.gain(muted:false))
+            player.volume=Float(radio.gain(muted:muted))
             radioPlayer=player
         } catch {radio.report(.error,ticket:ticket)}
     }
@@ -225,7 +277,9 @@ import TailfinCore
             player.stop()
         }
     }
-    func update(_ t:FlightAudio.Targets,now:Double,paused:Bool,aircraft:FlightAirframe,mode:FlightCameraMode,selectedFlaps:Double) {
+    func update(_ t:FlightAudio.Targets,now:Double,dt:Double,aircraft:FlightAirframe,mode:FlightCameraMode,selectedFlaps:Double,
+                altitudeFeet:Double,inCloud:Double,weather:Weather,stall:Bool) {
+        let paused=dt==0
         let action=motor.update(aircraft:aircraft,mode:mode,selectedFlaps:selectedFlaps)
         if playing {
             switch action {
@@ -240,8 +294,12 @@ import TailfinCore
                 }
             }
         }
-        guard playing,now-lastUpdate>=0.045 else {return}
-        lastUpdate=now
+        guard playing,let gap=soundClock.advance(now:now,dt:dt,aircraft:aircraft) else {return}
+        let goal=FlightSoundscape.targets(t,aircraft:aircraft,mode:mode,weather:weather,altitudeFeet:altitudeFeet,
+                                          inCloud:inCloud,stall:stall,phase:soundClock.phase)
+        var next=controls ?? goal
+        next.approach(goal,dt:gap)
+        controls=next
         let gain=flightMix.update(now:now,playingRadio:radio.phase == .playing,radioVolume:radio.volume,paused:paused,muted:false)
         // Keep the established native default level; upstream nodes and mixer differ.
         engine.mainMixerNode.outputVolume=Float(gain*(0.25/(FlightAudioMix.master*FlightAudioMix.defaultEffects)))
@@ -252,8 +310,17 @@ import TailfinCore
             let frequencies=[f.jetHz,f.shearHz,f.inletHz,f.spoolHz]
             for j in 0..<4 {nacelles[i][j].aim(volume:f.level*gains[j]*0.07,pan:f.pan,hz:frequencies[j])}
         }
-        wind.aim(volume:(t.flow+t.speed*0.25)*t.windGain,hz:t.windHz)
-        piston.aim(volume:t.pistonGain*(hasPiston ? 0.40 : 0.16),rate:hasPiston ? t.pistonRate : t.chopHz/40)
+        isolation.bands[0].frequency=Float(next.cutoffHz)
+        isolation.bands[1].gain=Float(next.resonanceDB)
+        crank.aim(volume:next.engineGain,rate:next.shaftHz/40,hz:next.engineHz)
+        turbo.aim(volume:next.turboGain,hz:next.turboHz)
+        air.aim(volume:next.windGain,hz:next.windHz)
+        cloud.aim(volume:next.cloudGain,hz:next.cloudHz)
+        rainfall.aim(volume:next.rainGain,hz:next.rainHz,q:next.rainQ)
+        beep.aim(volume:next.stallGain,hz:2350)
+        avionics.aim(volume:next.avionicsGain)
+        wind.aim(volume:t.flow*t.windGain,hz:t.windHz)
+        piston?.aim(volume:t.pistonGain*0.40,rate:t.pistonRate)
         cabin.aim(volume:t.cabinGain*(hasCabin ? 0.30 : 0.10),hz:165)
         glass.aim(volume:t.glassGain)
     }

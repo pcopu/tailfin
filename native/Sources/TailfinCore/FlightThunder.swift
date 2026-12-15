@@ -117,6 +117,11 @@ public enum FlightThunder {
 
     /// Original seamless stereo noise algorithm, with explicit validation seed.
     public static func noise(sampleRate:Int,seconds:Double=10,brown:Bool,seed:UInt32)->Noise {
+        noise(sampleRate:sampleRate,seconds:seconds,color:brown ? .brown:.pink,seed:seed)
+    }
+
+    public enum Color:Sendable {case brown,pink,white}
+    public static func noise(sampleRate:Int,seconds:Double=10,color:Color,seed:UInt32)->Noise {
         guard (8000...48000).contains(sampleRate),(0.05...10).contains(seconds) else {return Noise(left:[],right:[])}
         let length=Int(Double(sampleRate)*seconds),fade=min(Int(Double(sampleRate)*0.55),Int(Double(length)*0.15))
         var rng=seed
@@ -125,7 +130,8 @@ public enum FlightThunder {
             for i in raw.indices {
                 rng=1664525 &* rng &+ 1013904223
                 let white=Double(rng)/4294967296*2-1
-                if brown {previous=(previous+0.02*white)/1.02;raw[i]=Float(previous*2.5)}
+                if color == .white {raw[i]=Float(white*0.5)}
+                else if color == .brown {previous=(previous+0.02*white)/1.02;raw[i]=Float(previous*2.5)}
                 else {
                     b0=0.99886*b0+white*0.0555179;b1=0.99332*b1+white*0.0750759
                     b2=0.969*b2+white*0.153852;b3=0.8665*b3+white*0.3104856

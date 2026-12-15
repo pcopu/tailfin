@@ -1076,6 +1076,45 @@ if CommandLine.arguments.contains("--framed-flyby") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(frames))
 }
 
+if CommandLine.arguments.contains("--flight-soundscape") {
+    struct Snapshot:Encodable {
+        let phase:Double
+        let gap:Double?
+        let target,transition:FlightSoundscape.Targets?
+    }
+    struct Replay:Encodable {
+        let rows:[Snapshot],noise:[Data],tones:[Data]
+    }
+    var rows=[Snapshot](),clock=FlightSoundscape.Clock(),state:FlightSoundscape.Targets?
+    let aircraft:[FlightAirframe?]=[nil,.light,.heavy,nil]
+    for (kind,vehicle) in aircraft.enumerated() {
+        for mode in FlightCameraMode.allCases {
+            for i in 0..<19 {
+                let n=Double(i),weather:[Weather]=[.skyClear,.thunderstorm,.imcStorm]
+                let conditions=weather[(i/2)%3],dt=i%5==0 ? 0.0 : 1.0/60.0
+                let gap=clock.advance(now:Double(rows.count)/60,dt:dt,aircraft:vehicle)
+                var target:FlightSoundscape.Targets?
+                if let gap {
+                    let t=FlightAudio.targets(aircraft:vehicle,mode:mode,ias:n*24,rpm:n*225,throttle:n/14,
+                        bank:n*5-30,inCloud:n/14,weather:conditions,rain:(n-2)/12,front:Double(kind)/4)
+                    let goal=FlightSoundscape.targets(t,aircraft:vehicle,mode:mode,weather:conditions,altitudeFeet:n*2200,
+                                                     inCloud:n/14,stall:i%3 != 1,phase:clock.phase)
+                    if state==nil {state=goal} else {state?.approach(goal,dt:gap)}
+                    target=goal
+                }
+                rows.append(.init(phase:clock.phase,gap:gap,target:target,transition:state))
+            }
+        }
+    }
+    let noise:[Data]=[FlightThunder.Color.pink,.brown,.white].flatMap { color -> [Data] in
+        let n=FlightThunder.noise(sampleRate:8000,seconds:0.25,color:color,seed:100)
+        return [n.left,n.right].map {$0.withUnsafeBytes {Data($0)}}
+    }
+    let tones=FlightSoundscape.Tone.allCases.map {FlightSoundscape.tone($0).withUnsafeBytes {Data($0)}}
+    FileHandle.standardOutput.write(try JSONEncoder().encode(Replay(rows:rows,noise:noise,tones:tones)))
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--flight-audio-controls") {
     var rows=[FlightAudio.Targets]()
     let aircraft:[FlightAirframe?]=[nil,.light,.heavy]

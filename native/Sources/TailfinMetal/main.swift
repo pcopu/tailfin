@@ -3931,7 +3931,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return FlightThunder.Arrival(distance:distance,pan:Double(pan))
             }
             flightSound.stormAudio(event:arrival,cabin:mix.cabin,dt:dt,active:electrical)
-            flightSound.update(mix,now:now,paused:flightPaused,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget)
+            flightSound.update(mix,now:now,dt:dt,aircraft:profile,mode:camera.mode,selectedFlaps:flight.flapsTarget,
+                               altitudeFeet:d.altitudeFeet,inCloud:inCloud,weather:weather,stall:d.stallWarning)
         }
         let wing:WingLighting
         if wingSpill {
