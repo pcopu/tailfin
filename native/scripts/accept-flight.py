@@ -250,6 +250,44 @@ def verify_frame(frame, subject_height):
     return round(distance, 3)
 
 
+def composition(receipt, width, height, subject_height):
+    # Independently project the actual Float32 camera, not just the saved shot ID.
+    # Source: pinned src/camera/landmark-chase.ts, neutral formation orbit.
+    eye, f, up = (receipt[key] for key in ("eye", "forward", "up"))
+    right = (f[1]*up[2] - f[2]*up[1], f[2]*up[0] - f[0]*up[2], f[0]*up[1] - f[1]*up[0])
+
+    def dot(a, b):
+        return sum(x * y for x, y in zip(a, b))
+
+    require(abs(dot(f, up)) < 1e-4, "Skewed view")
+    aspect = width / height
+    half = math.tan(math.radians(receipt["fov"] / 2))
+    t = min(1.0, max(0.0, (aspect - 0.76) / (1.45 - 0.76)))
+    portrait = t * t * (3 - 2 * t)
+    ax, ay = -0.435 * portrait, -0.46 + 0.23 * portrait
+
+    def offset(position, x, y):
+        delta = [a - b for a, b in zip(position, eye)]
+        z = dot(delta, f)
+        require(z > 0, "Framed subject behind camera")
+        px = (dot(delta, right) / (z * half * aspect) - x) * width / 2
+        py = (dot(delta, up) / (z * half) - y) * height / 2
+        return z, math.hypot(px, py)
+
+    # The 73.8 m wingspan sets the apparent size of the A350. The landmark
+    # elevation here is relative to the simulator's curved ground, not raw DEM.
+    x, z = 7770.6, 5479.0
+    h = subject_height - (x*x + z*z) / 12742000
+    depth, plane_error = offset((0, 6000, 0), ax, ay)
+    gap, target_error = offset((x, h, z), -0.61 * ax, -0.58 * ay)
+    expected = min(0.74 * math.hypot(x, h - 6000, z),
+                   73.8 / (2 * (0.405 - 0.075 * portrait) * half * min(aspect, 1.95)))
+    require(gap > depth and abs(depth - expected) < 0.5, "Wrong A350 framing distance")
+    error = max(plane_error, target_error)
+    require(error < 1, "Aircraft or landmark off the source framing by at least one pixel")
+    return round(error, 4)
+
+
 def verify_photo(folder, model_sha, sample, subject_height):
     photo = json.loads((folder / "photo.json").read_text())
     receipt = json.loads((folder / "receipt.json").read_text())
@@ -280,7 +318,8 @@ def verify_photo(folder, model_sha, sample, subject_height):
     same_grid(receipt["surface"], sample)
     distance = verify_frame(photo["frame"], subject_height)
     report("same-drawable-evidence", sha256=receipt["sha256"], width=width, height=height,
-           draws=receipt["airframeDraws"], metersFromStart=distance)
+           draws=receipt["airframeDraws"], metersFromStart=distance,
+           projectionErrorPx=composition(receipt, width, height, subject_height))
     report("browser-visual-parity", "not-run")
 
 

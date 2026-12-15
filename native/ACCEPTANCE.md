@@ -88,8 +88,12 @@ original clouds and experimental HDR. No manual shutter timing is needed.
 A passing photo must match its UUID, dimensions, PNG digest, decoded model
 digest, completed nonfallback GPU pass, all 81 exterior draws, unblended
 detail elevation and color hashes, shot 7, 32° lens, 6,000 m, heading 180°,
-fixed target, cloud 0.51 and sun 14°/238°. The separate clear control is
-three seconds at 60 Hz with sun 24°/254°; its frame 90 is **not** a match.
+fixed target, cloud 0.51 and sun 14°/238°. The checker also projects the
+A350 center and curvature-adjusted landmark from the captured eye, basis
+and FOV. Both must lie within a pixel of their browser formation framing
+and aircraft depth must match within 50 cm. This checks geometry, not image
+similarity. The separate clear control is three seconds at 60 Hz with sun
+24°/254°; its frame 90 is **not** a match.
 
 A receipt ties inputs and command completion to a file. It does not prove
 the model is visible, that the shader looks right, or that the browser
