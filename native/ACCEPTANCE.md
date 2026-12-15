@@ -61,12 +61,20 @@ one-shot launch argument list through `--check-framed-capture` and compares
 the resulting controls, model, paired detail and camera to the independent
 probes. This preflight must leave no album and reports `rendered: false`.
 
-This is Mapzen elevation
-paired with a **different** image (Sentinel-2A), not Esri imagery, and
+This is Mapzen elevation paired with a **different** image (Sentinel-2A),
+not Esri imagery, and
 does not certify ocean shading. With the optional water pack, the checker
 verifies all 16 coastal masks and reports the land/water split. These are
 input checks, not a pixel comparison. Do not change the hash pins
 to make an unknown model or rebuilt pilot pass. Review changes first.
+
+By default these lanes use the decoded A350 **without** a supplied finish.
+To check a local finish, append `--airliner-paint "$PAINT"` to each
+`inputs`, `launch` and `verify` command. Use the same folder each time:
+`finish.json` plus `github-mark.path` or `x-mark.path` only for the
+respective visible marks. The checker matches exact file bytes and requires
+one skin, nine wing, two fin and five accent bindings. These are local
+inputs, not bundled artwork or evidence of visual fidelity.
 
 ### Frozen live-renderer evidence (authorized Mac only)
 

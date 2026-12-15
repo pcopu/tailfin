@@ -151,11 +151,40 @@ def flight_code():
     return next(line for line in text.splitlines() if line.startswith("tf:version=1;lat=67.98178;"))
 
 
-def capture_args(model, world, album):
+def paint_spec(folder):
+    if folder is None:
+        return None
+
+    def local(name):
+        path = folder / name
+        require(path.is_file() and not path.is_symlink(), f"Expected a local {name}")
+        return path
+
+    path = local("finish.json")
+    require(0 < path.stat().st_size <= 16_384, "Wrong finish size")
+    data = path.read_bytes()
+    draft = json.loads(data)
+    spec = dict(source="native-airliner", finishSHA256=hashlib.sha256(data).hexdigest(),
+                skin=1, wing=9, fin=2, accents=5)
+    # Do not look for, load or hash unused artwork.
+    for mark in ("github", "x"):
+        visible = draft[mark]["visible"]
+        require(isinstance(visible, bool), "Invalid finish visibility")
+        if visible:
+            artwork = local(mark + "-mark.path")
+            require(0 < artwork.stat().st_size <= 1024, "Wrong mark size")
+            spec[mark + "MarkSHA256"] = digest(artwork)
+    return spec
+
+
+def capture_args(model, world, album, paint=None):
     # No provider, online tiles, generic flag passthrough or automatic export.
-    return ["--framed-flyby", flight_code(), "--world-surface", world, "--airframe", model,
+    args = ["--framed-flyby", flight_code(), "--world-surface", world, "--airframe", model,
             "--airframe-rig", "enabled", "--airframe-optics", "experimental",
             "--renderer", "experimental-hdr", "--album", album, "--capture-framed-once", "enabled"]
+    if paint is not None:
+        args.extend(["--airliner-paint", paint])
+    return args
 
 
 def same_grid(actual, expected):
@@ -165,7 +194,8 @@ def same_grid(actual, expected):
         require(actual[field] == expected[field], f"Wrong local grid: {field}")
 
 
-def surface(binary, world, model, model_sha):
+def surface(binary, world, model, model_sha, paint=None):
+    expected_paint = paint_spec(paint)
     # The local pilot can be regenerated independently. Require the exact
     # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
     config = json.loads((world / "surface.json").read_text())
@@ -210,11 +240,14 @@ def surface(binary, world, model, model_sha):
     report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
     with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
         album = Path(directory) / "unwritten-album"
-        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album))
+        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint))
         require(dry["rendered"] is False and not album.exists() and dry["flyby"] == flyby
                 and dry["airframeSHA256"] == model_sha and dry["bindings"] == 13,
                 "Frozen launch did not match independent input checks")
         same_grid(dry["surface"], result["surface"])
+        require(dry.get("paint") == expected_paint, "Wrong local finish or material assignments")
+        if expected_paint:
+            report("local-airliner-paint", sha256=expected_paint["finishSHA256"], rendered=False)
         report("frozen-launch-inputs", rendered=False)
         atlas = Path(directory) / "atlas.json"
         command("node", "native/scripts/export-local-atlas.mjs", "en", atlas)
@@ -226,7 +259,7 @@ def surface(binary, world, model, model_sha):
             and [row["index"] for row in take["poses"]] == list(range(180)),
             "Unexpected clear control schedule")
     report("clear-control-poses", poses=180, rendered=False)
-    return result["surface"], y
+    return result["surface"], y, expected_paint
 
 
 def verify_frame(frame, subject_height):
@@ -290,7 +323,7 @@ def composition(receipt, width, height, subject_height):
     return round(error, 4)
 
 
-def verify_photo(folder, model_sha, sample, subject_height):
+def verify_photo(folder, model_sha, sample, subject_height, expected_paint):
     photo = json.loads((folder / "photo.json").read_text())
     receipt = json.loads((folder / "receipt.json").read_text())
     image = folder / "original.png"
@@ -317,6 +350,7 @@ def verify_photo(folder, model_sha, sample, subject_height):
         require(len(receipt[key]) == 3 and all(map(math.isfinite, receipt[key])), "Invalid view")
     require(abs(receipt["fov"] - 32) < 1e-4 and all(
         abs(math.hypot(*receipt[k]) - 1) < 1e-4 for k in ("forward", "up")), "Unexpected camera")
+    require(receipt.get("paint") == expected_paint, "Capture did not use the admitted finish")
     same_grid(receipt["surface"], sample)
     distance = verify_frame(photo["frame"], subject_height)
     report("same-drawable-evidence", sha256=receipt["sha256"], width=width, height=height,
@@ -325,10 +359,10 @@ def verify_photo(folder, model_sha, sample, subject_height):
     report("browser-visual-parity", "not-run")
 
 
-def launch(binary, model, world, album):
+def launch(binary, model, world, album, paint):
     require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
     album.mkdir(mode=0o700)
-    command(binary, *capture_args(model, world, album), timeout=240)
+    command(binary, *capture_args(model, world, album, paint), timeout=240)
     photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
     require(len(photos) == 1, "Expected exactly one new saved photo")
     return photos[0]
@@ -345,6 +379,8 @@ def main():
             parser.add_argument("model", type=Path)
         if name in ("inputs", "launch", "verify"):
             parser.add_argument("world", type=Path)
+            parser.add_argument("--airliner-paint", type=Path, metavar="DIR",
+                                help="Match a locally supplied A350 finish and any visible mark artwork")
         if name == "launch":
             parser.add_argument("new_album", type=Path)
         if name == "verify":
@@ -360,11 +396,13 @@ def main():
     if args.lane == "model":
         return
     world = args.world.resolve()
-    sample, subject_height = surface(binary, world, model, model_sha)
+    paint = args.airliner_paint.resolve() if args.airliner_paint else None
+    sample, height, spec = surface(binary, world, model, model_sha, paint)
     if args.lane == "launch":
-        verify_photo(launch(binary, model, world, args.new_album.resolve()), model_sha, sample, subject_height)
+        photo = launch(binary, model, world, args.new_album.resolve(), paint)
+        verify_photo(photo, model_sha, sample, height, spec)
     if args.lane == "verify":
-        verify_photo(args.photo_folder.resolve(), model_sha, sample, subject_height)
+        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec)
 
 
 if __name__ == "__main__":
