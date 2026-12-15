@@ -88,7 +88,7 @@ def portable():
             "replay-parity", "airframe-controls", "airframe-optics", "livery-glb",
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff",
             "flyby-local", "offline-library", "surface-stream", "lightning-shutter",
-            "audio-controls", "showcase-plan", "showcase-preflight")},
+            "audio-controls", "flight-soundscape", "showcase-plan", "showcase-preflight")},
     }
     failures = []
     for name, argv in probes.items():
@@ -149,7 +149,21 @@ def flight_code():
     return next(line for line in text.splitlines() if line.startswith("tf:version=1;lat=67.98178;"))
 
 
-def surface(binary, world):
+def capture_args(model, world, album):
+    # No provider, online tiles, generic flag passthrough or automatic export.
+    return ["--framed-flyby", flight_code(), "--world-surface", world, "--airframe", model,
+            "--airframe-rig", "enabled", "--airframe-optics", "experimental",
+            "--renderer", "experimental-hdr", "--album", album, "--capture-framed-once", "enabled"]
+
+
+def same_grid(actual, expected):
+    # Generation is a per-stream ticket; base then detail takes two requests,
+    # whereas a direct detail query only takes one.
+    for field in ("demZoom", "colorZoom", "grid", "spacing", "originX", "originZ", "heightSHA256", "rgbaSHA256"):
+        require(actual[field] == expected[field], f"Wrong local grid: {field}")
+
+
+def surface(binary, world, model, model_sha):
     # The local pilot can be regenerated independently. Require the exact
     # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
     config = json.loads((world / "surface.json").read_text())
@@ -193,6 +207,13 @@ def surface(binary, world):
             "Wrong Golden Cumulus framed launch")
     report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
     with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
+        album = Path(directory) / "unwritten-album"
+        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album))
+        require(dry["rendered"] is False and not album.exists() and dry["flyby"] == flyby
+                and dry["airframeSHA256"] == model_sha and dry["bindings"] == 13,
+                "Frozen launch did not match independent input checks")
+        same_grid(dry["surface"], result["surface"])
+        report("frozen-launch-inputs", rendered=False)
         atlas = Path(directory) / "atlas.json"
         command("node", "native/scripts/export-local-atlas.mjs", "en", atlas)
         take = query(binary, "--showcase-preflight", "examples/lofoten.json", atlas, world, "60")
@@ -256,8 +277,7 @@ def verify_photo(folder, model_sha, sample, subject_height):
         require(len(receipt[key]) == 3 and all(map(math.isfinite, receipt[key])), "Invalid view")
     require(abs(receipt["fov"] - 32) < 1e-4 and all(
         abs(math.hypot(*receipt[k]) - 1) < 1e-4 for k in ("forward", "up")), "Unexpected camera")
-    for field in ("demZoom", "colorZoom", "grid", "spacing", "originX", "originZ", "heightSHA256", "rgbaSHA256"):
-        require(receipt["surface"][field] == sample[field], f"Wrong local grid: {field}")
+    same_grid(receipt["surface"], sample)
     distance = verify_frame(photo["frame"], subject_height)
     report("same-drawable-evidence", sha256=receipt["sha256"], width=width, height=height,
            draws=receipt["airframeDraws"], metersFromStart=distance)
@@ -265,14 +285,9 @@ def verify_photo(folder, model_sha, sample, subject_height):
 
 
 def launch(binary, model, world, album):
-    # Deliberately local-only. Do not pass live-provider arguments through here.
     require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
-    code = flight_code()
     album.mkdir(mode=0o700)
-    command(binary, "--framed-flyby", code, "--world-surface", world, "--airframe", model,
-            "--airframe-rig", "enabled", "--airframe-optics", "experimental",
-            "--renderer", "experimental-hdr", "--album", album,
-            "--capture-framed-once", "enabled", timeout=240)
+    command(binary, *capture_args(model, world, album), timeout=240)
     photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
     require(len(photos) == 1, "Expected exactly one new saved photo")
     return photos[0]
@@ -304,7 +319,7 @@ def main():
     if args.lane == "model":
         return
     world = args.world.resolve()
-    sample, subject_height = surface(binary, world)
+    sample, subject_height = surface(binary, world, model, model_sha)
     if args.lane == "launch":
         verify_photo(launch(binary, model, world, args.new_album.resolve()), model_sha, sample, subject_height)
     if args.lane == "verify":

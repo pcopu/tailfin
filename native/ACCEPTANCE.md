@@ -56,7 +56,12 @@ python3 "$check" inputs "$MODEL" "$WORLD"
 Use the [airframe preparation instructions](README.md) and the
 [open Lofoten pilot](LOFOTEN-SURFACE.md). The preferred 257 × 257 grid and
 the 129 × 129 compatibility grid cover the same 22 km. The checker pins
-the RGB payloads, not just the supplied filenames. This is Mapzen elevation
+the RGB payloads, not just the supplied filenames. It also runs the complete
+one-shot launch argument list through `--check-framed-capture` and compares
+the resulting controls, model, paired detail and camera to the independent
+probes. This preflight must leave no album and reports `rendered: false`.
+
+This is Mapzen elevation
 paired with a **different** image (Sentinel-2A), not Esri imagery, and
 does not certify ocean shading. With the optional water pack, the checker
 verifies all 16 coastal masks and reports the land/water split. These are
