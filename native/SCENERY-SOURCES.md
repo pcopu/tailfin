@@ -211,3 +211,13 @@ The optional indexed HDR water path now samples the current scene-command cloud 
 Covered indexed HDR now requests cloud receiver light from the frame’s admitted cache and paints its city shadow atlas from that cut’s exact city buffer, never borrowing prior/live geometry for an empty cut. Projection and render admission remain independent from reflection: unavailable city data gives full city transmission, low-sun bounds remain guarded, and sky/fill is not darkened by the direct-sun receiver. Portable checks cover 32 pass schedules, 216 executed upstream city projection/tap cases and 3,240 daytime optical records. This does not add packed-resolution horizon integration or prove native GPU output.
 
 Covered indexed HDR now gets receiver height and all eight horizon taps from red in the same admitted 1024² mid DEM at linear level zero. It preserves original coverage feather, half-texel conversion before original probe offsets, texture-edge clamping, 5m bias and attenuation, multiplied between cloud and city direct transmission. Wrong-size or uncovered inputs return full terrain transmission; the ordinary legacy receiver and non-indexed defaults are unchanged. Portable comparison passed 1,536 packed cases (3,489 clamped probes), 240 legacy cases and 32 cloud scheduling cases, plus Linux build and macOS source parse; no native Metal result claimed.
+
+The optional authorized daylight launch reports a typed imagery failure when
+a complete paired window cannot start and its imagery request failed. Stages
+distinguish authorization, transport, HTTP response, content type, size, file
+signature, dimension and decode errors. The display may include an HTTP
+status, an allowlisted media type, byte count and image dimensions; it never
+prints URLs, coordinates, headers, tokens, response text or raw transport
+errors. These diagnostics do not add requests, retries, credential handling or
+fallbacks. Use the offline synthetic smoke separately; the injected check
+`TailfinMetal --check-authorized-daylight-diagnostics` never contacts a provider.

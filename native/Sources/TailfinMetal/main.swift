@@ -1,5 +1,8 @@
 import Foundation
 import TailfinCore
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-offline-library" {
     do {
@@ -714,6 +717,54 @@ if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-nasa-night-
         print("NASA VIIRS \(plan.key): \(alpha.count) alpha samples, \(alpha.filter{$0>0}.count) nonzero")
         exit(0)
     } catch {FileHandle.standardError.write(Data((String(describing:error)+"\n").utf8));exit(1)}
+}
+
+if CommandLine.arguments.dropFirst()==["--check-authorized-daylight-diagnostics"] {
+    do {
+        struct Leak:LocalizedError {
+            var errorDescription:String? {"untrusted-RANDOM-body-and-URL"}
+        }
+        let synthetic=try EsriImagery(authorization:["TAILFIN_ESRI_AUTHORIZED":"1","TAILFIN_ESRI_TOKEN":"synthetic-authorization-only","TAILFIN_ESRI_ATTRIBUTION":"Esri fixture"])
+        let address=TerrainStream.Address(zoom:0,x:0,y:0)
+        let png=Data([137,80,78,71,13,10,26,10,0x7f]),rgb=Data(repeating:110,count:256*256*3)
+        typealias Transport=@Sendable (URLRequest) async throws->Data
+        typealias Decoder=@Sendable (Data)throws->Data
+        let cases:[(Transport,Decoder,EsriImagery.Diagnostic)]=[
+            ({_ in throw MapzenTerrain.Issue.response(403,"text/html",78)},{_ in rgb},.init(.authorization,status:403,media:.html,bytes:78)),
+            ({_ in throw MapzenTerrain.Issue.response(503,"untrusted-RANDOM-body-and-URL",-1)},{_ in rgb},.init(.response,status:503,media:.other)),
+            ({_ in throw MapzenTerrain.Issue.response(200,"application/json",31)},{_ in rgb},.init(.contentType,status:200,media:.json,bytes:31)),
+            ({_ in throw MapzenTerrain.Issue.response(200,"image/png",600_000)},{_ in rgb},.init(.size,status:200,media:.png,bytes:600_000)),
+            ({_ in throw MapzenTerrain.Issue.tooLarge},{_ in rgb},.init(.size)),
+            ({_ in throw Leak()},{_ in rgb},.init(.transport)),
+            ({_ in Data(repeating:7,count:9)},{_ in rgb},.init(.signature,bytes:9)),
+            ({_ in png},{_ in throw EsriImagery.Diagnostic(.dimensions,width:512,height:128)},.init(.dimensions,bytes:9,width:512,height:128)),
+            ({_ in png},{_ in throw Leak()},.init(.decode,bytes:9)),
+            ({_ in png},{_ in Data()},.init(.decode,bytes:9))
+        ]
+        var observed=[EsriImagery.Diagnostic]()
+        for (transport,decode,expected) in cases {
+            do {_=try await synthetic.read(address,transport:transport,decode:decode);throw EsriImagery.Issue.invalid}
+            catch let safe as EsriImagery.Diagnostic {
+                guard safe==expected,!safe.localizedDescription.contains("untrusted-RANDOM"),
+                      !safe.localizedDescription.contains("synthetic-authorization") else {throw EsriImagery.Issue.invalid}
+                observed.append(safe)
+            }
+        }
+        do {
+            _=try await synthetic.read(address,transport:{_ in throw CancellationError()},decode:{_ in rgb})
+            throw EsriImagery.Issue.invalid
+        } catch is CancellationError {}
+        let collector=EsriImagery.Diagnostics()
+        let local=try AuthorizedDaylight.open(.zero,esri:synthetic,elevation:{_ in rgb},
+            transport:{_ in throw MapzenTerrain.Issue.response(401,"text/html",12)},decode:{_ in rgb},diagnostics:collector)
+        do {_=try await AuthorizedDaylight.initial(local,at:nil,diagnostics:collector);throw EsriImagery.Issue.invalid}
+        catch let safe as EsriImagery.Diagnostic {
+            guard safe == .init(.authorization,status:401,media:.html,bytes:12) else {throw EsriImagery.Issue.invalid}
+            observed.append(safe)
+        }
+        guard try await synthetic.read(address,transport:{_ in png},decode:{_ in rgb})==rgb else {throw EsriImagery.Issue.invalid}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(observed));exit(0)
+    } catch {FileHandle.standardError.write(Data("Injected daylight diagnostics failed.\n".utf8));exit(1)}
 }
 
 if CommandLine.arguments.dropFirst()==["--check-authorized-daylight-budget"] {
@@ -4704,10 +4755,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                       destinationRoot==nil,destinationID==nil,hubRoot==nil,photoID==nil,album==nil,
                       !localOcean,!nasaNight,atlasFile==nil,landmarkInput==nil
                 else {throw EsriImagery.Issue.configuration}
+                let diagnostics=EsriImagery.Diagnostics()
                 let input=try AuthorizedDaylight.open(esriOrigin,esri:esriImagery,
-                    elevation:{try await MapzenTerrain.readRGB($0)},transport:EsriImagery.download,decode:AuthorizedDaylight.decode)
+                    elevation:{try await MapzenTerrain.readRGB($0)},transport:EsriImagery.download,
+                    decode:AuthorizedDaylight.decode,diagnostics:diagnostics)
                 let point=try input.origin(geographicStart)
-                let first=try await input.initial(geographicStart)
+                let first=try await AuthorizedDaylight.initial(input,at:geographicStart,diagnostics:diagnostics)
                 terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:first.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
                 worldInput=input;worldInitial=first.surface
             }
