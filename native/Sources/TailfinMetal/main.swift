@@ -1,6 +1,17 @@
 import Foundation
 import TailfinCore
 
+if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--flyby-caption" {
+    do {
+        let a=CommandLine.arguments
+        let payload=try FlybyCaption.make(code:a[2],deployment:a.count==4 ? a[3]:nil)
+        struct Report:Encodable {let caption:String;let payload:FlybyCaption}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Report(caption:payload.caption,payload:payload)));exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
+    }
+}
+
 if [7,8].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--check-cross-aircraft-atlas" {
     struct Proof:Encodable {let unchanged,isolated:Bool;let target:String?;let frame:PreparedFlyby.Report?}
     do {
@@ -2550,6 +2561,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     @objc private func showNASACredits() {NSWorkspace.shared.open(NightLightMosaic.source)}
     @objc private func showMapzenCredits() {NSWorkspace.shared.open(MapzenTerrain.credits)}
     fileprivate var flightHangar:LocalHangar?,flightHangarState:URL?
+    fileprivate var flybyShareBase:String?
     private var flybyCoverage:Double?,flybySun:SIMD2<Double>?
     private let flightSound:FlightAudioMetal?
     private var thunder=FlightThunder.Clock()
@@ -2888,12 +2900,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
                 let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
                                          rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
-                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil)
+                                         quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil)
                 do {
                     switch menu.run() {
                     case .cancel: break
                     case .atlas: try openLiveAtlas()
                     case .hangar: try swapLiveFinish()
+                    case .share: try showFlybyShare()
                     case .album:
                         if let album,let path=try LocalPhotoHandoff(album:album).run(){photoStatus="\nSaved "+path.lastPathComponent}
                     case .apply(let next):
@@ -3229,6 +3242,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         invalidateLayerHistory=true;harborRenderer?.invalidate();keys.removeAll()
         applyFlyby(destination)
         photoStatus="\n"+label+" · "+mode+" · local terrain"
+    }
+
+    private func showFlybyShare()throws {
+        guard let point=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z)),
+              let code=FlightPlaceCode.share(location:point,altitude:flight.position.y,heading:flight.instruments.headingDegrees,
+                 airframe:profile,weather:weather,coverage:flybyCoverage ?? 0.51,sun:flybySun ?? daylight.anglesDegrees,
+                 camera:camera,target:geographicSubject()) else {throw FlybyCaption.Issue.input}
+        let payload=try FlybyCaption.make(code:code,deployment:flybyShareBase)
+        NativeFlybyShare(payload,locale:FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)).present()
     }
 
     private func geographicSubject()->FlightAlbum.Conditions.Subject? {
@@ -4235,6 +4257,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var launchAtlas:LocalAtlas?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var airframeURL:URL?,finishURL:URL?,airbusPlate:URL?
+            var flybyShareBase:String?
             var hangarURL:URL?,hangarState:URL?,hangarChoice:LocalHangar.Choice?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
@@ -4357,6 +4380,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     streamDirectory=url
                 case "--landmark-flyby" where landmarkInput == nil:
                     landmarkInput=args[i+1]
+                case "--flyby-share-base" where flybyShareBase == nil:
+                    flybyShareBase=try FlybyCaption.base(args[i+1]).string
                 case "--framed-flyby" where geographicStart == nil:
                     guard let frame=FlightPlaceCode.decodeFrame(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     framed=frame;geographicStart=SIMD2(frame.lat,frame.lon)
@@ -4619,6 +4644,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}
             if nasaNight {view.enableNASACredits(mapzen:mapzenOrigin != nil)}
+            view.flybyShareBase=flybyShareBase
             if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL);view.flightHangarState=hangarState}
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
