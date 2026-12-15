@@ -1546,6 +1546,25 @@ if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--insp
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+// Portable model/option admission only. This never opens the archive or renders.
+if CommandLine.arguments.dropFirst().first=="--inspect-showcase-rendering" {
+    do {
+        let args=CommandLine.arguments
+        guard (4...11).contains(args.count),let profile=FlightAirframe(rawValue:args[3])
+        else {throw ShowcaseRendering.Issue.options}
+        let rendering=try ShowcaseRendering(options:args.dropFirst(4),director:false)
+        let model=try AirframeMesh.read(file:URL(fileURLWithPath:args[2]),optics:rendering.optics)
+        try rendering.validateBindings(model:model,profile:profile)
+        struct Admission:Encodable {
+            let requestedPath:String,rig:Bool,optics:Bool,coverage:AirframeMesh.RigCoverage
+            let archiveChecked=false,rendered=false
+        }
+        let result=Admission(requestedPath:rendering.hdr ? "archive/experimental-hdr":"paired/legacy",
+                             rig:rendering.rig,optics:rendering.optics,coverage:model.rigCoverage(profile))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result));print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--inspect-airframe-rig" {
     do {
         let args=CommandLine.arguments
@@ -4980,16 +4999,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         }
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard [9,10].contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...16).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
         let policy=try ShowcaseExportPolicy(fps:plan.fps,frames:plan.total,width:width,height:height)
         let catalog=try LocalAtlas(file:URL(fileURLWithPath:args[2]))
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:args[3],isDirectory:true))
-        let archive=args.count==10 ? URL(fileURLWithPath:args[9],isDirectory:true):nil
+        let director=args[0]=="--record-showcase-director-experimental"
+        let rendering=try ShowcaseRendering(options:args.dropFirst(9),director:director)
+        let archive=rendering.archive
         let take:ShowcasePreflight.Take
-        if args[0]=="--record-showcase-director-experimental" {
+        if director {
             guard let archive else {throw ShowcasePlan.Issue.detail}
             take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive)
         } else {
@@ -5005,12 +5026,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             packed=ready
         } else {packed=nil}
         let ancillary=try take.ancillary[0].map {try CaptureAncillaryMetal($0,device:gpu,anchor:take.start.anchor)}
-        let aircraft=try AirframeMesh.read(file:URL(fileURLWithPath:args[4]))
+        let aircraft=try AirframeMesh.read(file:URL(fileURLWithPath:args[4]),optics:rendering.optics)
+        guard (packed != nil)==rendering.hdr else {throw ShowcaseRendering.Issue.archive}
+        try rendering.validateBindings(model:aircraft,profile:take.aircraft)
         let start=take.start
         let terrain=OfflineTerrain.SceneData(anchor:start.anchor,mesh:take.surface.mesh,
             spawn:SIMD2(start.position.x,start.position.z),yaw:start.yaw,route:[],region:nil)
         let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:take.aircraft,
-            useOriginalClouds:true,openingFlyby:start,experimentalHDR:packed != nil,worldInitial:take.surface,
+            useOriginalClouds:true,openingFlyby:start,experimentalHDR:rendering.hdr,controlRig:rendering.rig,
+            worldInitial:take.surface,materialOptics:rendering.optics,
             terrainCascade:take.capturedTerrain?.rings,clipmap:packed != nil,terrainBiome:packed != nil,
             startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
@@ -5018,7 +5042,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination) { [weak self] result in
             self?.showcaseView=nil
             switch result {
-            case .success(let file): print(file.path);exit(0)
+            case .success(let file):
+                FileHandle.standardError.write(Data((rendering.summary(policy)+"\n").utf8))
+                print(file.path);exit(0)
             case .failure(let error):
                 FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
             }
