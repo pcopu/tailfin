@@ -302,10 +302,13 @@ import TailfinCore
         }
         do {
             guard let directory=localAssets else {throw Issue.asset}
-            let url=directory.standardizedFileURL.resolvingSymlinksInPath()
-                .appendingPathComponent(radio.station.rawValue+".mp3")
+            let base=directory.standardizedFileURL.resolvingSymlinksInPath()
+            let track=base.appendingPathComponent(radio.station.rawValue+".mp3")
+            let prepared=radio.station.isStudio && !FileManager.default.fileExists(atPath:track.path)
+            let url=prepared ? base.appendingPathComponent(radio.station.rawValue+".studio.wav") : track
+            let limit=prepared ? 50_000_000 : 20_000_000
             let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
-            guard info.isRegularFile==true,info.isSymbolicLink != true,let bytes=info.fileSize,(1...20_000_000).contains(bytes)
+            guard info.isRegularFile==true,info.isSymbolicLink != true,let bytes=info.fileSize,(1...limit).contains(bytes)
             else {throw Issue.asset}
             let player=try AVAudioPlayer(contentsOf:url)
             guard player.duration.isFinite,(0.1...1200).contains(player.duration) else {throw Issue.asset}

@@ -7,6 +7,12 @@ public struct CabinRadio:Sendable {
         case firstLight="first-light",saltAir="salt-air",nocturne,driftwood
         case swissJazz="swiss-jazz",swissClassic="swiss-classic"
         case paradiseMellow="paradise-mellow",paradiseWorld="paradise-world",radioParadise="radio-paradise"
+        public var isStudio:Bool {
+            switch self {
+            case .firstLight,.saltAir,.nocturne,.driftwood: return true
+            default: return false
+            }
+        }
         /// A launch-time opt-in, not a fallback for missing local files.
         /// Only the five public HTTPS station entries from the source catalog.
         public func streamURL(enabled:Bool)->URL? {
@@ -60,7 +66,7 @@ public struct CabinRadio:Sendable {
     public var duck:Double {phase == .playing ? 1-volume*0.93 : 1}
     public func gain(muted:Bool)->Double {
         guard !muted,phase == .playing else {return 0}
-        return station==Station.firstLight || station==Station.saltAir || station==Station.nocturne || station==Station.driftwood ? volume : 0.53*volume
+        return station.isStudio ? volume : 0.53*volume
     }
     public mutating func setVolume(_ value:Double) {
         if !disposed,value.isFinite {volume=max(0,min(value,1))}
