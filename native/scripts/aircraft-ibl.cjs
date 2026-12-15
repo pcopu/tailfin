@@ -39,7 +39,7 @@ const cache=readFileSync('native/Sources/TailfinMetal/AircraftEnvironmentMetal.s
 assert.match(host,/committedAircraftCube=aircraftEnvironment.ready\(for:stamp\)/);
 assert.match(host,/let weatherTexture,let detailTexture,let field=originalCloudField,let moisture=aircraftMoisture/);
 assert.match(host,/AircraftEnvironment.intensity\(transmission:transmission,localInCloud:local\)/);
-assert.match(host,/let admitted=committedAircraftCube != nil && \(circuit \|\| glass \|\| carbon\)/);
+assert.match(host,/let admitted=committedAircraftCube != nil && \(circuit \|\| glass \|\| carbon \|\| cabinRole>0\)/);
 assert.match(host,/setFragmentTexture\(committedAircraftCube \?\? aircraftEnvironment.fallback,index:5\)/);
 assert.match(cache,/guard !busy,let ticket=cadence.begin\(stamp\)/);
 assert.match(cache,/guard self.cadence.finish\(ticket,succeeded:success\) else \{return\}\s*if success \{self.current=work.cube\}/);

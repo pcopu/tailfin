@@ -39,9 +39,8 @@ enum AircraftIBLMetal {
     }
     struct CabinSheen {float3 added;float diffuseKeep,iblKeep;};
     CabinSheen cabinAtlasSheen(float3 n,float3 v,float3 l,float3 key,float3 pigment,float ao,
-                              float intensity,texturecube<float> sky) {
+                              float intensity,texturecube<float> sky,float r=.48f) {
         constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
-        constexpr float r=.48f;
         const float nv=clamp(dot(n,v),0.f,1.f),nl=clamp(dot(n,l),0.f,1.f);
         const float3 hv=l+v,h=dot(hv,hv)>1e-12f ? normalize(hv):n;
         const float nh=clamp(dot(n,h),0.f,1.f),inv=1.f/(r*r);
@@ -50,6 +49,73 @@ enum AircraftIBLMetal {
         const float av=cabinSheenAlbedo(nv,r),al=cabinSheenAlbedo(nl,r),peak=max(pigment.r,max(pigment.g,pigment.b));
         const float3 irradiance=sky.sample(linear,n,level(5.f)).rgb*intensity;
         return {pigment*(key*(nl*d*vis)+irradiance*(av*ao)),1.f-peak*max(av,al),1.f-peak*av};
+    }
+
+    uint cabinRot(uint x,uint k){return (x<<k)|(x>>(32u-k));}
+    uint cabinHash(uint a,uint b,uint c) {
+        c^=b;c-=cabinRot(b,14);a^=c;a-=cabinRot(c,11);b^=a;b-=cabinRot(a,25);
+        c^=b;c-=cabinRot(b,16);a^=c;a-=cabinRot(c,4);b^=a;b-=cabinRot(a,14);c^=b;c-=cabinRot(b,24);return c;
+    }
+    float3 cabinFeature(int3 p) {
+        const uint3 q=as_type<uint3>(p)+0xdeadbf0cu;
+        uint a=q.x,b=q.y,c=q.z;
+        a-=c;a^=cabinRot(c,4);c+=b;b-=a;b^=cabinRot(a,6);a+=c;c-=b;c^=cabinRot(b,8);b+=a;
+        a-=c;a^=cabinRot(c,16);c+=b;b-=a;b^=cabinRot(a,19);a+=c;c-=b;c^=cabinRot(b,4);b+=a;
+        return float3(cabinHash(a,b,c),cabinHash(a+1u,b,c),cabinHash(a+2u,b,c))/4294967295.f;
+    }
+    float cabinGradient(int3 c,float3 d) {
+        const uint3 q=as_type<uint3>(c)+0xdeadbf08u;
+        const uint h=cabinHash(q.x,q.y,q.z)&15;
+        const float u=h<8 ? d.x:d.y,v=h<4 ? d.y:(h==12 || h==14 ? d.x:d.z);
+        return ((h&1)==0 ? u:-u)+((h&2)==0 ? v:-v);
+    }
+    float cabinNoise(float3 p) {
+        const int3 c=int3(floor(p));const float3 f=fract(p),a=f*f*f*(f*(f*6.f-15.f)+10.f);
+        float2 v;
+        for(int z=0;z<2;z++){
+            const int3 q=int3(0,0,z);const float3 d=f-float3(q);
+            v[z]=mix(mix(cabinGradient(c+q,d),cabinGradient(c+q+int3(1,0,0),d-float3(1,0,0)),a.x),
+                     mix(cabinGradient(c+q+int3(0,1,0),d-float3(0,1,0)),cabinGradient(c+q+int3(1,1,0),d-float3(1,1,0)),a.x),a.y);
+        }
+        return mix(v.x,v.y,a.z)*.982f;
+    }
+    float cabinWorley(float3 p) {
+        const int3 c=int3(floor(p));const float3 f=fract(p);
+        float best=1e20f;
+        for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++) for(int k=-1;k<=1;k++) {
+            const int3 q=int3(i,j,k);const float3 d=float3(q)+cabinFeature(c+q)-f;
+            best=min(best,dot(d,d));
+        }
+        return sqrt(best);
+    }
+    float cabinAA(float size,float footprint) {return 1.f-smoothstep(size*.3f,size*.8f,footprint);}
+    struct CabinSoft {float3 rgb,sheen; float rough,height,sheenR,spec,relief;};
+    CabinSoft cabinSoft(float3 p,float localY,float footprint,int role) {
+        const float g=cabinAA(.0009f,footprint),w=cabinAA(.022f,footprint);
+        const float crease=1.f-smoothstep(0.f,.35f,cabinWorley(p*1100.f));
+        const float wrinkle=cabinNoise(p*45.f)*.18f,pebble=cabinNoise(p*216.f)*cabinAA(.0046f,footprint);
+        const float3 a=cabinAtlasSRGB(float3(53,51,48)/255.f)*(1.f-crease*g*.075f+wrinkle*w*.08f+pebble*.135f);
+        const float3 sheen=cabinAtlasSRGB(float3(136,141,150)/255.f)*.25f;
+        const float rough=.51f+mix(.22f,crease,g)*.14f+pebble*.085f,h=-crease*g+wrinkle*w+pebble*.22f;
+        if(role==1) {
+            const float t=smoothstep(.1985f,.2015f,p.y);
+            const float seam=(1.f-smoothstep(.0008f,.0018f,abs(p.y-.2f)))*cabinAA(.003f,footprint);
+            const float fibre=cabinNoise(p*4000.f)*cabinAA(.00025f,footprint),nap=cabinNoise(p*60.f)*cabinAA(.016f,footprint);
+            const float3 b=cabinAtlasSRGB(float3(130,117,102)/255.f)*(1.f+nap*.075f);
+            return {mix(a,b,t)*(1.f-seam*.42f),mix(sheen,cabinAtlasSRGB(float3(178,166,152)/255.f)*.44f,t),
+                mix(rough,clamp(.925f+nap*.025f,.9f,.95f),t),mix(h,fibre*.75f+nap*.25f,t)-seam*1.2f,
+                mix(.5f,.45f,t),mix(.5f,.25f,t),mix(.0006f,.00015f,t)};
+        }
+        if(role==2) {
+            const float t=(1.f-smoothstep(-.24f,-.2f,p.y))*smoothstep(.55f,.68f,localY);
+            const float l=cabinAA(.0025f,footprint),k=cabinAA(.008f,footprint);
+            const float loop=cabinWorley(p*400.f),tuft=cabinNoise(p*125.f);
+            const float3 b=cabinAtlasSRGB(float3(26,27,30)/255.f)*(1.f-loop*l*.14f+tuft*k*.08f);
+            return {mix(a,b,t),mix(sheen,cabinAtlasSRGB(float3(92,96,104)/255.f)*.35f,t),
+                mix(rough,.97f,t),mix(h,(1.f-loop)*.65f*l+tuft*.35f*k,t),
+                mix(.5f,.65f,t),mix(.5f,.15f,t),mix(.0006f,.0012f,t)};
+        }
+        return {a,sheen,rough,h,.5f,.5f,.0006f};
     }
     struct CabinCarbon {float3 rgb;float rough,height,ao;};
     CabinCarbon cabinCarbon(float3 p,float3 localN,float footprint,float vertexAO) {

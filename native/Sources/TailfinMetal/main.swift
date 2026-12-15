@@ -1616,6 +1616,32 @@ private enum Scene {
             return half4(half3(result+emissive),half(alpha));
         }
         #endif
+        #ifdef TAILFIN_AIRCRAFT_IBL
+        if(optics.env.x>.5f && optics.trim.w>.5f && optics.trim.w<3.5f) {
+            const float3 metric=s.cockpitLocal.xyz;
+            const bool eligible=all(isfinite(metric)) && all(abs(metric)<8192.f);
+            // Evaluate derivatives before the atlas decision in mixed pixel quads.
+            const CabinSoft soft=cabinSoft(clamp(select(float3(0.f),metric,isfinite(metric)),-8192.f,8192.f),s.cockpitNormal.y,
+                                            length(fwidth(metric)),int(optics.trim.w));
+            const float2 slope=float2(dfdx(soft.height),dfdy(soft.height));
+            const float vb=1.f-s.uv.y;
+            const bool validUV=all(s.uv>=0.f) && all(s.uv<=1.f);
+            const bool atlas=optics.trim.x>.5f && validUV &&
+                ((s.uv.x<.5f && vb<.5f) || (s.uv.x>=.5f && vb>=.43f && vb<.5f));
+            const float3 n=cabinBump(dfdx(s.viewRay),dfdy(s.viewRay),normalize(s.normal),slope,soft.relief,front);
+            if(eligible && !atlas) {
+                const float3 v=normalize(-s.viewRay);
+                const float ao=optics.trim.y>.5f ? s.cockpitLocal.w:1.f;
+                const float intensity=optics.env.y*(optics.trim.w<1.5f ? .45f:.5f);
+                const CabinSheen sheen=cabinAtlasSheen(n,v,optics.coatLightDirection.xyz,optics.coatLight.xyz,
+                                                      soft.sheen,ao,intensity,aircraftEnv,soft.sheenR);
+                const float3 ibl=aircraftIbl(n,v,soft.rgb,soft.rough,0.f,ao,.04f*soft.spec,intensity,
+                                            aircraftEnv,aircraftDFG,soft.spec,sheen.iblKeep);
+                const float3 key=soft.rgb*(.7f*max(0.f,dot(n,p.sun.xyz))*clamp(p.sun.w,0.f,1.f))*sheen.diffuseKeep;
+                return half4(half3(ibl+key+soft.rgb*cabin+sheen.added+emissive),half(alpha));
+            }
+        }
+        #endif
         if(optics.slots.w<.5f) return half4(half3(color.rgb*light+emissive+color.rgb*cabin),half(alpha));
         const float3 geometric=normalize(s.normal);
         #ifdef TAILFIN_AIRCRAFT_IBL
@@ -3684,7 +3710,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let circuit=materialOptics && !surface.decal && prop == .none && maps != nil
                     let glass=cirrusRoot && surface.optics.canopy
                     let carbon=cirrusRoot && surface.cockpit?.role == .carbon
-                    let admitted=committedAircraftCube != nil && (circuit || glass || carbon)
+                    let cabinRole:Float
+                    switch cirrusRoot ? surface.cockpit?.role : nil {
+                    case .hull?: cabinRole=1
+                    case .interior?: cabinRole=2
+                    case .trim?: cabinRole=3
+                    default: cabinRole=0
+                    }
+                    let admitted=committedAircraftCube != nil && (circuit || glass || carbon || cabinRole>0)
                     let acrylicF0=Float(pow((1.49-1)/(1.49+1),2))
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
                         controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0),
@@ -3697,7 +3730,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                   Float(AircraftIBL.cirrusCoatRoughness(wet:style.rainWetness)),0,0),
                         coatLight:coatRadiance,coatLightDirection:coatKey,
                         trim:SIMD4(cirrusRoot && circuit && surface.cockpit?.atlas==true ? 1:0,
-                                   surface.cockpit?.vertexAO==true ? 1:0,carbon ? 1:0,0))
+                                   surface.cockpit?.vertexAO==true ? 1:0,carbon ? 1:0,cabinRole))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)
