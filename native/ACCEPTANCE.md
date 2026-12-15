@@ -48,3 +48,38 @@ On an authorized Apple device, use the receipt's binary directory and run
 Keep its SwiftPM executables beside the generated resource bundle. An exact
 build alone is not GPU or GUI evidence. Test optional local assets and
 experimental renderer profiles separately after these baseline checks.
+
+
+## First offline flight smoke
+
+This fixture is 384 KiB of generated RGB tiles plus a tiny manifest. It
+supplies flat synthetic elevation and solid imagery only. No vendor, assets,
+catalog, or credentials are needed. On a separately authorized Apple device,
+after building the exact tested commit as above:
+
+```sh
+BIN=/path/from/the/build/receipt
+FIXTURE="$HOME/Tailfin-smoke-fixture"  # must not already exist
+node native/scripts/make-apple-smoke-fixture.mjs "$FIXTURE"
+"$BIN/TailfinMetal" --check-metal-cloud-cache
+"$BIN/TailfinMetal" --check-metal-cloud-pipeline
+"$BIN/TailfinMetal" --check-offline-library "$FIXTURE"
+"$BIN/TailfinMetal" --check-world-surface "$FIXTURE/world" '0,0'
+"$BIN/TailfinMetal" --offline-library "$FIXTURE"
+```
+
+Expected surface admission is base/zoom 0 for both channels, a 129-sample
+grid edge, 1024 m, and RGBA 80/150/30/255. Check that the default view opens
+without shader errors, inputs respond and release on blur, the Flight Hub
+returns to its prior pause state, and K saves a local album photo. Quit before
+testing another renderer. The same fixture can then be tried with
+`--world-surface "$FIXTURE/world" --renderer experimental-hdr` as a separate
+test. Do not use the synthetic preview as scenery, cloud, cockpit or camera
+fidelity evidence; an original licensed model and admitted paired imagery
+remain necessary for that comparison.
+
+For planning only, the Dot's SwiftPM debug output for the full native package
+was approximately 120 MiB allocated (including about 20 MiB of module cache);
+Apple SDK cache/release optimizer transients are unmeasured. Reserve at least
+512 MiB of isolated staging/build space for the first attempt, independently
+of the device's free-space floor. This is not a measured Mac peak.
