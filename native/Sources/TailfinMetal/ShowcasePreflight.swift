@@ -28,10 +28,15 @@ enum ShowcasePreflight {
         let clock:Int
         let frames:[RenderFrame]
         let capturedTerrain:LocalCaptureTerrain.Result?
+        var cutTerrain:[Int:LocalCaptureTerrain.Result]=[:]
     }
+    struct Warmup {let flight:FixedWing;let elapsed:Double}
     struct RenderFrame {
         let flight:FixedWing
         let camera:CameraInput
+        var director:ShowcaseDirector.Frame?=nil
+        var subject:SurveyCamera.Subject?=nil
+        var warmup:[Warmup]=[]
     }
 
     static func make(plan:ShowcasePlan,catalog:LocalAtlas,input:LocalSurfaceInput,archive:URL?=nil) async throws -> Report {

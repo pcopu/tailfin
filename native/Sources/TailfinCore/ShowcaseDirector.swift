@@ -1,0 +1,99 @@
+// The original manual recorder protocol, portable and independent of the renderer.
+import Foundation
+
+public struct ShowcaseDirector {
+    public enum Location:Sendable,Equatable {
+        case region(FlightRegion)
+        case overfly(String,LocalAtlas.Mode)
+        public var id:String {
+            switch self {
+            case .region(let r):
+                return [FlightRegion.swissAlps:"jungfrau-swiss-alps",.norwegianFjords:"geirangerfjord",.sanFranciscoBay:"golden-gate-sf-bay"][r]!
+            case .overfly(let id,_): return id
+            }
+        }
+        public var isOverfly:Bool {if case .overfly=self {return true};return false}
+    }
+    public struct Frame:Encodable {
+        public let index,shot:Int
+        public let cut,relocate:Bool
+        public let span:Double?
+        public let location:String
+        public let heading:[Double]
+        public let weather,aircraft:String
+        public let coverage,elapsed,dt:Double
+        public let warmup:Int
+        public let actions:[String]
+        public let sample:Int
+        public let timeScale:Int
+    }
+    public struct Step {
+        public let frame:Frame
+        public let shot:FlightCameraMode
+        public let location:Location
+        public let profile:FlightAirframe
+        public let weather:Weather
+        public let sun:SIMD2<Double>
+        public let coverage:Double
+        public let pointers:[ShowcasePlan.Pointer]
+    }
+
+    public static func compile(_ plan:ShowcasePlan)throws->[Step] {
+        guard plan.total<=7200,var shot=FlightCameraMode(rawValue:plan.initialShot) else {throw ShowcasePlan.Issue.plan}
+        var profile=FlightAirframe.light,weather=Weather.goldenCumulus
+        var location=Location.region(.swissAlps),coverage=0.51,sun=SIMD2(12.0,318.0)
+        var elapsed=12/Double(plan.fps)
+        var output=[Step](),scale=1
+        for index in 0..<plan.total {
+            let frame=try plan.frame(index)
+            var relocate=index==0,actions=[String]()
+            for cue in frame.cues {
+                if let id=cue.shot,let mode=FlightCameraMode(rawValue:id) {
+                    shot=mode;actions.append("setShot")
+                }
+                if let call=cue.call {
+                    actions.append(call)
+                    let args=cue.args ?? []
+                    switch call {
+                    case "setRegion":
+                        guard let text=args.first?.string,let region=FlightRegion(rawValue:text) else {throw ShowcasePlan.Issue.unsupported}
+                        location = .region(region);relocate=true
+                    case "overfly":
+                        guard let id=args.first?.string else {throw ShowcasePlan.Issue.unsupported}
+                        let mode:LocalAtlas.Mode=args.last?.number==6 ? .survey:.formation
+                        location = .overfly(id,mode);shot=mode == .survey ? .survey:.formation;relocate=true
+                    case "setAircraft":
+                        guard index==0,let id=args.first?.string else {throw ShowcasePlan.Issue.unsupported}
+                        if id=="sr22t" {profile = .light} else if id=="a350-1000" {profile = .heavy} else {throw ShowcasePlan.Issue.unsupported}
+                    case "setWeather":
+                        guard let id=args.first?.string,let next=Weather(rawValue:id) else {throw ShowcasePlan.Issue.unsupported}
+                        weather=next
+                    case "setTimeOfDay":
+                        guard let elev=args.first?.number else {throw ShowcasePlan.Issue.unsupported}
+                        sun.x=min(65,max(-12,elev))
+                        if args.count==2,let az=args.last?.number {
+                            sun.y=(az.truncatingRemainder(dividingBy:360)+360).truncatingRemainder(dividingBy:360)
+                        }
+                    case "setCloudCoverage":
+                        guard let value=args.first?.number else {throw ShowcasePlan.Issue.unsupported}
+                        coverage=min(0.95,max(0.05,value))
+                    default:throw ShowcasePlan.Issue.unsupported
+                    }
+                }
+                if let t=cue.timeScale {
+                    guard t==1 else {throw ShowcasePlan.Issue.unsupported}
+                    scale=1;actions.append("setTimeScale")
+                }
+            }
+            let warmup=frame.cut ? 8:0
+            elapsed+=Double(warmup)/60+frame.dt
+            let state=Frame(index:index,shot:shot.rawValue,cut:frame.cut,relocate:relocate,span:frame.spanMeters,
+                            location:location.id,heading:[sun.x,sun.y],weather:weather.rawValue,
+                            aircraft:profile == .light ? "sr22t":"a350-1000",coverage:coverage,elapsed:elapsed,
+                            dt:frame.dt,warmup:warmup,actions:actions,sample:index,timeScale:scale)
+            output.append(Step(frame:state,shot:shot,location:location,profile:profile,weather:weather,
+                               sun:sun,coverage:coverage,pointers:frame.pointer))
+        }
+        return output
+    }
+}

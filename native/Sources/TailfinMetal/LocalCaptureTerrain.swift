@@ -4,7 +4,7 @@ import TailfinCore
 /// Explicit immutable archive for one take. No requests, fallback tiles, or
 /// writes: actual coverage is checked before any renderer/export starts.
 enum LocalCaptureTerrain {
-    struct Config:Decodable {let far,mid:[Double]}
+    struct Config:Decodable {let far,mid:[Double];let focus:[Double]?}
     struct Stamp:Equatable {
         let url:URL,size:UInt64,inode:UInt64,date:Date
         init(_ url:URL)throws {
@@ -17,12 +17,18 @@ enum LocalCaptureTerrain {
         }
     }
     struct Result {
-        let rings:TerrainCascade,source:RollingAtlasSource,plan:CaptureTerrainPlan
+        let rings:TerrainCascade,source:RollingAtlasSource,plan:CaptureTerrainPlan,anchor:GeoAnchor
         let epoch:CaptureTerrainEpoch,token:UInt64,stamps:[Stamp]
         func ensure()async throws {
             try await epoch.ensure(token)
             for stamp in stamps where try Stamp(stamp.url) != stamp {throw RollingAtlasSource.Issue.stale}
         }
+    }
+    static func captureFocus(_ directory:URL)throws->SIMD2<Double> {
+        let config=try JSONDecoder().decode(Config.self,from:HangarFinishes.read(
+            directory.standardizedFileURL.appendingPathComponent("capture.json"),cap:4096))
+        guard let focus=config.focus,focus.count==2,focus.allSatisfy(\.isFinite) else {throw ShowcasePlan.Issue.detail}
+        return SIMD2(focus[0],focus[1])
     }
     static func prepare(_ directory:URL,anchor:GeoAnchor,span:Double,subject:SIMD2<Double>,
                         epoch:CaptureTerrainEpoch,token:UInt64)async throws->Result {
@@ -42,7 +48,7 @@ enum LocalCaptureTerrain {
             let dem=try HangarFinishes.read(file,cap:size*size*4)
             guard dem.count==size*size*4 else {throw ShowcasePlan.Issue.detail}
             let rgba=try atlas.read(key)
-            let count=[221,129,33][i]
+            let count=i==0 ? 221:i==1 ? 129:(window.span<=12000 ? 33:65)
             let step=window.span/Double(count-1)
             let mesh=dem.withUnsafeBytes { raw in
                 GroundMesh(count:count,spacing:step,origin:window.origin) {p in
@@ -80,7 +86,7 @@ enum LocalCaptureTerrain {
             guard key.filename == (try RollingAtlasSource.Key(captureTier:index,window:plan.windows[index],level:plan.levels[index])).filename
             else {throw ShowcasePlan.Issue.detail}
         }
-        let result=Result(rings:complete,source:atlas,plan:plan,epoch:epoch,token:token,stamps:stamps)
+        let result=Result(rings:complete,source:atlas,plan:plan,anchor:anchor,epoch:epoch,token:token,stamps:stamps)
         try await result.ensure()
         return result
     }

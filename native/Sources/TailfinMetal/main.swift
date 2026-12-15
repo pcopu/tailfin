@@ -293,6 +293,22 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--showcase-plan"
     }
 }
 
+if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--showcase-director-plan" {
+    let a=CommandLine.arguments
+    guard let fps=Double(a[3]) else {exit(2)}
+    let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
+    let frames=try ShowcaseDirector.compile(plan).map(\.frame)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(frames));exit(0)
+}
+if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--showcase-director-preflight" {
+    let a=CommandLine.arguments
+    guard let fps=Double(a[4]) else {exit(2)}
+    let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
+    let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
+    let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:URL(fileURLWithPath:a[5],isDirectory:true))
+    FileHandle.standardOutput.write(try JSONEncoder().encode(take.report));exit(0)
+}
+
 if CommandLine.arguments.count==11,CommandLine.arguments[1]=="--plan-capture-archive" {
     struct Plan:Encodable {let elevation,imagery:[[Int]];let files:[String];let centers:[[Double]]}
     let a=CommandLine.arguments.dropFirst(2).compactMap(Double.init)
@@ -2044,6 +2060,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var renderBasis=TerrainRenderBasis()
     private var courseStart:TimedCourse?,course:TimedCourse?
     private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
+    private var stagedShowcaseCut=0
+    private var warmupForShowcaseFrame: Int?
+    private var showcaseWarmupIndex=0
+    private var showcaseCutTask:Task<Void,Never>?
     fileprivate var coveredShowcaseReady:Bool {hdrPolicy.enabled && rollingPackedDEM && rollingAtlas != nil}
     fileprivate func recordShowcase(_ take:ShowcasePreflight.Take,writer:ShowcaseVideoMetal,policy:ShowcaseExportPolicy) {
         showcase=take;showcaseWriter=writer
@@ -2821,22 +2841,64 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
 
+    private func prepareShowcaseCut(_ index:Int,snapshot:LocalCaptureTerrain.Result,writer:ShowcaseVideoMetal) {
+        guard showcaseCutTask==nil,let gpu=device else {return}
+        showcaseCutTask=Task { [weak self,weak writer] in
+            defer {self?.showcaseCutTask=nil}
+            do {
+                try await snapshot.ensure()
+                let tex=try await TerrainBaseAtlasMetal.stage(snapshot.source,rings:snapshot.rings,device:gpu,
+                                                                packedDEM:true,captureSpan:snapshot.plan.profile.window)
+                guard tex.matches(snapshot.rings,captureSpan:snapshot.plan.profile.window) else {throw ShowcasePlan.Issue.detail}
+                let far=try SurfaceMetal(snapshot.rings.far.surface,gpu:gpu)
+                let cascade=try TerrainCascadeMetal(snapshot.rings,gpu:gpu)
+                try await snapshot.ensure()
+                guard let self,let writer,self.showcaseWriter===writer,writer.next==index,!Task.isCancelled else {return}
+                self.rollingAtlas=tex;self.mesh=far.snapshot.mesh;self.samples=far.heights;self.surface=far
+                self.terrainCascade=cascade;self.stagedShowcaseCut=index
+                // Each prepared scene owns this provider basis; no live rebasing during a take.
+                self.geoAnchor=snapshot.anchor
+                self.hdr?.resetHistory()
+            } catch {writer?.fail(error)}
+        }
+    }
+
     func draw(in view: MTKView) {
         showcaseWriter?.deadline()
         if let writer=showcaseWriter,!writer.ready {return}
-        let captureIndex=showcaseWriter?.next
+        let plannedFrame=showcaseWriter?.next
         guard !hdrPolicy.inFlight,!(hdrPolicy.enabled && hdr?.canEncode==false) else {return}
+        if let index=plannedFrame,let snapshot=showcase?.cutTerrain[index],stagedShowcaseCut != index,let writer=showcaseWriter {
+            prepareShowcaseCut(index,snapshot:snapshot,writer:writer)
+            return
+        }
+        if warmupForShowcaseFrame != plannedFrame {
+            warmupForShowcaseFrame=plannedFrame;showcaseWarmupIndex=0
+        }
+        let warmup:ShowcasePreflight.Warmup?
+        if let index=plannedFrame,let frames=showcase?.frames,frames.indices.contains(index),
+           frames[index].warmup.indices.contains(showcaseWarmupIndex) {warmup=frames[index].warmup[showcaseWarmupIndex]}
+        else {warmup=nil}
+        let captureIndex=warmup == nil ? plannedFrame:nil
         shiftRollingOrigin()
         if invalidateLayerHistory {hdr?.resetHistory();invalidateLayerHistory=false}
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let dt:Double
-        if let take=showcase,let captureIndex {
-            guard take.frames.indices.contains(captureIndex) else {return}
-            let frame=take.frames[captureIndex]
-            flight=frame.flight;camera=frame.camera
-            dt=1/Double(take.clock);elapsed=Double(captureIndex+1)/Double(take.clock)
+        if let take=showcase,let index=plannedFrame {
+            guard take.frames.indices.contains(index) else {return}
+            let frame=take.frames[index]
+            flight=warmup?.flight ?? frame.flight;camera=frame.camera
+            dt=warmup == nil ? 1/Double(take.clock):1/60
+            elapsed=warmup?.elapsed ?? frame.director?.elapsed ?? Double(index+1)/Double(take.clock)
+            if let f=frame.director {
+                weather=Weather(rawValue:f.weather) ?? weather
+                flybyCoverage=f.coverage;flybySun=SIMD2(f.heading[0],f.heading[1]);surveySubject=frame.subject
+                if f.relocate && index>0 && showcaseWarmupIndex==0 {
+                    weatherDisplacement = .zero;thunder=FlightThunder.Clock();lightningCell=nil
+                }
+            }
         } else {
             dt=FlightPlaybackRate.delta(seconds:now-(last ?? now),rate:flightRate,paused:paused);elapsed+=dt
         }
@@ -3370,6 +3432,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
         }
         if useLegacy {
+            if showcase?.capturedTerrain != nil {showcaseWriter?.fail(ShowcasePlan.Issue.detail);return}
             if photographRequested || captureIndex != nil {pass.colorAttachments[0].storeAction = .store}
             pass.depthAttachment.clearDepth = 0
             pass.colorAttachments[0].clearColor = MTLClearColor(red:0.45*Double(tint),green:0.62*Double(tint),blue:0.79*Double(tint),alpha:1)
@@ -3412,6 +3475,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         submitted.present(drawable)
         submitted.commit()
+        if warmup != nil {showcaseWarmupIndex+=1}
         if let writer=showcaseWriter,let captureIndex {writer.consume(frame:captureIndex,command:submitted)}
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
         let coverage=waitingForTerrain ? "\nFlight paused: no local tiles ahead" :
@@ -3452,7 +3516,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let args = Array(CommandLine.arguments.dropFirst())
-            if args.first=="--record-showcase-experimental" {
+            if ["--record-showcase-experimental","--record-showcase-director-experimental"].contains(args.first ?? "") {
                 try await openShowcase(args,gpu:gpu)
                 return
             }
@@ -3873,7 +3937,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             window = win
             NSApp.activate(ignoringOtherApps:true)
         } catch {
-            if CommandLine.arguments.dropFirst().first=="--record-showcase-experimental" {
+            if ["--record-showcase-experimental","--record-showcase-director-experimental"].contains(CommandLine.arguments.dropFirst().first ?? "") {
                 FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
             }
             NSAlert(error:error).runModal()
@@ -3889,7 +3953,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let catalog=try LocalAtlas(file:URL(fileURLWithPath:args[2]))
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:args[3],isDirectory:true))
         let archive=args.count==10 ? URL(fileURLWithPath:args[9],isDirectory:true):nil
-        let take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
+        let take:ShowcasePreflight.Take
+        if args[0]=="--record-showcase-director-experimental" {
+            guard let archive else {throw ShowcasePlan.Issue.detail}
+            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive)
+        } else {
+            take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
+        }
         let packed:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
         if let coverage=take.capturedTerrain {
             try await coverage.ensure()
