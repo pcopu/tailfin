@@ -1,8 +1,9 @@
 # Acceptance remaining for the native Tailfin port
 
-Use the original pinned browser code for expected behavior. A portable planner
-Run `bash native/scripts/accept-flight-ui.sh` from a checkout with the pinned upstream Git objects to reproduce the portable flight UI checks.
-or a Swift syntax parse does **not** certify the corresponding AppKit, Metal,
+Use the original pinned browser code for expected behavior. Run
+`bash native/scripts/accept-flight-ui.sh` from a checkout with the pinned
+upstream Git objects to reproduce the portable flight UI checks. A portable
+planner or a Swift syntax parse does **not** certify the corresponding AppKit, Metal,
 audio, or video path. Leave experimental renderer defaults unchanged until
 their native passes are checked.
 
@@ -23,3 +24,27 @@ Keep native captures per renderer, device, input-set hash and Git commit.
 Separate observed GPU pixels, display cadence, and provider coverage from
 portable results. Retain the previous valid scene on refusal; confirm the app
 reports unavailable data instead of replacing it with a plausible stand-in.
+
+
+## Reproduce an exact Apple build
+
+From a checkout containing the complete requested commit, use:
+
+```sh
+COMMIT=$(git rev-parse HEAD)
+bash native/scripts/prepare-apple-acceptance.sh --plan "$COMMIT"
+bash native/scripts/prepare-apple-acceptance.sh --build "$COMMIT" "$HOME/Tailfin-local-build"
+```
+
+The destination must be new. `--stage` is a portable source-only alternative
+to `--build`. The Apple build uses the selected Xcode toolchain, an isolated
+SwiftPM build/cache and no dependency fetching. It records the exact Git
+commit, native tree, toolchain, and local executable hashes; it does not run
+the app, open a window, sign, notarize, or create a redistributable installer.
+
+On an authorized Apple device, use the receipt's binary directory and run
+`TailfinMetal --check-metal-cloud-cache`, then
+`TailfinMetal --check-metal-cloud-pipeline`, then the app with no flags.
+Keep its SwiftPM executables beside the generated resource bundle. An exact
+build alone is not GPU or GUI evidence. Test optional local assets and
+experimental renderer profiles separately after these baseline checks.
