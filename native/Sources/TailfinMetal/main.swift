@@ -301,7 +301,8 @@ if [3,5].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--insp
                 * OceanSurface.smooth(820,1520,Double(h))
             let wet=OceanSurface.partition(sea:coast.x,evidence:coast.y,height:Double(h),slopeUp:slope,photo:c,snow:snow,
                 mid:1,tropical:tropical,surveyed:0,trust:0,bridge:0)
-            let sea=wet.x
+            let classified=input.hasWaterCoverage ? 1-Double(pixels[i*4+3])/255 : 0
+            let sea=max(wet.x,classified*(1-OceanSurface.smooth(9,38,Double(h))))
             if wet.y>=0.5 {lake+=1}
             seaMinimum=min(seaMinimum,sea);seaMaximum=max(seaMaximum,sea)
             if OceanSurface.visible(mask:sea,land:false,ocean:true) {water+=1}
@@ -614,7 +615,7 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--flight-hub-inv
 }
 
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-world-surface" {
-    struct Plan:Encodable {let base:[String];let detail:[String]?}
+    struct Plan:Encodable {let base:[String];let detail:[String]?;let water:[String]?}
     do {
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
         guard let coordinates=TerrainStart.parse(CommandLine.arguments[3]) else {throw SurfaceStream.Issue.invalid}
@@ -626,7 +627,14 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--plan-world-sur
         }
         let base=try await files(input.base),detail:[String]?
         if let tier=input.detail {detail=try? await files(tier)} else {detail=nil}
-        FileHandle.standardOutput.write(try JSONEncoder().encode(Plan(base:base,detail:detail)));print("");exit(0)
+        let water:[String]?
+        if let zoom=input.waterCoverageZoom {
+            let pair=try await input.stream.plan(at:point,level:.init(dem:zoom,color:zoom))
+            water=pair.filter {$0.layer == .elevation}.map {
+                "water/\(zoom)/\($0.address.x)-\($0.address.y).r8"
+            }
+        } else {water=nil}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Plan(base:base,detail:detail,water:water)));print("");exit(0)
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
     }
@@ -2268,6 +2276,14 @@ private enum Scene {
         const float2 partition=s.coastal.z>.5f ? float2(1.f,0.f) : supplied ? oceanPartition(s.coastal.x,slopeUp,original,
             oceanCoast(s.coastal.x,s.coastal.y,original,reference,tropical),tropical) : float2(0);
         mask=partition.x;
+        // Optional positive water evidence is independent of the spectral
+        // test. Fade it above the upstream marine band; do not flood peaks.
+        if(supplied && p.surface.w>.5f) {
+            constexpr sampler coverage(coord::normalized,address::clamp_to_edge,filter::linear);
+            const float2 uv=((s.world.xz-p.grid.xy)/p.grid.z+0.5f)/p.grid.w;
+            const float dry=mix(previous.sample(coverage,uv).a,current.sample(coverage,uv).a,p.surface.y);
+            mask=max(mask,(1.f-dry)*(1.f-smoothstep(9.f,38.f,s.coastal.x)));
+        }
         if(mix(p.ocean.x,p.ocean.y,mask)<.5f) discard_fragment();
         if(mask<=.001f) return OceanOptics{};
         const float3 delta=p.eye.xyz-s.world;
@@ -4094,7 +4110,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
             cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
             cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)),
-            surface:SIMD4(surface == nil ? 0 : 1,Float(blend == nil ? 1 : SurfaceTransition.weight(time)),0,0),
+            surface:SIMD4(surface == nil ? 0 : 1,Float(blend == nil ? 1 : SurfaceTransition.weight(time)),0,
+                          surfaceInput?.hasWaterCoverage==true ? 1:0),
             ocean:SIMD4(layers.terrain ? 1 : 0,layers.ocean ? 1 : 0,Float(OceanReef.wind(SIMD2(style.windX,style.windZ))),Float(style.rainWetness)),
             waterSun:SIMD4(SIMD3<Float>((oceanPalette?.sun ?? .zero)*OceanReef.sunScale(elevation:oceanElevation,styleScale:style.sunIntensityScale)),0),waterSky:SIMD4(SIMD3<Float>(oceanPalette?.mid ?? .zero),0),
             waterHorizon:SIMD4(SIMD3<Float>(oceanPalette?.horizon ?? .zero),0),waterWarm:SIMD4(SIMD3<Float>(oceanPalette?.warm ?? .zero),Float(tropical)),

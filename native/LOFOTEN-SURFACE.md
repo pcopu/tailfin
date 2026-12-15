@@ -82,6 +82,31 @@ and renderer options. The live source can roll from base to detail at this
 altitude. Leaving the supplied area requires more real data. The measured
 Sentinel water is dark; the spectral classifier alone can miss open ocean.
 
+## Optional classified coastal water
+
+For a second surface, reuse the same cache without downloading new data:
+
+```sh
+"$work/venv/bin/python" native/scripts/prepare-lofoten-surface.py \
+    "$work/cache" "$work/coast" --water-coverage
+"$app" --inspect-ocean-surface "$work/coast"
+```
+
+The 16 z11 `water/Z/X-Y.r8` files contain 256² unsigned bytes each. Each
+byte is the area fraction (0–255) of [Sentinel-2 SCL class 6, water](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/S2L2A.html).
+This is positive satellite evidence, not a marine survey. Clouds and shadows
+can leave holes; the mask doesn't suppress spectral water or invent depths.
+The raw RGB and DEM are unchanged. The local mesh stores the complement
+of bilinearly sampled coverage in its otherwise unused alpha channel.
+
+Only the opt-in `--ocean-surface experimental` material reads that evidence.
+It is faded above 9 m and cut off at 38 m to avoid painting ocean on
+mountain lakes. A configured `waterCoverageZoom` requires the whole coverage
+window; an incomplete layer cannot replace a ready surface. Missing the
+option entirely retains the old spectral-only path. This mode is separate
+from local vector overlays, packed capture, cascades and licensed streaming.
+The inspection is a CPU diagnostic, not proof of Apple shader output.
+
 ## Credits
 
 Contains modified Copernicus Sentinel data 2024.

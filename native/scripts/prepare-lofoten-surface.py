@@ -75,7 +75,7 @@ def get(path, url, cap, online):
     return path
 
 
-def rgb_mosaic(tci, scl, z):
+def rgb_mosaic(tci, scl, z, include_water):
     x0, y0, x1, y1 = BOUNDS[z]
     n, scale = 2**z, 40075016.68557849 / 2**z
     bounds = ((x0 - n/2)*scale, (n/2 - y1)*scale, (x1 - n/2)*scale, (n/2 - y0)*scale)
@@ -99,10 +99,19 @@ def rgb_mosaic(tci, scl, z):
                   src_crs=tci.crs, src_transform=tci.window_transform(windows[1]),
                   dst_crs="EPSG:3857", dst_transform=transform, resampling=Resampling.average,
                   warp_mem_limit=32, num_threads=1)
-    return pixels
+    water = None
+    if include_water:
+        # L2A scene classification 6 = water. Average the indicator, not
+        # the category numbers. Other classes provide no positive signal.
+        water = np.empty((height, width), dtype=np.uint8)
+        reproject((classes == 6).astype(np.uint8)*255, water,
+                  src_crs=scl.crs, src_transform=scl.window_transform(windows[0]),
+                  dst_crs="EPSG:3857", dst_transform=transform, resampling=Resampling.average,
+                  warp_mem_limit=32, num_threads=1)
+    return pixels, water
 
 
-def prepare(cache, root, online):
+def prepare(cache, root, online, include_water):
     sources, outputs = {}, {}
     def emit(path, data):
         dst = root / path
@@ -133,7 +142,7 @@ def prepare(cache, root, online):
             if combined.hexdigest() != DEM_HASH[z]:
                 raise ValueError(f"Mapzen z{z} bytes changed. Review before updating the pin.")
 
-            mosaic = rgb_mosaic(scenes["TCI"], scenes["SCL"], z)
+            mosaic, water = rgb_mosaic(scenes["TCI"], scenes["SCL"], z, include_water and z == 11)
             for (x, y), png in tiles.items():
                 with Image.open(io.BytesIO(png), formats=["PNG"]) as image:
                     if image.size != (256, 256) or image.mode != "RGB":
@@ -141,10 +150,14 @@ def prepare(cache, root, online):
                     emit(f"elevation/{z}/{x}-{y}.rgb", image.tobytes())
                 i, j = 256*(y-y0), 256*(x-x0)
                 emit(f"imagery/{z}/{x}-{y}.rgb", mosaic[i:i+256, j:j+256].tobytes())
+                if water is not None:
+                    emit(f"water/{z}/{x}-{y}.r8", water[i:i+256, j:j+256].tobytes())
 
     revision = "lofoten-" + hashlib.sha256(json.dumps(outputs, sort_keys=True).encode()).hexdigest()
     config = dict(latitude=67.98178, longitude=12.90236, spacing=22000/256, surfaceGrid=257,
                   baseDEM=10, baseColor=10, detailDEM=11, detailColor=11, revision=revision)
+    if include_water:
+        config["waterCoverageZoom"] = 11
     emit("surface.json", (json.dumps(config, indent=2)+"\n").encode())
     emit("CREDITS.txt", CREDITS.encode())
     manifest = dict(scene=SCENE, captureUTC="2024-07-21T11:02:03.341Z", windowMetres=22000,
@@ -158,6 +171,7 @@ def main():
     ap.add_argument("cache", type=Path, help="private input cache, outside the checkout")
     ap.add_argument("output", type=Path, help="new output folder, outside the checkout")
     ap.add_argument("--download", action="store_true", help="fetch only missing pinned public files")
+    ap.add_argument("--water-coverage", action="store_true", help="add measured Sentinel classification water fractions")
     args = ap.parse_args()
     repo = Path(__file__).resolve().parents[2]
     if any(p.resolve().is_relative_to(repo) for p in (args.cache, args.output)):
@@ -166,7 +180,7 @@ def main():
         ap.error("Output must not already exist.")
     with TemporaryDirectory(dir=args.output.parent) as tmp:
         root = Path(tmp) / "world"
-        prepare(args.cache, root, args.download)
+        prepare(args.cache, root, args.download, args.water_coverage)
         root.rename(args.output)
     print(f"Prepared 22 paired tiles in {args.output}, not Esri. Retain CREDITS.txt.")
 

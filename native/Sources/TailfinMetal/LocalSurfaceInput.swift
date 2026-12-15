@@ -12,6 +12,7 @@ struct LocalSurfaceInput:Sendable {
         let cascadeGrid:Int?
         let surfaceGrid:Int?
         let vectorSurfaceZoom:Int?
+        let waterCoverageZoom:Int?
     }
     let anchor:GeoAnchor
     let stream:SurfaceStream
@@ -19,6 +20,8 @@ struct LocalSurfaceInput:Sendable {
     let detail:SurfaceStream.Level?
     let diskCache:LocalTileDiskCache?
     var hasLocalVectors=false
+    var waterCoverageZoom:Int?=nil
+    var hasWaterCoverage:Bool {waterCoverageZoom != nil}
 
     static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false)throws -> Self {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
@@ -41,9 +44,12 @@ struct LocalSurfaceInput:Sendable {
         } else {diskCache=nil}
         let overlay:SurfaceStream.Overlay?
         if let zoom=m.vectorSurfaceZoom {
-            guard !allowCascade else {throw SurfaceStream.Issue.invalid}
+            guard !allowCascade,m.waterCoverageZoom==nil else {throw SurfaceStream.Issue.invalid}
             let source=try LocalVectorSurface(root:root.appendingPathComponent("vectors",isDirectory:true),zoom:zoom)
             overlay={anchor,mesh,rgba in try source.paint(anchor:anchor,mesh:mesh,rgba:rgba)}
+        } else if let zoom=m.waterCoverageZoom {
+            guard !allowCascade,(0...22).contains(zoom) else {throw SurfaceStream.Issue.invalid}
+            overlay={anchor,mesh,rgba in (try waterMask(root,zoom,anchor,mesh,rgba),[])}
         } else {overlay=nil}
         // Local paired imagery is sampled at the mesh vertices. Let a prepared
         // flight keep twice as many samples per axis without changing defaults.
@@ -64,7 +70,8 @@ struct LocalSurfaceInput:Sendable {
             if let diskCache,let slot {await diskCache.put(slot,data:resolved.data)}
             return resolved.data
         })
-        return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache,hasLocalVectors:overlay != nil)
+        return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache,
+                    hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom)
     }
 
     static func existingCache(_ folder:URL,parent:URL)throws ->LocalTileDiskCache {
@@ -91,11 +98,52 @@ struct LocalSurfaceInput:Sendable {
 
     func stagingFork()async throws->Self {
         let independent=try await stream.stagingFork()
-        return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache,hasLocalVectors:hasLocalVectors)
+        return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache,
+                    hasLocalVectors:hasLocalVectors,waterCoverageZoom:waterCoverageZoom)
     }
 
     func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {
         try await stream.request(at:origin(position),base:base,detail:checkDetail ? detail : nil)
+    }
+
+    /// R8 = fraction positively classified as water. Invert into the unused
+    /// local alpha channel (255 means no evidence). Never edit RGB or heights.
+    private static func waterMask(_ root:URL,_ zoom:Int,_ anchor:GeoAnchor,_ mesh:GroundMesh,
+                                  _ input:[UInt8])throws->[UInt8] {
+        let n=mesh.count,extent=mesh.origin+SIMD2(repeating:Double(n-1)*mesh.spacing)
+        let keys=try TerrainStream.addresses(anchor:anchor,zoom:zoom,min:mesh.origin,max:extent,limit:24)
+        var tiles=[TerrainStream.Address:Data]()
+        let dir=root.appendingPathComponent("water/\(zoom)",isDirectory:true)
+        for key in keys {
+            try Task.checkCancellation()
+            let file=dir.appendingPathComponent("\(key.x)-\(key.y).r8")
+            guard file.resolvingSymlinksInPath().path==file.path else {throw SurfaceStream.Issue.invalid}
+            let values=try read(file,cap:256*256)
+            guard values.count==256*256 else {throw SurfaceStream.Issue.invalid}
+            tiles[key]=values
+        }
+        let side=256<<zoom
+        func value(_ x:Int,_ y:Int)throws->Double {
+            let i=(x%side+side)%side
+            guard (0..<side).contains(y),let tile=tiles[.init(zoom:zoom,x:i/256,y:y/256)]
+            else {throw SurfaceStream.Issue.uncovered}
+            return Double(tile[(y%256)*256+i%256])
+        }
+        var output=input
+        for j in 0..<n {
+            try Task.checkCancellation()
+            for i in 0..<n {
+                let p=mesh.origin+SIMD2(Double(i),Double(j))*mesh.spacing
+                guard let uv=anchor.tileFraction(world:p,zoom:zoom) else {throw SurfaceStream.Issue.invalid}
+                let u=uv.x.truncatingRemainder(dividingBy:Double(1<<zoom))*256-0.5,v=uv.y*256-0.5
+                let x=Int(floor(u)),y=Int(floor(v)),fx=u-Double(x),fy=v-Double(y)
+                let nx=fx==0 ? x:x+1,ny=fy==0 ? y:y+1
+                let top=try value(x,y)*(1-fx)+value(nx,y)*fx
+                let bottom=try value(x,ny)*(1-fx)+value(nx,ny)*fx
+                output[(j*n+i)*4+3]=255-UInt8(clamping:Int((top*(1-fy)+bottom*fy).rounded()))
+            }
+        }
+        return output
     }
 
     private static func readTile(_ key:SurfaceStream.Key,root:URL,alternate:Bool)throws->Data? {
