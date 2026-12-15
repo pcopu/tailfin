@@ -147,4 +147,33 @@ try {
    assert.notEqual(spawnSync(shell,['--inspect-airframe-data-maps',file,'0.6','cirrus']).status,0);
  }
  console.log('One actual embedded GLB exercises shared color/normal/ARM/AO ownership, exact source fuselage factors, and eight auxiliary-map refusals.');
+ function cabinFixture(d,name,parent) {
+   const mat=d.materials[5];
+   mat.name=name;mat.normalTexture={index:1};mat.occlusionTexture={index:2};
+   mat.pbrMetallicRoughness={baseColorTexture:{index:0},metallicRoughnessTexture:{index:2}};
+   d.images=[{...d.images[0],name:'cockpit_color'},{...d.images[0],name:'cockpit_normal'},{...d.images[0],name:'cockpit_arm'}];
+   d.textures=[{source:0},{source:1},{source:2}];
+   d.nodes[5].name=parent==='Fuselage_Body' ? 'SeatPadding':'Seat';
+   d.nodes[5].scale=[2,3,0.5];
+   if(parent) {
+     d.scenes[0].nodes=d.scenes[0].nodes.filter(x=>x!==5);
+     d.scenes[0].nodes.push(d.nodes.length);
+     d.nodes.push({name:parent,scale:[1.25,2,3],children:[5]});
+   }
+ }
+ for(const [material,parent,role,atlas] of [
+ ['Mat_CockpitLeather','Fuselage_Body','hull',false],['Mat_CockpitLeather','Cockpit_Interior','interior',true],
+ ['Mat_CockpitLeather',null,'trim',true],['Mat_CockpitPanel',null,'carbon',false],['Mat_CockpitMetal',null,'metal',false]
+ ]){
+   fixture(d=>cabinFixture(d,material,parent));
+   const index=parent ? 6:5;
+   const selected=dataQuery('0','cirrus')[index];
+   assert.deepEqual(selected.cockpit,{role,metricScale:parent?[2.5,6,1.5]:[2,3,.5],atlas,vertexAO:false});
+   assert.deepEqual(selected.metric,[0,0,0,1]);
+   if(parent==='Cockpit_Interior') {
+     fixture(d=>{cabinFixture(d,material,parent);d.images[2].name='not_the_cockpit_arm';});
+     assert.equal(dataQuery('0','cirrus')[index].cockpit.atlas,false);
+   }
+ }
+ console.log('Five original SR22T cockpit roles, nested metric scale, three atlas slots, hull and misnamed-map rejection on actual GLB data.');
 }finally{rmSync(root,{recursive:true,force:true});}

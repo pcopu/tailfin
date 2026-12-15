@@ -1,5 +1,21 @@
 import Foundation
 
+public enum AircraftCockpitRole:String,Codable,Sendable {
+    case hull,interior,trim,carbon,metal
+    public var canUseAtlas:Bool {self == .interior || self == .trim}
+    public static func resolve(material:String?,node:String?,parent:String?)->Self? {
+        if material=="Mat_CockpitPanel" {return .carbon}
+        if material=="Mat_CockpitMetal" {return .metal}
+        guard material=="Mat_CockpitLeather" else {return nil}
+        func isOwned(_ name:String)->Bool {
+            node==name || parent==name || (node?.hasPrefix(name+"_") ?? false)
+        }
+        if isOwned("Fuselage_Body") {return .hull}
+        if isOwned("Cockpit_Interior") {return .interior}
+        return .trim
+    }
+}
+
 /// Source-valid atlas section only. The leather/carpet/hull procedural layers
 /// have not been translated and must not be inferred from a missing map.
 public enum CirrusCabinSheen {

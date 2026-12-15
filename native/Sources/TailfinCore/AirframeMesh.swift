@@ -7,6 +7,7 @@ public struct AirframeMesh: Sendable {
         public var color: SIMD4<Float>
         public var uv:SIMD2<Float> = .zero
         public var localY:Float = 0
+        public var cockpitLocal:SIMD4<Float> = .zero
     }
     public struct Paint:Sendable {
         public struct Sampler:Sendable {
@@ -23,9 +24,16 @@ public struct AirframeMesh: Sendable {
         public let decal:Bool
         public var optics:AirframeOptics.Binding
         public var maps:AirframeOptics.SurfaceMaps?
+        public var cockpit:CockpitSurface?
         let node:Int
         let material:Int?
         let materialName:String?
+    }
+    public struct CockpitSurface:Codable,Sendable {
+        public let role:AircraftCockpitRole
+        public let metricScale:SIMD3<Float>
+        public let atlas:Bool
+        public let vertexAO:Bool
     }
     public struct LocalPaint:Decodable,Sendable {
         public struct Finish:Codable,Sendable {
@@ -111,7 +119,7 @@ public struct AirframeMesh: Sendable {
             let alphaMode:String?,alphaCutoff:Float?
             let normalTexture,occlusionTexture:LinearInfo?
         }
-        struct Image:Decodable {let uri,mimeType:String?;let bufferView:Int?}
+        struct Image:Decodable {let uri,mimeType,name:String?;let bufferView:Int?}
         struct Texture:Decodable {let source,sampler:Int?}
         struct Sampler:Decodable {let magFilter,minFilter,wrapS,wrapT:Int?}
         let nodes: [Node], meshes: [Mesh], buffers: [Buffer], bufferViews: [View], accessors: [Access]
@@ -387,9 +395,33 @@ public struct AirframeMesh: Sendable {
                             metalness:material?.pbrMetallicRoughness?.metallicFactor ?? 1,
                             cirrusFuselage:material?.name=="Mat_FuselagePaint")
                     }
+                    let cockpit:CockpitSurface?
+                    if optics,let role=AircraftCockpitRole.resolve(material:material?.name,node:node.name,
+                            parent:ancestors.last.flatMap({d.nodes[$0].name})) {
+                        var metric=SIMD3<Double>.one
+                        for t in chain {
+                            if let basis=t.basis {
+                                func length(_ x:SIMD3<Double>)->Double {(x.x*x.x+x.y*x.y+x.z*x.z).squareRoot()}
+                                metric*=SIMD3(length(basis[0])*(t.flipped ? -1:1),length(basis[1]),length(basis[2]))
+                            } else {metric*=t.scale}
+                        }
+                        guard [metric.x,metric.y,metric.z].allSatisfy({$0.isFinite && abs($0)<100_000}) else {throw Issue.geometry}
+                        func named(_ id:Int?,_ role:String)->Bool {
+                            guard let id,let textures=d.textures,textures.indices.contains(id),let index=textures[id].source,
+                                  let images=d.images,images.indices.contains(index)
+                            else {return false}
+                            return images[index].name==role
+                        }
+                        let arm=material?.pbrMetallicRoughness?.metallicRoughnessTexture?.index
+                        let atlas=role.canUseAtlas && maps != nil && arm==material?.occlusionTexture?.index
+                            && named(material?.pbrMetallicRoughness?.baseColorTexture?.index,"cockpit_color")
+                            && named(material?.normalTexture?.index,"cockpit_normal") && named(arm,"cockpit_arm")
+                        cockpit=CockpitSurface(role:role,metricScale:SIMD3<Float>(metric),atlas:atlas,
+                                               vertexAO:part.attributes["COLOR_0"] != nil)
+                    } else {cockpit=nil}
                     guard surfaces.count<4096 else {throw Issue.limits}
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
-                                            optics:binding,maps:maps,node:i,material:part.material,materialName:material?.name))
+                                            optics:binding,maps:maps,cockpit:cockpit,node:i,material:part.material,materialName:material?.name))
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
                     for vertex in 0..<count {
                         let slot=vertex%3
@@ -398,6 +430,8 @@ public struct AirframeMesh: Sendable {
                         guard k<positions.count else { throw Issue.geometry }
                         var p=vector(positions,k), n=vector(normals,k)
                         let localY=Float(p.y)
+                        let metric=SIMD3<Float>(p)*(cockpit?.metricScale ?? .one)
+                        var vertexAO:Float=1
                         guard localY.isFinite else {throw Issue.geometry}
                         for transform in chain.reversed() { p=transform.position(p); n=transform.normal(n) }
                         let length=sqrt(n.x*n.x+n.y*n.y+n.z*n.z)
@@ -412,6 +446,7 @@ public struct AirframeMesh: Sendable {
                                 let component=w==4 ? Float(bitPattern:raw) : Float(raw)/(w==1 ? 255 : 65535)
                                 guard (0...1).contains(component) else {throw Issue.geometry}
                                 shaded[c]*=component
+                                if c==0 {vertexAO=component}
                             }
                         }
                         var coordinate=SIMD2<Float>.zero
@@ -424,7 +459,7 @@ public struct AirframeMesh: Sendable {
                                 coordinate[axis]=u
                             }
                         }
-                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate,localY:localY))
+                        out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate,localY:localY,cockpitLocal:SIMD4(metric,vertexAO)))
                     }
                 }
             }

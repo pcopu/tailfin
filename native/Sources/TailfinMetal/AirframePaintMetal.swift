@@ -22,6 +22,7 @@ import UniformTypeIdentifiers
         /// texture-present and cutoff (negative means opaque).
         let options:SIMD2<Float>
         var data:DataMaps?=nil
+        var cockpit:AirframeMesh.CockpitSurface?=nil
     }
 
     static func generated(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,art:LocalSponsorArt,current:[Draw])throws->[Draw] {
@@ -48,7 +49,7 @@ import UniformTypeIdentifiers
             }
             result[slot.surface]=Draw(start:baseline.start,count:baseline.count,decal:baseline.decal,texture:tex,
                 sampler:baseline.sampler,emissionMap:baseline.emissionMap,emissionSampler:baseline.emissionSampler,
-                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data)
+                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data,cockpit:baseline.cockpit)
         }
         return result
     }
@@ -87,7 +88,7 @@ import UniformTypeIdentifiers
                 maps[key]=tex
             }
             result[slot.surface]=Draw(start:old.start,count:old.count,decal:old.decal,texture:tex,sampler:old.sampler,
-                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data)
+                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data,cockpit:old.cockpit)
         }
         return result
     }
@@ -159,7 +160,7 @@ import UniformTypeIdentifiers
             }
             return Draw(start:surface.start,count:surface.count,decal:surface.decal,texture:selected?.0 ?? white,sampler:selected?.1 ?? whiteSampler,
                         emissionMap:emission?.0 ?? white,emissionSampler:emission?.1 ?? whiteSampler,optics:surface.optics,center:center,
-                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data)
+                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data,cockpit:surface.cockpit)
         }
     }
 }
