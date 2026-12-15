@@ -105,12 +105,20 @@ print(f"{len(actual)} generated Metal-expression components checked by portable 
 
 # Check both preprocessed fragment contracts without a Metal compiler.
 render = (ROOT / "native/Sources/TailfinMetal/main.swift").read_text().split('private static let renderBody = """')[1].split('"""')[0]
+shadows = (ROOT / "native/Sources/TailfinMetal/CloudSurfaceShadowMetal.swift").read_text()
+disabled = shadows.split('static let disabled="""')[1].split('"""')[0]
 for opt_in in (False, True):
-    pre = ("#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+generated.decode().split('"""')[1]+"\n" if opt_in else "")+render
+    pre = ("#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+generated.decode().split('"""')[1]+"\n" if opt_in else "")+disabled+"\n"+render
     code = subprocess.check_output(["clang++", "-E", "-P", "-x", "c++", "-"],input=pre,text=True)
     assert "CLOUD_" not in code
-    assert code.count("[[texture(0)]]") == 2
-    assert code.count("[[texture(1)]]") == code.count("[[texture(2)]]") == code.count("[[texture(3)]]") == code.count("[[texture(4)]]") == (2 if opt_in else 0)
+    # Aircraft materials use these same slot numbers independently. Validate
+    # each cloud-consuming fragment by name, not a whole-file token total.
+    for fragment in ("skyFragment", "landscape"):
+        inputs = code.split("fragment half4 " + fragment + "(", 1)[1].split("{", 1)[0]
+        assert inputs.count("noise [[texture(0)]]") == inputs.count("[[texture(0)]]") == 1
+        for slot, name in enumerate(("originalBase", "originalWeather", "rankTexture", "detailTexture"), 1):
+            token = f"[[texture({slot})]]"
+            assert inputs.count(token) == inputs.count(f"{name} {token}") == int(opt_in)
     assert code.count("originalCloudField(") == (2 if opt_in else 0)
     assert ("float billow=float(noise.sample(" in code) != opt_in
     assert ("tailfinMoisture(q," in code) == opt_in
@@ -120,5 +128,12 @@ cache = (ROOT / "native/Sources/TailfinMetal/CloudCacheMetal.swift").read_text()
 assert cache.count("[[thread_position_in_grid]]") == 2
 assert cache.count("access::write") == 2
 assert "originalCloudField(tailfinVoxelPosition(tailfinVoxelCenter(i,c),c)" in cache
-assert "address::clamp_to_edge" in cache and "sampleIndex<18" in cache and "sampleIndex<11" in cache
+# Baking light reads eight texels explicitly. Clamp both indices at the edges;
+# requiring a sampler here would silently reintroduce hardware UNORM filtering.
+assert "texture3d<float,access::read> field [[texture(0)]]" in cache
+assert "clamp(coordinate,0.0f,1.0f)*float(size)-0.5f" in cache
+assert "clamp(int(lower),0,last)" in cache and "clamp(int(lower)+1,0,last)" in cache
+assert cache.count("field.read(") == 8 and "field.sample(" not in cache
+assert cache.count("tailfinCloudAlpha(field,") == 2
+assert "sampleIndex<18" in cache and "sampleIndex<11" in cache
 print("Cloud field/light cache staging contracts inspected; no GPU dispatch.")

@@ -26,6 +26,73 @@ portable results. Retain the previous valid scene on refusal; confirm the app
 reports unavailable data instead of replacing it with a plausible stand-in.
 
 
+## Executable evidence matrix
+
+Run from a **full checkout** with the original commit
+`522c6550e0181cd64bef41434d4a724f6037a105` (including
+`examples/`, `src/`, `scripts/`, `docs/`; sparse checkouts need those paths).
+Use Python 3.10+, Node 24, Swift 6 and Clang++. The runner writes one JSON
+record per gate to stdout and tool logs to stderr. Record the entire run and
+check its exit status. A successful lane does not imply any later lane ran.
+
+| Lane | Required evidence | Not established |
+| --- | --- | --- |
+| `portable` | Build both CLIs, synthesize a library, replay the original flight and cloud math, check Clang shader contracts, UI/source probes, controls, optics, Atlas, local streaming, Flyby, album, audio and capture plans | Apple type checking, native pixels, hardware events, all-features parity |
+| `inputs` | Exact private A350 decode, 13 controls, 81 exterior and 23 cockpit surfaces; hashes for 22 pairs of real RGB tiles; Golden Cumulus launch and separate 180-pose clear control | A single frame rendered, original provider coverage or aircraft materials |
+| `apple` | Matching staged release binaries, actual Metal field and light readback (both ≤2 UNORM codes), injected clear/cloudy/IMC pipeline, synthetic local admission | Live terrain, full model or interactive flight |
+| `launch` | Repeat Apple and input gates, open one frozen A350 Lofoten frame, then verify its one new private photo and receipt | Browser parity, sustained performance, cockpit operation or worldwide scenery |
+| `verify` | Recheck an existing photo with the original local inputs and a compatible debug CLI | Fresh GPU work or a trusted signature |
+
+### Portable and local inputs
+
+```sh
+check=native/scripts/accept-flight.py
+SWIFT_JOBS=1 python3 "$check" portable
+# Supply a private, locally decoded A350 and the paired pilot directory.
+python3 "$check" model "$MODEL"
+python3 "$check" inputs "$MODEL" "$WORLD"
+```
+
+Use the [airframe preparation instructions](README.md) and the
+[open Lofoten pilot](LOFOTEN-SURFACE.md). The preferred 257 × 257 grid and
+the 129 × 129 compatibility grid cover the same 22 km. The checker pins
+the RGB payloads, not just the supplied filenames. This is Mapzen elevation
+paired with a **different** image (Sentinel-2A), not Esri imagery, and
+does not certify ocean shading. With the optional water pack, the checker
+verifies all 16 coastal masks and reports the land/water split. These are
+input checks, not a pixel comparison. Do not change the hash pins
+to make an unknown model or rebuilt pilot pass. Review changes first.
+
+### Frozen live-renderer evidence (authorized Mac only)
+
+From the same checkout, after the exact Apple build below, set `BUILD` to
+the new build directory (the one containing `receipt`). `NEW_ALBUM` must
+be a nonexistent path outside the checkout, under an existing private folder.
+
+```sh
+python3 "$check" apple "$BUILD"
+python3 "$check" launch "$BUILD" "$MODEL" "$WORLD" "$NEW_ALBUM"
+# Optional: set PHOTO_UUID to the one new album folder name.
+# Build a debug CLI from the same sources before reinspection:
+python3 "$check" verify "$MODEL" "$WORLD" "$NEW_ALBUM/$PHOTO_UUID"
+```
+
+`launch` uses the pinned sharing example, not the clear showcase camera.
+It requests `--capture-framed-once enabled`, rig, experimental optics,
+original clouds and experimental HDR. No manual shutter timing is needed.
+A passing photo must match its UUID, dimensions, PNG digest, decoded model
+digest, completed nonfallback GPU pass, all 81 exterior draws, unblended
+detail elevation and color hashes, shot 7, 32° lens, 6,000 m, heading 180°,
+fixed target, cloud 0.51 and sun 14°/238°. The separate clear control is
+three seconds at 60 Hz with sun 24°/254°; its frame 90 is **not** a match.
+
+A receipt ties inputs and command completion to a file. It does not prove
+the model is visible, that the shader looks right, or that the browser
+matches. Inspect the actual PNG and compare to the same flight, time,
+viewport, camera and sky in the original before judging appearance. Keep the
+receipts and media private. A separately authorized live Esri session is
+display-only: never combine it with this album/export workflow.
+
 ## Reproduce an exact Apple build
 
 From a checkout containing the complete requested commit, use:

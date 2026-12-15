@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Run one evidence lane at a time. JSON lines on stdout; logs on stderr."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+PIN = "522c6550e0181cd64bef41434d4a724f6037a105"
+START = "67.98178,12.90236"
+# No model is distributed here. Two private decodes of the pinned A350.
+A350 = {
+    "6239395d877011d11c5b4d6af366d0cce9bf1574ae3e8ac1a113d1c73c7fbbd9",
+    "7b2da0de788399dbd32fffc9e3521b4b798ae60a4bef56b2607888097f96b9c4",
+}
+DEBUG = ROOT / "native/.build/debug/TailfinMetal"
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def report(gate, status="pass", **info):
+    print(json.dumps(dict(gate=gate, status=status, **info), allow_nan=False), flush=True)
+
+
+def command(*args, capture=False, timeout=None):
+    try:
+        proc = subprocess.run(args, cwd=ROOT, text=True, timeout=timeout,
+                              stdout=subprocess.PIPE if capture else sys.stderr)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{Path(args[0]).name} timed out after {timeout} seconds") from None
+    require(proc.returncode == 0, f"{Path(args[0]).name} {args[1]} exited {proc.returncode}")
+    return proc.stdout.strip() if capture else None
+
+
+def query(*args):
+    return json.loads(command(*args, capture=True))
+
+
+def git(*args):
+    return command("git", *args, capture=True)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        sha = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+        return sha.hexdigest()
+
+
+def synthetic(bin_path):
+    with tempfile.TemporaryDirectory(prefix="tailfin-smoke-") as directory:
+        fixture = Path(directory) / "local"
+        command("node", "native/scripts/make-apple-smoke-fixture.mjs", fixture)
+        command(bin_path, "--check-offline-library", fixture)
+        grid = query(bin_path, "--check-world-surface", fixture / "world", "0,0")
+        require(grid == dict(status="base", elevationZoom=0, imageryZoom=0, count=129,
+                             elevation=1024, rgba=[80, 150, 30, 255]), "Unexpected synthetic grid")
+    report("synthetic-local-library")
+
+
+def portable():
+    # These scripts are journey and differential probes. Never infer a Metal runtime
+    # result from the Linux CLI, Clang C++ shims or Swift's syntax-only Apple parse.
+    require(__debug__ and not os.getenv("PYTHONOPTIMIZE"), "Enable Python assertions")
+    git("cat-file", "-e", PIN + "^{commit}")
+    command("swift", "build", "--package-path", "native", "-j", os.getenv("SWIFT_JOBS", "2"))
+    command("swift", "build", "--package-path", "native", "-c", "release",
+            "--product", "TailfinReplay", "-j", os.getenv("SWIFT_JOBS", "2"))
+    report("swift-build", revision=git("rev-parse", "HEAD"), upstream=PIN)
+    synthetic(DEBUG)
+    probes = {
+        "appkit-source": ["bash", "native/scripts/accept-flight-ui.sh"],
+        **{name: [sys.executable, f"native/scripts/{name}.py"] for name in (
+            "lint-metal-graph", "check-cloud-field-msl", "check-cloud-light-filter")},
+        **{name: ["node", f"native/scripts/{name}.mjs"] for name in (
+            "replay-parity", "airframe-controls", "airframe-optics", "livery-glb",
+            "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff",
+            "flyby-local", "offline-library", "surface-stream", "lightning-shutter",
+            "audio-controls", "showcase-plan", "showcase-preflight")},
+    }
+    failures = []
+    for name, argv in probes.items():
+        try:
+            command(*argv)
+            report(name)
+        except (OSError, ValueError) as exc:
+            failures.append(name)
+            report(name, "failed", error=str(exc))
+    report("apple-gpu-and-interaction", "not-run")
+    report("provider-and-browser-comparison", "not-run")
+    require(not failures, "Failed: " + ", ".join(failures))
+
+
+def apple(build):
+    require(sys.platform == "darwin", "Requires an authorized Mac; no GPU checks run")
+    receipt = dict(line.split("=", 1) for line in (build / "receipt").read_text().splitlines())
+    require(receipt.get("status") == "compiled-not-run" and receipt.get("configuration") == "release"
+            and receipt.get("commit") == git("rev-parse", "HEAD")
+            and receipt.get("native_tree") == git("rev-parse", "HEAD:native"),
+            "Build is not the release staged from this HEAD")
+    folder = Path(receipt["binary_directory"])
+    expected = (build / "binary-sha256").read_text().splitlines()
+    for product in ("TailfinMetal", "TailfinReplay"):
+        path = folder / product
+        require(path.resolve().is_relative_to((build / "build").resolve())
+                and f"{digest(path)}  {path}" in expected, f"Wrong binary: {product}")
+    binary = folder / "TailfinMetal"
+    report("apple-build", revision=receipt["commit"], sha256=digest(binary))
+    cache = command(binary, "--check-metal-cloud-cache", capture=True)
+    match = re.search(r"8192 field and light cells; max (\d+)/(\d+) UNORM codes\.", cache)
+    require(match and max(map(int, match.groups())) <= 2, "Expected both cache errors <=2 codes")
+    report("apple-cache", observation=cache)
+    smoke = command(binary, "--check-metal-cloud-pipeline", capture=True)
+    require("verified clear/cloudy/IMC 8×8" in smoke, "Expected all three pipeline cases")
+    report("apple-injected-pipeline", observation=smoke)
+    synthetic(binary)
+    return binary
+
+
+def plane(binary, path):
+    sha = digest(path)
+    require(sha in A350, "Expected a pinned private A350 decode, not a proxy")
+    rig = query(binary, "--inspect-airframe-rig", path, "heavy")
+    require(not rig["absent"] and len(set(rig["bound"])) == 13, "Incomplete A350 controls")
+    optics = query(binary, "--inspect-airframe-optics", path, "--experimental")
+    require(len(optics) == 104 and sum(x["airbusPanes"] for x in optics) == 1
+            and sum(x["airbusReadout"] for x in optics) == 1, "Incomplete A350 surfaces")
+    maps = query(binary, "--inspect-airframe-data-maps", path, "0", "standard")
+    require(sum(m["airbusGroup"] == 1 for m in maps) == 81 and
+            sum(m["airbusGroup"] == 2 for m in maps) == 23, "Wrong exterior/cockpit grouping")
+    report("a350-input", sha256=sha, bindings=len(rig["bound"]), surfaces=len(optics))
+    return sha
+
+
+def flight_code():
+    text = git("show", PIN + ":docs/sharing.md")
+    return next(line for line in text.splitlines() if line.startswith("tf:version=1;lat=67.98178;"))
+
+
+def surface(binary, world):
+    # The local pilot can be regenerated independently. Require the exact
+    # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
+    config = json.loads((world / "surface.json").read_text())
+    manifest = json.loads((world / "manifest.json").read_text())
+    files = manifest["fileSHA256"]
+    plan = query(binary, "--plan-world-surface", world, START)
+    tiles = sorted(plan["base"] + plan["detail"])
+    fingerprint = hashlib.sha256("".join(f"{files[k]}  {k}\n" for k in tiles).encode()).hexdigest()
+    require(manifest["scene"] == "S2A_32WPA_20240721_0_L2A" and len(tiles) == 44
+            and fingerprint == "7f7b25f0a290aa00b552c41c217af97524bc42af3454357f432770c1f9a9e746",
+            "Not the pinned Lofoten pilot or incomplete plan")
+    masks = sorted(plan.get("water", []))
+    if config.get("waterCoverageZoom") is not None:
+        mask_sha = hashlib.sha256("".join(f"{files[k]}  {k}\n" for k in masks).encode()).hexdigest()
+        require(len(masks) == 16 and mask_sha == "3da5d6489837b30890da9f231a0b7925e3e5f69f6b3003df9d40379d196293d2",
+                "Expected the pinned coastal masks")
+    for name in tiles + masks + ["surface.json", "CREDITS.txt"]:
+        path = world / name
+        require(path.resolve() == path and digest(path) == files[name], f"Changed pilot file: {name}")
+    result = query(binary, "--check-world-detail", world, START)
+    grid = config.get("surfaceGrid", 129)
+    require((grid, config["spacing"]) in ((129, 171.875), (257, 85.9375))
+            and (config["latitude"], config["longitude"]) == (67.98178, 12.90236)
+            and result["status"] == "detail" and result["count"] == grid
+            and result["elevationZoom"] == result["imageryZoom"] == 11,
+            "Local detail was incomplete, changed or fell back")
+    report("local-pair", scene=manifest["scene"], grid=grid, fingerprint=fingerprint)
+    if masks:
+        mask = query(binary, "--inspect-ocean-surface", world)
+        require(mask["water"] + mask["land"] == mask["covered"] == grid * grid
+                and 0.6 < mask["water"] / mask["covered"] < 0.75, "Unexpected masked water coverage")
+        report("coastal-mask", water=mask["water"], land=mask["land"], rendered=False)
+    base = query(binary, "--check-world-base", world, START)
+    require(base["status"] == "base" and base["elevationZoom"] == base["imageryZoom"] == 10,
+            "Missing paired base")
+    code = flight_code()
+    flyby = query(binary, "--check-world-flyby", world, code)
+    x, y, z = flyby["subjectPosition"]
+    require(flyby["canonicalCode"] == code and flyby["position"] == [0, 6000, 0]
+            and abs(x - 7770.6) < 1e-5 and abs(z - 5479) < 1e-5 and math.isfinite(y),
+            "Wrong Golden Cumulus framed launch")
+    report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
+    with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
+        atlas = Path(directory) / "atlas.json"
+        command("node", "native/scripts/export-local-atlas.mjs", "en", atlas)
+        take = query(binary, "--showcase-preflight", "examples/lofoten.json", atlas, world, "60")
+    require(take["weather"] == "sky-clear" and take["sun"] == [24, 254]
+            and take["aircraft"] == "a350-1000" and take["shot"] == 7
+            and take["destination"] == "lofoten-islands" and take["spanMeters"] == 13200
+            and take["elevationZoom"] == take["imageryZoom"] == 11
+            and [row["index"] for row in take["poses"]] == list(range(180)),
+            "Unexpected clear control schedule")
+    report("clear-control-poses", poses=180, rendered=False)
+    return result["surface"], y
+
+
+def verify_frame(frame, subject_height):
+    require(frame["aircraft"] == "heavy" and frame["shotId"] == 7
+            and frame["weather"] == "golden-cumulus", "Wrong aircraft, camera or weather")
+    require(frame["orbit"] == dict(yaw=0, pitch=0, zoom=1), "Camera moved")
+    sky = frame["conditions"]
+    require(sky["sunElevation"] == 14 and sky["sunAzimuth"] == 238 and sky["coverage"] == 0.51,
+            "Sun or cloud settings changed")
+    # Flyby target offsets are normalized Mercator, relative to the START anchor.
+    lat, lon = map(float, START.split(","))
+    scale = 40075016.68557849 * math.cos(math.radians(lat))
+    y = math.asinh(math.tan(math.radians(lat))) - 2 * math.pi * 5479 / scale
+    target = sky["subject"]
+    require(target["fov"] == 32 and abs(target["elevation"] - subject_height) < 1e-4
+            and abs(target["latitude"] - math.degrees(math.atan(math.sinh(y)))) < 1e-6
+            and abs(target["longitude"] - (lon + 360 * 7770.6 / scale)) < 1e-6,
+            "Wrong target or lens")
+    # The one-shot renderer warms its GPU history, not the simulation clock.
+    distance = 111320 * math.hypot(frame["lat"] - lat, (frame["lon"] - lon) * math.cos(math.radians(lat)))
+    require(distance < 0.1 and abs(frame["altM"] - 6000) < 0.01
+            and abs(frame["headingDeg"] - 180) < 0.01, "Expected frozen startup pose")
+    return round(distance, 3)
+
+
+def verify_photo(folder, model_sha, sample, subject_height):
+    photo = json.loads((folder / "photo.json").read_text())
+    receipt = json.loads((folder / "receipt.json").read_text())
+    image = folder / "original.png"
+    with image.open("rb") as stream:
+        header = stream.read(24)
+    require(header[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "Missing PNG header")
+    width, height = struct.unpack(">II", header[16:])
+    require(0 < width <= 4096 and 0 < height <= 4096 and photo["width"] == receipt["width"] == width
+            and photo["height"] == receipt["height"] == height, "PNG size mismatch")
+    require(photo["hasReceipt"] is True and receipt["version"] == photo["version"] == 1
+            and photo["id"] == receipt["photoID"]
+            and uuid.UUID(photo["id"]) == uuid.UUID(folder.name)
+            and photo["frame"] == receipt["frame"] and digest(image) == receipt["sha256"],
+            "Wrong photo, frame, or PNG hash")
+    for flag in ("gpuCompleted", "rig", "optics", "pairedSurface", "loadedAirframe"):
+        require(receipt[flag] is True, f"Missing {flag}")
+    require(receipt["fallback"] is False and receipt["renderer"] == "experimental-hdr"
+            and receipt["cloudField"] == "original", "Fallback, legacy or synthetic clouds")
+    require(receipt["airframeSHA256"] == model_sha and receipt["airframe"] == "heavy"
+            and receipt["airframeDraws"] == 81, "Wrong aircraft or no draws")
+    require(receipt["blending"] is False and receipt["cockpit"] is False,
+            "Transition in progress or exterior not visible")
+    for key in ("eye", "forward", "up"):
+        require(len(receipt[key]) == 3 and all(map(math.isfinite, receipt[key])), "Invalid view")
+    require(abs(receipt["fov"] - 32) < 1e-4 and all(
+        abs(math.hypot(*receipt[k]) - 1) < 1e-4 for k in ("forward", "up")), "Unexpected camera")
+    for field in ("demZoom", "colorZoom", "grid", "spacing", "originX", "originZ", "heightSHA256", "rgbaSHA256"):
+        require(receipt["surface"][field] == sample[field], f"Wrong local grid: {field}")
+    distance = verify_frame(photo["frame"], subject_height)
+    report("same-drawable-evidence", sha256=receipt["sha256"], width=width, height=height,
+           draws=receipt["airframeDraws"], metersFromStart=distance)
+    report("browser-visual-parity", "not-run")
+
+
+def launch(binary, model, world, album):
+    # Deliberately local-only. Do not pass live-provider arguments through here.
+    require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
+    code = flight_code()
+    album.mkdir(mode=0o700)
+    command(binary, "--framed-flyby", code, "--world-surface", world, "--airframe", model,
+            "--airframe-rig", "enabled", "--airframe-optics", "experimental",
+            "--renderer", "experimental-hdr", "--album", album,
+            "--capture-framed-once", "enabled", timeout=240)
+    photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
+    require(len(photos) == 1, "Expected exactly one new saved photo")
+    return photos[0]
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    lanes = cli.add_subparsers(dest="lane", required=True)
+    for name in ("portable", "apple", "model", "inputs", "launch", "verify"):
+        parser = lanes.add_parser(name)
+        if name in ("apple", "launch"):
+            parser.add_argument("build", type=Path)
+        if name in ("model", "inputs", "launch", "verify"):
+            parser.add_argument("model", type=Path)
+        if name in ("inputs", "launch", "verify"):
+            parser.add_argument("world", type=Path)
+        if name == "launch":
+            parser.add_argument("new_album", type=Path)
+        if name == "verify":
+            parser.add_argument("photo_folder", type=Path)
+    args = cli.parse_args()
+    if args.lane == "portable":
+        return portable()
+    binary = apple(args.build.resolve()) if args.lane in ("apple", "launch") else DEBUG
+    if args.lane == "apple":
+        return
+    model = args.model.resolve()
+    model_sha = plane(binary, model)
+    if args.lane == "model":
+        return
+    world = args.world.resolve()
+    sample, subject_height = surface(binary, world)
+    if args.lane == "launch":
+        verify_photo(launch(binary, model, world, args.new_album.resolve()), model_sha, sample, subject_height)
+    if args.lane == "verify":
+        verify_photo(args.photo_folder.resolve(), model_sha, sample, subject_height)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
+        report("acceptance", "failed", error=str(error))
+        sys.exit(1)

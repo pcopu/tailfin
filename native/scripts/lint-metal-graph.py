@@ -83,6 +83,7 @@ template<typename T,access A> struct depth2d {
 template<typename T,access A> struct texture3d {
     uint get_width(){return 8;} uint get_height(){return 8;} uint get_depth(){return 4;}
     float4 sample(sampler,float3,float){return {0,0,0,1};}
+    float4 read(uint3){static_assert(A==access::read, "cloud field must be readable");return {0,0,0,1};}
     void write(float4,uint3){}
 };
 """
