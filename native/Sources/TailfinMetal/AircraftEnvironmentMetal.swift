@@ -73,6 +73,63 @@ final class AircraftEnvironmentMetal {
         return Work(source:src,cube:dst,views:[base]+views)
     }
 
+    @MainActor final class Live {
+        let dfg,fallback:MTLTexture
+        private let baker:AircraftEnvironmentMetal,queue:MTLCommandQueue
+        private var cadence=AircraftEnvironment.Cadence()
+        private var current:MTLTexture?
+        private var disabled=false,active=false,busy=false
+
+        init(device:MTLDevice)throws {
+            baker=try AircraftEnvironmentMetal(device:device)
+            let lut=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rg16Float,width:16,height:16,mipmapped:false)
+            lut.storageMode = .shared;lut.usage = .shaderRead
+            let placeholder=MTLTextureDescriptor.textureCubeDescriptor(pixelFormat:.rgba16Float,size:1,mipmapped:false)
+            placeholder.storageMode = .private;placeholder.usage = .shaderRead
+            guard let dfg=device.makeTexture(descriptor:lut),let fallback=device.makeTexture(descriptor:placeholder),
+                  let queue=device.makeCommandQueue() else {throw CloudRenderGraph.Issue.layout}
+            self.dfg=dfg;self.fallback=fallback;self.queue=queue
+            AircraftIBL.table.withUnsafeBytes {
+                dfg.replace(region:MTLRegionMake2D(0,0,16,16),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:64)
+            }
+        }
+        func suspend() {
+            if active {cadence.invalidate();current=nil;active=false}
+        }
+        func update(stamp:AircraftEnvironment.Stamp,radiance:AircraftEnvironment.Radiance,
+                    weather:MTLTexture,detail:MTLTexture) {
+            guard !disabled else {return}
+            active=true
+            guard !busy,let ticket=cadence.begin(stamp) else {return}
+            guard let command=queue.makeCommandBuffer() else {
+                _=cadence.finish(ticket,succeeded:false);return
+            }
+            busy=true
+            do {
+                let work=try baker.encode(command:command,radiance:radiance,weather:weather,detail:detail)
+                command.addCompletedHandler { [weak self] end in
+                    let success=end.status == .completed
+                    Task { @MainActor [weak self] in
+                        guard let self else {return}
+                        self.busy=false
+                        guard self.cadence.finish(ticket,succeeded:success) else {return}
+                        if success {self.current=work.cube}
+                        else {self.disabled=true;self.current=nil}
+                    }
+                }
+                command.commit()
+            } catch {
+                _=cadence.finish(ticket,succeeded:false)
+                disabled=true;current=nil;busy=false
+            }
+        }
+        func ready(for stamp:AircraftEnvironment.Stamp)->MTLTexture? {
+            guard active,!disabled,let committed=cadence.committed,committed.weather==stamp.weather,
+                  stamp.elapsed>=committed.elapsed,abs(stamp.elevation-committed.elevation)<=6 else {return nil}
+            return current
+        }
+    }
+
     // Deliberate offscreen smoke only. Nothing links the experimental
     // material draw to this result, and no artist or provider data is read.
     static func smoke()throws ->String {

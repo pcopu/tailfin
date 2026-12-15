@@ -2046,3 +2046,30 @@ if CommandLine.arguments.contains("--aircraft-environment-source") {
                       staleRefused:stale,transmission:values,positions:positions)
     print(String(decoding:try JSONEncoder().encode(result),as:UTF8.self));exit(0)
 }
+
+if CommandLine.arguments.contains("--aircraft-ibl-source") {
+    struct Probe:Encodable {
+        let n,v,color,ray,specular,diffuse:SIMD3<Double>
+        let material:SIMD4<Double>
+        let ao:Double
+        let dfg:SIMD2<Double>
+    }
+    var rows=[Probe]()
+    for i in 0..<384 {
+        let x=Double(i)
+        let a=x*0.19, b=x*0.67, c=x*0.11
+        let n=SIMD3<Double>(cos(a)*cos(b),sin(a),cos(a)*sin(b))
+        let v=SIMD3<Double>(cos(c)*cos(b+0.71),sin(c),cos(c)*sin(b+0.71))
+        let color=SIMD3<Double>(0.18+0.65*abs(cos(b)),0.1+0.75*abs(sin(c)),0.045+0.75*abs(sin(a+b)))
+        let t=(1.49-1.0)/(1.49+1.0),f0=i%2==0 ? 0.04:t*t
+        let m=SIMD4<Double>(Double(i%38)/37.0,Double(i%15)/14.0,f0,0.82)
+        let ao=Double(i%27)/26.0
+        func tex(_ p:SIMD3<Double>,_ l:Double)->SIMD3<Double> {
+            let a=0.19+p.x*p.x+0.07*l, b=0.33+p.y*p.y+0.011*l, c=0.57+p.z*p.z+0.03*l
+            return SIMD3(a,b,c)
+        }
+        let r=AircraftIBL.solve(view:v,normal:n,color:color,roughness:m.x,metalness:m.y,f0:m.z,intensity:m.w,ao:ao,sample:tex)
+        rows.append(Probe(n:n,v:v,color:color,ray:r.ray,specular:r.specular,diffuse:r.diffuse,material:m,ao:ao,dfg:r.dfg))
+    }
+    print(String(decoding:try JSONEncoder().encode(rows),as:UTF8.self));exit(0)
+}

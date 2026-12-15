@@ -1495,9 +1495,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+(aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled)+"\n"+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -1528,7 +1528,7 @@ private enum Scene {
         float z=dot(d,p.forward.xyz);
         return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n};
     }
-    struct OpticalMaterial {float4 emission,controls,cabin,pbr,slots;};
+    struct OpticalMaterial {float4 emission,controls,cabin,pbr,slots,env;};
     float3 airframeSurfaceNormal(float3 world,float2 uv,float3 n,float3 raw,float scale) {
         const float3 dx=dfdx(world),dy=dfdy(world);
         const float2 ux=dfdx(uv),uy=dfdy(uv);
@@ -1569,7 +1569,7 @@ private enum Scene {
                                     texture2d<float> glow [[texture(1)]],sampler glowSampler [[sampler(1)]],
                                     texture2d<float> normalMap [[texture(2)]],sampler normalSampler [[sampler(2)]],
                                     texture2d<float> armMap [[texture(3)]],sampler armSampler [[sampler(3)]],
-                                    texture2d<float> aoMap [[texture(4)]],sampler aoSampler [[sampler(4)]]) {
+                                    texture2d<float> aoMap [[texture(4)]],sampler aoSampler [[sampler(4)]] TAILFIN_AIRCRAFT_ENV) {
         if(optics.controls.w>1.5f) {
             const float3 face=(optics.controls.w>2.5f ? float3(.002125f,.003347f,.004391f) : float3(.002428f,.003347f,.005605f))*0.3f;
             return half4(half3(face+glow.sample(glowSampler,s.uv).rgb*optics.emission.w),1);
@@ -1579,9 +1579,16 @@ private enum Scene {
             const float facing=clamp(abs(dot(normalize(s.normal),normalize(s.viewRay))),0.f,1.f);
             const float grazing=pow(1.f-facing,4.f);
             const float alpha=mix(optics.controls.x*(1.f+.54f*tint),.86f,grazing);
-            // Linear-sRGB endpoints from the original color nodes; no native environment BRDF yet.
+            // Linear-sRGB endpoints from the original color nodes.
             const float3 tintRGB=mix(float3(.012983f,.035601f,.057805f),
                                      float3(.003347f,.016807f,.029557f),tint);
+            #ifdef TAILFIN_AIRCRAFT_IBL
+            if(optics.env.x>.5f) {
+                const float3 v=normalize(-s.viewRay),rawN=normalize(s.normal);
+                const float3 n=dot(rawN,v)<0.f ? -rawN:rawN;
+                return half4(half3(aircraftIbl(n,v,tintRGB,optics.env.z,0.f,1.f,optics.env.w,optics.env.y,aircraftEnv,aircraftDFG)),half(alpha));
+            }
+            #endif
             return half4(half3(tintRGB),half(alpha));
         }
         const float4 texel=paint.x>0.5f ? pattern.sample(paintSampler,s.uv) : float4(1);
@@ -1607,6 +1614,12 @@ private enum Scene {
         const float3 v=normalize(-s.viewRay),h=normalize(v+p.sun.xyz+float3(0.f,.00001f,0.f));
         const float shine=pow(max(dot(normal,h),0.f),mix(100.f,3.f,rough));
         const float3 spec=mix(float3(.04f),color.rgb,metal)*sun*nl*shine*(1.f-.65f*rough);
+        #ifdef TAILFIN_AIRCRAFT_IBL
+        if(optics.env.x>.5f) {
+            const float3 indirect=aircraftIbl(normal,v,color.rgb,rough,metal,ao,optics.env.w,optics.env.y,aircraftEnv,aircraftDFG);
+            return half4(half3(indirect+color.rgb*(.7f*nl*sun*(1.f-metal))+spec+emissive+color.rgb*cabin*(1.f-metal)),half(alpha));
+        }
+        #endif
         const float3 reflected=color.rgb*(.3f*ao+.7f*nl*sun*(1.f-metal));
         return half4(half3(reflected+spec+emissive+color.rgb*cabin*(1.f-metal)),half(alpha));
     }
@@ -2209,7 +2222,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var visiblePaintModel:AirframeMesh?,sessionPaint:AircraftFinish?
     private var paintRevision=0
     private let controlRigEnabled,materialOptics:Bool
-    private struct OpticalMaterial {var emission,controls,cabin,pbr,slots:SIMD4<Float>}
+    private struct OpticalMaterial {var emission,controls,cabin,pbr,slots,env:SIMD4<Float>}
+    private var aircraftEnvironment:AircraftEnvironmentMetal.Live?
     private var controlsRig=AirframeControls()
     private var rigStatus=""
     private let pilotEye:SIMD3<Double>
@@ -2400,6 +2414,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         flight=start;startingFlight=start
         startingWeather=useOriginalClouds ? .goldenCumulus : .skyClear
         super.init(frame: .zero, device: gpu)
+        if materialOptics,aircraft != nil,useOriginalClouds {
+            aircraftEnvironment=try? AircraftEnvironmentMetal.Live(device:gpu)
+        }
         if controlRig,let aircraft {
             let coverage=aircraft.rigCoverage(profile)
             rigStatus="\nControl rig: \(coverage.bound.count) bound, \(coverage.absent.count) missing"
@@ -2423,7 +2440,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,(MTLRenderPipelineState,MTLRenderPipelineState)?) {
             let scene=try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil),options:nil)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil),options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
                 ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows):nil
             return (scene,buildings)
@@ -3275,7 +3292,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let sun = SIMD4(Float(light.x),Float(light.y),Float(light.z),
                         Float(style.sunVisibility*style.sunIntensityScale*max(0,light.y)))
         let grid = mesh.map { SIMD4(Float($0.origin.x),Float($0.origin.y),Float($0.spacing),Float($0.count)) } ?? .zero
-        let oceanElevation=(flybySun ?? daylight.anglesDegrees).x
+        let solarAngles=flybySun ?? daylight.anglesDegrees
+        let oceanElevation=solarAngles.x
+        let stamp=AircraftEnvironment.Stamp(weather:weather.rawValue,elevation:solarAngles.x,azimuth:solarAngles.y,elapsed:elapsed)
+        let committedAircraftCube:MTLTexture?
+        if let aircraftEnvironment,visible.aircraft,visiblePaintModel != nil,
+           !visible.clouds,let weatherTexture,let detailTexture {
+            // Source CPU cloud-light strength is not silently approximated with
+            // the standalone visual cloud field. Cloudy frames keep prior shading.
+            let r=AircraftEnvironment.Radiance(weather:weather,enabled:false,effects:layers.weatherEffects,
+                cockpit:cockpit,coverage:rawCoverage,camera:SIMD3<Double>(eye),elevation:solarAngles.x,
+                azimuth:solarAngles.y,elapsed:elapsed,wind:weatherTravel)
+            aircraftEnvironment.update(stamp:stamp,radiance:r,weather:weatherTexture,detail:detailTexture)
+            committedAircraftCube=aircraftEnvironment.ready(for:stamp)
+        } else {
+            aircraftEnvironment?.suspend()
+            committedAircraftCube=nil
+        }
         let displays:(pfd:MTLTexture?,mfd:MTLTexture?)
         if materialOptics,profile == .light,visible.aircraft,let gpu=device {
             let primary=aircraftDraws.contains(where:{$0.optics.pfd})
@@ -3527,6 +3560,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 var model=AircraftPose(origin:SIMD4(body,0),forward:SIMD4(f,0),
                     right:SIMD4(r*cos(bank)-u*sin(bank),0),up:SIMD4(u*cos(bank)+r*sin(bank),0))
                 encoder.setRenderPipelineState(aircraftPipeline)
+                if let aircraftEnvironment {
+                    encoder.setFragmentTexture(committedAircraftCube ?? aircraftEnvironment.fallback,index:5)
+                    encoder.setFragmentTexture(aircraftEnvironment.dfg,index:6)
+                }
                 encoder.setDepthStencilState(depth)
                 encoder.setVertexBuffer(aircraftBuffer,offset:0,index:1)
                 encoder.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
@@ -3553,7 +3590,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 for (index,surface) in ordered {
                     let prop=surface.optics.prop
                     if prop == .blur && surface.options.x<0.5 {continue}
-                    let alpha=surface.optics.canopy ? Float(AirframeOptics.canopyLook(inside:cockpit,wetness:style.rainWetness).opacity) : (materialEffects.map {surface.optics.opacity($0)} ?? 1)
+                    let canopy=AirframeOptics.canopyLook(inside:cockpit,wetness:style.rainWetness)
+                    let alpha=surface.optics.canopy ? Float(canopy.opacity) : (materialEffects.map {surface.optics.opacity($0)} ?? 1)
                     if alpha<=0.001 {continue}
                     if surface.decal || prop != .none || surface.optics.canopy {
                         let pass=encoderTargetIsHDR ? hdrDecalPipeline : decalPipeline
@@ -3578,12 +3616,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let data=surface.data
                     let maps=data?.inputs
                     let circuit=materialOptics && !surface.decal && prop == .none && maps != nil
+                    let glass=cirrusRoot && surface.optics.canopy
+                    let admitted=committedAircraftCube != nil && (circuit || glass)
+                    let acrylicF0=Float(pow((1.49-1)/(1.49+1),2))
                     var layout=OpticalMaterial(emission:SIMD4(surface.optics.emission,glow),
                         controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0),
                         cabin:SIMD4(Float(panelLight.panelBounce),Float(panelLight.mapLight),
                                     cirrusRoot && !surface.decal && prop == .none ? 1:0,0),
                         pbr:maps?.factors(cirrus:cirrusRoot,wet:Float(style.rainWetness)) ?? .zero,
-                        slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,circuit ? 1:0))
+                        slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,circuit ? 1:0),
+                        env:SIMD4(admitted ? 1:0,glass ? Float(canopy.environment):1,Float(canopy.roughness),glass ? acrylicF0:0.04))
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)
