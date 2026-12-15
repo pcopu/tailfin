@@ -4326,7 +4326,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let t=String(format:"%.2f",c.status.elapsedSeconds)
             return "\nCourse \(c.status.phase) · \(c.status.completed)/\(c.status.total) gates · \(t)s"
         } ?? ""
-        hud.stringValue="\(Int(d.altitudeFeet)) ft · \(Int(d.indicatedKnots)) KIAS · HDG \(Int(d.headingDegrees)) · \(Int(d.verticalFeetPerMinute)) fpm · AP \(flight.autopilot ? "ON" : "OFF")\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
+        let display=FlightHUD(tasKnots:d.tasKnots,headingDegrees:d.headingDegrees,altitudeMeters:flight.position.y,
+            verticalFeetPerMinute:d.verticalFeetPerMinute,terrainFloor:flight.msaFloor,
+            selectedAltitude:flight.selectedAltitude,autopilot:flight.autopilot)
+        let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
+        let numeric=Locale(identifier:locale)
+        let mode=display.mode == .terrain ? FlightLanguage.text("hud.terrain",locale:locale) :
+            display.mode == .autopilot ? "AP" : FlightLanguage.text("flight.manual",locale:locale)
+        hud.setAccessibilityLabel(FlightLanguage.text("hud.title",locale:locale))
+        let type=profile == .heavy ? "AIRBUS A350-1000" : "CIRRUS SR22T G7"
+        hud.stringValue="\(type) · TAS \(display.tas) kt · HDG \(display.heading)° · ALT \(display.altitude.formatted(.number.locale(numeric))) m · V/S \(display.vertical.formatted(.number.locale(numeric))) fpm · \(mode)\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverage)\(photoStatus)\(hdrStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
     }
 }
 

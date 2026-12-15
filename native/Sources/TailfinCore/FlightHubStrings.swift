@@ -1,6 +1,9 @@
 // Generated from the MIT Tailfin project at 522c6550e0181cd64bef41434d4a724f6037a105. Do not edit by hand.
 enum FlightHubStrings { static let local:[String:[String:String]] = [
     "en": [
+        "hud.title": "Flight instruments",
+        "hud.terrain": "Terrain limit",
+        "flight.manual": "Manual",
         "flyby.title": "Flyby",
         "flyby.share": "Share",
         "flyby.privacy": "Includes exact coordinates and camera settings. Photos and liveries stay on this device.",
@@ -91,6 +94,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "zh-CN": [
+        "hud.title": "飞行仪表",
+        "hud.terrain": "地形保护",
+        "flight.manual": "手动",
         "flyby.title": "飞越分享",
         "flyby.share": "分享",
         "flyby.privacy": "分享精确坐标和镜头参数，照片与涂装留在本机。",
@@ -181,6 +187,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "超高",
     ],
     "zh-TW": [
+        "hud.title": "飛行儀表",
+        "hud.terrain": "地形保護",
+        "flight.manual": "手動",
         "flyby.title": "飛越分享",
         "flyby.share": "分享",
         "flyby.privacy": "分享精確座標和鏡頭參數，相片與塗裝留在本機。",
@@ -271,6 +280,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "極高",
     ],
     "ja": [
+        "hud.title": "飛行計器",
+        "hud.terrain": "地形保護",
+        "flight.manual": "手動",
         "flyby.title": "フライバイ",
         "flyby.share": "共有",
         "flyby.privacy": "正確な座標とカメラ設定を共有します。写真と塗装はこの端末に残ります。",
@@ -361,6 +373,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "最高",
     ],
     "ko": [
+        "hud.title": "비행 계기",
+        "hud.terrain": "지형 보호",
+        "flight.manual": "수동",
         "flyby.title": "플라이바이",
         "flyby.share": "공유",
         "flyby.privacy": "정확한 좌표와 카메라 설정을 공유합니다. 사진과 도장은 기기에 남습니다.",
@@ -451,6 +466,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "최고",
     ],
     "fr": [
+        "hud.title": "Instruments de vol",
+        "hud.terrain": "Garde au sol",
+        "flight.manual": "Manuel",
         "flyby.title": "Survol",
         "flyby.share": "Partager",
         "flyby.privacy": "Les coordonnées précises et la caméra sont partagées. Photos et livrées restent sur cet appareil.",
@@ -541,6 +559,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "de": [
+        "hud.title": "Fluginstrumente",
+        "hud.terrain": "Geländeschutz",
+        "flight.manual": "Manuell",
         "flyby.title": "Überflug",
         "flyby.share": "Teilen",
         "flyby.privacy": "Geteilt werden genaue Koordinaten und Kameraeinstellungen. Fotos und Lackierungen bleiben lokal.",
@@ -631,6 +652,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "es": [
+        "hud.title": "Instrumentos de vuelo",
+        "hud.terrain": "Límite del terreno",
+        "flight.manual": "Manual",
         "flyby.title": "Sobrevuelo",
         "flyby.share": "Compartir",
         "flyby.privacy": "Se comparten las coordenadas exactas y la cámara. Las fotos y la pintura quedan en este dispositivo.",
@@ -721,6 +745,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "pt-BR": [
+        "hud.title": "Instrumentos de voo",
+        "hud.terrain": "Limite do terreno",
+        "flight.manual": "Manual",
         "flyby.title": "Sobrevoo",
         "flyby.share": "Compartilhar",
         "flyby.privacy": "Inclui coordenadas exatas e ajustes da câmera. Fotos e pinturas ficam neste dispositivo.",
@@ -811,6 +838,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "it": [
+        "hud.title": "Strumenti di volo",
+        "hud.terrain": "Limite terreno",
+        "flight.manual": "Manuale",
         "flyby.title": "Sorvolo",
         "flyby.share": "Condividi",
         "flyby.privacy": "Condividi coordinate esatte e impostazioni della camera. Foto e livree restano sul dispositivo.",
@@ -901,6 +931,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "nl": [
+        "hud.title": "Vlieginstrumenten",
+        "hud.terrain": "Terreingrens",
+        "flight.manual": "Handmatig",
         "flyby.title": "Overvlucht",
         "flyby.share": "Delen",
         "flyby.privacy": "Je deelt de exacte coördinaten en camera-instellingen. Foto’s en beschilderingen blijven op dit apparaat.",
@@ -991,6 +1024,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "pl": [
+        "hud.title": "Przyrządy pokładowe",
+        "hud.terrain": "Ochrona terenu",
+        "flight.manual": "Ręcznie",
         "flyby.title": "Przelot",
         "flyby.share": "Udostępnij",
         "flyby.privacy": "Udostępniasz dokładne współrzędne i ustawienia kamery. Zdjęcia i malowania zostają na urządzeniu.",
@@ -1081,6 +1117,9 @@ enum FlightHubStrings { static let local:[String:[String:String]] = [
         "quality.ultra": "Ultra",
     ],
     "ru": [
+        "hud.title": "Пилотажные приборы",
+        "hud.terrain": "Рельеф",
+        "flight.manual": "Вручную",
         "flyby.title": "Пролёт",
         "flyby.share": "Поделиться",
         "flyby.privacy": "Отправляются точные координаты и настройки камеры. Снимки и окраска остаются на устройстве.",
