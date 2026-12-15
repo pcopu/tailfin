@@ -66,21 +66,30 @@ public struct AtlasCoordinate:Sendable,Codable {
     public static func from(latitude:Double,longitude:Double)->Self? {
         guard abs(latitude)<=90,abs(longitude)<=180 else {return nil}
         let clamped=min(85,max(-85,latitude))
-        func fixed(_ a:Double,_ width:Int)->String {
-            // Binary64 significand × 1000 fits in UInt64 for the whole
-            // geographic range. Round the exact rational as JS toFixed.
-            let bits=abs(a).bitPattern,shift=1075-Int((bits>>52)&0x7ff)
-            let integer:UInt64
-            if (1...63).contains(shift) {
-                let numerator=((bits & 0x000f_ffff_ffff_ffff) | (1<<52))*1000
-                integer=(numerator>>shift)+((numerator & ((1<<shift)-1)) >= (1<<(shift-1)) ? 1:0)
-            } else {integer=0}
-            let whole=String(integer/1000),fraction=String(integer%1000)
-            return String(repeating:"0",count:max(0,width-whole.count))+whole+"." +
-                String(repeating:"0",count:3-fraction.count)+fraction
-        }
-        let text=fixed(clamped,2)+(clamped>=0 ? "°N ":"°S ")+fixed(longitude,3)+(longitude>=0 ? "°E":"°W")
+        guard let text=display(latitude:clamped,longitude:longitude,precise:false) else {return nil}
         return Self(lat:clamped,lon:longitude,polarClamped:abs(latitude)>85,formatted:text)
+    }
+
+    /// Original Atlas landmarks use three places. Typed fixes and the Flyby
+    /// review show five, so nearby points don't look like the same destination.
+    public static func display(latitude:Double,longitude:Double,precise:Bool=true)->String? {
+        guard abs(latitude)<=90,abs(longitude)<=180 else {return nil}
+        let digits=precise ? 5:3
+        let scale:UInt64=precise ? 100_000:1_000
+        func fixed(_ a:Double,_ width:Int)->String {
+            // Round the exact binary64 rational as JS toFixed. At five
+            // decimals the significand × 100000 no longer fits a UInt64.
+            let bits=abs(a).bitPattern,shift=1075-Int((bits>>52)&0x7ff)
+            let n=((bits & 0x000f_ffff_ffff_ffff) | (1<<52)).multipliedFullWidth(by:scale)
+            func right(_ amount:Int)->UInt64 {
+                amount>=64 ? n.high>>(amount-64) : (n.high<<(64-amount)) | (n.low>>amount)
+            }
+            let integer=right(shift)+(right(shift-1)&1)
+            let whole=String(integer/scale),fraction=String(integer%scale)
+            return String(repeating:"0",count:max(0,width-whole.count))+whole+"." +
+                String(repeating:"0",count:digits-fraction.count)+fraction
+        }
+        return fixed(latitude,2)+(latitude>=0 ? "°N ":"°S ")+fixed(longitude,3)+(longitude>=0 ? "°E":"°W")
     }
 
     public func destination()->LocalAtlas.Destination? {

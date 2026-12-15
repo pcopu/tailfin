@@ -23,39 +23,78 @@ import AppKit
 
 enum AtlasSelection {
     case destination(LocalAtlas.Destination,LocalAtlas.Mode)
-    case flyby(String)
+    case flyby(AtlasFlyby.Preview)
 }
 
 @MainActor enum AtlasFlybyReview {
-    static func confirm(_ source:String,atlas:LocalAtlas,profile:FlightAirframe,allowAircraftChange:Bool)throws->AtlasFlyby.Preview? {
-        let result=try AtlasFlyby.preview(source,atlas:atlas,profile:profile,allowAircraftChange:allowAircraftChange)
-        let view=result.frame
-        let fix=AtlasCoordinate.from(latitude:view.lat,longitude:view.lon)
-        let alert=NSAlert()
-        alert.messageText=result.label
-        alert.informativeText=(fix?.formatted ?? "Flyby origin")+" · "+view.aircraft+" · "+String(Int(view.altM)) +
-            " m · camera "+String(view.shotId) + "\nThe link is read locally. Flying requires supplied terrain."
-        alert.addButton(withTitle:"Check terrain and fly")
-        alert.addButton(withTitle:"Cancel")
-        return alert.runModal() == .alertFirstButtonReturn ? result:nil
-    }
-    static func prompt(initial:String)->String? {
-        let alert=NSAlert()
-        alert.messageText="Load a Flyby"
-        alert.informativeText="Paste a Tailfin code or link. No website will open."
-        let input=NSTextField(string:initial)
-        input.frame=NSRect(x:0,y:0,width:410,height:25)
-        alert.accessoryView=input;alert.window.initialFirstResponder=input
-        alert.addButton(withTitle:"Review");alert.addButton(withTitle:"Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else {return nil}
-        return input.stringValue
+    /// Edit -> review -> fly. Invalid codes and incompatible aircraft stay in
+    /// the edit flow; neither Cancel nor Back starts a flight or a web request.
+    static func confirm(_ initial:String,editing:Bool,atlas:LocalAtlas,profile:FlightAirframe,
+                        allowAircraftChange:Bool,locale:String)->AtlasFlyby.Preview? {
+        func t(_ key:String)->String {FlightLanguage.text(key,locale:locale)}
+        var source=initial,edit=editing,warning:String?
+        while true {
+            if edit {
+                let alert=NSAlert()
+                alert.messageText=t("flyby.load")+" · "+t("flyby.title")
+                alert.informativeText=[warning,t("flyby.placeholder"),"Read locally. No website will open."]
+                    .compactMap {$0}.joined(separator:"\n")
+                let input=NSTextField(string:source)
+                input.setAccessibilityLabel(t("flyby.placeholder"))
+                input.frame=NSRect(x:0,y:0,width:430,height:25)
+                alert.accessoryView=input;alert.window.initialFirstResponder=input
+                alert.addButton(withTitle:"Review")
+                alert.addButton(withTitle:t("studio.cancel")).keyEquivalent="\u{1b}"
+                alert.addButton(withTitle:t("flyby.paste"))
+                let response=alert.runModal()
+                if response == .alertThirdButtonReturn {
+                    guard let pasted=NSPasteboard.general.string(forType:.string),
+                          !pasted.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+                        source=input.stringValue;warning=t("flyby.manual");continue
+                    }
+                    source=pasted
+                } else if response == .alertFirstButtonReturn {source=input.stringValue}
+                else {return nil}
+            }
+            edit=true;warning=nil
+            let preview:AtlasFlyby.Preview
+            do {
+                preview=try AtlasFlyby.preview(source,atlas:atlas,profile:profile,allowAircraftChange:allowAircraftChange)
+            } catch let issue as AtlasFlyby.Issue {
+                warning=issue.localizedDescription;continue
+            } catch {
+                warning=t("flyby.invalid");continue
+            }
+            let view=preview.frame
+            let fix=preview.coordinates ?? preview.label
+            let model=view.airframe == .heavy ? "Airbus A350-1000":"Cirrus SR22T G7"
+            let numeric=Locale(identifier:locale)
+            let altitude=(preview.place?.recommendedAltM ?? view.altM).rounded().formatted(.number.locale(numeric))
+            var lines=[model+" · "+t(preview.cameraKey)]
+            if preview.kind != "coordinates" {lines.append(fix)}
+            lines.append(t("flight.heading")+" "+preview.heading+" · "+altitude+" m")
+            if preview.kind=="view" {
+                lines.append(t("weather."+view.weather)+" · "+t("sky.elevation")+" "+view.sunElevation.formatted(.number.locale(numeric))+"°")
+            }
+            lines.append("Flying requires local terrain coverage.")
+            let alert=NSAlert()
+            alert.messageText=preview.kind=="coordinates" ? fix:preview.label
+            alert.informativeText=lines.joined(separator:"\n")
+            alert.addButton(withTitle:t("atlas.fly"))
+            alert.addButton(withTitle:t("studio.cancel")).keyEquivalent="\u{1b}"
+            alert.addButton(withTitle:t("flyby.back"))
+            let response=alert.runModal()
+            if response == .alertFirstButtonReturn {return preview}
+            if response != .alertThirdButtonReturn {return nil}
+        }
     }
 }
-
 
 @MainActor final class AtlasPicker:NSObject,NSSearchFieldDelegate {
     private let atlas:LocalAtlas,stateFile:URL?
     private var state:AtlasPreferences
+    private let locale:String
+    private func t(_ id:String)->String {FlightLanguage.text(id,locale:locale)}
     private let detail=NSTextField(wrappingLabelWithString:"")
     private let linkStatus=NSTextField(wrappingLabelWithString:"")
     private let copyLink=NSButton(title:"Copy destination link",target:nil,action:nil)
@@ -71,28 +110,39 @@ enum AtlasSelection {
     private var matches=[LocalAtlas.Destination]()
     private let preview = AtlasPreviewView(directory: ProcessInfo.processInfo.environment["TAILFIN_ATLAS_PREVIEW_DIRECTORY"])
     private let selectButton:NSButton
-    init(_ atlas:LocalAtlas,button:NSButton,state:AtlasPreferences,stateFile:URL?,deployment:String?) {
+    init(_ atlas:LocalAtlas,button:NSButton,state:AtlasPreferences,stateFile:URL?,deployment:String?,
+         activeID:String?,locale:String) {
+        self.locale=locale
         self.atlas=atlas;selectButton=button;self.state=state;self.stateFile=stateFile;self.deployment=deployment
         super.init()
-        query.placeholderString="Search places, ICAO, or enter coordinates"
+        filter.autoenablesItems=false;results.autoenablesItems=false
+        query.placeholderString=t("atlas.placeholder")
+        query.setAccessibilityLabel(t("atlas.find"))
+        collection.setAccessibilityLabel(t("atlas.destinations"))
+        filter.setAccessibilityLabel(t("atlas.filter"))
+        results.setAccessibilityLabel(t("atlas.results"))
+        survey.title=t("atlas.frame");formation.title=t("atlas.follow")
+        surprise.title=t("atlas.shuffle")
         query.delegate=self
         query.sendsSearchStringImmediately=true
         copyLink.target=self;copyLink.action=#selector(copyDestination)
-        copyLink.title=deployment == nil ? "Copy destination code" : "Copy destination link"
+        copyLink.title=deployment == nil ? "Copy destination code" : t("atlas.copy")
         survey.target=self;survey.action=#selector(launchSurvey)
         formation.target=self;formation.action=#selector(launchFormation)
         linkStatus.isSelectable=true
-        filter.addItem(withTitle:"All regions and landscapes")
-        filter.addItems(withTitles:atlas.filters.map(\.label))
+        filter.addItem(withTitle:t("atlas.all"))
+        for group in atlas.filters {
+            filter.menu?.addItem(NSMenuItem(title:group.label,action:nil,keyEquivalent:""))
+        }
         filter.target=self;filter.action=#selector(filterChanged)
-        collection.addItems(withTitles:["All destinations","Saved","Recent choices"])
+        collection.addItems(withTitles:[t("atlas.destinations"),t("atlas.saved"),t("atlas.recent")])
         collection.target=self;collection.action=#selector(collectionChanged)
         surprise.target=self;surprise.action=#selector(shuffle)
         save.target=self;save.action=#selector(toggleSave)
         save.isHidden=stateFile==nil
         collection.isHidden=stateFile==nil
         results.target=self;results.action=#selector(selectionChanged)
-        refresh()
+        refresh(activeID:activeID)
     }
     func controlTextDidChange(_ obj:Notification) {
         collection.selectItem(at:0);refresh(preserve:false)
@@ -113,8 +163,8 @@ enum AtlasSelection {
         guard let index=matches.firstIndex(where:{$0.id==result.id}) else {return}
         results.selectItem(at:index);selectionChanged()
     }
-    private func refresh(preserve:Bool=true) {
-        let previous=preserve ? selection?.id:nil
+    private func refresh(preserve:Bool=true,activeID:String?=nil) {
+        let previous=activeID ?? (preserve ? selection?.id:nil)
         let slot=filter.indexOfSelectedItem-1
         let group=atlas.filters.indices.contains(slot) ? atlas.filters[slot].id : ""
         switch collection.indexOfSelectedItem {
@@ -125,24 +175,33 @@ enum AtlasSelection {
             else if let point=AtlasCoordinate.parse(query.stringValue),let fix=point.destination() {matches=[fix]}
             else {matches=atlas.search(query.stringValue,filter:group)}
         }
-        query.isEnabled=collection.indexOfSelectedItem==0
-        filter.isEnabled=query.isEnabled
+        // Search/filter are escape paths from Saved and Recent, including
+        // empty collections. A menu item is keyed by id, never localized title.
         results.removeAllItems()
-        results.addItems(withTitles:matches.map {$0.label+" · "+$0.localizedRegion})
-        if let previous,let index=matches.firstIndex(where:{$0.id==previous}) {results.selectItem(at:index)}
+        for place in matches {
+            let text=[place.label,place.icao,place.localizedRegion].compactMap {$0}.joined(separator:" · ")
+            let item=NSMenuItem(title:text,action:nil,keyEquivalent:"")
+            item.representedObject=place.id
+            results.menu?.addItem(item)
+        }
+        results.isEnabled = !matches.isEmpty
+        if !matches.isEmpty {
+            results.selectItem(at:matches.firstIndex(where:{$0.id==previous}) ?? 0)
+        }
         let pasted=AtlasFlyby.sharedInput(query.stringValue)
         selectButton.isEnabled = !matches.isEmpty || pasted
-        selectButton.title=pasted ? "Review Flyby":"Fly here"
+        selectButton.title=pasted ? t("flyby.load")+"…":t("atlas.fly")
         selectionChanged()
         if pasted {
             notice.stringValue="Flight link or code · reviewed locally before loading"
             return
         }
         if selection?.id==AtlasCoordinate.previewID {
-            notice.stringValue="Coordinate preview only · terrain coverage not checked"
+            notice.stringValue=t("atlas.coordinates")+" · terrain coverage not checked"
             return
         }
-        notice.stringValue=matches.isEmpty ? "No local catalog match." : "\(matches.count) matches · terrain coverage not checked"
+        let empty=collection.indexOfSelectedItem==1 ? "atlas.emptySaved":collection.indexOfSelectedItem==2 ? "atlas.emptyRecent":"atlas.none"
+        notice.stringValue=matches.isEmpty ? t(empty):t("atlas.results")+": "+String(matches.count)+" · terrain coverage not checked"
     }
     @objc private func selectionChanged() {
         preview.select(selection)
@@ -152,12 +211,14 @@ enum AtlasSelection {
         copyLink.isEnabled=selection != nil
         linkStatus.stringValue=""
         detail.stringValue=selection.map { place in
-            let coords=AtlasCoordinate.from(latitude:place.lat,longitude:place.lon)
-            let fix=coords?.polarClamped == false ? coords?.formatted : nil
-            let altitude=place.recommendedAltM.formatted(.number.locale(Locale(identifier:atlas.locale)))+" m"
-            return [place.label,place.localizedRegion,fix,altitude].compactMap {$0}.joined(separator:" · ")
+            let typed=place.id==AtlasCoordinate.previewID
+            let fix=AtlasCoordinate.display(latitude:place.lat,longitude:place.lon,precise:typed)
+            let category=atlas.filters.first(where:{$0.id==place.category})?.label
+            let altitude=place.recommendedAltM.formatted(.number.locale(Locale(identifier:locale)))+" m"
+            let first=[typed ? nil:place.label,place.localizedRegion,category].compactMap {$0}.joined(separator:" · ")
+            return first+"\n"+[fix,altitude].compactMap {$0}.joined(separator:" · ")
         } ?? ""
-        save.title=selection.map {state.saved.contains($0.id)} == true ? "Remove from saved" : "Save place"
+        save.title=selection.map {state.saved.contains($0.id)} == true ? t("atlas.remove") : t("atlas.bookmark")
     }
     @objc private func launchSurvey() {
         guard selection?.direct != nil else {return}
@@ -174,7 +235,7 @@ enum AtlasSelection {
         else {linkStatus.stringValue="Destination link unavailable";return}
         let paste=NSPasteboard.general
         paste.clearContents()
-        linkStatus.stringValue=paste.setString(text,forType:.string) ? "Copied" : text
+        linkStatus.stringValue=paste.setString(text,forType:.string) ? t("flyby.copied") : text
     }
     @objc private func toggleSave() {
         guard let stateFile,let selection,selection.id != AtlasCoordinate.previewID else {return}
@@ -185,42 +246,51 @@ enum AtlasSelection {
     }
 
     private var selection:LocalAtlas.Destination? {
-        matches.indices.contains(results.indexOfSelectedItem) ? matches[results.indexOfSelectedItem] : nil
+        guard let id=results.selectedItem?.representedObject as? String else {return nil}
+        return matches.first(where:{$0.id==id})
     }
-    static func choose(_ atlas:LocalAtlas,state:AtlasPreferences,stateFile:URL?,deployment:String?=nil)->AtlasSelection? {
+    static func choose(_ atlas:LocalAtlas,state:AtlasPreferences,stateFile:URL?,deployment:String?=nil,
+                       profile:FlightAirframe,allowAircraftChange:Bool,locale:String,activeID:String?=nil)->AtlasSelection? {
+        func t(_ id:String)->String {FlightLanguage.text(id,locale:locale)}
         let alert=NSAlert()
-        alert.messageText="Tailfin Offline Atlas"
+        alert.messageText=t("tabs.atlas")
         alert.informativeText="Browse the local catalog. The selected location will only open if the supplied terrain covers it."
-        let select=alert.addButton(withTitle:"Fly here")
-        alert.addButton(withTitle:"Cancel")
-        alert.addButton(withTitle:"Load a Flyby…")
-        let picker=AtlasPicker(atlas,button:select,state:state,stateFile:stateFile,deployment:deployment)
-        let actions=NSStackView(views:[picker.survey,picker.formation,picker.copyLink])
-        actions.orientation = .horizontal
-        let stack=NSStackView(views:[picker.collection,picker.query,picker.filter,picker.results,picker.detail,actions,picker.linkStatus,picker.save,picker.surprise,picker.notice,picker.preview])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing=8
-        stack.frame=NSRect(x:0,y:0,width:440,height:280)
-        picker.detail.widthAnchor.constraint(equalToConstant:420).isActive=true
-        picker.linkStatus.widthAnchor.constraint(equalToConstant:420).isActive=true
-        picker.query.widthAnchor.constraint(equalToConstant:380).isActive=true
-        picker.results.widthAnchor.constraint(equalToConstant:380).isActive=true
-        picker.preview.widthAnchor.constraint(equalToConstant:380).isActive=true
+        let select=alert.addButton(withTitle:t("atlas.fly"))
+        alert.addButton(withTitle:t("studio.cancel")).keyEquivalent="\u{1b}"
+        alert.addButton(withTitle:t("flyby.load")+"…")
+        let picker=AtlasPicker(atlas,button:select,state:state,stateFile:stateFile,deployment:deployment,
+                               activeID:activeID,locale:locale)
+        let views=NSStackView(views:[picker.survey,picker.formation])
+        let tools=NSStackView(views:[picker.save,picker.surprise,picker.copyLink])
+        views.orientation = .horizontal;tools.orientation = .horizontal
+        let stack=NSStackView(views:[picker.collection,picker.query,picker.filter,picker.results,picker.detail,
+                                     views,tools,picker.linkStatus,picker.notice,picker.preview])
+        stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=8
+        for field:NSView in [picker.detail,picker.linkStatus,picker.query,picker.results,picker.preview] {
+            field.widthAnchor.constraint(equalToConstant:480).isActive=true
+        }
+        picker.detail.heightAnchor.constraint(greaterThanOrEqualToConstant:50).isActive=true
+        picker.linkStatus.heightAnchor.constraint(greaterThanOrEqualToConstant:18).isActive=true
         picker.preview.heightAnchor.constraint(equalToConstant:140).isActive=true
-        if !picker.preview.isHidden { stack.frame.size.height += 148 }
+        stack.frame.size=stack.fittingSize
         alert.accessoryView=stack
         alert.window.initialFirstResponder=picker.query
         NSApp.activate(ignoringOtherApps:true)
-        let action=alert.runModal()
-        if let launch=picker.launch,let selection=picker.selection {return .destination(selection,launch)}
-        if action == .alertThirdButtonReturn {
-            return AtlasFlybyReview.prompt(initial:picker.query.stringValue).map(AtlasSelection.flyby)
+        while true {
+            let action=alert.runModal()
+            if let launch=picker.launch,let selection=picker.selection {return .destination(selection,launch)}
+            let source=picker.query.stringValue
+            let shared=AtlasFlyby.sharedInput(source)
+            if action == .alertThirdButtonReturn || (action == .alertFirstButtonReturn && shared) {
+                if let preview=AtlasFlybyReview.confirm(source,editing:!shared,atlas:atlas,profile:profile,
+                                                       allowAircraftChange:allowAircraftChange,locale:locale) {
+                    return .flyby(preview)
+                }
+                continue
+            }
+            guard action == .alertFirstButtonReturn,let selection=picker.selection else {return nil}
+            return .destination(selection,selection.direct == nil ? .formation : .chase)
         }
-        guard action == .alertFirstButtonReturn else {return nil}
-        if AtlasFlyby.sharedInput(picker.query.stringValue) {return .flyby(picker.query.stringValue)}
-        guard let selection=picker.selection else {return nil}
-        return .destination(selection,selection.direct == nil ? .formation : .chase)
     }
 }
 #endif

@@ -20,11 +20,14 @@ import TailfinCore
 
     private func text(_ key:String)->String {FlightLanguage.text("flyby."+key,locale:locale)}
 
-    func present() {
+    /// True only when the pilot explicitly chose Import. Photo sharing
+    /// has no flight viewport and therefore omits the navigation action.
+    @discardableResult func present(allowImport:Bool=false)->Bool {
         let alert=NSAlert()
         alert.messageText=text("title")
         alert.informativeText=text("privacy")
         alert.addButton(withTitle:"Done")
+        if allowImport {alert.addButton(withTitle:text("load")+"…")}
         let share=NSButton(title:text("share")+"…",target:self,action:#selector(share(_:)))
         let copy=NSButton(title:"Copy caption",target:self,action:#selector(copyCaption))
         let buttons=NSStackView(views:[share,copy])
@@ -35,8 +38,9 @@ import TailfinCore
         status.widthAnchor.constraint(equalToConstant:405).isActive=true
         stack.frame.size=stack.fittingSize
         alert.accessoryView=stack
-        _=alert.runModal()
+        let response=alert.runModal()
         picker=nil
+        return allowImport && response == .alertSecondButtonReturn
     }
 
     @objc private func copyCaption() {

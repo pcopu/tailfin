@@ -220,7 +220,7 @@ import TailfinCore
         language.target=self;language.action=#selector(changedLanguage)
         box.messageText=t("menu.settings")
         box.addButton(withTitle:t("menu.return"))
-        box.addButton(withTitle:t("studio.cancel"))
+        box.addButton(withTitle:t("studio.cancel")).keyEquivalent="\u{1b}"
         if hasShare {shareButton=box.addButton(withTitle:t("flyby.share"))}
         let mode=FlightHandling.Response.allCases
         choose(trim,mode.map {"response."+$0.rawValue},mode.firstIndex(of:original.flight.turnResponse) ?? 1)

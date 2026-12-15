@@ -11,7 +11,7 @@ const keys=[
  'atlas.destinations','atlas.frame','atlas.follow','atlas.remove','atlas.bookmark','atlas.fly','atlas.coordinates',
  'atlas.emptySaved','atlas.emptyRecent','atlas.none','atlas.placeholder','atlas.find','atlas.filter','atlas.shuffle',
  'atlas.all','atlas.saved','atlas.recent','atlas.results','atlas.copy','atlas.copied',
- 'hangar.piston','hangar.widebody','hangar.current',
+ 'hangar.piston','hangar.widebody','hangar.current','studio.save',
  'sky.lighting','sky.onArrival','hud.title','hud.terrain','flight.manual','flyby.title','flyby.share','flyby.privacy','flyby.copied','flyby.manual','menu.title','menu.settings','menu.resume','menu.return','tabs.flight','tabs.conditions','tabs.audio','tabs.graphics',
  'tabs.album','tabs.atlas','language.title','language.label','flight.controls','flight.auto','flight.flaps','flight.response',
  'flight.level','flight.selected','flight.camera','flight.hud','response.gentle','response.standard','response.quick',

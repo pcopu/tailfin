@@ -6,6 +6,31 @@ public enum AtlasFlyby {
         public let label:String
         public let frame:FlightPlaceCode.Frame
         public let kind:String
+        public let place:LocalAtlas.Destination?
+        // The launch can be kilometres behind the destination. Show the
+        // selected fix, while retaining the offset frame for flight admission.
+        public var coordinates:String? {
+            AtlasCoordinate.display(latitude:place?.lat ?? frame.lat,longitude:place?.lon ?? frame.lon)
+        }
+        public var destinationID:String? {kind=="landmark" ? place?.id:nil}
+        public var heading:String {
+            let bearing=(place?.headingDeg ?? frame.headingDeg).truncatingRemainder(dividingBy:360)
+            let value=(Int(bearing.rounded())+360) % 360
+            return String(format:"%03d°",value)
+        }
+        public var cameraKey:String {
+            switch FlightCameraMode(rawValue:frame.shotId) {
+            case .chase: "camera.chase"
+            case .cockpit: "camera.cockpit"
+            case .wing: frame.airframe == .heavy ? "camera.window":"camera.wing"
+            case .airToAir: "camera.airToAir"
+            case .valley: "camera.valley"
+            case .survey: "camera.survey"
+            case .formation: "camera.formation"
+            case nil: "flight.camera"
+            }
+        }
+        enum CodingKeys:String,CodingKey {case label,frame,kind}
     }
 
     /// Detection includes intentionally malformed shared links, which should
@@ -26,15 +51,15 @@ public enum AtlasFlyby {
         guard raw.utf16.count<=2048 else {throw LocalAtlas.Issue.invalid}
         if let view=FlightPlaceCode.decodeFrame(raw) {
             guard allowAircraftChange || view.airframe==profile else {throw Issue.aircraft}
-            return Preview(label:"Framed Flyby",frame:view,kind:"view")
+            return Preview(label:"Framed Flyby",frame:view,kind:"view",place:nil)
         }
         if let key=FlightPlaceCode.landmarkID(raw),let place=atlas.destinations.first(where:{$0.id==key}) {
-            return Preview(label:place.label,frame:try place.frame(profile,mode:.formation),kind:"landmark")
+            return Preview(label:place.label,frame:try place.frame(profile,mode:.formation),kind:"landmark",place:place)
         }
         let point=FlightPlaceCode.decode(raw).flatMap { AtlasCoordinate.from(latitude:$0.x,longitude:$0.y) }
             ?? AtlasCoordinate.parse(raw)
         if let point,let place=point.destination() {
-            return Preview(label:place.label,frame:try place.frame(profile,mode:.formation),kind:"coordinates")
+            return Preview(label:place.label,frame:try place.frame(profile,mode:.formation),kind:"coordinates",place:place)
         }
         throw LocalAtlas.Issue.invalid
     }

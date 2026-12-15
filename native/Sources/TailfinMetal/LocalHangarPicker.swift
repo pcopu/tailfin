@@ -8,13 +8,25 @@ import TailfinCore
     private let plane=NSPopUpButton(frame:.zero,pullsDown:false),paint=NSPopUpButton(frame:.zero,pullsDown:false)
     private let detail=NSTextField(wrappingLabelWithString:""),mark=NSTextField(wrappingLabelWithString:"")
     private let fly:NSButton
+    private let active:FlightAirframe?
+    private var pendingPaint:[String:String]=[:]
     private let fmt=NumberFormatter()
-    init(planes:[LocalHangar.Aircraft],profile:FlightAirframe?,button:NSButton,locale:String) {
+    init(planes:[LocalHangar.Aircraft],profile:FlightAirframe?,button:NSButton,locale:String,live:Bool) {
+        active=live ? profile:nil
         self.planes=planes;self.fly=button;self.locale=locale
         fmt.locale=Locale(identifier:locale);fmt.maximumFractionDigits=2
         super.init()
-        plane.addItems(withTitles:planes.map {$0.name+" · "+$0.tag})
-        plane.selectItem(at:planes.firstIndex(where:{$0.profile==profile}) ?? 0)
+        plane.setAccessibilityLabel(t("tabs.hangar"))
+        paint.setAccessibilityLabel(t("studio.paint"))
+        plane.autoenablesItems=false
+        paint.autoenablesItems=false
+        for card in planes {
+            let status=card.choices.isEmpty ? " · No local model":card.profile==active ? " · "+t("hangar.current"):""
+            plane.addItem(withTitle:card.name+" · "+card.tag+status)
+            plane.lastItem?.isEnabled = !card.choices.isEmpty
+        }
+        let requested=planes.firstIndex(where:{$0.profile==profile && !$0.choices.isEmpty})
+        if let i=requested ?? planes.firstIndex(where:{!$0.choices.isEmpty}) {plane.selectItem(at:i)}
         plane.target=self;plane.action=#selector(changeAircraft)
         paint.target=self;paint.action=#selector(changePaint)
         detail.maximumNumberOfLines=3;mark.maximumNumberOfLines=5
@@ -25,14 +37,20 @@ import TailfinCore
         planes.indices.contains(plane.indexOfSelectedItem) ? planes[plane.indexOfSelectedItem] : nil
     }
     private var choice:LocalHangar.Choice? {
-        guard let current,current.choices.indices.contains(paint.indexOfSelectedItem) else {return nil}
-        return current.choices[paint.indexOfSelectedItem]
+        guard let current,let id=paint.selectedItem?.representedObject as? String else {return nil}
+        return current.choices.first(where:{$0.id==id})
     }
     @objc private func changeAircraft(){
         paint.removeAllItems()
         if let current {
-            paint.addItems(withTitles:current.choices.map(\.label))
-            if let selected=current.selected,let i=current.choices.firstIndex(where:{$0.id==selected}) {paint.selectItem(at:i)}
+            for p in current.choices {
+                let item=NSMenuItem(title:p.label,action:nil,keyEquivalent:"")
+                item.representedObject=p.id
+                paint.menu?.addItem(item)
+            }
+            if let selected=pendingPaint[current.id] ?? current.selected,let i=current.choices.firstIndex(where:{$0.id==selected}) {
+                paint.selectItem(at:i)
+            }
             else {paint.select(nil)}
         }
         changePaint()
@@ -41,8 +59,14 @@ import TailfinCore
         fly.isEnabled=choice != nil
         guard let current else {detail.stringValue="";mark.stringValue="";return}
         let span=fmt.string(from:NSNumber(value:current.wingspan)) ?? String(current.wingspan)
-        detail.stringValue=t("hangar.span")+" "+span+" m · "+t("hangar.speed")+" "+String(Int(current.cruise))+" kt"
+        let family=t(current.profile == .heavy ? "hangar.widebody":"hangar.piston")
+        let cruise=fmt.string(from:NSNumber(value:current.cruise)) ?? String(Int(current.cruise))
+        detail.stringValue=family+"\n"+t("hangar.span")+" "+span+" m · "+t("hangar.speed")+" "+cruise+" kt"
+        fly.title=current.profile==active ? t("studio.save"):t("hangar.switch")
+        paint.isEnabled = !current.choices.isEmpty
+        guard !current.choices.isEmpty else {mark.stringValue="No local model for this aircraft.";return}
         guard let p=choice else {mark.stringValue="Saved paint unavailable locally. Choose an available paint or prepare its local GLB.";return}
+        pendingPaint[current.id]=p.id
         if p.id=="stock" {
             mark.stringValue="Local stock aircraft. No generated paint or markings are applied."
         } else {
@@ -60,19 +84,23 @@ import TailfinCore
         changePaint()
     }
     static func select(_ planes:[LocalHangar.Aircraft],profile:FlightAirframe?,locale:String,live:Bool=false,liveDraft:(()->Void)?=nil)->LocalHangar.Choice? {
+        guard planes.contains(where:{!$0.choices.isEmpty}) else {return nil}
         let box=NSAlert()
         box.messageText=FlightLanguage.text("tabs.hangar",locale:locale)
         box.informativeText=live ? "Choose a local aircraft or paint. Aircraft changes preserve the current flight and reset camera offsets." :
             "Board a locally prepared aircraft. No aircraft assets are downloaded."
         let go=box.addButton(withTitle:FlightLanguage.text("hangar.switch",locale:locale))
-        box.addButton(withTitle:"Cancel")
+        box.addButton(withTitle:FlightLanguage.text("studio.cancel",locale:locale)).keyEquivalent="\u{1b}"
         if liveDraft != nil {box.addButton(withTitle:profile == .light ? "Paint Current Cirrus…":"Paint Current A350…")}
-        let picker=LocalHangarPicker(planes:planes,profile:profile,button:go,locale:locale)
+        let picker=LocalHangarPicker(planes:planes,profile:profile,button:go,locale:locale,live:live)
         let panel=NSStackView(views:[picker.plane,picker.detail,
             NSTextField(labelWithString:FlightLanguage.text("studio.paint",locale:locale)),picker.paint,picker.mark,
             NSButton(title:FlightLanguage.text("studio.edit",locale:locale),target:picker,action:#selector(editPaint))])
         panel.orientation = .vertical;panel.alignment = .leading;panel.spacing=9
-        picker.mark.widthAnchor.constraint(lessThanOrEqualToConstant:420).isActive=true
+        for field:NSView in [picker.plane,picker.detail,picker.paint,picker.mark] {
+            field.widthAnchor.constraint(equalToConstant:440).isActive=true
+        }
+        picker.mark.heightAnchor.constraint(greaterThanOrEqualToConstant:52).isActive=true
         panel.frame.size=panel.fittingSize
         box.accessoryView=panel
         let choice=box.runModal()
