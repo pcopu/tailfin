@@ -1483,6 +1483,12 @@ import AppKit
 import MetalKit
 import simd
 
+if CommandLine.arguments==[CommandLine.arguments[0],"--validate-aircraft-environment-metal"] {
+    do {print(try AircraftEnvironmentMetal.smoke());exit(0)}
+    catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
+
 private enum Scene {
     // A first-party offline test landscape, not Tailfin Earth imagery.
     static func height(_ x: Double, _ z: Double) -> Double {
