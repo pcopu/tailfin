@@ -6,12 +6,15 @@ import UniformTypeIdentifiers
 
 /// A local preview and explicit Save panel. It never contacts a share recipient.
 @MainActor final class LocalPhotoHandoff:NSObject {
-    enum Outcome {case exported(URL),revisit(FlightAlbum.Photo)}
+    enum Outcome {case exported(URL),revisit(FlightAlbum.Photo),capture}
     private var revisitButton:NSButton?,exportButton:NSButton?
     private let previous=NSButton(title:"Previous",target:nil,action:nil)
     private let next=NSButton(title:"Next",target:nil,action:nil)
+    private let share=NSButton(title:"Share saved view…",target:nil,action:nil)
+    private let deployment:String?,locale:String
     private let delete=NSButton(title:"Delete photo…",target:nil,action:nil)
     private let detail=NSTextField(wrappingLabelWithString:"")
+    private var takeNew=false
     private var previewID:UUID?, previewImage:NSImage?
     private let album:FlightAlbum
     private var photos:[FlightAlbum.Photo]
@@ -23,13 +26,13 @@ import UniformTypeIdentifiers
     private var selected:[UUID]
     private var imageCache:[UUID:NSImage]=[:]
 
-    init(album:FlightAlbum)throws {
-        self.album=album;photos=try album.list()
-        guard !photos.isEmpty else {throw PhotoCollage.Issue.input}
+    init(album:FlightAlbum,deployment:String?=nil,locale:String="en")throws {
+        self.album=album;self.deployment=deployment;self.locale=locale;photos=try album.list()
         selected=Array(photos.prefix(4).map(\.id))
         super.init()
         previous.target=self;previous.action=#selector(previousPhoto)
         next.target=self;next.action=#selector(nextPhoto)
+        share.target=self;share.action=#selector(sharePhoto)
         delete.target=self;delete.action=#selector(confirmDelete)
         mode.addItems(withTitles:photos.count>=4 ? ["Original photo","Four-photo collage"] : ["Original photo"])
         mode.target=self;mode.action=#selector(refresh)
@@ -93,11 +96,21 @@ import UniformTypeIdentifiers
         return image
     }
 
+    @objc private func captureNew(){takeNew=true;NSApp.stopModal()}
     @objc private func previousPhoto(){stepPhoto(-1)}
     @objc private func nextPhoto(){stepPhoto(1)}
     private func stepPhoto(_ direction:Int) {
         guard let index=AlbumPhotoSelection.step(index:picker.indexOfSelectedItem,count:photos.count,direction:direction) else {return}
         picker.selectItem(at:index);refresh()
+    }
+
+    @objc private func sharePhoto() {
+        guard mode.indexOfSelectedItem==0,photos.indices.contains(picker.indexOfSelectedItem) else {return}
+        let photo=photos[picker.indexOfSelectedItem]
+        do {
+            let payload=try AlbumFlybyShare.make(photo,deployment:deployment)
+            NativeFlybyShare(payload,locale:locale).present()
+        } catch {note.stringValue="This photo lacks a shareable saved view."}
     }
 
     @objc private func confirmDelete() {
@@ -129,6 +142,7 @@ import UniformTypeIdentifiers
         previous.isEnabled = !collage && photos.count>1
         next.isEnabled = previous.isEnabled
         delete.isEnabled = !collage && hasPhoto
+        share.isEnabled = !collage && hasPhoto && (try? AlbumFlybyShare.make(photos[picker.indexOfSelectedItem],deployment:deployment)) != nil
         detail.stringValue=""
         if !collage {tiles[0].image=nil}
         for (i,slot) in slots.enumerated(){
@@ -154,11 +168,21 @@ import UniformTypeIdentifiers
     /// Cancellation has no output; only the selected photo may be revisited.
     func run()throws -> Outcome? {
         let alert=NSAlert()
+        if photos.isEmpty {
+            alert.messageText="No saved flight photos"
+            alert.informativeText="Take a photo of the current flight to start this local album."
+            alert.addButton(withTitle:"Take photo")
+            alert.addButton(withTitle:"Cancel")
+            return alert.runModal() == .alertFirstButtonReturn ? .capture : nil
+        }
         alert.messageText="Flight album"
         alert.informativeText="Preview, export or revisit a saved local flight view."
         exportButton=alert.addButton(withTitle:"Choose Save Location…")
         alert.addButton(withTitle:"Cancel")
         revisitButton=alert.addButton(withTitle:"Revisit selected photo")
+        let take=NSButton(title:"Take photo",target:self,action:#selector(captureNew))
+        take.bezelStyle = .rounded
+        takeNew=false
         let layout=NSStackView();layout.orientation = .vertical;layout.alignment = .leading;layout.spacing=10
         let header=NSStackView(views:[mode,picker,resolution])
         header.orientation = .horizontal;header.spacing=8
@@ -174,12 +198,13 @@ import UniformTypeIdentifiers
             }
             layout.addArrangedSubview(across)
         }
-        let actions=NSStackView(views:[previous,next,delete]);actions.orientation = .horizontal
+        let actions=NSStackView(views:[previous,next,share,delete,take]);actions.orientation = .horizontal
         detail.widthAnchor.constraint(equalToConstant:455).isActive=true
         layout.addArrangedSubview(actions);layout.addArrangedSubview(detail);layout.addArrangedSubview(note);refresh()
         layout.frame.size=layout.fittingSize
         alert.accessoryView=layout
         let action=alert.runModal()
+        if takeNew {return .capture}
         let collage=mode.indexOfSelectedItem==1
         guard photos.indices.contains(picker.indexOfSelectedItem) else {return nil}
         let photo=photos[picker.indexOfSelectedItem]

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 swift build --package-path native --target TailfinCore -j "${SWIFT_JOBS:-2}"
-for probe in flight-key-latch flight-hub-pages flight-quick-controls flight-hud camera-cuts atlas-preview atlas-copy-link; do
+for probe in flight-key-latch flight-hub-pages flight-quick-controls flight-hud camera-cuts atlas-preview atlas-copy-link album-detail album-share; do
     node "native/scripts/$probe.mjs"
 done
 swiftc -frontend -parse -target arm64-apple-macosx13.0 native/Sources/TailfinMetal/*.swift

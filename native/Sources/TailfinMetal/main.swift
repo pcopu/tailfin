@@ -2966,7 +2966,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             case .hangar: try swapLiveFinish()
             case .share: try showFlybyShare()
             case .album:
-                if let album {try handleAlbumOutcome(LocalPhotoHandoff(album:album).run())}
+                if let album {try handleAlbumOutcome(LocalPhotoHandoff(album:album,deployment:flybyShareBase,locale:FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)).run())}
             case .apply(let next):
                 if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
                 if next.flight.quality != handling.quality {
@@ -3037,7 +3037,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 paused=true;keys.clear()
                 defer {paused=wasPaused;last=nil}
                 do {
-                    try handleAlbumOutcome(LocalPhotoHandoff(album:album).run())
+                    try handleAlbumOutcome(LocalPhotoHandoff(album:album,deployment:flybyShareBase,locale:FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)).run())
                 } catch {photoStatus="\nPhoto export failed: "+error.localizedDescription}
                 return
             }
@@ -3098,6 +3098,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         switch outcome {
         case .exported(let path)?:photoStatus="\nSaved "+path.lastPathComponent
         case .revisit(let photo)?:try revisitFromAlbum(photo)
+        case .capture?:if showcase==nil,album != nil,!photographInFlight {photographRequested=true}
         case nil:break
         }
     }
