@@ -71,7 +71,8 @@ enum CaptureAncillaryShader {
     struct CaptureSurfacePlacement {float4 transform;float4 center;float4 geography;};
     #define TAILFIN_CAPTURE_ANCILLARY 1
     #define CAPTURE_ANCILLARY ,constant CaptureSurfacePlacement &captureMap [[buffer(14)]],texture2d_array<float> captureMasks [[texture(24)]]
-    float4 captureMask(float2 p,constant CaptureSurfacePlacement &map,texture2d_array<float> masks,float lod) {
+    float4 captureMaskWithBank(float2 p,constant CaptureSurfacePlacement &map,texture2d_array<float> masks,float lod,thread float &bank) {
+        bank=0.f;
         constexpr sampler tile(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
         const float2 absolute=p*map.transform.z+map.transform.xy,cell=floor(absolute);
         const float2 dx=dfdx(absolute),dy=dfdy(absolute);
@@ -82,7 +83,12 @@ enum CaptureAncillaryShader {
             : masks.sample(tile,fract(absolute),slice,gradient2d(dx,dy));
         const float2 edge=abs(absolute-map.center.xy-.5f);
         const float weight=(1.f-smoothstep(.96f,1.47f,max(edge.x,edge.y)))*smoothstep(0.f,16.f/255.f,raw.a);
+        bank=max(0.f,raw.a*255.f-16.f);
         return float4(raw.r,raw.g,raw.b,weight);
+    }
+    float4 captureMask(float2 p,constant CaptureSurfacePlacement &map,texture2d_array<float> masks,float lod) {
+        float bank;
+        return captureMaskWithBank(p,map,masks,lod,bank);
     }
     float3 captureNight(float2 p,float3 photo,float2 grad,float sunY,float slope,
                         constant float4 &view,texture2d<float> alpha,

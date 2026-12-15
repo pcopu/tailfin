@@ -1480,7 +1480,7 @@ private enum Scene {
     }
     static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
+        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n"+CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -1907,7 +1907,8 @@ private enum Scene {
         #endif
         float3 land=photo*light;
         float3 capturePhoto=photo;float2 captureGrad=float2(0);
-        float4 waterClass=float4(0);float captureMidWeight=0.f;
+        float4 waterClass=float4(0);float captureMidWeight=0.f;bool shadedMappedWater=false;
+        float3 mappedWaterColor=float3(0);
         #ifdef TAILFIN_TERRAIN_BIOME
         if(p.surface.x>.5f && s.coastal.z<.5f) {
             const float distance=length(s.world-p.eye.xyz);
@@ -1959,7 +1960,8 @@ private enum Scene {
                 *(1.f-smoothstep(.14f,.36f,(rgbHi-rgbLo)/max(rgbHi,.005f)))*smoothstep(820.f,1520.f,materialHeight);
             const float snow=rawSnow*(1.f-(1.f-smoothstep(.42f,.68f,slope))*smoothstep(.42f,.76f,ridge)
                 *(1.f-smoothstep(22000.f,88000.f,distance))*.62f);
-            const float4 mapped=captureMask(s.world.xz,captureMap,captureMasks,-1.f);
+            float mappedBank;
+            const float4 mapped=captureMaskWithBank(s.world.xz,captureMap,captureMasks,-1.f,mappedBank);
             waterClass=captureWaterClass(packed,capturePhoto,far.center,baseWeight,tropical,slope,snow,mapped,wMid);
             captureMidWeight=wMid;
             #else
@@ -1967,6 +1969,34 @@ private enum Scene {
             #endif
             land=biomeLand(s.world,materialHeight,sharpened,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,tropical,p.ocean.w,shadow,satSlope,waterClass,biomeSky);
             const float footprint=max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz)));
+            #if defined(TAILFIN_CAPTURE_ANCILLARY) && !defined(TAILFIN_LOCAL_OCEAN)
+            const float2 oceanUV=(s.world.xz-rings.mid.xy)*rings.mid.z;
+            if(hasFineAtlas && atlas && wMid>.001f && mapped.a>.001f && all(oceanUV>=0.f) && all(oceanUV<=1.f)) {
+                if(mix(p.ocean.x,p.ocean.y,waterClass.z)<.5f) discard_fragment();
+                if(waterClass.z>.001f) {
+                    constexpr sampler waterTap(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+                    const float2 uvMid=clamp(oceanUV,.0008f,.9992f);
+                    const float3 nearReference=mix(far.center,atlasMid.sample(waterTap,uvMid,level(1.8f)).rgb,wMid);
+                    const float3 survey=mix(far.center,atlasMid.sample(waterTap,uvMid,level(5.05f)).rgb,wMid);
+                    const float3 view=(p.eye.xyz-s.world)/max(distance,.001f);
+                    const float sunTransmission=clamp(CLOUD_DIRECT_SUN(float3(s.world.x,max(materialHeight,0.f),s.world.z)),.24f,1.f)
+                        *TERRAIN_DIRECT_SUN(s.world.xz,p.sun.xyz)*CITY_SUN;
+                    const OceanOptics water=oceanColor(s.world.xz+p.cloudOrigin.xy,packed.x,view,footprint,p.wind.z,
+                        p.ocean.z,p.ocean.w,waterClass.x,capturePhoto,far.center,nearReference,survey,tropical,
+                        p.sun.xyz,biomeSky.sun.xyz,biomeSky.horizon.xyz,p.waterWarm.xyz,biomeSky.sky.xyz,
+                        mappedBank,mapped.a,sunTransmission,true);
+                    const float3 boltDelta=s.world-biomeSky.flash.xyz;
+                    const float flash=biomeSky.flash.w/(1.f+dot(boltDelta,boltDelta)/40000000.f);
+                    mappedWaterColor=oceanComposite(water,water.sky)
+                        +oceanSRGB(float3(182,214,255)/255.f)*flash*(water.fresnel*.65f+.04f);
+                    if(p.sun.y>.08f) {
+                        const float4 cast=captureMask(s.world.xz+p.sun.xz*(41.f/p.sun.y),captureMap,captureMasks,.68f);
+                        mappedWaterColor*=1.f-cast.b*cast.a*cast.r*sunTransmission*.38f;
+                    }
+                    shadedMappedWater=true;
+                }
+            }
+            #endif
             const float2 basin=s.world.xz-biomeSky.thermal.xy;
             const bool covered=all(uv>=.5f/p.grid.w) && all(uv<=1.f-.5f/p.grid.w);
             if(biomeSky.thermal.w>.5f && covered && dot(basin,basin)<78400.f && footprint<17.f) {
@@ -1991,9 +2021,10 @@ private enum Scene {
             const float3 shore=(waterClass.z>.001f && captureMidWeight>.001f)
                 ? captureNightShore(s.world.xz,view,p.sun.y,midUV,rings.mid.z,captureMidWeight,nightView,
                                     nightMask,atlasMid,captureMap,captureMasks):float3(0);
-            land+=mix(lamps,shore,waterClass.z);
+            if(shadedMappedWater){land+=lamps;mappedWaterColor+=shore;}
+            else land+=mix(lamps,shore,waterClass.z);
         }
-        return half4(half3(land),1);
+        return half4(half3(shadedMappedWater ? mix(land,mappedWaterColor,waterClass.z):land),1);
         #else
         return half4(half3(land+viirsEmission(s.world.xz,photo,p.sun.y,normal.y,nightView,nightMask)),1);
         #endif
@@ -3194,7 +3225,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 selectedMeters:flight.selectedAltitude,autopilot:flight.autopilot,waypoint:flight.route?.current.name,
                 coordinates:coords,altMode:Altitude.mode(current:flight.position.y,target:flight.effectiveAltitude,verticalSpeed:flight.velocity.y).rawValue))
         } else {panesTexture=nil}
-        let oceanPalette=localOcean ? FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,
+        let oceanPalette=(localOcean || directedAncillary != nil) ? FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,
             weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),
             sunElevation:oceanElevation).palette : nil
         let latitude=localOcean ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
