@@ -16,6 +16,7 @@ import TailfinCore
 
     struct Work {
         let presentedLight:Double
+        var renderedClouds:Bool {rawSerial != nil}
         fileprivate let rawSerial:UInt64?
         fileprivate let cacheSerial:UInt64?
     }

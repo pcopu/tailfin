@@ -9,7 +9,8 @@ import UniformTypeIdentifiers
 enum FlightPhotoMetal {
     private enum Issue:Error {case allocation,encoding}
     static func enqueue(command:MTLCommandBuffer,texture:MTLTexture,album:FlightAlbum,
-                        frame:FlightAlbum.Frame,finished:@escaping @Sendable (Result<FlightAlbum.Photo,Error>)->Void)throws {
+                        frame:FlightAlbum.Frame,capture:FlightCapture,
+                        finished:@escaping @Sendable (Result<FlightAlbum.Photo,Error>)->Void)throws {
         let width=texture.width,height=texture.height
         guard (1...4096).contains(width),(1...4096).contains(height),
               texture.pixelFormat == .bgra8Unorm else {throw Issue.allocation}
@@ -28,7 +29,10 @@ enum FlightPhotoMetal {
             DispatchQueue.global(qos:.utility).async {
                 do {
                     let (original,thumb)=try images(pixels,width,height,stride)
-                    finished(.success(try album.save(original:original,thumbnail:thumb,frame:frame,captured:captured)))
+                    let photo=try album.save(original:original,thumbnail:thumb,frame:frame,captured:captured) {
+                        try capture.receipt(for:$0,png:original)
+                    }
+                    finished(.success(photo))
                 } catch {finished(.failure(error))}
             }
         }

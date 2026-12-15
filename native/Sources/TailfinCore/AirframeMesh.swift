@@ -2,6 +2,8 @@ import Foundation
 
 /// Embedded static glTF 2 GLB subset. No external URLs, Draco, skinning or animation.
 public struct AirframeMesh: Sendable {
+    /// Identifies the bytes that were parsed, not the current contents of the file.
+    public let sourceSHA256:String
     public struct Vertex: Sendable {
         public var position, normal: SIMD3<Float>
         public var color: SIMD4<Float>
@@ -225,6 +227,7 @@ public struct AirframeMesh: Sendable {
 
     public init(data: Data,finish:AircraftFinish?=nil,optics:Bool=false) throws {
         guard data.count >= 28, data.count <= 32*1024*1024 else { throw Issue.limits }
+        sourceSHA256=LocalDigest.sha256(data)
         let data=Array(data)
         func word(_ offset: Int,_ width: Int=4) -> UInt32 {
             (0..<width).reduce(0) { $0 | (UInt32(data[offset+$1]) << (8*$1)) }

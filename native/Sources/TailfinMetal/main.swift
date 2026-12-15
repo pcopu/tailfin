@@ -689,19 +689,27 @@ if CommandLine.arguments.count==4 && ["--check-vector-building-geometry","--chec
         FileHandle.standardOutput.write(output);exit(0)
     } catch {FileHandle.standardError.write(Data("Building geometry unavailable.\n".utf8));exit(1)}
 }
-if [4,5].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--check-world-surface" {
-    struct Result:Encodable {let status:String;let elevationZoom,imageryZoom,count:Int;let elevation:Double;let rgba:[UInt8]}
+if [4,5].contains(CommandLine.arguments.count) && ["--check-world-surface","--check-world-base","--check-world-detail"].contains(CommandLine.arguments[1]) {
+    struct Result:Encodable {
+        let status:String
+        let elevationZoom,imageryZoom,count:Int
+        let elevation:Double
+        let rgba:[UInt8]
+        let surface:FlightCapture.Surface?
+    }
     do {
         let parent=CommandLine.arguments.count==5 ? URL(fileURLWithPath:CommandLine.arguments[4],isDirectory:true) : nil
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true),cache:parent)
         guard let coordinates=TerrainStart.parse(CommandLine.arguments[3]),
               let point=input.anchor.world(latitude:coordinates.x,longitude:coordinates.y)
         else {throw SurfaceStream.Issue.invalid}
-        let run=try await input.stream.request(at:point,base:input.base,detail:input.detail)
+        let mode=CommandLine.arguments[1]
+        let run=try await input.stream.request(at:point,base:input.base,detail:mode=="--check-world-base" ? nil : input.detail)
         let grid=run.surface.mesh
         guard let altitude=grid.height(at:point) else {throw SurfaceStream.Issue.uncovered}
         let report=Result(status:run.status.rawValue,elevationZoom:run.surface.level.dem,imageryZoom:run.surface.level.color,
-                          count:grid.count,elevation:altitude,rgba:Array(run.surface.rgba.prefix(4)))
+                          count:grid.count,elevation:altitude,rgba:Array(run.surface.rgba.prefix(4)),
+                          surface:mode=="--check-world-surface" ? nil : FlightCapture.Surface(run.surface))
         FileHandle.standardOutput.write(try JSONEncoder().encode(report));print("");exit(0)
     } catch {
         FileHandle.standardError.write(Data(("Local world surface unavailable: "+error.localizedDescription+"\n").utf8));exit(1)
@@ -2535,6 +2543,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var precipitation=FlightPrecipitation()
     private var rainWeather:Weather?,rainLocalCloud=0.0
     private var hdrPolicy=LiveHDRPolicy()
+    private let hdrRequested:Bool
     fileprivate var renderQuality=FlightQuality.Preference.controller(nil)
     private var hdrStatus=""
     private var pipeline: MTLRenderPipelineState?
@@ -2729,6 +2738,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             return b
         }
         self.terrainStream=terrainStream
+        hdrRequested=experimentalHDR
         self.wingSpill=wingSpill
         self.stormVisual=stormVisual;flashOverride=reducedFlashes;self.localOcean=localOcean;self.distantOcean=distantOcean;self.tropicalOverride=tropicalOverride;self.waterReflections=waterReflections
         surfaceInput=worldInput
@@ -2850,7 +2860,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             guard aircraftBuffer != nil else { throw NSError(domain:"TailfinMetal",code:5) }
             aircraftDraws=try AirframePaintMetal.draws(gpu:gpu,model:aircraft,count:vertices.count,plate:airbusPlate,generateCarrier:materialOptics && profile == .heavy)
-            if aircraftDraws.contains(where: {$0.decal || $0.optics.prop != .none || $0.optics.canopy}) {
+            // A Hangar switch from an opaque Airbus to a Cirrus must not leave
+            // the replacement model without a transparent canopy/prop pipeline.
+            if materialOptics || controlRig || aircraftDraws.contains(where: {$0.decal || $0.airbusBlend || $0.optics.prop != .none || $0.optics.canopy}) {
                 decalPipeline=try makeDecalPipeline(colorPixelFormat)
                 let d=MTLDepthStencilDescriptor()
                 d.depthCompareFunction = .greaterEqual
@@ -4020,9 +4032,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
             materialEffects=controlsRig.step(u,allowFlashes:!reducedFlashes)
             animated=animatedAircraft.controlledPose(profile:profile,input:u,state:controlsRig)
         } else {animated=airframeClip.flatMap {animatedAircraft?.pose(clip:$0,seconds:elapsed)}}
+        var encodedDraws=0
+        var encodedSurface:SurfaceStream.Snapshot?
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil) throws {
+            // Reset on every invocation: an abandoned HDR encoder may already
+            // have emitted geometry before the legacy retry uses a new buffer.
+            encodedDraws=0
+            encodedSurface=nil
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterCount:Int
             if let capture=directedAncillary {
@@ -4110,6 +4128,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if let cityShadow {
                 encoder.setFragmentTexture(cityShadow.atlas,index:15)
                 encoder.setFragmentBytes(&shadow,length:MemoryLayout<CityShadowMetal.Params>.stride,index:10)
+            }
+            if visible.terrain,let surface,surface.heights === samples {
+                encodedSurface=surface.snapshot
             }
             encoder.setFragmentTexture(surface?.color ?? terrainPlaceholder,index:5)
             encoder.setFragmentTexture(oldSurface?.color ?? surface?.color ?? terrainPlaceholder,index:6)
@@ -4309,6 +4330,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     encoder.setFragmentSamplerState(data?.armSampler ?? surface.emissionSampler,index:3)
                     encoder.setFragmentSamplerState(data?.aoSampler ?? surface.emissionSampler,index:4)
                     encoder.drawPrimitives(type:.triangle,vertexStart:surface.start,vertexCount:surface.count)
+                    encodedDraws+=1
                 }
                 encoder.setDepthBias(0,slopeScale:0,clamp:0)
                 encoder.setCullMode(.none)
@@ -4344,6 +4366,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var submitted=command
         var presentedLight=0.0
         var useLegacy=true
+        var renderedClouds=false
         if let hdr,let hdrScenePSO,let hdrSkyPSO,case .experimental(let ticket)=hdrPolicy.begin() {
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
@@ -4385,6 +4408,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      waterReflection:(waterReflections || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,renderScene:{ target,palette,cloudSurface in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,harborView)
                 }) else {throw CloudRenderGraph.Issue.encoder}
+                renderedClouds=work.renderedClouds
                 presentedLight=work.presentedLight;useLegacy=false
                 command.addCompletedHandler { [weak self] result in
                     let ok=result.status == .completed
@@ -4427,7 +4451,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                         aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved,conditions:conditions)
             photographInFlight=true
             do {
-                try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame) { [weak self] result in
+                let capture=FlightCapture(hdr:!useLegacy,fallback:useLegacy && hdrRequested,
+                    cloudy:useLegacy ? visible.clouds : renderedClouds,draws:encodedDraws,
+                    modelDigest:visiblePaintModel?.sourceSHA256,rig:controlRigEnabled && animated != nil,
+                    optics:materialOptics,snapshot:encodedSurface,blending:blend != nil,cockpit:cockpit,
+                    eye:eye,forward:forward,up:up,fov:Double(fov))
+                try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
                         self.photographInFlight=false

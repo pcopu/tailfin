@@ -51,6 +51,7 @@ public struct FlightAlbum:Sendable {
         public let width,height:Int
         public let frame:Frame
         let version:Int
+        let hasReceipt:Bool?
     }
     public struct Revisit:Sendable {
         public let position:SIMD3<Double>
@@ -89,15 +90,22 @@ public struct FlightAlbum:Sendable {
         guard (try d.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else {throw Issue.unsafeFolder}
         self.directory=d
     }
-    public func save(original:Data,thumbnail:Data,frame:Frame,captured:Date=Date()) throws -> Photo {
+    public func save(original:Data,thumbnail:Data,frame:Frame,captured:Date=Date(),
+                     receipt:((Photo)throws -> Data)?=nil) throws -> Photo {
         guard frame.valid,captured.timeIntervalSince1970.isFinite else {throw Issue.badFrame}
         let size=try Self.png(original,maxSide:4096,maxBytes:64*1024*1024)
         _=try Self.png(thumbnail,maxSide:560,maxBytes:2*1024*1024)
-        let p=Photo(id:UUID(),captured:captured.timeIntervalSince1970*1000,width:size.x,height:size.y,frame:frame,version:1)
+        let p=Photo(id:UUID(),captured:captured.timeIntervalSince1970*1000,width:size.x,height:size.y,frame:frame,version:1,
+                    hasReceipt:receipt == nil ? nil : true)
         let scratch=directory.appendingPathComponent(".pending-"+p.id.uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:scratch,withIntermediateDirectories:false)
         defer {try? FileManager.default.removeItem(at:scratch)}
         try JSONEncoder().encode(p).write(to:scratch.appendingPathComponent("photo.json"),options:.withoutOverwriting)
+        if let receipt {
+            let data=try receipt(p)
+            guard (1...16_384).contains(data.count) else {throw Issue.badRecord}
+            try data.write(to:scratch.appendingPathComponent("receipt.json"),options:.withoutOverwriting)
+        }
         try original.write(to:scratch.appendingPathComponent("original.png"),options:.withoutOverwriting)
         try thumbnail.write(to:scratch.appendingPathComponent("thumbnail.png"),options:.withoutOverwriting)
         try FileManager.default.moveItem(at:scratch,to:path(p.id))
@@ -126,9 +134,10 @@ public struct FlightAlbum:Sendable {
         return bytes
     }
     public func remove(_ id:UUID) throws {
-        _=try photo(id)
+        let record=try photo(id)
         let base=try verified(id)
-        let expected=["photo.json","original.png","thumbnail.png"]
+        var expected=["photo.json","original.png","thumbnail.png"]
+        if record.hasReceipt==true {expected.append("receipt.json")}
         guard Set(try FileManager.default.contentsOfDirectory(atPath:base.path))==Set(expected)
         else {throw Issue.unsafeFolder}
         for name in expected {

@@ -1,0 +1,71 @@
+import Foundation
+import TailfinCore
+
+/// The actual buffers selected by a single invocation of the scene encoder.
+/// This is a local capture diagnostic, not a signature or a provider license.
+struct FlightCapture: Sendable {
+    let hdr, fallback, cloudy: Bool
+    let draws: Int
+    let modelDigest: String?
+    let rig, optics: Bool
+    let snapshot: SurfaceStream.Snapshot?
+    let blending, cockpit: Bool
+    let eye, forward, up: SIMD3<Float>
+    let fov: Double
+
+    struct Surface: Encodable, Sendable {
+        let generation: UInt64
+        let demZoom, colorZoom, grid: Int
+        let spacing, originX, originZ: Double
+        let heightSHA256, rgbaSHA256: String
+
+        init(_ s: SurfaceStream.Snapshot) {
+            generation = s.generation
+            demZoom = s.level.dem
+            colorZoom = s.level.color
+            grid = s.mesh.count
+            spacing = s.mesh.spacing
+            originX = s.mesh.origin.x
+            originZ = s.mesh.origin.y
+            // Both supported architectures store Float32 little-endian.
+            heightSHA256 = s.mesh.heights.withUnsafeBytes { LocalDigest.sha256(Data($0)) }
+            rgbaSHA256 = LocalDigest.sha256(Data(s.rgba))
+        }
+    }
+
+    /// Called off the Metal callback queue, after successful command completion.
+    func receipt(for photo: FlightAlbum.Photo, png: Data) throws -> Data {
+        struct Record: Encodable {
+            let version = 1
+            let photoID: UUID
+            let sha256: String
+            let width, height: Int
+            let renderer: String
+            let gpuCompleted = true
+            let cloudField: String
+            let fallback: Bool
+            let airframe: String
+            let loadedAirframe: Bool
+            let airframeSHA256: String?
+            let airframeDraws: Int
+            let rig, optics, pairedSurface, blending, cockpit: Bool
+            let surface: Surface?
+            let eye, forward, up: SIMD3<Float>
+            let fov: Double
+            let frame: FlightAlbum.Frame
+        }
+        let model = draws > 0 ? modelDigest : nil
+        let record = Record(
+            photoID: photo.id, sha256: LocalDigest.sha256(png),
+            width: photo.width, height: photo.height,
+            renderer: hdr ? "experimental-hdr" : "legacy",
+            cloudField: cloudy ? (hdr ? "original" : "legacy") : "none",
+            fallback: fallback, airframe: photo.frame.aircraft,
+            loadedAirframe: model != nil, airframeSHA256: model, airframeDraws: draws,
+            rig: model != nil && rig, optics: model != nil && optics,
+            pairedSurface: snapshot != nil, blending: blending, cockpit: cockpit,
+            surface: snapshot.map(Surface.init),
+            eye: eye, forward: forward, up: up, fov: fov, frame: photo.frame)
+        return try JSONEncoder().encode(record)
+    }
+}

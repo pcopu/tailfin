@@ -297,11 +297,26 @@ For a coordinate-only Tailfin `tf:version=1;lat=…;lon=…` code or a link carr
 
 Press **J** when flying with real-world local terrain to copy the current coordinates as a Tailfin place code. Headless export is `swift run --package-path native TailfinMetal --make-flight-place 'LAT,LON'`. Copying does not open a URL, send a message, or capture a photo. Coordinate encoding and antimeridian re-import were exercised on the Dot; clipboard interaction still needs native macOS testing.
 
-### Local photo album (native capture not yet hardware verified)
+### Local photo album and live render receipts
 
 Opt into `--album DIRECTORY`, then press **K** to capture the rendered scene (without HUD), **O** to open the local album folder, or **V** to revisit the newest photo’s location. Each version-1 entry has two PNG files (original and a preview no larger than 560 pixels) plus `photo.json`, made visible together. Revisit requires matching aircraft and terrain coverage; it restores heading, altitude subject to local ground clearance, weather, daylight preset, camera mode, and saved yaw/pitch/zoom. Newly saved photos also restore explicit sun angles, cloud coverage and geographic survey target where available. It does not reconstruct the elapsed weather time or final pixels. With no album option, rendering retains the existing framebuffer-only path.
 
-Use `--album-list DIRECTORY` to list newest-first metadata, and `--album-delete DIRECTORY UUID` to remove a known entry. This native library is not an IndexedDB importer and does not publish or send pictures. Run `swift run --package-path native TailfinReplay --photo-album` for the portable persistence check. The Mac capture, thumbnail output, and in-window revisit still require Apple verification.
+Use `--album-list DIRECTORY` to list newest-first metadata, and `--album-delete DIRECTORY UUID` to remove a known entry. This native library is not an IndexedDB importer and does not publish or send pictures. Run `swift run --package-path native TailfinReplay --photo-album` for the portable persistence check. New **K** captures also write a local `receipt.json` in the same atomic save.
+The receipt is produced only after the GPU finishes the command buffer containing
+the selected scene and readback. It records the actual renderer and fallback,
+cloud execution (not merely the selected weather), flight frame and camera basis,
+encoded aircraft draws, GLB digest, rig/optics, and the bound terrain grid.
+It ties those to the photo UUID, dimensions and SHA-256 of `original.png`.
+Old photos without a receipt stay readable. The receipt contains the same
+location as the photo metadata; keep it private. It is diagnostic, not signed
+or proof of pixel parity, scenery licensing, or that an object was in view.
+
+For a local launch point, compare the nested `surface` entry against
+`--check-world-base DIRECTORY LAT,LON` or `--check-world-detail DIRECTORY LAT,LON`.
+They return a SHA-256 for the Float32 little-endian height grid and another
+for its RGBA8 image. Compare samples, not process-local generation IDs.
+The detail query can fall back to base. A mixed or transitioning grid is not
+a single-source reference capture. Live HDR receipts require an Apple run.
 
 To open a specific photo rather than the latest, use `--album DIRECTORY --revisit-photo UUID` with the photo’s local terrain pack. The saved aircraft is used if omitted. A mismatched aircraft or an uncovered photo aborts rather than launching a different flight.
 
