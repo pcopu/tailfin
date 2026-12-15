@@ -1,7 +1,42 @@
+import Foundation
+
 // Local native material controls for the original MIT Tailfin rig bindings.
 import Foundation
 
 public enum AirframeOptics {
+    public enum AirbusSpecial:Int,Codable,Sendable {
+        case none,plate,backlit,lamps,glass,skylight
+        public var doubleSided:Bool {self == .glass || self == .skylight}
+        public func glow(sun:Double,inside:Bool,base:Float)->Float {
+            let d=AirframeOptics.smooth(sun,-5,19)
+            if self == .lamps && inside {return Float(0.4+0.75*d)}
+            if self == .glass && !inside {return Float((1-d)*0.69)}
+            return base
+        }
+        public var emission:SIMD3<Float>? {
+            let rgb:SIMD3<Float>
+            switch self {
+            case .backlit:rgb=SIMD3(151,140,106)
+            case .lamps:rgb=SIMD3(255,180,90)
+            case .glass:rgb=SIMD3(255,195,124)
+            default:return nil
+            }
+            func linear(_ x:Float)->Float {let v=x/255;return v<0.04045 ? v/12.92:pow((v+0.055)/1.055,2.4)}
+            return SIMD3(linear(rgb.x),linear(rgb.y),linear(rgb.z))
+        }
+    }
+    public static func airbusSpecial(_ name:String?,group:Int)->AirbusSpecial {
+        guard group==1 || group==2 else {return .none}
+        switch name {
+        case "Plate":return .plate
+        case "Backlit":return .backlit
+        case "Lamps":return .lamps
+        case "Glass":return .glass
+        case "Skylight":return .skylight
+        default:return .none
+        }
+    }
+
     public static func airbusCabin(sun:Double)->SIMD2<Float> {
         let t=min(1,max(0,(sun+5)/24))
         let d=t*t*(3-2*t)

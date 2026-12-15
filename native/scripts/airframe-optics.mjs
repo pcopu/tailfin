@@ -198,16 +198,38 @@ try {
    assert.deepEqual(a.map(v=>v.airbusGroup),[1,2,0]);
    assert.deepEqual(a.map(v=>v.airbusCoating),[0,coating,0]);
  }
+ for(const [name,code] of [['Plate',1],['Backlit',2],['Lamps',3],['Glass',4],['Skylight',5],['FakeGlass',0]]) {
+   function special(mapped=false,uv=true,blend=false) {
+     fixture(d=>{
+       d.materials[5]={name,alphaMode:blend?'BLEND':'OPAQUE',...(mapped?{pbrMetallicRoughness:{baseColorTexture:{index:0}}}:{})};
+       d.scenes[0].nodes=[7,8,6];
+       d.nodes.push({name:'Airframe',children:[0]},{name:'FlightDeck',children:[5]});
+       if(blend) d.meshes[6].primitives[0].material=4;
+       if(!uv) delete d.meshes[5].primitives[0].attributes.TEXCOORD_0;
+     });
+     return dataQuery('0','standard');
+   }
+   const a=special(false,true,code===4 || code===5);
+   assert.equal(a[1].airbusSpecial,code);
+   assert.equal(a[1].airbusCarrier,code===1);
+   assert.equal(a[1].airbusBlend,code===4 || code===5);
+   assert.equal(a[2].airbusSpecial,0,'A matching name outside the original roots is not enough.');
+   if(code===1) {
+     assert.equal(special(true)[1].airbusCarrier,false,'Retain an authored embedded Plate map.');
+     assert.equal(special(false,false)[1].airbusCarrier,false,'No Plate fallback without actual UV0.');
+   }
+ }
  const lampObjects=[];
  class PointLight {constructor(color,intensity,distance){Object.assign(this,{color,intensity,distance,position:{set(){}}});lampObjects.push(this)}}
  const a350Assemble=new Function('THREE','createAirbusDisplays','airlinerRig',a350+';return assemble;')(
    {...three,PointLight,MathUtils:{smoothstep(x,a,b){const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}}},
    ()=>({update(){},screen:null,readout:null}),()=>null);
+ const sourceMats={};
  const part=names=>({visible:true,add(){},traverse(cb){names.forEach(name=>{
-   const material=new Material({name});material.color={set(){}};material.emissive={set(){}};
+   const material=new Material({name});material.color={set(){}};material.emissive={set(hex){this.hex=hex}};sourceMats[name]=material;
    cb(new Mesh('',material));
  })}});
- const body=part(['Glass','Beacon','Skin','Wing']),deck=part(['Panes','Readout','Lamps']);
+ const body=part(['Glass','Beacon','Skin','Wing']),deck=part(['Panes','Readout','Lamps','Backlit','Skylight']);
  const rootModel={getObjectByName:name=>name==='Airframe'?body:deck},params={cameraMode:'cockpit',sunElevation:0};
  const upstream=await a350Assemble({bag:{track:v=>v},params,card:{},loadModel:async()=>({scene:rootModel})});
  assert.deepEqual(lampObjects.map(l=>[l.color,l.distance]),[[0xabcff7,2.3],[0xffcb98,2.6]]);
@@ -216,9 +238,17 @@ try {
    params.cameraMode='cockpit';params.sunElevation=i-40;upstream.update({},0,0,0);
    assert.equal(deck.visible,true);assert.equal(body.visible,false);
    assert(Math.abs(lampObjects[0].intensity-row[0])<1e-7 && Math.abs(lampObjects[1].intensity-row[1])<1e-7);
+   assert(Math.abs(sourceMats.Lamps.emissiveIntensity-row[8])<1e-7);
    params.cameraMode='chase';upstream.update({},0,0,0);
    assert.equal(deck.visible,false);assert.equal(body.visible,true);
-   assert.deepEqual(row.slice(2),[0,1,0,0,0,1]);
+   assert(Math.abs(sourceMats.Glass.emissiveIntensity-row[9])<1e-7);
+   assert.deepEqual(row.slice(2,8),[0,1,0,0,0,1]);
+   const rgb=['Backlit','Lamps','Glass','Skylight'].flatMap(role=>{
+     const hex=sourceMats[role].emissive.hex??0;
+     return [16,8,0].map(shift=>{const v=((hex>>shift)&255)/255;return v<.04045?v/12.92:((v+.055)/1.055)**2.4;});
+   });
+   rgb.forEach((x,n)=>assert(Math.abs(x-row[n+10])<2e-7,[n,x,row[n+10]].join(" ")));
+
  }
  assert.equal(rows.length,81);
  console.log('A350 nested Airframe/FlightDeck, all original deck coatings, same material outside its deck and unsupported names verified through actual local GLB import.');

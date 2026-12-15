@@ -24,6 +24,8 @@ import UniformTypeIdentifiers
         var data:DataMaps?=nil
         var cockpit:AirframeMesh.CockpitSurface?=nil
         var airbusGroup=0,airbusCoating=0
+        var airbusSpecial:AirframeOptics.AirbusSpecial = .none
+        var airbusBlend=false
         var airbusRoughness:Float=1
         var cirrusLayer:Int=0
     }
@@ -52,7 +54,7 @@ import UniformTypeIdentifiers
             }
             result[slot.surface]=Draw(start:baseline.start,count:baseline.count,decal:baseline.decal,texture:tex,
                 sampler:baseline.sampler,emissionMap:baseline.emissionMap,emissionSampler:baseline.emissionSampler,
-                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data,cockpit:baseline.cockpit,airbusGroup:baseline.airbusGroup,airbusCoating:baseline.airbusCoating,airbusRoughness:baseline.airbusRoughness,cirrusLayer:baseline.cirrusLayer)
+                optics:baseline.optics,center:baseline.center,options:baseline.options,data:baseline.data,cockpit:baseline.cockpit,airbusGroup:baseline.airbusGroup,airbusCoating:baseline.airbusCoating,airbusSpecial:baseline.airbusSpecial,airbusBlend:baseline.airbusBlend,airbusRoughness:baseline.airbusRoughness,cirrusLayer:baseline.cirrusLayer)
         }
         return result
     }
@@ -91,12 +93,12 @@ import UniformTypeIdentifiers
                 maps[key]=tex
             }
             result[slot.surface]=Draw(start:old.start,count:old.count,decal:old.decal,texture:tex,sampler:old.sampler,
-                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data,cockpit:old.cockpit,airbusGroup:old.airbusGroup,airbusCoating:old.airbusCoating,airbusRoughness:old.airbusRoughness,cirrusLayer:old.cirrusLayer)
+                emissionMap:old.emissionMap,emissionSampler:old.emissionSampler,optics:old.optics,center:old.center,options:old.options,data:old.data,cockpit:old.cockpit,airbusGroup:old.airbusGroup,airbusCoating:old.airbusCoating,airbusSpecial:old.airbusSpecial,airbusBlend:old.airbusBlend,airbusRoughness:old.airbusRoughness,cirrusLayer:old.cirrusLayer)
         }
         return result
     }
 
-    static func draws(gpu:MTLDevice,model:AirframeMesh?,count:Int)throws -> [Draw] {
+    static func draws(gpu:MTLDevice,model:AirframeMesh?,count:Int,plate:URL?=nil)throws -> [Draw] {
         func address(_ gltf:Int)->MTLSamplerAddressMode {
             switch gltf {case 33071: .clampToEdge;case 33648: .mirrorRepeat;default: .repeat}
         }
@@ -114,7 +116,29 @@ import UniformTypeIdentifiers
         }
 
         let driver=MTKTextureLoader(device:gpu)
-        var totalPixels=0,images=[Int:(MTLTexture,MTLSamplerState)](),linear=[Int:(MTLTexture,MTLSamplerState)]()
+        var carrier:(MTLTexture,MTLSamplerState)?
+        if let plate {
+            guard model.surfaces.contains(where:{$0.airbusCarrier}),
+                  model.surfaces.contains(where:{$0.airbusGroup==1}),model.surfaces.contains(where:{$0.airbusGroup==2})
+            else {throw AirframeMesh.Issue.geometry}
+            let stamp=try plate.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+            guard stamp.isRegularFile==true,stamp.isSymbolicLink != true,let size=stamp.fileSize,(24...12_582_912).contains(size)
+            else {throw AirframeMesh.Issue.limits}
+            let bytes=try Data(contentsOf:plate)
+            guard bytes.count==size,let source=CGImageSourceCreateWithData(bytes as CFData,nil),
+                  let kind=CGImageSourceGetType(source),(kind as String)==UTType.png.identifier,CGImageSourceGetCount(source)==1,
+                  let meta=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [String:Any],
+                  meta[kCGImagePropertyPixelWidth as String] as? Int==3072,
+                  meta[kCGImagePropertyPixelHeight as String] as? Int==808 else {throw AirframeMesh.Issue.format}
+            let texture=try driver.newTexture(data:bytes,options:[.SRGB:true,.origin:MTKTextureLoader.Origin.topLeft.rawValue,
+                                                                 .generateMipmaps:true])
+            let d=MTLSamplerDescriptor()
+            d.magFilter = .linear;d.minFilter = .linear;d.mipFilter = .linear
+            guard texture.width==3072,texture.height==808,let sampler=gpu.makeSamplerState(descriptor:d)
+            else {throw AirframeMesh.Issue.format}
+            carrier=(texture,sampler)
+        }
+        var totalPixels=carrier==nil ? 0:3072*808,images=[Int:(MTLTexture,MTLSamplerState)](),linear=[Int:(MTLTexture,MTLSamplerState)]()
         let colorIDs=Set(model.surfaces.flatMap {[$0.paint,$0.optics.emissionMap].compactMap {$0}})
         let dataIDs=Set(model.surfaces.compactMap {$0.maps}.flatMap {[$0.normal,$0.arm,$0.ao].compactMap {$0}})
         for (id,paint) in model.paints.enumerated() {
@@ -143,7 +167,7 @@ import UniformTypeIdentifiers
             if dataIDs.contains(id) {linear[id]=try make(false)}
         }
         return model.surfaces.map { surface in
-            let selected=surface.paint.flatMap {images[$0]}
+            let selected=surface.paint.flatMap {images[$0]} ?? (surface.airbusCarrier ? carrier:nil)
             let emission=surface.optics.emissionMap.flatMap {images[$0]}
             let data:Draw.DataMaps?=surface.maps.map { inputs in
                 let n=inputs.normal.flatMap {linear[$0]} ?? (white,whiteSampler)
@@ -152,7 +176,7 @@ import UniformTypeIdentifiers
                 return .init(inputs:inputs,normal:n.0,arm:mr.0,ao:ao.0,normalSampler:n.1,armSampler:mr.1,aoSampler:ao.1)
             }
             var center=SIMD3<Float>.zero
-            if (surface.optics.prop != .none || surface.optics.canopy) && surface.count>0 {
+            if (surface.optics.prop != .none || surface.optics.canopy || surface.airbusBlend) && surface.count>0 {
                 var lo=model.vertices[surface.start].position,hi=lo
                 for i in surface.start..<(surface.start+surface.count) {
                     let p=model.vertices[i].position
@@ -163,7 +187,7 @@ import UniformTypeIdentifiers
             }
             return Draw(start:surface.start,count:surface.count,decal:surface.decal,texture:selected?.0 ?? white,sampler:selected?.1 ?? whiteSampler,
                         emissionMap:emission?.0 ?? white,emissionSampler:emission?.1 ?? whiteSampler,optics:surface.optics,center:center,
-                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data,cockpit:surface.cockpit,airbusGroup:surface.airbusGroup,airbusCoating:surface.airbusCoating,airbusRoughness:surface.airbusRoughness,cirrusLayer:surface.cirrusLayer)
+                        options:SIMD2(selected == nil ? 0 : 1,surface.decal ? -2 : surface.cutoff ?? -1),data:data,cockpit:surface.cockpit,airbusGroup:surface.airbusGroup,airbusCoating:surface.airbusCoating,airbusSpecial:surface.airbusSpecial,airbusBlend:surface.airbusBlend,airbusRoughness:surface.airbusRoughness,cirrusLayer:surface.cirrusLayer)
         }
     }
 }
