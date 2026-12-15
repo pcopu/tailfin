@@ -12,6 +12,10 @@ const initial=hub.match(/useState<Page>\('([a-z]+)'\)/)[1];
 assert.equal(initial,sourceOrder[0]);
 assert.match(hub,/if \(next\) setPage\(next\)/);
 assert.match(menu,/viewportControls\.setPaused\(true\)[\s\S]+?viewportControls\.setPaused\(wasPaused\)/);
+// Drive both bracket shortcuts through every available page, including
+// optional page combinations, against the pinned menu's own wrap expression.
+const expression=menu.match(/tabs\[\s*(\(index \+ tabs.length \+ \(event.code === 'BracketRight'[^\]]+)\]/)[1];
+const advance=new Function('tabs','index','event','return '+expression.trim());
 const root=mkdtempSync(join(tmpdir(),'tailfin-flight-hub-'));
 try {
   const runner=join(root,'main.swift'), exe=join(root,'verify');
@@ -21,7 +25,10 @@ while let line=readLine() {
  let fields=line.split(separator:" "), n=Int(fields[0])!
  let pages=FlightHubPage.available(atlas:n&1>0,hangar:n&2>0,audio:n&4>0,album:n&8>0)
  let current=FlightHubPage.opening(previous:FlightHubPage(rawValue:String(fields[1]))!,available:pages)
- print(pages.map(\\.rawValue).joined(separator:",")+" "+current.rawValue)
+ let index=pages.firstIndex(of:current)!
+ let left=FlightHubPage.adjacentIndex(current:index,count:pages.count,forward:false)!
+ let right=FlightHubPage.adjacentIndex(current:index,count:pages.count,forward:true)!
+ print(pages.map(\\.rawValue).joined(separator:",")+" "+current.rawValue+" "+String(left)+" "+String(right))
 }`);
   execFileSync('swiftc',['native/Sources/TailfinCore/FlightHubPages.swift',runner,'-o',exe]);
   const rows=execFileSync(exe,{input:requests.map(x=>x.join(' ')).join('\n')}).toString().trim().split('\n');
@@ -29,7 +36,9 @@ while let line=readLine() {
   requests.forEach(([flags,previous],i)=>{
     const mask={atlas:1,hangar:2,audio:4,album:8};
     const available=sourceOrder.filter(p=>!mask[p]||(flags&mask[p]));
-    assert.equal(rows[i],available.join(',')+' '+(available.includes(previous)?previous:available[0]));
+    const current=available.includes(previous)?previous:available[0];
+    const steps=['BracketLeft','BracketRight'].map(code=>advance(available,available.indexOf(current),{code}));
+    assert.equal(rows[i],[available.join(','),current,...steps].join(' '));
   });
-  console.log(rows.length+' upstream-ordered native Flight Hub page transitions validated.');
+  console.log(rows.length+' upstream-ordered page openings and '+2*rows.length+' bracket-key transitions validated.');
 } finally {rmSync(root,{recursive:true,force:true});}

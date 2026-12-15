@@ -2675,7 +2675,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let pending=navigationStatus.pending
         navigationBadge.isHidden = pending==nil || quickMenuOpen || showcase != nil
         if let pending {
-            let text="Loading "+pending.label+" · current flight unchanged"
+            let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
+            let text=FlightLanguage.text("hud.loading",locale:locale).replacingOccurrences(of:"{{place}}",with:pending.label)
             if navigationBadge.stringValue != text {navigationBadge.stringValue=text}
         }
     }
@@ -3004,6 +3005,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     required init(coder: NSCoder) { fatalError("Use init(gpu:)") }
     private var quickMenuOpen = false
+    private var quickLabelState:(language:String?,armed:Bool)?
     private var quickButtons:[FlightQuickControls.Action:NSButton] = [:]
     private func installQuickControls() {
         let items:[(FlightQuickControls.Action,String,Selector)] = [
@@ -3031,8 +3033,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let hidden = !shown.contains(action)
             if hidden != button.isHidden {button.isHidden=hidden}
         }
-        let title=shutter.armed ? "Cancel lightning shutter" : "Lightning shutter"
-        if let button=quickButtons[.flash],button.title != title {button.title=title}
+        if let previous=quickLabelState,previous.language==handling.language,previous.armed==shutter.armed {return}
+        quickLabelState=(handling.language,shutter.armed)
+        let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
+        func t(_ id:String)->String {FlightLanguage.text(id,locale:locale)}
+        func label(_ action:FlightQuickControls.Action,_ title:String,_ help:String,_ shortcut:String="") {
+            guard let button=quickButtons[action] else {return}
+            button.title=t(title)
+            button.toolTip=t(help)+shortcut
+            button.setAccessibilityLabel(t(help))
+        }
+        label(.photo,"album.take","album.take"," (K)")
+        label(.flash,shutter.armed ? "hud.cancelFlash":"hud.shutter",shutter.armed ? "hud.cancelFlash":"hud.nextFlash"," (⇧K)")
+        label(.album,"compact.album","hud.album")
+        label(.hud,"flight.hud","hud.toggle"," (H)")
+        label(.fullscreen,"keys.fullscreen","hud.fullscreen"," (F)")
+        label(.menu,"menu.title","hud.open"," (Esc)")
+        label(.resume,"menu.resume","menu.resume")
     }
     private func focusFlight() {window?.makeFirstResponder(self)}
     @objc private func quickPhoto() {requestFlightPhoto(armFlash:false);focusFlight()}
@@ -3068,42 +3085,59 @@ private final class FlightView: MTKView, MTKViewDelegate {
             sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,hud:!hud.isHidden,
             effects:flightSound?.effectsVolume,music:flightSound?.radioVolume,rate:flightRate,layers:layers)
         draft.atlasWeather=atlasWeatherPolicy.automatic
-        let menu=NativeFlightHub(draft,heavy:profile == .heavy,hasAlbum:album != nil,
+        let telemetry=flight.instruments
+        let current=FlightHUD(tasKnots:telemetry.tasKnots,headingDegrees:telemetry.headingDegrees,
+            altitudeMeters:flight.position.y,verticalFeetPerMinute:telemetry.verticalFeetPerMinute,
+            terrainFloor:flight.msaFloor,selectedAltitude:flight.selectedAltitude,autopilot:flight.autopilot)
+        let menu=NativeFlightHub(draft,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
                                  quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
         do {
             let result=menu.run();hubPage=menu.chosenPage
-            switch result {
-            case .cancel: break
+            guard let result else {return}
+            let next=result.settings
+            // Only mutate edited fields. A pending navigation may have completed
+            // while the modal was up, and a session flash override is not a preference.
+            if next.flight != draft.flight {
+                var saved=next.flight
+                let changeFlashes=next.flight.reduceFlashes != draft.flight.reduceFlashes
+                if !changeFlashes {saved.reduceFlashes=handling.reduceFlashes}
+                if let handlingURL,saved != handling {try saved.save(handlingURL)}
+                if saved.quality != handling.quality {
+                    renderQuality.select(saved.quality == .auto ? nil : saved.quality?.manual ?? .balanced)
+                    invalidateLayerHistory=true
+                }
+                handling=saved
+                if changeFlashes {flashOverride=nil}
+            }
+            flightRate=next.rate
+            if layers.clouds != next.layers.clouds {invalidateLayerHistory=true}
+            if layers.weatherEffects && !next.layers.weatherEffects {
+                flightSound?.clearThunder(stop:true);shutter.cancel()
+            }
+            layers=next.layers
+            if next.autopilot != draft.autopilot {flight.setAutopilot(next.autopilot)}
+            if next.flaps != draft.flaps {flight.setFlaps(next.flaps)}
+            if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
+            if next.camera != draft.camera {cutCamera(next.camera)}
+            if next.atlasWeather != draft.atlasWeather {atlasWeatherPolicy.chooseAutomatically(next.atlasWeather)}
+            if next.weather != draft.weather {weather=next.weather}
+            if next.daylight != draft.daylight {daylight=next.daylight}
+            if next.sun != draft.sun || next.daylight != draft.daylight {flybySun=next.sun}
+            if next.coverage != draft.coverage {flybyCoverage=next.coverage}
+            if next.hud != draft.hud {hud.isHidden = !next.hud}
+            if let flightSound,let effects=next.effects,let music=next.music {
+                if effects != draft.effects {flightSound.changeEffectsVolume(effects)}
+                if music != draft.music {_=flightSound.changeRadioVolume(music)}
+            }
+            switch result.action {
+            case .resume: break
             case .atlas: try openLiveAtlas()
             case .hangar: try swapLiveFinish()
             case .share: try showFlybyShare()
+            case .photograph: if album != nil,!photographInFlight {photographRequested=true}
             case .album:
                 if let album {try handleAlbumOutcome(LocalPhotoHandoff(album:album,deployment:flybyShareBase,locale:FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)).run())}
-            case .apply(let next):
-                if let handlingURL,next.flight != handling {try next.flight.save(handlingURL)}
-                if next.flight.quality != handling.quality {
-                    renderQuality.select(next.flight.quality == .auto ? nil : next.flight.quality?.manual ?? .balanced)
-                    invalidateLayerHistory=true
-                }
-                handling=next.flight;flashOverride=nil;flightRate=next.rate
-                if layers.clouds != next.layers.clouds {invalidateLayerHistory=true}
-                if layers.weatherEffects && !next.layers.weatherEffects {
-                    flightSound?.clearThunder(stop:true);shutter.cancel()
-                }
-                layers=next.layers
-                flight.setAutopilot(next.autopilot)
-                flight.setFlaps(next.flaps)
-                if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
-                cutCamera(next.camera)
-                atlasWeatherPolicy.chooseAutomatically(next.atlasWeather)
-                weather=next.weather;daylight=next.daylight
-                if next.sun != draft.sun || next.daylight != draft.daylight {flybySun=next.sun}
-                if next.coverage != draft.coverage {flybyCoverage=next.coverage}
-                hud.isHidden = !next.hud
-                if let flightSound,let effects=next.effects,let music=next.music {
-                    flightSound.changeEffectsVolume(effects);_=flightSound.changeRadioVolume(music)
-                }
             }
         } catch {photoStatus="\nFlight options: "+error.localizedDescription}
     }

@@ -17,4 +17,10 @@ public enum FlightHubPage: String, CaseIterable, Sendable {
     public static func opening(previous: Self, available: [Self]) -> Self {
         available.contains(previous) ? previous : available.first ?? .flight
     }
+
+    /// The bracket shortcuts wrap across *present* tabs, not all seven nominal pages.
+    public static func adjacentIndex(current: Int, count: Int, forward: Bool) -> Int? {
+        guard (1...allCases.count).contains(count), (0..<count).contains(current) else {return nil}
+        return (current + count + (forward ? 1 : -1)) % count
+    }
 }

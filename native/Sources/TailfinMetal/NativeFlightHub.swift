@@ -2,12 +2,37 @@
 import AppKit
 import TailfinCore
 
+/// Scope flight-menu shortcuts to this view. Text editing, sheets and every
+/// other window keep their own shortcuts; the flight's altitude keys are untouched.
+@MainActor private final class FlightMenuTabs:NSTabView {
+    var photograph:(()->Void)?
+    override func performKeyEquivalent(with event:NSEvent)->Bool {
+        guard event.type == .keyDown,!event.isARepeat,
+              event.modifierFlags.intersection([.command,.control,.option]).isEmpty,
+              !(window?.firstResponder is NSTextView) else {return super.performKeyEquivalent(with:event)}
+        if event.keyCode==40,!event.modifierFlags.contains(.shift),let photograph {
+            photograph()
+            return true
+        }
+        if event.keyCode==30 || event.keyCode==33,let item=selectedTabViewItem,
+           let next=FlightHubPage.adjacentIndex(current:indexOfTabViewItem(item),count:numberOfTabViewItems,
+                                                forward:event.keyCode==30) {
+            selectTabViewItem(at:next)
+            window?.makeFirstResponder(self)
+            return true
+        }
+        return super.performKeyEquivalent(with:event)
+    }
+}
+
 /// The subset of upstream Flight Menu controls backed by the native flight.
 @MainActor final class NativeFlightHub:NSObject {
-    enum Result {
-        case cancel,apply(FlightHubSettings),album,atlas,hangar,share
+    enum Action { case resume,album,atlas,hangar,share,photograph }
+    struct Result {
+        let settings:FlightHubSettings
+        let action:Action
     }
-    private let box=NSAlert(),tabs=NSTabView(),language=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let box=NSAlert(),tabs=FlightMenuTabs(),language=NSPopUpButton(frame:.zero,pullsDown:false)
     private let trim=NSPopUpButton(frame:.zero,pullsDown:false),flaps=NSPopUpButton(frame:.zero,pullsDown:false)
     private let rate=NSPopUpButton(frame:.zero,pullsDown:false)
     private let camera=NSPopUpButton(frame:.zero,pullsDown:false),weather=NSPopUpButton(frame:.zero,pullsDown:false)
@@ -24,6 +49,7 @@ import TailfinCore
     private var labels:[(NSTextField,String)]=[],choices:[(NSPopUpButton,[String])]=[]
     private var toggleLabels:[(NSButton,String)]=[]
     private var readouts:[(NSSlider,NSTextField)]=[]
+    private var summary=""
     private let altitude,elevation,azimuth,coverage,effects,music:NSSlider
     private let preferred=Locale.preferredLanguages
     private let original:FlightHubSettings
@@ -32,14 +58,17 @@ import TailfinCore
     private var shareButton:NSButton?
     private let previousPage:FlightHubPage
     private(set) var chosenPage:FlightHubPage = .atlas
-    private var localAction:Result?
+    private var localAction:Action?
+    private let instruments:FlightHUD
+    private let place:String?
+    private let terrainFloor:Double
     private let rendering:String
     private let quality:FlightQuality.Controller?
     private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
 
-    init(_ draft:FlightHubSettings,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas) {
-        self.previousPage=previousPage
+    init(_ draft:FlightHubSettings,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas) {
+        self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
@@ -95,11 +124,18 @@ import TailfinCore
     }
     private func showValues() {
         let fmt=NumberFormatter();fmt.locale=Locale(identifier:locale);fmt.maximumFractionDigits=1
+        var message=summary
+        let selected=altitude.doubleValue==original.altitude ? original.altitude : (altitude.doubleValue/1000).rounded()*1000
+        if terrainFloor > selected {
+            let minimum=terrainFloor.formatted(.number.locale(Locale(identifier:locale)))+" m"
+            message+="\n"+t("flight.clearance").replacingOccurrences(of:"{{height}}",with:minimum)
+        }
+        box.informativeText=message
         for (slider,amount) in readouts {
             let value=slider.doubleValue
             let number:Double
             let unit:String
-            if slider === altitude {number=(value/1000).rounded()*1000;unit=" m"}
+            if slider === altitude {number=selected;unit=" m"}
             else if slider === elevation {number=(value*2).rounded()/2;unit="°"}
             else if slider === azimuth {number=value.rounded();unit="°"}
             else {number=(value*100).rounded();unit="%"}
@@ -111,9 +147,21 @@ import TailfinCore
         language.item(at:0)?.title=t("language.system")
         box.messageText=t("menu.settings")
         box.buttons.first?.title=t("menu.return")
+        if box.buttons.count>1 {box.buttons[1].title=t("studio.cancel")}
+        autoAtlasWeather.toolTip=t("sky.onArrival")
+        let model=heavy ? "Airbus A350-1000" : "Cirrus SR22T G7"
+        let location=place.map {$0+" · "} ?? ""
+        let meters=instruments.altitude.formatted(.number.locale(Locale(identifier:locale)))
+        summary=location+model+"\n"+t("flight.speed")+" "+String(instruments.tas)+" kt · " +
+            t("flight.heading")+" "+instruments.heading+"° · "+t("flight.altitude")+" "+meters+" m"
         shareButton?.title=t("flyby.share")
         for (l,key) in labels {l.stringValue=t(key)}
         for (b,key) in toggleLabels {b.title=t(key)}
+        for (slider,_) in readouts {
+            if let group=slider.superview as? NSStackView,let name=group.arrangedSubviews.first as? NSTextField {
+                slider.setAccessibilityLabel(name.stringValue)
+            }
+        }
         for (p,keys) in choices {
             let selected=p.indexOfSelectedItem
             p.removeAllItems();p.addItems(withTitles:keys.map(t));p.selectItem(at:selected)
@@ -129,7 +177,10 @@ import TailfinCore
         flashes.item(at:0)?.title="System Reduce Motion"
         flashes.item(at:2)?.title="Full lightning effects"
         for item in tabs.tabViewItems {
-            if let id=item.identifier as? String {item.label=t("tabs."+id)}
+            if let id=item.identifier as? String {
+                item.label=t("compact."+id)
+                item.view?.toolTip=t("tabs."+id)
+            }
         }
         showValues()
     }
@@ -149,22 +200,27 @@ import TailfinCore
         guard let tileCache else {return}
         Task { @MainActor in await TileCachePanel.open(tileCache) }
     }
-    private func localTab(_ page:FlightHubPage, action:Selector) {
-        let button=NSButton(title:t("tabs."+page.rawValue),target:self,action:action)
-        button.bezelStyle = .rounded
-        tab(page.rawValue,[button])
+    private func button(_ key:String,action:Selector)->NSButton {
+        let b=NSButton(title:t(key),target:self,action:action)
+        b.bezelStyle = .rounded
+        toggleLabels.append((b,key))
+        return b
     }
+    private func localTab(_ page:FlightHubPage, action:Selector) {
+        tab(page.rawValue,[button("tabs."+page.rawValue,action:action)])
+    }
+    @objc private func takePhoto(){localAction = .photograph;NSApp.stopModal()}
     @objc private func openAtlas(){localAction = .atlas;NSApp.stopModal()}
     @objc private func openHangar(){localAction = .hangar;NSApp.stopModal()}
     @objc private func openAlbum(){localAction = .album;NSApp.stopModal()}
 
-    func run()->Result {
+    func run()->Result? {
         language.addItems(withTitles:["System"]+FlightLanguage.names)
         language.selectItem(at:original.flight.language.flatMap {FlightLanguage.tags.firstIndex(of:$0)}.map {$0+1} ?? 0)
         language.target=self;language.action=#selector(changedLanguage)
         box.messageText=t("menu.settings")
         box.addButton(withTitle:t("menu.return"))
-        box.addButton(withTitle:"Cancel")
+        box.addButton(withTitle:t("studio.cancel"))
         if hasShare {shareButton=box.addButton(withTitle:t("flyby.share"))}
         let mode=FlightHandling.Response.allCases
         choose(trim,mode.map {"response."+$0.rawValue},mode.firstIndex(of:original.flight.turnResponse) ?? 1)
@@ -200,7 +256,6 @@ import TailfinCore
         toggle(weatherFx,"layers.weatherFx",original.layers.weatherEffects)
         var renderingControls:[NSView]=[hud,row("graphics.rendering",NSTextField(labelWithString:rendering)),
                                         label("graphics.layers"),aircraft,clouds,terrain,weatherFx]
-        if tileCache != nil {renderingControls.append(NSButton(title:"Map cache…",target:self,action:#selector(manageCache)))}
         if localOcean {toggle(ocean,"layers.ocean",original.layers.ocean);renderingControls.append(ocean)}
         if let quality {
             let options=FlightQuality.Preference.allCases,active=original.flight.quality ?? .balanced
@@ -212,11 +267,22 @@ import TailfinCore
         }
         tab("graphics",renderingControls)
         if hasAlbum {localTab(.album,action:#selector(openAlbum))}
-        tabs.widthAnchor.constraint(equalToConstant:520).isActive=true
+        tabs.widthAnchor.constraint(equalToConstant:620).isActive=true
         tabs.heightAnchor.constraint(equalToConstant:360).isActive=true
-        let outer=NSStackView(views:[row("language.title",language),tabs])
+        var top:[NSView]=[row("language.title",language)]
+        if tileCache != nil {top.append(button("cache.title",action:#selector(manageCache)))}
+        if hasAlbum {
+            let photo=button("menu.photograph",action:#selector(takePhoto))
+            photo.toolTip="K"
+            top.append(photo)
+            tabs.photograph={ [weak self] in self?.takePhoto() }
+        }
+        let header=NSStackView(views:top)
+        header.orientation = .horizontal;header.spacing=12
+        let outer=NSStackView(views:[header,tabs])
         outer.orientation = .vertical;outer.alignment = .leading;outer.spacing=10
-        outer.frame.size=outer.fittingSize;box.accessoryView=outer;changedLanguage()
+        changedLanguage()
+        outer.frame.size=outer.fittingSize;box.accessoryView=outer
         let pages=FlightHubPage.available(atlas:hasAtlas,hangar:hasHangar,audio:original.effects != nil,album:hasAlbum)
         let opening=FlightHubPage.opening(previous:previousPage,available:pages)
         if let index=pages.firstIndex(of:opening) {tabs.selectTabViewItem(at:index)}
@@ -224,14 +290,18 @@ import TailfinCore
         let result=box.runModal()
         let slot=tabs.selectedTabViewItem.map {tabs.indexOfTabViewItem($0)}
         chosenPage=slot.flatMap {pages.indices.contains($0) ? pages[$0] : nil} ?? opening
-        if let localAction {return localAction}
-        if let shareButton,let slot=box.buttons.firstIndex(where:{$0 === shareButton}),
-           result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .share}
-        guard result == .alertFirstButtonReturn,
-              let mode=mode[safe:trim.indexOfSelectedItem],let wing=flapsValues[safe:flaps.indexOfSelectedItem],
+        // Opening a second panel is a commit path too. Otherwise a language,
+        // camera or weather edit vanishes just when Atlas/Share needs it.
+        let action:Action
+        if let localAction {action=localAction}
+        else if let shareButton,let slot=box.buttons.firstIndex(where:{$0 === shareButton}),
+                result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {action = .share}
+        else if result == .alertFirstButtonReturn {action = .resume}
+        else {return nil}
+        guard let mode=mode[safe:trim.indexOfSelectedItem],let wing=flapsValues[safe:flaps.indexOfSelectedItem],
               let camera=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1),
               let weather=FlightHubSettings.weather[safe:weather.indexOfSelectedItem],
-              let day=Daylight.allCases[safe:daylight.indexOfSelectedItem] else {return .cancel}
+              let day=Daylight.allCases[safe:daylight.indexOfSelectedItem] else {return nil}
         var next=original
         let soft:Bool?=flashes.indexOfSelectedItem==0 ? nil : flashes.indexOfSelectedItem==1
         next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:soft,
@@ -254,7 +324,7 @@ import TailfinCore
         next.layers.terrain=terrain.state == .on;next.layers.weatherEffects=weatherFx.state == .on
         if localOcean {next.layers.ocean=ocean.state == .on}
         if original.effects != nil {next.effects=effects.doubleValue;next.music=music.doubleValue}
-        return .apply(next)
+        return Result(settings:next,action:action)
     }
 }
 private extension Array {

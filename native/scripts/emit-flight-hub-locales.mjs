@@ -4,6 +4,14 @@ import {stripTypeScriptTypes} from 'node:module';
 import {fileURLToPath} from 'node:url';
 export const tags=['en','zh-CN','zh-TW','ja','ko','fr','de','es','pt-BR','it','nl','pl','ru'];
 const keys=[
+ 'menu.photograph','album.take','hud.shutter','hud.cancelFlash','hud.nextFlash','hud.album','hud.toggle','hud.fullscreen','hud.open','hud.loading',
+ 'keys.fullscreen','cache.title','flight.speed','flight.heading','flight.altitude','flight.clearance',
+ 'compact.atlas','compact.hangar','compact.flight','compact.conditions','compact.audio','compact.graphics','compact.album',
+ 'flyby.load','flyby.back','flyby.placeholder','flyby.paste','flyby.invalid',
+ 'atlas.destinations','atlas.frame','atlas.follow','atlas.remove','atlas.bookmark','atlas.fly','atlas.coordinates',
+ 'atlas.emptySaved','atlas.emptyRecent','atlas.none','atlas.placeholder','atlas.find','atlas.filter','atlas.shuffle',
+ 'atlas.all','atlas.saved','atlas.recent','atlas.results','atlas.copy','atlas.copied',
+ 'hangar.piston','hangar.widebody','hangar.current',
  'sky.lighting','sky.onArrival','hud.title','hud.terrain','flight.manual','flyby.title','flyby.share','flyby.privacy','flyby.copied','flyby.manual','menu.title','menu.settings','menu.resume','menu.return','tabs.flight','tabs.conditions','tabs.audio','tabs.graphics',
  'tabs.album','tabs.atlas','language.title','language.label','flight.controls','flight.auto','flight.flaps','flight.response',
  'flight.level','flight.selected','flight.camera','flight.hud','response.gentle','response.standard','response.quick',
