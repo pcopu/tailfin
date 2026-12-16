@@ -373,6 +373,13 @@ def main():
     n,o=m["native"],m["browser"]
     nf,nr,ni,ncolor,nlog=S["dimensions"](root,n)
     bf,br,bi,bcolor,blog=S["dimensions"](root,o)
+    build=None
+    if "prebuilt" in o:
+        adapter=runpy.run_path(str(Path(__file__).with_name("reference-scene-build.py")))
+        paths=o["prebuilt"]
+        build=adapter["release"](read(root,paths["provenance"],16384),read(root,paths["archive"],2*1024*1024))
+        proof=json.loads(read(root,paths["proof"],4096).read_bytes())
+        adapter["bind"](build,proof,case["id"],o["completionSHA256"])
     fine,shore,photo="fineGeometry" in m,"measuredShore" in m,"ridgePhoto" in m
     require(not (fine and shore) and (not photo or (fine and case["id"]=="ridge-light")),
             "Do not mix shore, other views and refined ridge photography")
@@ -400,6 +407,8 @@ def main():
         shot=case["id"],nativeColor=ncolor,originalColor=bcolor,pairedPixelCenters=int(support.sum()),
         terrainCertifiableSkyPixels=(W*H if upward else 0),atmosphereEnvelope=env,
         actualGpuObservation=True,visualReviewRequired=True,stockProviderCoverage=False,nativeShaderFactors=n['shaderFactors'])
+    if build is not None:
+        result["referenceBuild"]=build
     if fine:
         result.update(fineGeometrySHA256=FINE_SHA,fineTriangles=FINE_TRIANGLES)
     if photo:

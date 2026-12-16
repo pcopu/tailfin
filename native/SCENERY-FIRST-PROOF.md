@@ -619,10 +619,37 @@ CI installed the same 225 app packages. The optional `--archives`
 directory checks supplied raw tarballs by their exact pinned SHA-512
 identity without loading, extracting, contacting or changing anything.
 A complete raw archive set is not a verified pnpm store or a browser
-build. G0 still needs a legitimate writable offline store or authorized
-install on Doppler only, frozen dependency closure, separate stock and
-comparison builds, and actual WebGPU on the approved physical test
-host. The tool does not authorize additional downloads or Mac builds.
+build. This inventory remains useful for an untouched stock build. The
+separate comparison build below does not replace stock playtest or
+fleet smoke. This tool does not authorize downloads or Mac builds.
+
+### Verified comparison release
+
+The isolated original-WebGPU adapter now has a precompiled **scenery-only**
+build. The standalone source commit `242b4a4d` skips cold aircraft
+selection as well as preloading. Prior builds could still attempt to load
+a model. Do not use those for this comparison. Keep the comparison
+inputs separate from the served code. On Doppler, with the exact
+unaltered release and its matching provenance:
+
+```sh
+python3 native/scripts/reference-scene-build.py "$PROVENANCE" "$ARCHIVE"
+```
+
+This verifies SHA-256 for both files before parsing the tar, checks the
+Cloudflare build UUID, commit, upstream pin, dependency lock, toolchain,
+42 archive members and 3,749,703 expanded bytes. It runs no browser and
+never executes or extracts the archive. A passing receipt is **not**
+evidence of any rendering.
+
+For the sealed offline capture, add `browser.prebuilt` to the existing
+scenery manifest with relative `provenance`, `archive` and `proof`
+paths. The last is the capture operator's unmodified `verified-build.json`.
+The grader binds its exact build, scenery capsule, shot and completion
+digest before the ordinary hardware, calibration, image and pose checks.
+Only this prebuilt path reports `referenceBuild`; independently installed
+local source checks are still identified by their existing receipts.
+No homepage screenshot or hosted preview substitutes for those receipts.
 
 ### Original live cloud history cuts
 
