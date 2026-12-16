@@ -224,28 +224,51 @@ import UniformTypeIdentifiers
                   let sampler=gpu.makeSamplerState(descriptor:d) else {throw AirframeMesh.Issue.format}
             carrier=(texture,sampler)
         }
-        var totalPixels=carrier==nil ? 0:3072*808,images=[Int:(MTLTexture,MTLSamplerState)](),linear=[Int:(MTLTexture,MTLSamplerState)]()
+        var totalPixels=carrier==nil ? 0:3072*808,authoredPixels=0
+        var images=[Int:(MTLTexture,MTLSamplerState)](),linear=[Int:(MTLTexture,MTLSamplerState)]()
         let colorIDs=Set(model.surfaces.flatMap {[$0.paint,$0.optics.emissionMap].compactMap {$0}})
         let dataIDs=Set(model.surfaces.compactMap {$0.maps}.flatMap {[$0.normal,$0.arm,$0.ao].compactMap {$0}})
         for (id,paint) in model.paints.enumerated() {
-            let expected=(paint.mime=="image/png" ? UTType.png : UTType.jpeg).identifier
-            guard let source=CGImageSourceCreateWithData(paint.bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+            let authored=paint.authored
+            let expected=authored != nil ? UTType(filenameExtension:"webp")?.identifier
+                : (paint.mime=="image/png" ? UTType.png : UTType.jpeg).identifier
+            guard let expected,
+                  let source=CGImageSourceCreateWithData(paint.bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
                   let sourceType=CGImageSourceGetType(source),(sourceType as String)==expected,CGImageSourceGetCount(source)==1,
                   let metadata=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [String:Any],
                   let width=metadata[kCGImagePropertyPixelWidth as String] as? Int,let height=metadata[kCGImagePropertyPixelHeight as String] as? Int,
                   (1...4096).contains(width),(1...4096).contains(height)
             else {throw AirframeMesh.Issue.format}
-            totalPixels+=width*height*((colorIDs.contains(id) ? 1:0)+(dataIDs.contains(id) ? 1:0))
-            guard totalPixels<=25_165_824 else {throw AirframeMesh.Issue.limits}
+            if let authored {
+                // Pinned originals have their own exact, bounded allocation;
+                // never extend the admitted budget for caller GLB textures.
+                guard width==authored.width,height==authored.width,
+                      colorIDs.contains(id)==authored.srgb,dataIDs.contains(id) != authored.srgb
+                else {throw AirframeMesh.Issue.format}
+                authoredPixels+=width*height
+                guard authoredPixels<=51_380_224 else {throw AirframeMesh.Issue.limits}
+            } else {
+                totalPixels+=width*height*((colorIDs.contains(id) ? 1:0)+(dataIDs.contains(id) ? 1:0))
+                guard totalPixels<=25_165_824 else {throw AirframeMesh.Issue.limits}
+            }
             let d=MTLSamplerDescriptor(),s=paint.sampler
             d.magFilter=s.mag==9728 ? .nearest : .linear
             d.minFilter=[9728,9984,9986].contains(s.min) ? .nearest : .linear
             d.mipFilter=[9984,9985].contains(s.min) ? .nearest : [9986,9987].contains(s.min) ? .linear : .notMipmapped
             d.sAddressMode=address(s.wrapS);d.tAddressMode=address(s.wrapT)
+            if authored != nil {d.maxAnisotropy=8}
             guard let sampler=gpu.makeSamplerState(descriptor:d) else {throw AirframeMesh.Issue.format}
             func make(_ color:Bool)throws->(MTLTexture,MTLSamplerState) {
-                let tex=try driver.newTexture(data:paint.bytes,options:[.SRGB:color,.origin:MTKTextureLoader.Origin.topLeft.rawValue,
-                    .generateMipmaps:d.mipFilter != .notMipmapped])
+                let options:[MTKTextureLoader.Option:Any]=[.SRGB:color,.origin:MTKTextureLoader.Origin.topLeft.rawValue,
+                    .generateMipmaps:d.mipFilter != .notMipmapped]
+                let tex:MTLTexture
+                if authored != nil {
+                    guard let image=CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCache:false] as CFDictionary)
+                    else {throw AirframeMesh.Issue.format}
+                    tex=try driver.newTexture(cgImage:image,options:options)
+                } else {
+                    tex=try driver.newTexture(data:paint.bytes,options:options)
+                }
                 guard tex.width==width,tex.height==height else {throw AirframeMesh.Issue.format}
                 return (tex,sampler)
             }

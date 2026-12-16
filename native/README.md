@@ -675,3 +675,36 @@ Local buildings carry original paint tags, footprint seeds, height and site thro
 The optional local vector terrain now stages the source-authored Tower Bridge and Sydney Harbour Bridge meshes. Each geometry and its own coverage/placement passes independently against the pinned source and a synthetic terrain window.
 
 All four hand-authored upstream bridge meshes are now staged through admitted local terrain. The Golden Gate route also retains both curved deck approaches and original structural geometry. Independent pinned Dot oracles matched 152,472 expanded vertices across the four bridges; no Apple runtime claim.
+
+### Original local Cirrus flight textures
+
+With an authorized local copy of the original SR22T texture directory, the
+explicit native HDR flight can use all seven original WebP files. The
+directory must contain `fuselage_color.webp`, `fuselage_normal.webp`,
+`fuselage_arm.webp`, `cockpit_color.webp`, `cockpit_normal.webp`,
+`cockpit_arm.webp` and `prop_blur.webp` from the pinned Tailfin source.
+The loader verifies exact byte fingerprints, does not follow symlinks, and
+does not fetch or distribute aircraft assets.
+
+```sh
+TailfinMetal --check-cirrus-flight-atlas "$MODEL" "$CIRRUS_TEXTURES"
+TailfinMetal --airframe "$MODEL" --aircraft light --airframe-rig enabled \
+  --airframe-optics experimental --renderer experimental-hdr \
+  --cirrus-flight-atlas "$CIRRUS_TEXTURES" --world-surface "$WORLD"
+```
+
+This is an explicit direct-flight option for the existing compatible
+original stock GLB, not an automatic fleet or export default. It reuses the
+native fuselage normal/ARM and wet clearcoat path, the quilt/stitch cockpit
+UV window and propeller alpha. RGB/prop paint is sRGB; normals and packed
+roughness/metalness/AO are linear, with shared ARM storage. Textures use
+the source clamp, trilinear mip and 8× anisotropy policy with no UV flip.
+The seven full-resolution textures use about 261 MiB of GPU storage in
+RGBA8 plus mip levels before other assets, driver and staging overhead.
+This adds the stock body texture, not the browser's separately generated
+paint recipe in live flight. Draft painting remains in the Hangar.
+
+`node native/scripts/cirrus-flight-atlas.mjs "$MODEL" "$CIRRUS_TEXTURES" "$A350"`
+runs the source binding oracle against existing private models. Actual
+WebP upload, alpha appearance, texture orientation and render performance
+still require an Apple run.

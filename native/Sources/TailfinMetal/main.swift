@@ -279,6 +279,46 @@ if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-live-finish
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-cirrus-flight-atlas" {
+    struct Slot:Encodable {
+        let surface,start,count:Int
+        let part:CirrusFlightAtlas.Part
+        let color,normal,arm,ao:CirrusFlightAtlas.Role?
+        let sampler:[Int]
+        let factors:[Float]?
+    }
+    struct Report:Encodable {
+        let modelSHA256:String
+        let materials:[Slot]
+        let vertices:Int
+        let originalGeometry:Bool
+        let rendered=false
+    }
+    do {
+        let a=CommandLine.arguments
+        guard a.count==4 else {throw AirframeMesh.Issue.format}
+        let atlas=try CirrusFlightAtlas(directory:URL(fileURLWithPath:a[3],isDirectory:true))
+        let bytes=try HangarFinishes.read(URL(fileURLWithPath:a[2]),cap:32*1024*1024)
+        let model=try atlas.prepare(bytes),stock=try AirframeMesh(data:bytes,optics:true)
+        let same=model.vertices.count==stock.vertices.count && model.surfaces.count==stock.surfaces.count &&
+            zip(model.vertices,stock.vertices).allSatisfy {a,b in a.position==b.position && a.normal==b.normal} &&
+            zip(model.surfaces,stock.surfaces).allSatisfy {a,b in a.start==b.start && a.count==b.count &&
+                a.optics.prop==b.optics.prop && a.optics.canopy==b.optics.canopy &&
+                a.optics.pfd==b.optics.pfd && a.optics.mfd==b.optics.mfd}
+        guard same else {throw AirframeMesh.Issue.geometry}
+        func role(_ index:Int?)->CirrusFlightAtlas.Role? {index.flatMap {model.paints[$0].authored}}
+        let rows=model.cirrusAtlasSurfaces.keys.sorted().map { i in
+            let s=model.surfaces[i],maps=s.maps,sm=model.paints[s.paint!].sampler
+            return Slot(surface:i,start:s.start,count:s.count,part:model.cirrusAtlasSurfaces[i]!,
+                color:role(s.paint),normal:role(maps?.normal),arm:role(maps?.arm),ao:role(maps?.ao),
+                sampler:[sm.mag,sm.min,sm.wrapS,sm.wrapT],
+                factors:maps.map {[$0.scale,$0.strength,$0.roughness,$0.metalness]})
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Report(modelSHA256:model.sourceSHA256,materials:rows,vertices:model.vertices.count,originalGeometry:same)))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-hangar-cirrus-draft" {
     struct CirrusDraft: Encodable {
         let modelSHA256,atlasSHA256: String
@@ -2067,12 +2107,18 @@ private enum Scene {
         }
         #endif
         if(optics.slots.w<.5f) return half4(half3(color.rgb*light+emissive+color.rgb*cabin),half(alpha));
-        const float3 geometric=sided;
-        #ifdef TAILFIN_AIRCRAFT_IBL
         const float vb=1.f-s.uv.y;
         const bool validUV=all(s.uv>=0.f) && all(s.uv<=1.f);
         const bool quilt=s.uv.x<.5f && vb<.5f;
         const bool stitch=s.uv.x>=.5f && vb>=.43f && vb<.5f;
+        // A warming/missing cube does not authorize stretching the cockpit
+        // atlas on the procedural remainder of a seat, hull or trim surface.
+        if(optics.trim.x>.5f && optics.env.x<.5f) {
+            const float3 base=validUV && (quilt || stitch) ? texel.rgb : s.color.rgb;
+            return half4(half3(base*(light+cabin)+emissive),half(alpha));
+        }
+        const float3 geometric=sided;
+        #ifdef TAILFIN_AIRCRAFT_IBL
         if(optics.env.x>.5f && optics.trim.x>.5f && validUV && (quilt || stitch)) {
             const float3 n=airframeSurfaceNormal(s.viewRay,s.uv,geometric,normalMap.sample(normalSampler,s.uv).rgb,.35f);
             const float3 v=normalize(-s.viewRay),base=texel.rgb;
@@ -2971,6 +3017,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             rigStatus="\nControl rig: \(coverage.bound.count) bound, \(coverage.absent.count) missing"
         }
         if let aircraft,aircraft.appliedFinishAccents>0 {rigStatus+="\nLivery: \(aircraft.appliedFinishAccents) named paint accents · local skin unchanged"}
+        if let aircraft,!aircraft.cirrusAtlasSurfaces.isEmpty {rigStatus+="\nCirrus source atlas: seven local originals"}
         framebufferOnly=(album==nil)
         self.cityReflections=cityReflections
         if cityShadows {cityShadow=try CityShadowMetal(gpu)}
@@ -4924,6 +4971,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var airframeURL:URL?,finishURL:URL?,airbusPlate:URL?
             var paintDirectory:URL?,airlinerPaint:LocalAirlinerPaint?
+            var cirrusAtlasDirectory:URL?
             var flybyShareBase:String?
             var hangarURL:URL?,hangarState:URL?,hangarChoice:LocalHangar.Choice?
             var profile: FlightAirframe?
@@ -5074,6 +5122,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     paintDirectory=url
                 case "--aircraft-finish" where finishURL == nil:
                     finishURL=url
+                case "--cirrus-flight-atlas" where cirrusAtlasDirectory == nil:
+                    cirrusAtlasDirectory=url
                 case "--a350-plate" where airbusPlate == nil:
                     airbusPlate=url
                 case "--airframe" where airframeURL == nil:
@@ -5266,7 +5316,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 originalClouds=true
             }
             let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory,internetRadio:internetRadio) : nil
-            if let paintDirectory,let airframeURL {
+            if let cirrusAtlasDirectory {
+                guard let airframeURL,profile != .heavy,materialOptics,controlRig,renderingRequested==true,
+                      finishURL==nil,paintDirectory==nil,hangarURL==nil,hubRoot==nil
+                else {throw NSError(domain:"--cirrus-flight-atlas requires a direct local SR22T, HDR, experimental optics and rig.",code:3)}
+                let authored=try CirrusFlightAtlas(directory:cirrusAtlasDirectory)
+                aircraft=try authored.prepare(HangarFinishes.read(airframeURL,cap:32*1024*1024))
+                profile = .light
+            } else if let paintDirectory,let airframeURL {
                 guard profile == .heavy else {throw AirframeLiveFinish.Issue.material}
                 let painted=try LocalAirlinerPaint.load(paintDirectory,file:airframeURL)
                 aircraft=painted.0;airlinerPaint=painted.1

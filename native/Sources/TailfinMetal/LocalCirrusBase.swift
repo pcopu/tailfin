@@ -3,7 +3,7 @@ import TailfinCore
 
 enum LocalCirrusBase {
     struct Size:Encodable,Equatable { let width,height:Int }
-    static let originalAtlasSHA256="24d8b513ae57791dad0f3634f1c38e100cd09005c9771e0ab8e3e4665a4f3a9e"
+    static var originalAtlasSHA256:String {CirrusFlightAtlas.Role.fuselageColor.sha256}
     struct InspectionAtlas:Sendable {
         let bytes:Data
         fileprivate init(_ bytes:Data) {self.bytes=bytes}

@@ -228,3 +228,13 @@ paint on deflected control surfaces in their original hangar rest
 pose, and unchanged wheel-spat shape/color. Verify the exact same
 stock and prepared aircraft after closing. Atlas/paint admission or
 the CPU projection oracle does not certify these rendered pixels.
+
+For the original Cirrus flight textures, use direct HDR flight with
+`--cirrus-flight-atlas` and the seven authorized local source files.
+Compare cabin and exterior in actual Metal: color and linear maps should
+not be cross-interpreted, propeller WebP must retain alpha at several RPMs,
+and cockpit texture must stay in its quilt/stitch UV bands while the
+environment cube warms. Compare dry vs wet surfaces and instrument
+lighting. Observe the peak native allocation while all seven mip chains
+are resident. The portable atlas receipt verifies bytes and bind slots, not
+ImageIO decoding or GPU appearance.

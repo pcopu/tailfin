@@ -20,6 +20,10 @@ public struct AirframeMesh: Sendable {
         public let bytes:Data
         public let mime:String
         public let sampler:Sampler
+        public let authored:CirrusFlightAtlas.Role?
+        init(bytes:Data,mime:String,sampler:Sampler,authored:CirrusFlightAtlas.Role?=nil) {
+            (self.bytes,self.mime,self.sampler,self.authored)=(bytes,mime,sampler,authored)
+        }
     }
     public struct Surface:Sendable {
         public let start,count:Int
@@ -68,6 +72,7 @@ public struct AirframeMesh: Sendable {
     /// Unbaked UV0 maps admitted for explicit native painting only.
     public let airlinerMaps:[Int:String]
     public let cirrusInspection:CirrusInspectionPaint?
+    public let cirrusAtlasSurfaces:[Int:CirrusFlightAtlas.Part]
     public let surfaces:[Surface]
     public let clips:[Clip]
     public let pilotEye:SIMD3<Double>?
@@ -228,7 +233,7 @@ public struct AirframeMesh: Sendable {
         return try AirframeMesh(data:bytes,finish:finish,optics:optics,paintAirliner:paintAirliner)
     }
 
-    public init(data: Data,finish:AircraftFinish?=nil,optics:Bool=false,paintAirliner:Bool=false,inspectCirrus:Bool=false) throws {
+    public init(data: Data,finish:AircraftFinish?=nil,optics:Bool=false,paintAirliner:Bool=false,inspectCirrus:Bool=false,cirrusAtlas:CirrusFlightAtlas?=nil) throws {
         guard data.count >= 28, data.count <= 32*1024*1024 else { throw Issue.limits }
         sourceSHA256=LocalDigest.sha256(data)
         let data=Array(data)
@@ -278,7 +283,11 @@ public struct AirframeMesh: Sendable {
         if paintAirliner,(!optics || finish?.paintAirframe != .heavy || sealedPaint != nil) {
             throw AirframeLiveFinish.Issue.material
         }
-        var paints=[Paint](),surfaces=[Surface](),paintIndices=[Int:Int](),paintBytes=0,finishAccents=0
+        if cirrusAtlas != nil,(!optics || paintAirliner || inspectCirrus || finish != nil || sealedPaint != nil) {
+            throw AirframeLiveFinish.Issue.material
+        }
+        var paints=cirrusAtlas?.paints ?? [],surfaces=[Surface](),paintIndices=[Int:Int](),paintBytes=0,finishAccents=0
+        var authoredSurfaces=[Int:CirrusFlightAtlas.Part]()
         func texture(_ id:Int)throws -> Int {
             if let cached=paintIndices[id] {return cached}
             guard paints.count<16 else {throw Issue.limits}
@@ -349,10 +358,15 @@ public struct AirframeMesh: Sendable {
                     guard factor.count==4,factor.allSatisfy({(0...1).contains($0)}) else {throw Issue.geometry}
                     let color:SIMD4<Float>
                     let liveMap=paintAirliner && namedMaps.contains(material?.name ?? "")
-                    let cirrusPaint=inspectCirrus && material?.name=="Mat_FuselagePaint"
+                    let partName=material?.name
+                    let cockpitRole=optics ? AircraftCockpitRole.resolve(material:partName,node:node.name,
+                        parent:ancestors.last.flatMap({d.nodes[$0].name})) : nil
+                    let prop=optics ? AirframeOptics.prop(node:node.name,material:partName) : .none
+                    let authored=cirrusAtlas == nil ? nil : CirrusFlightAtlas.Part.resolve(material:partName,prop:prop,cabin:cockpitRole)
+                    let cirrusPaint=inspectCirrus && partName=="Mat_FuselagePaint"
                     let cirrusWing=cirrusPaint &&
                         (node.name=="Fuselage_Body" || ancestors.contains(where:{d.nodes[$0].name=="Fuselage_Body"}))
-                    if liveMap || cirrusPaint {
+                    if liveMap || cirrusPaint || authored == .fuselage {
                         // The source bindPaint replaces the material factor with white.
                         color=SIMD4(repeating:1)
                     } else if let tint=finish?.accent(material?.name) {
@@ -363,7 +377,7 @@ public struct AirframeMesh: Sendable {
                     let airbusGroup=optics && groups.count==1 ? (groups.contains("FlightDeck") ? 2:1):0
                     let airbusSpecial=AirframeOptics.airbusSpecial(material?.name,group:airbusGroup)
                     let alpha=material?.alphaMode ?? "OPAQUE"
-                    let prop=optics ? AirframeOptics.prop(node:node.name,material:material?.name) : .none
+
                     let lamp=optics ? AirframeOptics.lamp(node:node.name,material:material?.name) : .none
                     let canopy=optics && AirframeOptics.canopy(node:node.name,material:material?.name)
                     let pfd=optics && (node.name=="MFD_PFD_Screen" || material?.name=="Mat_CockpitScreenPFD")
@@ -380,7 +394,7 @@ public struct AirframeMesh: Sendable {
                     guard alpha=="OPAQUE" || alpha=="MASK" || decal || (alpha=="BLEND" && (prop != .none || canopy || airbusBlend)),cutoff.map({(0...1).contains($0)}) ?? true
                     else {throw Issue.geometry}
                     var uv:Slice?,imageIndex:Int?,emissionIndex:Int?
-                    if let info=material?.pbrMetallicRoughness?.baseColorTexture {
+                    if authored==nil,let info=material?.pbrMetallicRoughness?.baseColorTexture {
                         guard (info.texCoord ?? 0)==0,info.extensions?.isEmpty != false,
                               let index=part.attributes["TEXCOORD_0"] else {throw Issue.geometry}
                         let t=try at(d.accessors,index)
@@ -394,7 +408,7 @@ public struct AirframeMesh: Sendable {
                               part.attributes["TEXCOORD_0"] != nil,count>0,dynamicMaps.count<256 else {throw AirframeLiveFinish.Issue.material}
                         dynamicMaps[surfaces.count]=name
                     }
-                    if (liveMap || cirrusPaint || pfd || mfd || readout || panes || airbusSpecial == .plate),uv==nil,let index=part.attributes["TEXCOORD_0"] {
+                    if (liveMap || cirrusPaint || authored != nil || pfd || mfd || readout || panes || airbusSpecial == .plate),uv==nil,let index=part.attributes["TEXCOORD_0"] {
                         let t=try at(d.accessors,index)
                         let slice=try access(index,type:"VEC2",dimensions:2,kinds:[5121,5123,5126],normalized:t.componentType != 5126)
                         guard slice.count==positions.count else {throw Issue.geometry}
@@ -420,7 +434,7 @@ public struct AirframeMesh: Sendable {
                             baseIntensity:strength,emissionMap:emissionIndex,canopy:canopy,backlight:material?.name=="Mat_CockpitBacklight",pfd:pfd && uv != nil,mfd:mfd && uv != nil,airbusReadout:readout && uv != nil,airbusPanes:panes && uv != nil)
                     }
                     var maps:AirframeOptics.SurfaceMaps?
-                    if optics && !canopy && (material?.normalTexture != nil || material?.occlusionTexture != nil ||
+                    if authored==nil && optics && !canopy && (material?.normalTexture != nil || material?.occlusionTexture != nil ||
                                                     material?.pbrMetallicRoughness?.metallicRoughnessTexture != nil) {
                         func admitted(_ textureID:Int,_ coordinate:Int?,_ extensions:[String:Document.Ignored]?) throws -> Int {
                             guard (coordinate ?? 0)==0, extensions?.isEmpty != false,
@@ -443,9 +457,14 @@ public struct AirframeMesh: Sendable {
                             metalness:material?.pbrMetallicRoughness?.metallicFactor ?? 1,
                             cirrusFuselage:material?.name=="Mat_FuselagePaint")
                     }
+                    if let authored {
+                        guard uv != nil,!decal,!canopy,count>0 else {throw AirframeLiveFinish.Issue.material}
+                        imageIndex=authored.color.index
+                        maps=try authored.maps()
+                        authoredSurfaces[surfaces.count]=authored
+                    }
                     let cockpit:CockpitSurface?
-                    if optics,let role=AircraftCockpitRole.resolve(material:material?.name,node:node.name,
-                            parent:ancestors.last.flatMap({d.nodes[$0].name})) {
+                    if let role=cockpitRole {
                         var metric=SIMD3<Double>.one
                         for t in chain {
                             if let basis=t.basis {
@@ -461,9 +480,9 @@ public struct AirframeMesh: Sendable {
                             return images[index].name==role
                         }
                         let arm=material?.pbrMetallicRoughness?.metallicRoughnessTexture?.index
-                        let atlas=role.canUseAtlas && maps != nil && arm==material?.occlusionTexture?.index
+                        let atlas=authored == .cockpit || (role.canUseAtlas && maps != nil && arm==material?.occlusionTexture?.index
                             && named(material?.pbrMetallicRoughness?.baseColorTexture?.index,"cockpit_color")
-                            && named(material?.normalTexture?.index,"cockpit_normal") && named(arm,"cockpit_arm")
+                            && named(material?.normalTexture?.index,"cockpit_normal") && named(arm,"cockpit_arm"))
                         cockpit=CockpitSurface(role:role,metricScale:SIMD3<Float>(metric),atlas:atlas,
                                                vertexAO:part.attributes["COLOR_0"] != nil)
                     } else {cockpit=nil}
@@ -570,6 +589,10 @@ public struct AirframeMesh: Sendable {
                 decals:[.init(service:.github,vertices:github),.init(service:.x,vertices:xDecal)],
                 rewrittenOccurrences:cirrusSpats)
         } else {cirrusInspection=nil}
+        if cirrusAtlas != nil,Set(authoredSurfaces.values) != Set(CirrusFlightAtlas.Part.allCases) {
+            throw AirframeLiveFinish.Issue.material
+        }
+        cirrusAtlasSurfaces=authoredSurfaces
         self.airlinerMaps=dynamicMaps
         let identity=try Transform(Document.Node(name:nil,extras:nil,mesh:nil,children:nil,translation:nil,rotation:nil,scale:nil,matrix:nil,skin:nil))
         var parsed=[Clip](),known=Set<String>(),totalKeys=0
