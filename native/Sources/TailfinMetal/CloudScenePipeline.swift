@@ -69,6 +69,17 @@ import TailfinCore
         history.reset();clouds.resetHistory();previousWind=nil
     }
 
+    /// At this accepted frame boundary the weather offset also moved by
+    /// the chart translation. Re-express the previous camera and prior
+    /// wind offset together so the next resolve sees only real advection.
+    func rebaseTranslatedHistory(_ shift:TerrainOriginRebase,resetPending:Bool)->Bool {
+        guard canEncode,let wind=LiveCloudHistoryConditions.translatedWind(previousWind,shift:shift.origin,
+                 scale:shift.scale,resetPending:resetPending) else {return false}
+        history.rebase(x:shift.origin.x,z:shift.origin.y)
+        previousWind=wind
+        return true
+    }
+
     /// The caller supplies a native scene pass that uses rgba16Float and
     /// depth32Float, writes reverse depth, and does NOT composite clouds itself.
     /// No partial command may be committed if encoding throws.

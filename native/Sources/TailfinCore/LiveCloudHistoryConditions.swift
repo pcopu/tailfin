@@ -36,6 +36,17 @@ public struct LiveCloudHistoryConditions: Sendable {
         return Change(sun:sun,discrete:discrete)
     }
 
+    /// The original source rebases a translated history camera. A
+    /// Mercator scale change can alter apparent rotation and depth, so do
+    /// not claim that its old camera/depth has a pure translation witness.
+    public static func translatedWind(_ previous:SIMD2<Double>?,shift:SIMD2<Double>,scale:Double,
+                                      resetPending:Bool)->SIMD2<Double>? {
+        guard !resetPending,abs(scale-1)<1e-10,shift.x.isFinite,shift.y.isFinite,
+              let previous,previous.x.isFinite,previous.y.isFinite else {return nil}
+        let shifted=previous+shift
+        return shifted.x.isFinite && shifted.y.isFinite ? shifted:nil
+    }
+
     public static func admits(hdr:Bool,sourceClouds:Bool,interactive:Bool)->Bool {
         hdr && sourceClouds && interactive
     }

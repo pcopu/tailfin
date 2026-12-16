@@ -4481,7 +4481,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 surveySubject=surveySubject.map {.init(point:shift.point($0.point),elevation:$0.elevation,fov:$0.fov)}
                 cloudOrigin+=shift.origin;thunder.shiftOrigin(shift);precipitation.shiftOrigin(shift.origin)
                 if let center=lightningCell?.center {lightningCell?.center=shift.translated(center)}
-                invalidateLayerHistory=true
+                if !sourceCloudHistory || hdr?.rebaseTranslatedHistory(shift,resetPending:invalidateLayerHistory) != true {
+                    invalidateLayerHistory=true
+                }
                 worldStatus="\nWorld: paired terrain origin rebased"
             } catch {worldStatus="\nWorld: paired origin held · retaining current terrain"}
             return

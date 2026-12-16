@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
+import {stripTypeScriptTypes} from 'node:module';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -22,6 +23,17 @@ const original=new Function('old','key',`
  `+source.slice(start,end)+`
  return [resets-(discreteJump?1:0)>0,discreteJump,resets>0];
 `);
+const cut=source.slice(source.indexOf('  const shiftOrigin ='),source.indexOf('  const resetWeatherOrigin ='));
+const applyMovement=new Function('uniforms','moveWeatherFrame','precipitation','lightning','cloudHistory',
+ stripTypeScriptTypes(cut,{mode:'strip'})+'\nreturn shiftOrigin;');
+const calls=[],uniforms={uWindOffset:{value:{x:0,y:0}},uLightningPos:{value:{x:7,z:9}}};
+const move=applyMovement(uniforms,(axis,x,z)=>{axis.x+=x;axis.y+=z;calls.push('offset');},
+ {shiftOrigin:()=>calls.push('particles')},{shift:()=>calls.push('flash')},
+ {rebase:()=>calls.push('history'),reset:()=>{throw Error('original reset unexpectedly');}});
+move(32000,-16);
+assert.deepEqual(calls,['offset','particles','flash','history']);
+assert.deepEqual(uniforms.uWindOffset.value,{x:32000,y:-16});
+assert.deepEqual(uniforms.uLightningPos.value,{x:-31993,z:25});
 const tmp=mkdtempSync(join(tmpdir(),'tailfin-original-live-history-'));
 try{
  const sample=join(tmp,'main.swift'),app=join(tmp,'check');
@@ -55,6 +67,31 @@ precondition(key.accept(impossible)==nil)
 for h in [false,true] {for c in [false,true] {for i in [false,true] {
   precondition(LiveCloudHistoryConditions.admits(hdr:h,sourceClouds:c,interactive:i)==(h && c && i))
 }}}
+let projection=CloudHistory.Transform(SIMD4(1.24,0,0,0),SIMD4(0,0.95,0,0),
+    SIMD4(0,0,1,1),SIMD4(0,0.5,0.08,0))
+var carried=0
+for x in [-96000.0,-30001,0,30001,96000] {for z in [-96000.0,-30001,0,30001,96000] {
+    let shift=SIMD2(x,z), from=SIMD3(17.25,6281.0,-511.25)
+    let rotation=SIMD4<Double>(0,0,0,1),wind=SIMD2(-6753.5,18441.625)
+    let actualAdvection=SIMD2(2.0,-1.4)
+    let rebased=LiveCloudHistoryConditions.translatedWind(wind,shift:shift,scale:1,resetPending:false)!
+    let newOffset=wind+shift+actualAdvection
+    var history=CloudHistory()
+    let prior=history.begin(position:from,rotation:rotation,viewProjection:projection)
+    history.rebase(x:x,z:z)
+    history.advect(x:newOffset.x-rebased.x,z:newOffset.y-rebased.y)
+    let local=from-SIMD3(x,0,z)
+    let next=history.begin(position:local,rotation:rotation,viewProjection:.identity)
+    let a=projection.map(SIMD4(from.x,from.y,from.z,1))
+    let b=next.previous.map(SIMD4(local.x,local.y,local.z,1))
+    precondition(next.valid && next.sample==prior.sample+1 && next.motion==0)
+    precondition((0..<4).allSatisfy {abs(a[$0]-b[$0])<1e-10})
+    precondition(abs(next.wind.x-actualAdvection.x)<1e-10 && abs(next.wind.y-actualAdvection.y)<1e-10)
+    precondition(LiveCloudHistoryConditions.translatedWind(wind,shift:shift,scale:1.001,resetPending:false)==nil)
+    precondition(LiveCloudHistoryConditions.translatedWind(wind,shift:shift,scale:1,resetPending:true)==nil)
+    carried+=1
+}}
+precondition(carried==25 && LiveCloudHistoryConditions.translatedWind(nil,shift:.zero,scale:1,resetPending:false)==nil)
 FileHandle.standardOutput.write(try JSONEncoder().encode(output))
 `);
  const core=join(root,'native/Sources/TailfinCore');
@@ -91,5 +128,5 @@ FileHandle.standardOutput.write(try JSONEncoder().encode(output))
    if(want[2])changes++;
  }
  assert(changes>1000);
- console.log(`${cases.length} original paired history condition changes (${changes} reset), aligned weather/camera/wind and two wraps; no GPU.`);
+ console.log(`${cases.length} original paired history condition changes (${changes} reset), aligned weather/camera/wind, two wraps and 25 original translated-history matrix controls; no GPU.`);
 }finally{rmSync(tmp,{force:true,recursive:true});}

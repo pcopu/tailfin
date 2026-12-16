@@ -642,3 +642,14 @@ pinned original condition expressions and native Swift with threshold,
 mode, day/night and invalid-input control sequences. It proves the
 history and pending-wind decision, not the visible quality of subsequent
 physical Metal frames.
+
+With `--cloud-history original-browser` and the existing
+`--world-rebase experimental`, a proven pure paired chart **translation**
+now carries the previous cloud projection and wind offset together,
+as the source rebase does. A real wind step still advects only once.
+A latitude-dependent scale change, missing history, busy encoder or
+pending discrete invalidation continues to take the old complete reset.
+This is intentional: a scaled camera/depth transform is not the
+original's translation. The independent control executes the pinned
+rebase sequence and compares the prior scene point, retained temporal
+sample and true wind after 25 different signed translations.
