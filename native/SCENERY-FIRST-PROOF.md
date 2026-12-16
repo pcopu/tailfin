@@ -302,6 +302,52 @@ both label records are locked. Unknown pixels are not mismatches or
 matches. The Golden reference itself visibly ends at the finite terrain
 extent; passing a local control would not prove original world coverage.
 
+### M2 held-view control observations
+
+The first staging run compiled the release but the capture operator
+mistook a receipt filename for a shot name. No scene was drawn. The
+corrected operator reverified the untouched tree, all three release
+products, toolchain, original failure record and input files before
+using that **same binary** in a fresh output directory. All five
+shutters then passed independent physical build, same-drawable, PNG,
+exposure and camera checks. The verified original sessions and masks are
+the ones sealed above.
+
+| Held camera and arm | Admitted common sample | Mean linear RGB error | p95 |
+|---|---:|---:|---:|
+| Ridge daylight | 129,672 land | 0.02590801 | 0.07574110 |
+| Ridge + aerial + elevated land light | same | 0.00005865 | 0 |
+| Ridge daylight | 4,756 water | 0.02453819 | 0.03475125 |
+| Ridge + aerial + elevated land light | same | 0.01997157 | 0.03293713 |
+| Golden daylight | 26,312 water | 0.01802138 | 0.04813201 |
+| Golden + aerial | same | 0.01597654 | 0.05602774 |
+| Upward daylight | 26,136 clear sky | 0.00004123 | 0 |
+
+The ridge light adjustment transfers to the labeled hills (99.77%
+lower mean error) but leaves a visible strip at the water and reduces
+the held water error only 18.61%. On Golden water, aerial perspective
+alone lowers the mean 11.35% but **raises p95 16.4%**. Golden land
+interior rectangles do not overlap between observers. Of the two
+lower shots, only 1,579,943 and 965,479 geometry centers respectively
+survive the common-support test, and neither lower sky is geometrically
+certified. The substantial Golden cloud bank is a visual comparison,
+not a cloud-class score. All 2,600,000 upward rays exclude terrain;
+only 26,136 pixels have joint clear-sky labels and none has a joint
+cloud label. Neither missing labels nor p95 of zero means identical
+screens. The finite cutoff and missing global provider data persist.
+The next experiment repeats the exact lit ridge and aerial Golden
+controls before applying the identical receiver to each.
+
+Evidence pins (SHA-256; `1e0f4c3`, M2, 2000 × 1300, same camera position,
+sun, exposure and local pair per shot):
+
+- Release binary: `389dd8be4d9e4c054d465c4023a92c76f3a9c768008bf50321f55ed6d0343a1b`.
+- Initial preflight record: `46d0df895bbda207243bf5e3733246aafb6ae541a5564b9aafafc6670d123fcc`.
+- Native archive: `2fd7cd37d416f586c3861eba4f757ad21f3d9aae14310b7f070b42084ce387a2`.
+- Lit ridge PNG: `f1caa701a0e922cc29184699f48076a97ae8e94e5dbc12f7e77e71b7723569bf`.
+- Golden aerial PNG: `6d99633a98450d2d54c0f1aec745802fbcecfb4669260252f01ee61867ac9db1`.
+- Upward PNG: `ce861af71eb0c7dbd1aa257977ef6435292fd21b6b862e5d63f95ffbe9b072e1`.
+
 ### Carry the receiver to the held geography, not the product
 
 Use the same source math on the **same** 257² mesh under the two other
