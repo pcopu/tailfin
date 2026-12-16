@@ -58,10 +58,10 @@ public enum AircraftEnvironment {
         public let sky:SkyRadiance.Input
         public let ground:SIMD3<Double>
         public init(weather:Weather,enabled:Bool,effects:Bool,cockpit:Bool,coverage:Double,camera:SIMD3<Double>,
-                    elevation:Double,azimuth:Double,elapsed:Double,wind:SIMD2<Double>) {
+                    elevation:Double,azimuth:Double,elapsed:Double,wind:SIMD2<Double>,styleOverride:WeatherStyle?=nil) {
             let env=FlightAtmosphere(weather:weather,cloudsVisible:enabled,weatherEffects:effects,cockpit:cockpit,
-                                     rawCoverage:coverage,altitude:camera.y,sunElevation:elevation)
-            let p=env.palette,s=weather.style
+                                     rawCoverage:coverage,altitude:camera.y,sunElevation:elevation,styleOverride:styleOverride)
+            let p=env.palette,s=styleOverride ?? weather.style
             ground=p.ground
             sky=SkyRadiance.Input(camera:camera,sun:Daylight.direction(for:SIMD2(elevation,azimuth)),sunColor:p.sun,
                 zenith:p.zenith,mid:p.mid,horizon:p.horizon,warm:p.warm,cloudTop:p.cloudTop,cloudBase:p.cloudBase,

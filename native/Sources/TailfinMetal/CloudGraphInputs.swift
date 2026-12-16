@@ -15,6 +15,8 @@ extension CloudRenderGraph {
         var wind:SIMD2<Double>
         var flashPosition,flashAxis,portPosition,starboardPosition:SIMD3<Double>
         var lightning,strobe,wingLights:Double
+        var styleOverride:WeatherStyle?=nil
+        var style:WeatherStyle {styleOverride ?? weather.style}
     }
 
     static func uniforms(camera:NativeCloudCamera,conditions:Conditions,
@@ -23,10 +25,10 @@ extension CloudRenderGraph {
         func transform(_ t:CloudHistory.Transform)->simd_float4x4 {
             simd_float4x4(columns:(SIMD4<Float>(t.c0),SIMD4<Float>(t.c1),SIMD4<Float>(t.c2),SIMD4<Float>(t.c3)))
         }
-        let c=conditions,s=c.weather.style
+        let c=conditions,s=c.style
         let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
-                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x)
+                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x,styleOverride:c.styleOverride)
         let p=env.palette,sun=Daylight.direction(for:solar),inv=transform(camera.inverseProjection),world=transform(camera.world)
         let raw=Raw(camera:vec(camera.eye),rawSetup:.zero,
             weather:SIMD4(Float(s.cloudBase),Float(s.cloudTop),Float(c.wind.x),Float(c.wind.y)),

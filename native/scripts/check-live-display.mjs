@@ -54,7 +54,7 @@ for(let lane=0;lane<64;lane++){
 const core=readFileSync('native/Sources/TailfinCore/AircraftEnvironment.swift','utf8');
 const filter=core.slice(core.indexOf('    public struct LocalCloud:Sendable {'),core.indexOf('    public static func lightDirection'));
 const integration=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
-assert.match(integration,/liveCameraCloud\(eye:SIMD3<Double>\(eye\),dt:dt,cockpit:cockpit,solar:solarAngles.x\)[^]*?hdrPolicy.begin\(\)/);
+assert.match(integration,/liveCameraCloud\(eye:SIMD3<Double>\(eye\),dt:dt,cockpit:cockpit,solar:solarAngles.x(?:,style:style)?\)[^]*?hdrPolicy.begin\(\)/);
 assert.match(integration,/field\.flightDensity\(at:eye\+SIMD3\(offset.x,0,offset.y\)/);
 assert.match(integration,/else \{displayLocalCloud=liveCameraDensity\}/);
 assert.match(integration,/displayStatus=liveSourceDisplay/);

@@ -14,6 +14,27 @@ public struct WeatherStyle: Sendable {
         (aerialExtinction,rainIntensity,rainWetness,windX,windZ) = (x[10],x[11],x[12],x[13],x[14])
         (heroClearance,sunIntensityScale,hemiIntensityScale,imcCoreStrength) = (x[15],x[16],x[17],x[18])
     }
+    public func withCloudTop(_ top:Double)->Self {
+        .init([cloudBase,top,coverageBias,coverageScale,densityMultiplier,extinctionSigma,overcastMix,
+               stormDarkening,sunVisibility,cirrusStrength,aerialExtinction,rainIntensity,rainWetness,
+               windX,windZ,heroClearance,sunIntensityScale,hemiIntensityScale,imcCoreStrength])
+    }
+}
+
+/// The pinned original snaps all optical style fields on a preset change,
+/// then animates the only moving target: Golden Cumulus at high coverage.
+public struct LiveCloudTurrets: Sendable {
+    private var preset:Weather?,top=0.0
+    public init() {}
+    public mutating func advance(weather:Weather,rawCoverage:Double,seconds:Double)->WeatherStyle {
+        let base=weather.style
+        if preset != weather {preset=weather;top=base.cloudTop}
+        let amount=rawCoverage.isFinite ? max(0,min(1,(rawCoverage-0.72)/(0.95-0.72))):0
+        let t=seconds.isFinite ? max(0,min(0.1,seconds)):0
+        let lift=weather == .goldenCumulus ? amount*amount*(3-2*amount)*3000:0
+        top+=(base.cloudTop+lift-top)*(1-exp(-3.4*t))
+        return base.withCloudTop(top)
+    }
 }
 
 extension Weather {

@@ -79,10 +79,10 @@ import TailfinCore
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
         else {return nil}
         let buffer=try targets.match(width:size.x,height:size.y,pixelBudget:quality.budget.pixels)
-        let c=conditions,s=c.weather.style
+        let c=conditions,s=c.style
         let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
-                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x)
+                                 cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x,styleOverride:c.styleOverride)
         let displayExposure=displayLocalCloud.flatMap {
             targets.transform.exposure(sunElevation:solar.x,cameraInCloud:$0,skyCover:env.skyCover,cockpit:c.cockpit)
         }

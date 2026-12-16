@@ -250,3 +250,21 @@ original color/bloom as active without a valid HDR submission.
 filter and exposure rules over live weather sequences and launch choices.
 The existing display and bloom arithmetic checks remain independent; none
 is an Apple runtime, moving-original image, or complete atmosphere match.
+
+### Golden Cumulus at high coverage in live local HDR
+
+For an independent original-shape comparison, add
+`--cloud-turrets original-browser` to the HDR local world/original cloud
+field/geographic weather setup above. The pinned original keeps the 8,400 m
+preset height below raw coverage 0.72, smoothly adds up to 3,000 m by 0.95,
+and approaches the changed height at 3.4/s with its 0.1-second tick cap.
+Weather presets still snap the source style on changes; normal ticks and
+the same six settlement ticks update the actual cloud volume and camera
+density with a shared top. Height changes use the existing cumulative
+105 m cache threshold, not an unconditional rebuild every frame.
+
+The option leaves baseline and frozen takes untouched and does not change
+coverage, terrain, or provider data. `node native/scripts/check-cloud-turrets.mjs`
+compares the complete native column's changing and unchanged fields with
+the original TypeScript routine. No Apple runtime or temporal pixel match
+has been verified at this checkpoint.

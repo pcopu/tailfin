@@ -7,8 +7,8 @@ public struct FlightAtmosphere:Sendable {
     public let palette:SkyLighting
 
     public init(weather:Weather,cloudsVisible:Bool,weatherEffects:Bool,cockpit:Bool,rawCoverage:Double,
-                altitude:Double,sunElevation:Double) {
-        let s=weather.style, h=max(0,altitude)
+                altitude:Double,sunElevation:Double,styleOverride:WeatherStyle?=nil) {
+        let s=styleOverride ?? weather.style, h=max(0,altitude)
         var layers=FlightLayers()
         layers.clouds=cloudsVisible;layers.weatherEffects=weatherEffects
         let plan=layers.plan(weather:weather,coverage:rawCoverage,reduceFlashes:false,rain:s.rainIntensity)
