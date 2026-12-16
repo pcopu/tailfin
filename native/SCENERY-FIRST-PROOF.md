@@ -461,3 +461,26 @@ keeps all other selections and files intact, and refuses misplaced, combined,
 linked and modified inputs. Real same-binary M2 images with this attachment
 are still needed. The old outer geometry proof does not prove these sharper
 photos.
+
+### Measured inlet shoreline trust
+
+The separate, opt-in `--shore-survey-trust original-browser` arm requires
+`--terrain-shore-mask "$PRIVATE_SHORE"` and the fixed `inlet-shore` shot,
+with no other scenery treatment. For a complete four-tap measured survey
+footprint, its wet/dry coverage replaces rather than adds to the old
+spectral estimate. The original marine/inland weighting and inland slope
+suppression still apply: for a complete dry survey, neither water branch
+is admitted. Missing or partial survey support keeps the old spectral
+estimate. The neighboring default measured-mask arm remains additive.
+
+This uses the already held Sentinel-2 classification, not the stock
+browser’s vector labels, bridges or data sources. Neither the terrain
+extent nor the wave/light code changes. The completed proof reports this
+transform and the exact mask separately from the mask-only control;
+while the original does not ingest this same mask, the paired image
+grader refuses to score the treatment as parity.
+
+`node native/scripts/check-shore-survey.mjs "$APP" "$PLAN" "$WORLD" "$PRIVATE_SHORE"`
+compares the source rule with the independently executed shader arithmetic,
+then checks the exact built native admission and unsupported combinations.
+Same-binary Apple pixels are not yet available.

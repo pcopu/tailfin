@@ -18,6 +18,12 @@ struct PairedShoreRaster:Sendable {
         let imageryChanged=false
         let unknownPolicy="retain-previous-local-coverage-no-new-claim"
     }
+    struct SurveyEvidence:Encodable,Sendable {
+        let transform="original-browser"
+        let scope="finite-known-dry-wet-shore-vote"
+        let unknownPolicy="keep-original-local-response"
+        let maskSHA256=PairedShoreRaster.maskSHA
+    }
     let evidence:Evidence
     private let bytes:Data
 
@@ -76,6 +82,17 @@ struct PairedShoreRaster:Sendable {
             c=mask.read(uint2(lo.x,hi.y)).rg,d=mask.read(hi).rg;
         if(min(min(a.y,b.y),min(c.y,d.y))<.999f) return -1.f;
         return mix(mix(a.x,b.x,f.x),mix(c.x,d.x,f.x),f.y);
+    }
+    """
+    // With full observed trust and no bridge supplied, the original
+    // terrain shader suppresses both spectral sea and inferred lake on dry.
+    static let trustedArithmetic="""
+    #define TAILFIN_SHORE_SURVEY_TRUST 1
+    float2 pairedShoreSurvey(float height,float slopeUp,float spectralSea,float observedWater) {
+        const float marine=max(1.f-smoothstep(9.f,38.f,height),spectralSea);
+        const float sea=observedWater*marine;
+        const float lake=observedWater*(1.f-marine)*smoothstep(.67f,.92f,slopeUp);
+        return float2(clamp(sea+lake,0.f,1.f),lake);
     }
     """
     static let disabled="""
