@@ -4,7 +4,7 @@ import TailfinCore
 
 @MainActor final class VaporMetal {
     private let pipeline:MTLRenderPipelineState,depth:MTLDepthStencilState,particles:MTLBuffer
-    struct Uniforms {var eye,right,up,forward,lens,scroll,velocity,base,top,sun,port,starboard,nearCloud:SIMD4<Float>}
+    struct Uniforms {var eye,right,up,forward,lens,scroll,velocity,base,top,sun,port,starboard,nearCloud,origin:SIMD4<Float>}
     init(gpu:MTLDevice)throws {
         let seeds=(0..<FlightPrecipitation.shreds).map(FlightPrecipitation.shred)
         guard let particles=seeds.withUnsafeBytes({gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)})
@@ -36,7 +36,7 @@ import TailfinCore
     private static let source="""
     #include <metal_stdlib>
     using namespace metal;
-    struct Vapor {float4 eye,right,up,forward,lens,scroll,velocity,base,top,sun,port,starboard,nearCloud;};
+    struct Vapor {float4 eye,right,up,forward,lens,scroll,velocity,base,top,sun,port,starboard,nearCloud,origin;};
     struct Seed {float4 seed,style;};
     struct Wisp {float4 clip [[position]];float2 uv;float dist;float4 seed;float3 world;};
     uint rot(uint x,uint bits) {return (x<<bits)|(x>>(32u-bits));}
@@ -66,7 +66,8 @@ import TailfinCore
         constexpr float2 uv[6]={float2(0,0),float2(1,0),float2(1,1),float2(0,0),float2(1,1),float2(0,1)};
         constexpr float3 box=float3(64,38,72);
         const Seed seed=particles[id];
-        const float3 rel=(fract((seed.seed.xyz*box+u.scroll.xyz*seed.style.y-u.eye.xyz)/box+.5f)-.5f)*box;
+        const float3 origin=float3(u.origin.x,0.f,u.origin.y);
+        const float3 rel=(fract((seed.seed.xyz*box+u.scroll.xyz*seed.style.y-u.eye.xyz-origin)/box+.5f)-.5f)*box;
         const float speed=max(length(u.velocity.xyz),4.f);
         const float3 vel=u.velocity.xyz/speed,toCam=normalize(-rel+float3(.0001f,.0002f,.0001f));
         const float3 side=normalize(cross(vel,toCam)+float3(.0001f,0,.0001f));

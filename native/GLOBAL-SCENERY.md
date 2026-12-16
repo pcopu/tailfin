@@ -285,3 +285,13 @@ HDR treatment is not admitted instead of silently substituting the body.
 procedural field, independent body/camera positions, and the existing
 portable near-ray loop. Live Metal output at this checkpoint, including
 real flight across a cloud edge, remains unverified.
+
+When an opt-in rolling map actually accepts a geographic origin shift,
+exterior rain and vapor keep their separate original floating particle
+patterns relative to the camera. Both wrap against their common multiples;
+a refused, stale or cancelled terrain replacement does not move them.
+An explicit Flyby / Album / flight reset clears their origin as in the
+source. No provider or scenery files change and an ordinary nonscrolling
+capture still binds zero. `node native/scripts/precipitation.mjs` verifies
+the source origin transfer with both particle boxes as well as the existing
+wetness and wind clocks. Live GPU weather continuity needs Apple verification.

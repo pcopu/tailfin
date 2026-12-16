@@ -6,7 +6,7 @@ import TailfinCore
     private let pipeline:MTLRenderPipelineState,depth:MTLDepthStencilState
     private let seeds:MTLBuffer
     struct Uniforms {
-        var eye,right,up,forward,lens,scroll,apparent,color,port,starboard:SIMD4<Float>
+        var eye,right,up,forward,lens,scroll,apparent,color,port,starboard,origin:SIMD4<Float>
     }
     init(gpu:MTLDevice)throws {
         // Upload the audited Float32 words so compiler contraction cannot move a
@@ -43,7 +43,7 @@ import TailfinCore
     private static let source="""
     #include <metal_stdlib>
     using namespace metal;
-    struct Rain {float4 eye,right,up,forward,lens,scroll,apparent,color,port,starboard;};
+    struct Rain {float4 eye,right,up,forward,lens,scroll,apparent,color,port,starboard,origin;};
     struct Drop {float4 clip [[position]];float2 uv;float dist,widthRatio;float3 world;};
     vertex Drop exteriorRainVertex(uint v [[vertex_id]],uint instance [[instance_id]],constant Rain &u [[buffer(0)]],
                                   device const float4 *seeds [[buffer(1)]]) {
@@ -51,7 +51,8 @@ import TailfinCore
         constexpr float3 box=float3(48,24,48);
         const float3 seed=seeds[instance].xyz;
         const float scale=seeds[instance].w;
-        const float3 relative=(fract((seed*box+u.scroll.xyz*scale-u.eye.xyz)/box+.5f)-.5f)*box;
+        const float3 origin=float3(u.origin.x,0.f,u.origin.y);
+        const float3 relative=(fract((seed*box+u.scroll.xyz*scale-u.eye.xyz-origin)/box+.5f)-.5f)*box;
         const float dist=length(relative),len=max(length(u.apparent.xyz),2.f);
         const float3 vel=u.apparent.xyz/len,toCamera=normalize(-relative+float3(.0001f,.0002f,.0001f));
         const float3 side=normalize(cross(vel,toCamera)+float3(.00002f,.00003f,.00002f));

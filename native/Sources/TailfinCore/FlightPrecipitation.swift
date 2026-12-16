@@ -7,10 +7,20 @@ public struct FlightPrecipitation:Sendable {
     public static let shreds=112
     public static let vaporBox=SIMD3(64.0,38,72)
     public private(set) var rainScroll=SIMD3<Double>.zero,vaporScroll=SIMD3<Double>.zero,flowTime=0.0,wetness=0.0
+    public private(set) var particleOrigin=SIMD2<Double>.zero
     public init(initialRain:Double=0) {
         wetness=initialRain>0.02 ? min(1,initialRain) : 0
     }
-    public mutating func resetMotion(){rainScroll = .zero;vaporScroll = .zero}
+    public mutating func resetMotion(){rainScroll = .zero;vaporScroll = .zero;particleOrigin = .zero}
+
+    /// Preserve both independent periodic particle boxes under the accepted
+    /// chart translation. Wrap by a common multiple, not the rain box alone.
+    public mutating func shiftOrigin(_ shift:SIMD2<Double>) {
+        let next=particleOrigin+shift
+        guard next.x.isFinite,next.y.isFinite else {return}
+        particleOrigin=SIMD2(next.x.truncatingRemainder(dividingBy:Self.rainBox.x*Self.vaporBox.x),
+                             next.y.truncatingRemainder(dividingBy:Self.rainBox.z*Self.vaporBox.z))
+    }
     public struct Frame:Encodable,Sendable {
         public let scroll,apparent,vaporScroll,vaporApparent:SIMD3<Double>
         public let vaporOpacity,vaporNear:Double

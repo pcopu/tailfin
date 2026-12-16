@@ -92,3 +92,91 @@ function noise(x,y,z){
 }
 for(const [x,y,z,v] of out.noise)close(v,noise(x,y,z));
 console.log('Cloud vapor: 672 exact particle seed fields, 1,024 MaterialX 3D noise probes, and 800 source-aligned scroll/fade steps.');
+
+// Origin transfer is independent of wetness and drift time. Compare the
+// exact source shiftOrigin, then prove both unequal particle boxes survive it.
+const shiftStart=p.indexOf('  function shiftOrigin('),shiftEnd=p.indexOf('  function reset()',shiftStart);
+const constants=vol.split('\n').filter(l=>/^export const (?:RAIN_BOX_XZ|RAIN_BOX_Y|VAPOR_BOX_X|VAPOR_BOX_Y|VAPOR_BOX_Z)\s*=/.test(l))
+ .map(l=>l.replace('export ','')).join('\n');
+const shiftOriginal=new Function('x','z','shifts',constants+
+ `;let particles={x,z,set(x,z){this.x=x;this.y=z;},y:z};const uniforms={uParticleOrigin:{value:particles}};`+
+ strip(p.slice(shiftStart,shiftEnd))+
+ `;return shifts.map(([dx,dz])=>{shiftOrigin(dx,dz);return [particles.x,particles.y];});`);
+assert.match(vol,/drifted\.x\.sub\(u\.uCameraPos\.x\)\.sub\(u\.uParticleOrigin\.x\)/);
+assert.match(vol,/drifted\.z\.sub\(u\.uCameraPos\.z\)\.sub\(u\.uParticleOrigin\.y\)/);
+const {mkdtempSync,rmSync,readFileSync,writeFileSync}=await import('node:fs');
+const {tmpdir}=await import('node:os'),{join}=await import('node:path');
+const a=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+assert.equal((a.match(/precipitation\.shiftOrigin\(shift\.origin\)/g)??[]).length,3);
+assert.equal((a.match(/origin:particleOrigin/g)??[]).length,2);
+for (const file of ['PrecipitationMetal','VaporMetal']){
+ const q=readFileSync('native/Sources/TailfinMetal/'+file+'.swift','utf8');
+ assert.match(q,/float3 origin=float3\(u\.origin.x,0.f,u\.origin.y\)/);
+ assert.match(q,/u\.eye.xyz-origin\)\/box/);
+}
+const tests=Array.from({length:64},(_,i)=>[
+ (()=>{const n=i+1;return [(i%2?1:-1)*(31584.75+n*91.25),(i%3?1:-1)*(43190.25-n*19.625)];})(),
+ [i*344.75-10921.5,21931.625-i*711.375],
+]);
+const fix=mkdtempSync(join(tmpdir(),'tailfin-particle-origin-'));
+try{
+ const m=join(fix,'main.swift'),r=join(fix,'test');
+ writeFileSync(m,`
+import Foundation
+let rows=try JSONDecoder().decode([[[Double]]].self,from:FileHandle.standardInput.readDataToEndOfFile())
+var state=FlightPrecipitation(initialRain:0.8)
+_=state.step(seconds:0.17,velocity:SIMD3(10,-2,-33),wind:SIMD2(22,-18),localCloud:0.7,
+ rain:0.9,clouds:true,imc:false,effects:true,cockpit:true,weatherJump:false,fov:28,height:1300)
+let scroll=state.rainScroll,vapor=state.vaporScroll,wet=state.wetness,flow=state.flowTime
+let out=rows.map { shifts->[[Double]] in
+ shifts.map { shift->[Double] in
+   state.shiftOrigin(SIMD2(shift[0],shift[1]))
+   precondition(state.rainScroll==scroll && state.vaporScroll==vapor && state.wetness==wet && state.flowTime==flow)
+   return [state.particleOrigin.x,state.particleOrigin.y]
+ }
+}
+let before=state.particleOrigin
+state.shiftOrigin(SIMD2(Double.nan,0))
+precondition(state.particleOrigin==before)
+state.resetMotion()
+precondition(state.particleOrigin == .zero && state.rainScroll == .zero && state.vaporScroll == .zero)
+precondition(state.wetness==wet && state.flowTime==flow)
+print(String(decoding:try JSONEncoder().encode(out),as:UTF8.self))
+`);
+ execFileSync(process.env.SWIFTC??'swiftc',['native/Sources/TailfinCore/Atmosphere.swift','native/Sources/TailfinCore/WeatherStyle.swift',
+    'native/Sources/TailfinCore/OceanSurface.swift','native/Sources/TailfinCore/FlightPrecipitation.swift',m,'-o',r]);
+ const native=JSON.parse(execFileSync(r,[],{input:JSON.stringify(tests)}));
+ const originals=shiftOriginal(0,0,tests.flat());
+ native.flat().forEach(([x,z],i)=>{assert.equal(x,originals[i][0]);assert.equal(z,originals[i][1]);});
+ function position(seed,scroll,eye,d,phase,k,fl){
+   const f=fl?Math.fround:x=>x;
+   const seedTerm=f(f(seed)*f(d)),adv=f(f(scroll)*f(k));
+   const center=f(f(f(f(seedTerm+adv)-f(eye))-f(phase))/f(d)+.5);
+   return f(f(center-Math.floor(center)-.5)*f(d));
+ }
+ function error(a,b,d){return Math.min(Math.abs(a-b),Math.abs(d-Math.abs(a-b)));}
+ let exact=0,terminal=0,legacy=0,probes=0,last=[0,0];
+ for(const [n,step] of tests.flat().entries()){
+   const now=native.flat()[n];
+   for(const [size,seeds] of [
+      [[48,48],out.seeds.filter((_,i)=>i%17===0)],
+      [[64,72],out.shreds.map(x=>[...x.seed.slice(0,3),x.style[1]])]]){
+     for(const seed of seeds) for(let j=0;j<2;j++){
+       const plane= j===0? 1834.76+n%24*831.78:16_579.27-n%38*1377.82;
+       const flow= (n*191.111+j*13.4) % (8*size[j]);
+       const before=position(seed[j*2],flow,plane,size[j],last[j],seed[3],false);
+       const after=position(seed[j*2],flow,plane-step[j],size[j],now[j],seed[3],false);
+       exact=Math.max(exact,error(before,after,size[j]));
+       const b32=position(seed[j*2],flow,plane,size[j],last[j],seed[3],true);
+       const a32=position(seed[j*2],flow,plane-step[j],size[j],now[j],seed[3],true);
+       terminal=Math.max(terminal,error(b32,a32,size[j]));
+       const lost=position(seed[j*2],flow,plane-step[j],size[j],last[j],seed[3],false);
+       legacy=Math.max(legacy,error(before,lost,size[j]));
+       probes++;
+     }
+   }
+   last=now;
+ }
+ assert(exact<1e-8&&terminal<0.03&&legacy>20);
+ console.log(`${tests.flat().length} signed source rebases × 2 independent boxes, ${probes} actual seeded offsets: double max ${exact}m / Float32 shim max ${terminal}m; no correction could shift ${legacy}m. No GPU claim.`);
+} finally {rmSync(fix,{recursive:true,force:true});}

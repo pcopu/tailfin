@@ -4408,7 +4408,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 self.pairedRolling=staged.rolling;geoAnchor=staged.rolling.anchor
                 self.surface=next;mesh=next.snapshot.mesh;samples=next.heights;flight=staged.flight
                 surveySubject=surveySubject.map {.init(point:shift.point($0.point),elevation:$0.elevation,fov:$0.fov)}
-                cloudOrigin+=shift.origin;thunder.shiftOrigin(shift)
+                cloudOrigin+=shift.origin;thunder.shiftOrigin(shift);precipitation.shiftOrigin(shift.origin)
                 if let center=lightningCell?.center {lightningCell?.center=shift.translated(center)}
                 invalidateLayerHistory=true
                 worldStatus="\nWorld: paired terrain origin rebased"
@@ -4424,7 +4424,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 self.mapzenRolling=staged.rolling;geoAnchor=staged.rolling.anchor
                 mesh=staged.rolling.mesh;flight=staged.flight
                 surveySubject=surveySubject.map {.init(point:shift.point($0.point),elevation:$0.elevation,fov:$0.fov)}
-                cloudOrigin+=shift.origin;thunder.shiftOrigin(shift)
+                cloudOrigin+=shift.origin;thunder.shiftOrigin(shift);precipitation.shiftOrigin(shift.origin)
                 if let center=lightningCell?.center {lightningCell?.center=shift.translated(center)}
                 invalidateLayerHistory=true
                 worldStatus="\nWorld: Mapzen flight origin rebased"
@@ -4444,7 +4444,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             flight.shiftOrigin(shift)
             surveySubject=surveySubject.map { .init(point:shift.point($0.point),elevation:$0.elevation,fov:$0.fov) }
             cloudOrigin+=shift.origin
-            thunder.shiftOrigin(shift)
+            thunder.shiftOrigin(shift);precipitation.shiftOrigin(shift.origin)
             if let center=lightningCell?.center {lightningCell?.center=shift.translated(center)}
             terrainCascade=composite;surface=far;mesh=far.snapshot.mesh;samples=far.heights
             invalidateLayerHistory=true
@@ -5516,6 +5516,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setDepthBias(0,slopeScale:0,clamp:0)
                 encoder.setCullMode(.none)
             }
+            let particleOrigin=SIMD4(Float(precipitation.particleOrigin.x),Float(precipitation.particleOrigin.y),0,0)
             if let palette,let rainRenderer,let frame=rainFrame,frame.particles {
                 let skyOcclusion=FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,weatherEffects:layers.weatherEffects,
                     cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),sunElevation:oceanElevation,styleOverride:adjustedStyle)
@@ -5526,7 +5527,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     scroll:SIMD4(SIMD3<Float>(frame.scroll),0),apparent:SIMD4(SIMD3<Float>(frame.apparent),0),
                     color:SIMD4(SIMD3<Float>(light),Float(frame.exteriorRain)),
                     port:SIMD4(SIMD3<Float>(wing.port),Float(effectivePulse)),
-                    starboard:SIMD4(SIMD3<Float>(wing.starboard),Float(rainLocalCloud))))
+                    starboard:SIMD4(SIMD3<Float>(wing.starboard),Float(rainLocalCloud)),origin:particleOrigin))
             }
             if let palette,let vaporRenderer,let frame=rainFrame,frame.vapor {
                 let env=FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,weatherEffects:layers.weatherEffects,
@@ -5540,7 +5541,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     sun:SIMD4(SIMD3<Float>(palette.sun),Float(env.sunVisibility)),
                     port:SIMD4(SIMD3<Float>(wing.port),Float(effectivePulse)),
                     starboard:SIMD4(SIMD3<Float>(wing.starboard),wing.enabled ? 1 : 0),
-                    nearCloud:SIMD4(Float(rainLocalCloud),0,0,0)))
+                    nearCloud:SIMD4(Float(rainLocalCloud),0,0,0),origin:particleOrigin))
             }
             encoder.endEncoding()
         }
