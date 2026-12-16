@@ -213,6 +213,13 @@ def main():
         for k,v in expected.items():
             check(witness.get(k)==v,f"{k} expected {v}, native {witness.get(k)}")
         check(abs(witness["maximumLiftOrCutMetres"]-morph)<1e-10,"Different measured displacements")
+        daylight=("--source-daylight-sky","original-browser")
+        source_base=native(*paths[:2],"ridge-light",paths[2],out/"source-base",*daylight)
+        source_fine=native(*paths[:2],"ridge-light",paths[2],out/"source-refined",*opt,*daylight)
+        check(source_fine.pop("fineTerrain",None)==witness and source_base==source_fine and
+              source_base.pop("sourceDaylightSky",False) is True and baseline.pop("sourceDaylightSky",True) is False and
+              source_base==baseline,"Source-fidelity ridge staging changed independent inputs")
+        baseline["sourceDaylightSky"]=False
         native(*paths[:2],"inlet-shore",paths[2],out/"wrong-shot",*opt,fail=True)
         native(*paths[:2],"ridge-light",paths[2],out/"mix",*opt,"--terrain-land-light","original-browser",fail=True)
         if a.photo:
@@ -226,6 +233,7 @@ def main():
             check(combined.pop("photo",None)==color and combined.pop("fineTerrain",None)==witness and
                   baseline==single==combined, "Combined geometry/color changed another input or either factor")
             native(*paths[:2],"ridge-light",paths[2],out/"wrong-extra",*opt,*photo,"--terrain-normals","original-browser",fail=True)
+            native(*paths[:2],"ridge-light",paths[2],out/"wrong-mix",*opt,*photo,*daylight,fail=True)
             native(*paths[:2],"ridge-light",paths[2],out/"wrong-photo",*opt,"--terrain-photo-raster",str(out/"absent"),fail=True)
     export={}
     if a.emit_comparison_geometry:

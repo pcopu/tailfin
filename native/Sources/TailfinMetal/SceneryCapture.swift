@@ -105,8 +105,11 @@ struct SceneryCapture:Sendable {
         // Both independent factors retain their original input and receipt.
         // This bounded composition is useful only after their individual A/Bs.
         let fineFactors:Set<String>=["--terrain-fine-geometry","--terrain-photo-raster"]
-        guard !fineGeometry || (args[1]=="ridge-light" && Set(options.keys).isSubset(of:fineFactors)) else {
-            throw FramedCapture.Issue("Fine z11 geometry accepts ridge-light with only an optional admitted photo raster.")
+        let fineSourcePair:Set<String>=["--terrain-fine-geometry","--source-daylight-sky"]
+        let selectedFactors=Set(options.keys)
+        guard !fineGeometry || (args[1]=="ridge-light" &&
+            (selectedFactors.isSubset(of:fineFactors) || selectedFactors==fineSourcePair)) else {
+            throw FramedCapture.Issue("Fine z11 geometry accepts ridge-light with the admitted photo raster or source daylight, not both.")
         }
         let landLighting=options["--terrain-land-light"] != nil
         guard !landLighting || !["--terrain-normals","--terrain-photo-raster","--terrain-outer"].contains(where:{options[$0] != nil})

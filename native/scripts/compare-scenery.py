@@ -19,7 +19,11 @@ PLAN = "34883b2b72a88b543cc1bb01433457cafe4e67c5dcf19ff827df56b7b0a73f1f"
 UPWARD = "9149fed3e5cb5b24e9385a644838ef6e09de52e6d4e0a32d118f6aca024527f5"
 HERO,WIND=N["HERO"],N["WIND"]
 GEOMETRY=("ridge-light","inlet-shore","golden-sky")
-NO_SPATIAL_FACTORS=("terrainOuter","terrainPhotoRaster","fineTerrain","shoreRaster")
+NO_SPATIAL_FACTORS=("terrainOuter","terrainPhotoRaster","shoreRaster")
+FINE_SHA="46364c32245bd0ec406055d8b679a44473c4751ec23c466e34f64668ad530a21"
+FINE_SIDE,FINE_TRIANGLES=769,355_716
+FINE_VERTICES=FINE_SIDE**2
+FINE_BYTES=16*FINE_VERTICES+12*FINE_TRIANGLES
 SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting"))
 NO_PLANE_CLASSES={2:"clearSky",3:"clouds",4:"pairedLand",5:"pairedWater"}
 
@@ -73,7 +77,76 @@ def true_sky(p,case):
     return True,dict(eyeHeight=float(p.eye[1]),maxTerrainHeight=cap,minimumRayUp=float(minimum))
 
 
-def native_scene_receipt(meta,row,image,case,digest):
+def refined_input(path):
+    pin(path,FINE_SHA)
+    raw=path.read_bytes()
+    require(len(raw)==FINE_BYTES,"Wrong refined little-endian input size")
+    height=np.frombuffer(raw,dtype="<f4",count=FINE_VERTICES*4).reshape(FINE_SIDE,FINE_SIDE,4)
+    indices=np.frombuffer(raw,dtype="<u4",offset=FINE_VERTICES*16).reshape(-1,3)
+    require(np.all(np.isfinite(height)) and indices.shape==(FINE_TRIANGLES,3) and
+            int(indices.max())<FINE_VERTICES,"Invalid refined sites or triangles")
+    # The rasterized site uses the uploaded physical y, not the original DEM
+    # sample or atlas alpha. Browser reverses only triangle winding.
+    i=np.arange(FINE_SIDE)
+    f=(i//3).astype("f4")+(i%3).astype("f4")/np.float32(3)
+    axis=np.float32(-11000)+f*np.float32(85.9375)
+    x,z=np.meshgrid(axis,axis)
+    return x,height[...,1].astype("f8"),z,indices
+
+
+def refined_support(geometry,p):
+    x,y,z,indices=geometry
+    curved=y-((x.astype("f8")-p.eye[0])**2+(z.astype("f8")-p.eye[2])**2)/12742000
+    points=p.project_components(np.stack((x,curved,z),axis=-1)).reshape(-1,3)
+    v,u,d=points.T
+    plane=np.stack((d-.08,160_000-d,d-v,d+v,d-u,d+u),axis=-1)
+    masks=plane>=0
+    active=indices[np.all(np.any(masks[indices],axis=1),axis=1)]
+    output=np.zeros((H,W),dtype=bool)
+    for triangle in active:
+        values=plane[triangle]
+        poly=list(zip(points[triangle],values))
+        for k in np.flatnonzero(np.any(values<0,axis=0)):
+            clipped=[]
+            prev,pv=poly[-1]
+            for vertex,vv in poly:
+                if (pv[k]>=0)!=(vv[k]>=0):
+                    mix=pv[k]/(pv[k]-vv[k])
+                    clipped.append((prev+mix*(vertex-prev),pv+mix*(vv-pv)))
+                if vv[k]>=0:
+                    clipped.append((vertex,vv))
+                prev,pv=vertex,vv
+            poly=clipped
+            if not poly:
+                break
+        if len(poly)<3:
+            continue
+        q=np.asarray([vertex for vertex,_ in poly])
+        pixels=q[:,:2]/q[:,2:]*[W/2,-H/2]+[W/2,H/2]
+        for k in range(1,len(poly)-1):
+            N["draw_triangle"](output,pixels[[0,k,k+1]])
+    return output
+
+
+def native_refined_witness(row,name,fine):
+    require(fine==("fineTerrain" in row),"Native refined witness must exactly match the selected shared input")
+    if not fine:
+        return
+    require(name=="ridge-light","Refined input only admits the locked ridge")
+    pin_fields(row["fineTerrain"],dict(scope="interior-elevated-z11-source-geometry",demZoom=11,
+               baseHeightSHA256=HEIGHT,renderedGeometrySHA256=FINE_SHA,triangles=FINE_TRIANGLES,
+               sampleGrid=FINE_SIDE,unchangedCoarseKnots=257**2,supportedExtentChanged=False,
+               imageryChanged=False,waterMaskChanged=False),"native exact refined geometry")
+
+
+def browser_refined_witness(row,fine):
+    require(fine==("fineRidge" in row),"Original refined witness must exactly match the selected shared input")
+    if fine:
+        pin_fields(row["fineRidge"],dict(sha256=FINE_SHA,vertices=FINE_VERTICES,triangles=FINE_TRIANGLES),
+                   "original exact refined geometry")
+
+
+def native_scene_receipt(meta,row,image,case,digest,fine=False):
     name=case["id"]; golden=case["preset"]=="golden"
     pin(image,row["sha256"])
     pin_fields(row,dict(scene="fixed-lofoten-scenery",shot=name,renderer="experimental-hdr",gpuCompleted=True,
@@ -88,6 +161,7 @@ def native_scene_receipt(meta,row,image,case,digest):
                                 depthHeight=H,quality="high"),"actual Metal raster")
     require(row["raster"]["metalDevice"].lower() in meta["hardware"].lower(),"Uncorroborated physical Metal device")
     require(not any(k in row for k in NO_SPATIAL_FACTORS),"Native changed exact shared terrain or imagery data")
+    native_refined_witness(row,name,fine)
     present={k for k in SHADER_FACTORS if k in row}
     selected=meta.get("shaderFactors")
     require(isinstance(selected,list) and all(isinstance(k,str) for k in selected) and
@@ -119,8 +193,8 @@ def native_scene_receipt(meta,row,image,case,digest):
                 sky.get("requiresVisibleCloudLabels") is True,"Actual Mac did not bind the upward terrain exclusion")
 
 
-def native_proof(root,meta,row,image,log,case,digest):
-    native_scene_receipt(meta,row,image,case,digest)
+def native_proof(root,meta,row,image,log,case,digest,fine=False):
+    native_scene_receipt(meta,row,image,case,digest,fine)
     witness=[json.loads(x) for x in log.read_text().splitlines() if x.startswith("{")]
     require(any(p.get("gate")=="apple-build" and p.get("status")=="pass" and p.get("revision")==meta["revision"] for p in witness) and
             any(p.get("gate")=="same-drawable-evidence" and p.get("status")=="pass" and p.get("sha256")==row["sha256"]
@@ -146,11 +220,16 @@ def browser_proof(root,meta,row,image,log,case,digest,native):
         near(row["windMetres"],WIND,1e-5,"WebGPU settled wind")
         near(row["heroMetres"],HERO,1e-5,"WebGPU hero position")
     else: require(row["cloudTemporal"] is None and row["cloudOn"] is False,"Clear unexpectedly rendered stock cloud volume")
+    fine="fineTerrain" in native
+    browser_refined_witness(row,fine)
     browser=json.loads(log.read_bytes())
     N["original_gpu"](browser)
     complete=read(root,meta["completion"],65536)
     pin(complete,meta["completionSHA256"])
-    pin_fields(json.loads(complete.read_bytes()),dict(status="original-controlled-WebGPU-scenery",shot=name,
+    completion=json.loads(complete.read_bytes())
+    require((completion.get("fineGeometrySHA256")==FINE_SHA if fine else "fineGeometrySHA256" not in completion),
+            "Original completed run did not agree with selected geometry")
+    pin_fields(completion,dict(status="original-controlled-WebGPU-scenery",shot=name,
                pngSHA256=row["pngSHA256"],revision=ORIGINAL,logsSHA256=meta["logsSHA256"],
                untouchedPixels=True,stockProviderCoverage=False),"completed isolated browser run")
     require(browser["gpu"]["auxAttributes"]["glRenderer"]==meta["hardware"],"Wrong browser physical GPU attestation")
@@ -201,18 +280,26 @@ def main():
     n,o=m["native"],m["browser"]
     nf,nr,ni,ncolor,nlog=S["dimensions"](root,n)
     bf,br,bi,bcolor,blog=S["dimensions"](root,o)
-    native_proof(root,n,nr,nf,nlog,case,ident)
+    fine="fineGeometry" in m
+    refined=refined_input(read(root,m["fineGeometry"],FINE_BYTES)) if fine else None
+    native_proof(root,n,nr,nf,nlog,case,ident,fine)
     browser_proof(root,o,br,bf,blog,case,ident,nr)
     require(nr["sha256"]!=br["pngSHA256"],"One file cannot prove two independent renderers")
     p,q=pose(nr,case),pose(br,case)
     pair=N["capsule"](read(root,m["tfpair"],3_129_209))
-    gm=N["projected_support"](pair,p); gs=N["projected_support"](pair,q);support=N["erode"](gm&gs)
+    if refined is None:
+        gm=N["projected_support"](pair,p); gs=N["projected_support"](pair,q)
+    else:
+        gm=refined_support(refined,p);gs=refined_support(refined,q)
+    support=N["erode"](gm&gs)
     upward,env=no_lower_sky(support,case,p)
     require(upward==true_sky(q,case)[0] and (not upward or not (gm|gs).any()),"Terrain/ray disagreement")
     result=dict(scope="one frozen landscape, matched local substitute data only",status="no automatic parity decision",
         shot=case["id"],nativeColor=ncolor,originalColor=bcolor,pairedPixelCenters=int(support.sum()),
         terrainCertifiableSkyPixels=(W*H if upward else 0),atmosphereEnvelope=env,
         actualGpuObservation=True,visualReviewRequired=True,stockProviderCoverage=False,nativeShaderFactors=n['shaderFactors'])
+    if fine:
+        result.update(fineGeometrySHA256=FINE_SHA,fineTriangles=FINE_TRIANGLES)
     if args.measure_independent_labels:
         labels=m["labels"]
         require(labels["method"] in ("renderer-components","separate-blinded-annotation"),

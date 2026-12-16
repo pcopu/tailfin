@@ -236,7 +236,9 @@ Both receipts remain distinct: z11 geometry keeps the old extent and SCL
 classification, texture still supplies only land color. Keep exact single-factor
 controls before grading the combination. An outer ring, original low-raster
 land-light taps, macro normals, or any other extra treatment still refuses on the
-geometry arm. Apple verified the original pair's individual z11 mesh effect
+geometry arm. A separate matching-source ridge preview may combine only
+`--terrain-fine-geometry local-z11` and `--source-daylight-sky original-browser`
+with the unchanged base photo, not the 2048² raster. Apple verified the original pair's individual z11 mesh effect
 at `3f5f17d`; mixed-factor Apple pixels, cost and stock-reference matching
 are separate and not yet verified.
 
@@ -333,6 +335,16 @@ old aircraft-specific still/motion grader. Prepare a local JSON object
   `completionSHA256` from the isolated runner's successful raw artifacts.
   An untagged original WebGPU PNG additionally uses the runner's actual
   `srgbEvidence` (same-page swatch filename and SHA256).
+- Optional `fineGeometry` (relative standalone exact raw ridge export). This
+  selects the separate refined `ridge-light` comparison only. Native must
+  report the exact completed fine index draw, and the isolated original
+  `ridge-light&terrain=local-z11` must report the same geometry in its scene
+  receipt **and** completion. Use original daylight with the base photo on
+  the native arm. Do not reuse the older native fine-only GPU receipt: it
+  does not establish the selected source daylight witness. Both sides keep
+  the base raster and full original color transfer; this option makes the
+  spatial input the same, not the pictures. If either proof or the actual
+  input is absent, the run cannot fall back to coarse geometry.
 - Optionally, independent masks `labels.native`, `labels.browser` with the
   exact PNG and mask hashes, a `method` of `renderer-components` or
   `separate-blinded-annotation`, and `evidence` plus `evidenceSHA256`.
