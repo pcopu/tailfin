@@ -6,7 +6,10 @@ export const tags=['en','zh-CN','zh-TW','ja','ko','fr','de','es','pt-BR','it','n
 const keys=[
  'space.title','space.total','space.partial','space.na','space.settings','space.saved','space.places',
  'space.recent','space.confirm','space.removed','space.failed','space.manage',
- 'menu.photograph','album.take','hud.shutter','hud.cancelFlash','hud.nextFlash','hud.album','hud.toggle','hud.fullscreen','hud.open','hud.loading',
+ 'album.title','album.local','album.take','album.empty','album.help','album.error','album.originalMissing',
+ 'album.back','album.previous','album.next','album.download','album.revisit','album.delete','album.permanent','album.cancel',
+ 'collage.make','collage.title','collage.layout','collage.resolution','collage.swap','collage.error','flyby.view',
+ 'menu.photograph','hud.shutter','hud.cancelFlash','hud.nextFlash','hud.album','hud.toggle','hud.fullscreen','hud.open','hud.loading',
  'hud.paused','hud.shortcuts','keys.title','keys.drag','keys.look','keys.scroll','keys.zoom','keys.bank','keys.level','keys.rudder',
  'keys.throttle','keys.views','keys.radio','keys.hud','keys.pause','keys.fullscreen','cache.title','cache.clear','cache.cleared','cache.failed','cache.detail','flight.speed','flight.heading','flight.altitude','flight.clearance',
  'compact.atlas','compact.hangar','compact.flight','compact.conditions','compact.audio','compact.graphics','compact.album',

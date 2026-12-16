@@ -32,8 +32,7 @@ handler, plus the guide across four audio/album profiles. These probes
 never open a network link or read the clipboard.
 
 These are *not* AppKit clicks, an Apple-SDK typecheck, or a Metal flight.
-The native controls use panels and pop-ups instead of the browser overlays
-and gallery. Search and importing use local data, not a live geocoder. The
+The native controls use panels instead of browser overlays. Search and importing use local data, not a live geocoder. The
 Hangar needs prepared aircraft and paint choices. Local diagnostic messages
 are not all translated. Browser-style 3D preview, live camera response,
 layout at small sizes and localized keyboard handling need separate review.
@@ -56,3 +55,30 @@ image sizes against the original storage cursor and checks that old
 confirmations, malformed files and symlinks do not authorize a clear.
 No actual flight data is used by the probe. A native run still needs to
 check nested dialog focus, cancellation, and return to the selected tab.
+
+
+## Photo album
+
+On opening Album, the native window shows a scrollable contact sheet of
+saved flight thumbnails, newest first. Selecting a photo opens a larger
+preview with its time, coordinates when available, aircraft, weather and
+dimensions. Previous/Next wrap. Return goes back to the gallery; a cancelled
+save leaves the viewer open, and confirmed deletion of the selected photo
+returns to the gallery only after the local file operation succeeds.
+The separate collage composer requires four photos; the newest four are
+arranged oldest-first, and 8K is offered only when all four originals meet
+3840 × 2160. Save and share keep the prior local exporters and source data;
+the album and composer do not add media or network providers.
+
+Run the same portable suite above. The album probe checks 418 detail steps,
+gallery reachability at zero to six saved photos, 16 resolution combinations,
+and a real selected-photo delete against disposable originals. The 13
+language packs include the original album and composer labels.
+
+Still check native scroll, full-tile click, keyboard selection, save/cancel
+and VoiceOver on Mac. The browser's tiled collage choice/swap layout is
+still adapted to native slot popups. This gallery uses saved coordinates,
+not a browser place-name label. Taking a photo from the native gallery
+closes the panel to queue a live frame; open it again to see the result.
+The separate Hangar interactive 3D model preview and online geocoder remain
+outstanding.
