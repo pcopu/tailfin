@@ -36,6 +36,7 @@ for(const [index,input] of corpus.entries()){
  assert(row.fix,input);close(row.fix.lat,fix.lat);close(row.fix.lon,fix.lon);assert.equal(row.fix.polarClamped,fix.polarClamped);
  assert.equal(row.fix.formatted,fix.formatted,input);
  const place=source.coordinatePlace(fix);
+ assert.equal(row.destination.id,place.id,input);
  assert.equal(row.destination.label,place.name);assert.equal(row.destination.localizedRegion,place.subtitle);
  for(const lens of [undefined,7]){
    const path=source.overflight(place,lens),sun=source.atlasConditions(path);

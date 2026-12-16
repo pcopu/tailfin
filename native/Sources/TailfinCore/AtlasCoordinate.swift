@@ -2,7 +2,8 @@
 import Foundation
 
 public struct AtlasCoordinate:Sendable,Codable {
-    public static let previewID="coord:typed"
+    /// Browser identity is intentionally rounded independently of the flown fix.
+    public var id:String {"coord-"+Self.fixed(lat,digits:4,width:1,signed:true)+"-"+Self.fixed(lon,digits:4,width:1,signed:true)}
     public let lat,lon:Double
     public let polarClamped:Bool
     public let formatted:String
@@ -70,26 +71,42 @@ public struct AtlasCoordinate:Sendable,Codable {
         return Self(lat:clamped,lon:longitude,polarClamped:abs(latitude)>85,formatted:text)
     }
 
+    /// Stored coordinates contain only canonical numeric input, never an
+    /// arbitrary title, link, weather or launch override supplied by a file.
+    public struct Fix:Codable,Sendable,Equatable {
+        public let lat,lon:Double
+        public let polarClamped:Bool
+        public var coordinate:AtlasCoordinate? {
+            guard (-85...85).contains(lat),(-180...180).contains(lon),
+                  !polarClamped || abs(lat)==85,
+                  let formatted=AtlasCoordinate.display(latitude:lat,longitude:lon,precise:false)
+            else {return nil}
+            return AtlasCoordinate(lat:lat,lon:lon,polarClamped:polarClamped,formatted:formatted)
+        }
+    }
+    public var fix:Fix {Fix(lat:lat,lon:lon,polarClamped:polarClamped)}
+
+    private static func fixed(_ a:Double,digits:Int,width:Int,signed:Bool=false)->String {
+        let scale:UInt64=digits==5 ? 100_000:digits==4 ? 10_000:1_000
+        // JS toFixed rounds the exact binary64 rational, not Double*scale.
+        let bits=abs(a).bitPattern,shift=1075-Int((bits>>52)&0x7ff)
+        let n=((bits & 0x000f_ffff_ffff_ffff) | (1<<52)).multipliedFullWidth(by:scale)
+        func right(_ amount:Int)->UInt64 {
+            amount>=64 ? n.high>>(amount-64) : (n.high<<(64-amount)) | (n.low>>amount)
+        }
+        let integer=right(shift)+(right(shift-1)&1)
+        let whole=String(integer/scale),fraction=String(integer%scale)
+        return (signed && a<0 ? "-":"")+String(repeating:"0",count:max(0,width-whole.count))+whole+"." +
+            String(repeating:"0",count:digits-fraction.count)+fraction
+    }
+
     /// Original Atlas landmarks use three places. Typed fixes and the Flyby
     /// review show five, so nearby points don't look like the same destination.
     public static func display(latitude:Double,longitude:Double,precise:Bool=true)->String? {
         guard abs(latitude)<=90,abs(longitude)<=180 else {return nil}
         let digits=precise ? 5:3
-        let scale:UInt64=precise ? 100_000:1_000
-        func fixed(_ a:Double,_ width:Int)->String {
-            // Round the exact binary64 rational as JS toFixed. At five
-            // decimals the significand × 100000 no longer fits a UInt64.
-            let bits=abs(a).bitPattern,shift=1075-Int((bits>>52)&0x7ff)
-            let n=((bits & 0x000f_ffff_ffff_ffff) | (1<<52)).multipliedFullWidth(by:scale)
-            func right(_ amount:Int)->UInt64 {
-                amount>=64 ? n.high>>(amount-64) : (n.high<<(64-amount)) | (n.low>>amount)
-            }
-            let integer=right(shift)+(right(shift-1)&1)
-            let whole=String(integer/scale),fraction=String(integer%scale)
-            return String(repeating:"0",count:max(0,width-whole.count))+whole+"." +
-                String(repeating:"0",count:digits-fraction.count)+fraction
-        }
-        return fixed(latitude,2)+(latitude>=0 ? "°N ":"°S ")+fixed(longitude,3)+(longitude>=0 ? "°E":"°W")
+        return fixed(latitude,digits:digits,width:2)+(latitude>=0 ? "°N ":"°S ") +
+            fixed(longitude,digits:digits,width:3)+(longitude>=0 ? "°E":"°W")
     }
 
     public func destination()->LocalAtlas.Destination? {
@@ -105,7 +122,7 @@ public struct AtlasCoordinate:Sendable,Codable {
                   sunAzimuth:(bearing+113).truncatingRemainder(dividingBy:360),weather:"clear-alpine",target:target)
         }
         let region=polarClamped ? "POLAR":"WGS84"
-        return .init(id:Self.previewID,name:formatted,region:region,category:"",label:formatted,
+        return .init(id:id,name:formatted,region:region,category:"",label:formatted,
                      localizedRegion:polarClamped ? "Clamped to ±85° Web Mercator":"Direct WGS-84 fix",
                      countryEN:"",countryZH:"",icao:nil,continent:nil,ocean:nil,aliases:[],localizedAliases:[],
                      lat:lat,lon:lon,headingDeg:heading,recommendedAltM:alt,featuredRank:0,

@@ -9,6 +9,7 @@ struct FlightLibraryStorage: Sendable {
     var configured:Bool {atlas != nil || handling != nil || finishes != nil || album != nil}
     struct Report:Sendable {
         let originals:Int?,photoBytes:Int?,recent:[String]?,recentBytes:Int?,settingsBytes:Int?
+        let recentVersion:AtlasPreferences.History?
     }
     private enum Issue:Error {case unavailable}
 
@@ -42,12 +43,11 @@ struct FlightLibraryStorage: Sendable {
         }
         return (records.count,total)
     }
-    private func preferences()throws -> ([String],Int,Int) {
-        let history=try atlas.map {try AtlasPreferences.load($0).recent} ?? []
-        let bytes=try settingsFile(atlas,limit:140_000)
-        // Unlike browser slots, saved and recent IDs share one file here.
-        // Split out the recent array payload once; brackets stay with settings.
-        let payload=try JSONEncoder().encode(history).count-2
+    private func preferences()throws -> (AtlasPreferences.History,Int,Int) {
+        let history=try atlas.map {try AtlasPreferences.load($0).history} ?? AtlasPreferences().history
+        let bytes=try settingsFile(atlas,limit:AtlasPreferences.fileLimit)
+        // Count both recent ID and exact-coordinate payloads once, apart from settings.
+        let payload=try history.payloadBytes()
         guard bytes>=payload else {throw Issue.unavailable}
         return (history,payload,bytes-payload)
     }
@@ -57,16 +57,17 @@ struct FlightLibraryStorage: Sendable {
         let paint=try? settingsFile(finishes,limit:32768)
         let settings:Int?
         if let controls,let paint,let prefs {settings=controls+paint+prefs.2} else {settings=nil}
-        return Report(originals:photos?.0,photoBytes:photos?.1,recent:prefs?.0,recentBytes:prefs?.1,settingsBytes:settings)
+        return Report(originals:photos?.0,photoBytes:photos?.1,recent:prefs?.0.ids,
+                      recentBytes:prefs?.1,settingsBytes:settings,recentVersion:prefs?.0)
     }
 
     /// A pending confirmation is not permission to clear newer visits.
     /// Reopen the current record so intervening bookmark edits survive.
-    func clearRecent(confirmed:[String])->Bool {
-        guard let atlas,!confirmed.isEmpty else {return false}
+    func clearRecent(confirmed:AtlasPreferences.History)->Bool {
+        guard let atlas,!confirmed.ids.isEmpty else {return false}
         do {
             var latest=try AtlasPreferences.load(atlas)
-            guard latest.recent == confirmed else {return false}
+            guard latest.history == confirmed else {return false}
             latest.clearRecent()
             try latest.write(atlas)
             return try AtlasPreferences.load(atlas)==latest
@@ -134,10 +135,10 @@ import AppKit
             case "cache":
                 if let cache,let stats {notice=await TileCachePanel.confirm(cache,count:stats.count,locale:locale)}
             case "recent":
-                guard let confirmed=usage.recent,!confirmed.isEmpty else {continue}
+                guard let confirmed=usage.recentVersion,!confirmed.ids.isEmpty else {continue}
                 let prompt=NSAlert()
                 prompt.messageText=t("space.recent")
-                prompt.informativeText=t("space.places")+": "+number(confirmed.count)
+                prompt.informativeText=t("space.places")+": "+number(confirmed.ids.count)
                 prompt.addButton(withTitle:t("studio.cancel")).keyEquivalent="\u{1b}"
                 prompt.addButton(withTitle:t("space.confirm"))
                 guard prompt.runModal() == .alertSecondButtonReturn else {continue}

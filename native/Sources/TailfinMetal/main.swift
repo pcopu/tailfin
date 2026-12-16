@@ -3735,12 +3735,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let frame:FlightPlaceCode.Frame,label:String,mode:String,arrival:AtlasWeatherPolicy.Arrival,destinationID:String?
         switch selection {
         case .destination(let place,let approach):
-            if let file=flightAtlasState,place.id != AtlasCoordinate.previewID {
-                // As upstream, remember the chosen catalog place before terrain stages.
-                var latest=try AtlasPreferences.load(file);latest.remember(place.id);try latest.write(file)
+            if let file=flightAtlasState {
+                // As upstream, remember the selected place before terrain stages.
+                var latest=try AtlasPreferences.load(file);latest.remember(place);try latest.write(file)
             }
             frame=try place.frame(profile,mode:approach);label=place.label;mode=approach.rawValue;arrival = .atlasDestination
-            destinationID=place.id==AtlasCoordinate.previewID ? nil:place.id
+            destinationID=place.id
         case .flyby(let preview):
             destinationID=preview.destinationID
             if preview.frame.airframe != profile {
@@ -5241,7 +5241,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 aircraft=local.aircraft;profile=pick.aircraft;hangarChoice=local.choice
                 airlinerPaint=local.paint
             } else if hangarState != nil {throw LocalHangar.Issue.directory}
-            var initialAtlasLabel:String?,initialAtlasID:String?,pendingRecent:String?
+            var initialAtlasLabel:String?,initialAtlasID:String?,pendingRecent:LocalAtlas.Destination?
             if let atlasFile {
                 guard streamDirectory != nil || worldDirectory != nil || mapzenOrigin != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       geographicStart==nil,photoID==nil else {throw LocalAtlas.Issue.invalid}
@@ -5269,10 +5269,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let frame:FlightPlaceCode.Frame
                 switch selection {
                 case .destination(let place,let approach):
-                    if place.id != AtlasCoordinate.previewID {pendingRecent=place.id}
+                    pendingRecent=place
                     frame=try landmark?.frame ?? place.frame(profile ?? .light,mode:approach)
                     initialAtlasLabel=place.label
-                    initialAtlasID=place.id==AtlasCoordinate.previewID ? nil:place.id
+                    initialAtlasID=place.id
                 case .flyby(let preview):
                     frame=preview.frame;initialAtlasLabel=preview.label;initialAtlasID=preview.destinationID
                 }

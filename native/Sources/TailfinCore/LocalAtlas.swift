@@ -16,6 +16,10 @@ public struct LocalAtlas:Sendable {
         public let featuredRank:Int
         public let launch:Launch
         public let direct:Launch?
+        public var coordinateFix:AtlasCoordinate.Fix? {
+            guard let fix=AtlasCoordinate.from(latitude:lat,longitude:lon),fix.id==id,fix.lat==lat else {return nil}
+            return AtlasCoordinate.Fix(lat:lat,lon:lon,polarClamped:region=="POLAR")
+        }
         public func frame(_ profile:FlightAirframe,mode:Mode)throws -> FlightPlaceCode.Frame {
             guard let selected=mode == .formation ? launch : direct else {throw Issue.invalid}
             return selected.frame(profile,mode:mode)

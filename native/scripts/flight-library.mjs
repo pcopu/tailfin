@@ -64,8 +64,8 @@ precondition(snapshot.settingsBytes!+snapshot.recentBytes! == expected)
 print(snapshot.originals!,snapshot.photoBytes!)
 prefs.remember("landmark-c")
 try prefs.write(file)
-precondition(!library.clearRecent(confirmed:snapshot.recent!))
-let confirmed=library.measure().recent!
+precondition(!library.clearRecent(confirmed:snapshot.recentVersion!))
+let confirmed=library.measure().recentVersion!
 prefs.toggle("landmark-d")
 try prefs.write(file)
 precondition(library.clearRecent(confirmed:confirmed))

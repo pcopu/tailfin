@@ -168,8 +168,8 @@ enum AtlasSelection {
         let slot=filter.indexOfSelectedItem-1
         let group=atlas.filters.indices.contains(slot) ? atlas.filters[slot].id : ""
         switch collection.indexOfSelectedItem {
-        case 1: matches=atlas.linked(state.saved)
-        case 2: matches=atlas.linked(state.recent)
+        case 1: matches=state.savedPlaces(in:atlas)
+        case 2: matches=state.recentPlaces(in:atlas)
         default:
             if AtlasFlyby.sharedInput(query.stringValue) {matches=[]}
             else if let point=AtlasCoordinate.parse(query.stringValue),let fix=point.destination() {matches=[fix]}
@@ -196,7 +196,7 @@ enum AtlasSelection {
             notice.stringValue="Flight link or code · reviewed locally before loading"
             return
         }
-        if selection?.id==AtlasCoordinate.previewID {
+        if selection?.coordinateFix != nil {
             notice.stringValue=t("atlas.coordinates")+" · terrain coverage not checked"
             return
         }
@@ -205,13 +205,13 @@ enum AtlasSelection {
     }
     @objc private func selectionChanged() {
         preview.select(selection)
-        save.isEnabled=selection != nil && selection?.id != AtlasCoordinate.previewID
+        save.isEnabled=selection != nil
         survey.isEnabled=selection?.direct != nil
         formation.isEnabled=selection != nil
         copyLink.isEnabled=selection != nil
         linkStatus.stringValue=""
         detail.stringValue=selection.map { place in
-            let typed=place.id==AtlasCoordinate.previewID
+            let typed=place.coordinateFix != nil
             let fix=AtlasCoordinate.display(latitude:place.lat,longitude:place.lon,precise:typed)
             let category=atlas.filters.first(where:{$0.id==place.category})?.label
             let altitude=place.recommendedAltM.formatted(.number.locale(Locale(identifier:locale)))+" m"
@@ -230,7 +230,7 @@ enum AtlasSelection {
     }
     @objc private func copyDestination() {
         guard let place=selection else {return}
-        let id=place.id == AtlasCoordinate.previewID ? nil : place.id
+        let id=place.coordinateFix == nil ? place.id:nil
         guard let text=try? AtlasDestinationLink.make(landmark:id,coordinate:SIMD2(place.lat,place.lon),deployment:deployment)
         else {linkStatus.stringValue="Destination link unavailable";return}
         let paste=NSPasteboard.general
@@ -238,14 +238,14 @@ enum AtlasSelection {
         linkStatus.stringValue=paste.setString(text,forType:.string) ? t("flyby.copied") : text
     }
     @objc private func toggleSave() {
-        guard let stateFile,let selection,selection.id != AtlasCoordinate.previewID else {return}
+        guard let stateFile,let selection else {return}
         do {
             // Do not resurrect a separately cleared history, or overwrite
             // bookmarks added elsewhere while the picker was open.
             var updated=try AtlasPreferences.load(stateFile)
             let wantsSave = !state.saved.contains(selection.id)
             if updated.saved.contains(selection.id) != wantsSave {
-                updated.toggle(selection.id)
+                updated.toggle(selection)
                 try updated.write(stateFile)
             }
             state=updated;refresh()

@@ -37,6 +37,31 @@ Hangar needs prepared aircraft and paint choices. Local diagnostic messages
 are not all translated. The local 3D inspector uses a separate native view. Live camera response,
 layout at small sizes and localized keyboard handling need separate review.
 
+## Typed Atlas places
+
+Type a WGS-84 coordinate in Atlas, then **Bookmark** it or choose an
+approach. With `--atlas-state FILE`, typed places reopen from Saved and
+Recent alongside catalog landmarks. Each uses the original browser's
+four-decimal identity, but stores the original admitted numeric fix and
+polar-clamp status independently for each collection. Visiting a slightly
+different point with the same rounded identity updates Recent without
+moving the existing bookmark. Reopening the place reconstructs the original
+local approach, terrain preflight, and share code; none of these actions
+calls a geocoder or transmits the coordinates.
+
+Visit behavior remains unchanged for named places: in-flight selection is
+remembered when submitted, before terrain staging; first launch records only
+a successfully prepared location. Opening the picker alone, copying or
+cancelling does not add an entry. Clearing Recent removes those coordinate
+payloads, not Saved, and refuses a stale confirmation even if the newly
+visited point shares its previous rounded identity. Existing catalog-only
+preferences read and write the original shape.
+
+After a Swift build, `node native/scripts/atlas-coordinate-bookmarks.mjs`
+replays the original browser preferences alongside the native local
+bookmarks. Check actual editing, sharing, saved/recent selection, and
+local-flight handoff on an authorized Mac separately.
+
 ## Storage and navigation
 
 With local state configured, **Flight Menu → Local storage** shows the
@@ -44,7 +69,7 @@ configured categories only: the cache actor's tile usage, album originals
 and thumbnails, recent places, and settings (including saved landmarks and
 finishes). Source terrain, supplied models and photo JSON are not counted.
 A failed measurement is marked unavailable rather than silently counted as
-zero. The recent ID payload and the other Atlas bytes share a single file;
+zero. Recent IDs, their optional coordinate payloads and other Atlas bytes share a file;
 the total counts that file only once.
 
 The Album action goes directly to photo management. Clearing either the tile
