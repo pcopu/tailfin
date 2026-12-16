@@ -76,9 +76,9 @@ without symlinks. SHA-256 fields hash exact file bytes. Required capture keys:
 | Key | Value |
 | --- | --- |
 | `version` | `1` |
-| `native`, `browser` | Each has `png`, `receipt`, `revision` (40-hex), `logs`, `logsSHA256`, `hardware`, and `srgbEvidence`. Chrome logs must include hardware WebGPU/backend evidence, dependency/source provenance, stock-provider refusal and no fallback or foreign requests. The native log must include the `apple-build` and `same-drawable-evidence` JSON lines from one exact `accept-flight.py launch` run. |
+| `native`, `browser` | Each has `png`, `receipt`, `revision` (40-hex), `logs`, `logsSHA256`, and `hardware`. An untagged browser PNG also needs `srgbEvidence`. Chrome logs must include hardware WebGPU/backend evidence, dependency/source provenance, stock-provider refusal and no fallback or foreign requests. The native log must include the `apple-build` and `same-drawable-evidence` JSON lines from one exact `accept-flight.py launch` run. |
 | `hardware` inside each capture | Operator-checked hardware/GPU/backend identification, backed by the actual private logs. Never identify a software renderer as hardware. |
-| `srgbEvidence` inside each capture | Empty string is sufficient only with a PNG sRGB chunk. Otherwise state how the actual original capture/export pipeline was independently confirmed display-referred sRGB. Reject ICC/gamma/primaries ambiguity before measuring. Decoding sRGB codes for statistics does not undo tonemapping. |
+| `srgbEvidence` inside each capture | Omit for a consistent PNG sRGB declaration. For an untagged original WebGPU PNG this must be a structured checked probe, as described in [PNG color evidence](PNG-COLOR-EVIDENCE.md). A written assertion no longer admits an untagged file. Decoding sRGB codes for statistics does not undo tonemapping. |
 | `support` | Path to pinned raw `supported.u8`, whose hash and population are verified. |
 | `labels` (measure only) | `method` is `renderer-components` or `separate-blinded-annotation`; `evidence` is a note on label provenance and ambiguity, pinned by `evidenceSHA256`. `native` and `browser` here each have `mask`, `maskSHA256`, and source `pngSHA256`. |
 

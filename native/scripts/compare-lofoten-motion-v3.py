@@ -480,9 +480,9 @@ def grade(manifest,out):
                 g["metrics"]="withheld; captured exposure differs"
             else:
                 try:
-                    ni,nc=S["rgb"](images[0],nm["srgbEvidence"])
-                    bi,bc=S["rgb"](images[1],bm["srgbEvidence"])
-                except ValueError as exc:
+                    ni,nc=S["rgb"](images[0],nm.get("srgbEvidence"),nr,root)
+                    bi,bc=S["rgb"](images[1],bm.get("srgbEvidence"),br,root,browser_log)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
                     g["metrics"]="withheld; "+str(exc)
                 else:
                     g["colorProvenance"]=[nc,bc]

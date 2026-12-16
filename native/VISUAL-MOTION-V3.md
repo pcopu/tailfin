@@ -29,8 +29,9 @@ Manifest version 3, with relative evidence paths (no symlinks):
   `traceSHA256`, exact `revision` (40 lowercase hex from the approved release),
   `logs`, `logsSHA256` (native build/capture corroboration),
   physical `hardware` description including the measured Metal device
-  name, and `srgbEvidence`.
-- `browser`: analogous fields, using the untouched
+  name. Its PNG needs the direct sRGB tag.
+- `browser`: analogous fields (plus `srgbEvidence` only when an
+  untagged original PNG is used for color measurement), using the untouched
   `original-motion-trace.json` and its own `browser-evidence.jsonl`.
   The trace pins original `522c6550e0181cd64bef41434d4a724f6037a105`;
   the browser log must report the same Apple vendor/Metal renderer and
@@ -81,14 +82,15 @@ from display-linear RGB distances. Land/water are confined to the
 eroded common mask; visible aircraft/sky/cloud use only separately
 mutual labels. No whole-frame scores, no aggregate across anchors.
 
-Numerical color distances are withheld if the measured exposure differs
-or the original sRGB transfer cannot be verified. A present PNG sRGB
-chunk is direct evidence; an untagged PNG needs explicit, capture-path
-sRGB corroboration in `srgbEvidence`. An unresolved profile/primaries or
-gamma is not assumed. A successful geometry admission does not imply
-matching optical bytes, good cloud history, or continuity between the
-anchor images. Review those separately. Timing measurements are another
-same-hardware run, never derived from file counts or render-tick labels.
+Numerical color distances are withheld if measured exposure differs
+or the original sRGB transfer cannot be verified. A consistent PNG sRGB
+chunk is direct evidence. Untagged original PNGs require the structured
+same-context swatch and the actual anchor receipt described in
+[PNG color evidence](PNG-COLOR-EVIDENCE.md). A written assertion or a
+profile/gamma guess cannot admit the file. A geometry check does not
+imply matching optical bytes, good cloud history or continuity between
+anchor images. Timing measurements are another same-hardware run,
+never derived from file counts or render-tick labels.
 
 ## Dot-only geometry rehearsal
 

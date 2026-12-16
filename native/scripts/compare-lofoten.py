@@ -56,21 +56,11 @@ def support(path):
     return data.reshape(SHAPE).astype(bool)
 
 
-def rgb(path, srgb_evidence):
-    require(path.stat().st_size < 24_000_000, "Oversized PNG")
-    with Image.open(path) as im:
-        require(im.format == "PNG" and im.size == (W, H) and im.mode in ("RGB", "RGBA")
-                and im.n_frames == 1, "Expected original RGB/RGBA PNG at 2000x1300")
-        # No interpreting arbitrary ICC primaries or gamma as sRGB. Report as
-        # blocked instead of color-converting to make a pair look more similar.
-        require(not ({"icc_profile", "gamma", "chromaticity"} & im.info.keys()),
-                "PNG has ICC/gamma/chromaticity requiring explicit color review")
-        tagged = im.info.get("srgb") in (0, 1, 2, 3)
-        require(tagged or (isinstance(srgb_evidence, str) and bool(srgb_evidence.strip())),
-                "Unverified display color encoding")
-        rgba = np.array(im)
-    require(rgba.shape[2] == 3 or bool(np.all(rgba[..., 3] == 255)), "PNG is not opaque")
-    return rgba[..., :3], ("PNG sRGB chunk" if tagged else "operator-attested sRGB capture path")
+_PNG_COLOR = runpy.run_path(str(Path(__file__).with_name("paired-png-color.py")))
+
+
+def rgb(path, srgb_evidence=None, receipt=None, root=None, browser_log=None):
+    return _PNG_COLOR["rgb"](path,(W,H),receipt,srgb_evidence,root,browser_log)
 
 
 def dimensions(root, e):
@@ -82,8 +72,9 @@ def dimensions(root, e):
     require(isinstance(e["hardware"], str) and 4 <= len(e["hardware"].strip()) <= 200
             and not re.search("swiftshader|llvmpipe|software|warp|unknown", e["hardware"], re.I),
             "Need verified hardware adapter")
-    pixels, color = rgb(p, e["srgbEvidence"])
-    return p, json.loads(receipt.read_bytes()), pixels, color, log
+    actual=json.loads(receipt.read_bytes())
+    pixels, color = rgb(p, e.get("srgbEvidence"),actual,root,log)
+    return p, actual, pixels, color, log
 
 
 def native_gate(p, r, e, log):
@@ -242,7 +233,7 @@ def main():
     os.umask(0o077)
     out = a.private_output.absolute() if a.private_output else None
     if a.lane == "diagnose":
-        pixels, color = rgb(a.native_png, "")
+        pixels, color = rgb(a.native_png)
         covered = support(a.support)
         return finish(dict(status="native image diagnostic only; no matched browser or native parity conclusion",
                            sha256=digest(a.native_png), encoding=color, geometricPixels=int(covered.sum()),
