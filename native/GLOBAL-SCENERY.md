@@ -268,3 +268,20 @@ coverage, terrain, or provider data. `node native/scripts/check-cloud-turrets.mj
 compares the complete native column's changing and unchanged fields with
 the original TypeScript routine. No Apple runtime or temporal pixel match
 has been verified at this checkpoint.
+
+### Original camera response for clouds and precipitation
+
+Add `--cloud-camera-response original-browser` independently of original
+display color, on the existing HDR/local world/original field/geographic
+weather setup. The original browser uses the *smoothed camera-local*
+moisture for its near cloud fringe, history/changed-light confidence and
+visible rain and vapor. This opt-in uses the same tracked camera sample
+in the native HDR near/resolve graph and in the existing precipitation
+and windshield path. It does not replace the body probe used by flight
+physics, audio, or instruments. If the camera sample isn't valid, the
+HDR treatment is not admitted instead of silently substituting the body.
+
+`node native/scripts/check-cloud-camera-response.mjs` exercises the actual
+procedural field, independent body/camera positions, and the existing
+portable near-ray loop. Live Metal output at this checkpoint, including
+real flight across a cloud edge, remains unverified.

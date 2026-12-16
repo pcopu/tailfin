@@ -118,3 +118,13 @@ public struct CloudField: Sendable {
     private func unit(_ x:Double)->Double { clamp(x,0,1) }
     private func smooth(_ a:Double,_ b:Double,_ x:Double)->Double { let t=unit((x-a)/(b-a));return t*t*(3-2*t) }
 }
+
+/// The browser feeds its smoothed camera probe to visible weather. The
+/// aircraft's separate probe still drives dynamics, audio and instruments.
+public enum CloudCameraResponse {
+    public static func sample(camera:Double?,body:Double,original:Bool)->Double? {
+        guard original else {return body}
+        guard let camera,(0...1).contains(camera) else {return nil}
+        return camera
+    }
+}
