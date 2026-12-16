@@ -2824,7 +2824,7 @@ private enum Scene {
         const TerrainImageTaps tap=terrainTaps(photoUV,p.grid.w,current,previous,p.surface.y);
         #endif
         const float distance=length(s.world-p.eye.xyz);
-        const float3 reflectance=tap.center*(1.f+tap.detail*pairedLandSharpWeight(distance));
+        const float3 pairedLandReflectance=tap.center*(1.f+tap.detail*pairedLandSharpWeight(distance));
         #ifdef TAILFIN_LIVE_PAIRED_LAND_LIGHT
         const float3 macro=livePairedMacroNormal(s.world.xz,p.grid,pairedNormalElevations,previousPairedNormalElevations,p.surface.y);
         const float groundHeight=livePairedHeight(s.world.xz,p.grid,pairedNormalElevations,previousPairedNormalElevations,p.surface.y);
@@ -2850,12 +2850,12 @@ private enum Scene {
         const float noPositiveWater=current.sample(pairImage,photoUV,level(0.f)).a;
         // Original finite adapter: mapped weight is 1 inside the square,
         // 0 outside. "Dry" is only this adapter's complement of alpha.
-        const float3 inletSat=clamp(reflectance*float3(1.07f,1.035f,1.02f),0.f,1.f);
+        const float3 inletSat=clamp(pairedLandReflectance*float3(1.07f,1.035f,1.02f),0.f,1.f);
         const float spectralSea=oceanCoast(groundHeight,smoothstep(-1.f,1.f,groundHeight),inletSat,tap.center,0.f).x;
         const float2 inletVote=pairedShoreSurvey(groundHeight,macro.y,spectralSea,1.f-noPositiveWater);
         const float4 inletClasses=float4(inletInterior ? inletVote.y:0.f,0.f,0.f,0.f);
         #endif
-        const float3 litLand=biomeLand(s.world,groundHeight,reflectance,macro,p.eye.xyz,p.up.xyz,p.sun.xyz,
+        const float3 litLand=biomeLand(s.world,groundHeight,pairedLandReflectance,macro,p.eye.xyz,p.up.xyz,p.sun.xyz,
         #ifdef TAILFIN_INLET_GRID_VOTE
             0.f,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),inletClasses,pairedPalette,normal);
         #else
