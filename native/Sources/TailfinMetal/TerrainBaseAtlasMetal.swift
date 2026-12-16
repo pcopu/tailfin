@@ -10,7 +10,8 @@ enum TerrainBaseAtlasMetal {
         ->RollingAtlasSource.Staged<Texture> {
         let gpu=Device(value:device)
         let work=Task.detached(priority:.utility) {
-            try await RollingAtlasSource.stage(rings,adaptive:adaptive,captureSpan:captureSpan,reusing:previous) { key in
+            try source.validateRevision()
+            let staged=try await RollingAtlasSource.stage(rings,adaptive:adaptive,captureSpan:captureSpan,reusing:previous) { key in
                 try Task.checkCancellation()
                 let bytes=try source.read(key)
                 let texture=try upload(bytes,device:gpu.value,fine:key.tier != 0)
@@ -18,6 +19,8 @@ enum TerrainBaseAtlasMetal {
                 let dem=try packedDEM ? uploadDEM(source.root.appendingPathComponent(key.demFilename),key:key,device:gpu.value):nil
                 return Texture(value:texture,dem:dem)
             }
+            try source.validateRevision()
+            return staged
         }
         return try await withTaskCancellationHandler(operation:{try await work.value},onCancel:{work.cancel()})
     }

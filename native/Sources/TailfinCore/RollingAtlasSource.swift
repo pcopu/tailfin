@@ -33,11 +33,19 @@ public struct RollingAtlasSource:Sendable {
         public func matches(_ rings:TerrainCascade,adaptive:Bool=false,captureSpan:Double?=nil)->Bool {(try? RollingAtlasSource.keys(rings,adaptive:adaptive,captureSpan:captureSpan))==keys}
     }
     public let root:URL
-    public init(_ root:URL)throws {
+    private let revision:String?
+    public init(_ root:URL,revision:String?=nil)throws {
         let path=root.standardizedFileURL
         let info=try path.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
         guard info.isDirectory==true,info.isSymbolicLink != true,path.resolvingSymlinksInPath().path==path.path else {throw Issue.incomplete}
-        self.root=path
+        self.root=path;self.revision=revision
+        try validateRevision()
+    }
+    public func validateRevision()throws {
+        guard let revision else {return}
+        let path=root.appendingPathComponent("source-revision")
+        let stamp=try HangarFinishes.read(path,cap:81)
+        guard stamp==Data((revision+"\n").utf8) else {throw Issue.incomplete}
     }
     public static func keys(_ rings:TerrainCascade,adaptive:Bool=false,captureSpan:Double?=nil)throws->[Key] {
         guard let mid=rings.mid,let detail=rings.detail,mid.opacity==1,detail.opacity==1,

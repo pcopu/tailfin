@@ -37,15 +37,20 @@ public actor RollingTerrainCascade {
     }
     public typealias Source=@Sendable (Int,SIMD2<Double>,Double) async throws->TerrainCascade.Ring?
     public typealias AdaptiveSource=@Sendable (Int,SIMD2<Double>,Double,Double,[SurfaceStream.Level]) async throws->TerrainCascade.Ring?
+    public typealias SourceSeal=@Sendable ()throws->Void
     private let read:Source
+    private let cohesive:Bool
+    private let validate:SourceSeal?
     private let adaptive:AdaptiveSource?
     private var attempts=[Double](repeating:-Double.infinity,count:3)
     private var serial:UInt64=0
     private var current:TerrainCascade
     private var lastProfile:SurfaceDetail.Profile?
-    public init(initial:TerrainCascade,adaptive:AdaptiveSource?=nil,read:@escaping Source) {
-        current=initial;self.read=read;self.adaptive=adaptive
+    public init(initial:TerrainCascade,adaptive:AdaptiveSource?=nil,cohesive:Bool=false,validate:SourceSeal?=nil,
+                read:@escaping Source) {
+        current=initial;self.read=read;self.adaptive=adaptive;self.cohesive=cohesive;self.validate=validate
     }
+    private func complete(_ rings:TerrainCascade)->Bool {rings.mid?.opacity==1 && rings.detail?.opacity==1}
     public func snapshot()->TerrainCascade {current}
     public func reset(to initial:TerrainCascade) {serial &+= 1;current=initial;lastProfile=nil;attempts=[Double](repeating:-Double.infinity,count:3)}
     public func prepare(_ view:Movement,now:Double=ProcessInfo.processInfo.systemUptime)async throws -> Candidate? {
@@ -53,6 +58,11 @@ public actor RollingTerrainCascade {
               view.forward.y.isFinite,view.altitude.isFinite else {throw TerrainCascade.Issue.invalid}
         serial &+= 1
         let ticket=serial,prior=current,plan=Plan(view)
+        if cohesive {
+            try Task.checkCancellation()
+            guard complete(prior) else {return nil}
+            try validate?()
+        }
         var updatedDetail=false,touched=[Int](),rings:[TerrainCascade.Ring?]=[prior.far,prior.mid,prior.detail]
         func ensureCurrent()throws {
             try Task.checkCancellation()
@@ -70,6 +80,13 @@ public actor RollingTerrainCascade {
             ? AdaptiveTerrainLayout.stagingOrder(ready:rings.map {$0 != nil},touched:touch,
                 elapsedMS:attempts.map {(now-$0)*1000},pendingDetail:1)
             : Array(rings.indices)
+        if cohesive {
+            // Stage the entire requested cohort. If one touched ring is still
+            // cooling down, keep the previous coherent tuple instead of
+            // admitting the other tiers early.
+            let required=touch.indices.filter {touch[$0]}
+            guard !required.isEmpty,required.allSatisfy(order.contains) else {return nil}
+        }
         for index in order {
             let old=rings[index]
             let oldCenter=old.map {$0.mesh.origin+SIMD2(repeating:$0.span*0.5)}
@@ -84,25 +101,41 @@ public actor RollingTerrainCascade {
             } else {candidate=try await read(index,wanted,plan.snaps[index])}
             try ensureCurrent()
             guard let candidate else {
-                if index==0 {return nil} // Never replace a missing far window with unrelated height.
+                if index==0 || cohesive {return nil} // Never replace a missing far window with unrelated height.
                 continue // Do not discard an admitted finer overlay just because the next one is missing.
             }
             let center=candidate.mesh.origin+SIMD2(repeating:candidate.span/2)
-            guard hypot(center.x-wanted.x,center.y-wanted.y)<1e-6 else {continue}
+            guard hypot(center.x-wanted.x,center.y-wanted.y)<1e-6 else {
+                if cohesive {return nil}
+                continue
+            }
             if index==0 && !candidate.contains(view.position) {return nil}
             if let old,old.surface.generation==candidate.surface.generation,
                old.mesh.origin==candidate.mesh.origin,old.mesh.spacing==candidate.mesh.spacing,old.surface.level==candidate.surface.level {continue}
             rings[index]=candidate;touched.append(index);updatedDetail=updatedDetail || index==2
-            if adaptive != nil && layout != nil {break}
+            if adaptive != nil && layout != nil && !cohesive {break}
         }
         try ensureCurrent()
         guard !touched.isEmpty,let far=rings[0],far.contains(view.position),
               let proposed=try? TerrainCascade(far:far,mid:rings[1],detail:rings[2]) else {return nil}
+        if cohesive {
+            guard complete(proposed) else {return nil}
+            try validate?()
+        }
         // Existing fine coverage cannot be silently dropped by a far move.
         return Candidate(rings:proposed,updatesDetail:updatedDetail,ticket:ticket,plan:plan,touched:touched)
     }
     public func admit(_ candidate:Candidate,at position:SIMD2<Double>,completedAt:Double?=nil)->Bool {
         guard candidate.ticket==serial,candidate.rings.far.contains(position),!Task.isCancelled else {return false}
+        if cohesive {
+            guard complete(candidate.rings) else {return false}
+            do {try validate?()} catch {
+                // A failed source seal revokes the staged ticket; repairing
+                // a manifest requires recomputing the full candidate.
+                serial &+= 1
+                return false
+            }
+        }
         if let completedAt,completedAt.isFinite {
             for tier in candidate.touched {attempts[tier]=max(attempts[tier],completedAt)}
         }

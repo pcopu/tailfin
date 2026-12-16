@@ -120,3 +120,35 @@ preservation of alpha and height bytes through two rebases, vector reprojection,
 and deliberate corrupted-mask retention and recovery. No external data or imagery
 rights are granted by this mode. Actual Apple rendering, GPU resource reuse
 and visual continuity remain to be checked on hardware.
+
+## Cohesive local far / mid / detail updates
+
+The original browser can publish progressively by tier. That remains Tailfin
+Metal's default. For paired local tiles that must advance together, add
+`--terrain-cascade-cohesion experimental` to
+`--terrain-cascades-experimental DIRECTORY --terrain-cascade-motion experimental`.
+Keep `--terrain-clipmap experimental` or adaptive tiers as before if desired.
+
+All three initial rings are required. Their `surface.json` files must declare
+the same nonempty `revision` and exact latitude/longitude. The revision names
+one immutable authored dataset: common horizontal anchor, elevation datum and
+RGB color interpretation. The reader still uses Terrarium elevation and opaque
+sRGB imagery and does not infer a datum or convert between datasets. It
+checks the exact manifests at preparation and admission; edit the dataset
+only between launches. If using `--terrain-rolling-atlases DIR`, put the same
+revision plus one newline in a regular `source-revision` file in that atlas
+directory. That marker is checked before and after staging the three texture
+and optional packed-DEM resources; it does not grant provider rights.
+
+A touched ring whose original adaptive cadence has not elapsed will hold the
+whole update. Once ready, every touched ring must supply a complete pair or
+nothing publishes; untouched complete rings can be reused. A missing image or
+height field, wrong placement, report from an earlier request, cancelled upload,
+or altered manifest leaves the previous admitted trio untouched. The existing
+pinned distance/feather weights and CPU terrain margins do not change. No
+new network or source assets are involved.
+
+`node native/scripts/cohesive-cascade.mjs` exercises actual local reader/CLI
+and fixed/adaptive staged admission at a synthetic 78°N date-line route,
+including missing assets, strict-vs-progressive control, and upload refusal.
+Metal and native visual behavior still require Apple hardware validation.
