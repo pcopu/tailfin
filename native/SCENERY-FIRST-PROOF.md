@@ -426,3 +426,21 @@ verifies the actual launch/frame admission policy; `node native/scripts/check-te
 checks the matching original shader equations. Genuine moving Apple frames
 and comparison to the original are separate validation, not implied by these
 controls.
+
+### Measured exterior photography
+
+`native/scripts/prepare-outer-color.py OUTER LOCAL_TCI LOCAL_SCL NEW_PRIVATE_DIR`
+uses the *already held* Sentinel-2 Level-2A observation over the identical six
+z10 outer-tile area. It admits the exact existing mesh, color, and water/unknown
+files before projecting any photo. The result contains only color, no changed
+height or shoreline classifications: 1536 × 1024 at 28.656 m/texel (old 57.313 m),
+11 authored linear-light levels and 8,388,604 RGBA8 bytes. Modified Copernicus
+Sentinel data (2024), EPSG:32632 to the existing exact locally projected chart.
+No live downloads, no implied approval to share data, and not stock Esri imagery.
+Keep the derived files private and out of Git.
+
+On the fixed held extent, a portable same-site calibration finds 2.71× mean
+horizontal linear edge gradient for 81,798 known exterior land comparisons.
+The measure excludes the fine square, existing water and unclassified
+texels. It is a projected input test, not detail observed in a GPU image;
+the mesh boundary and unknown area do not improve by sharpening.
