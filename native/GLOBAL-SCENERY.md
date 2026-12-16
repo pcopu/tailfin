@@ -344,3 +344,32 @@ outside that window. The existing six z10 tiles do not supply this fixed
 z9 pair. `node native/scripts/local-far-supply.mjs` drives the built
 reader and inventory with independent tile address math and disposable
 synthetic fixtures, not provider files or hardware results.
+
+## Original water phase through paired local rebases
+
+The original browser carries ocean coordinates across an origin move.
+The regular native coastal shader formerly used only the new render
+coordinates, changing its entire wave/foam phase when paired terrain
+rebased. For the local HDR pair, opt in using:
+
+```sh
+"$APP" --world-surface "$WORLD" --world-rebase experimental \
+  --renderer experimental-hdr --ocean-surface experimental \
+  --ocean-phase original-browser
+```
+
+The material now evaluates water position and its derivative footprint
+in the same stable provider basis that supplied the terrain. This
+compensates for the native Mercator scale as well as translation, using
+the actual admitted paired role, not GPS snapping or an invented strip
+of water. All coast classification, elevation, photography, camera/weather
+and local reflection positions stay in their existing coordinates. The
+experimental horizon apron, frozen comparisons, conflicting providers,
+default scenes and native legacy fallback are unchanged.
+
+`node native/scripts/check-live-ocean-phase.mjs` checks the literal
+shader receiver and original wave frequencies over 72 composed native
+rebases. Across 28,514 portable controls the maximum difference from
+provider chart arithmetic is about 7.58 mm (0.00279 rad for the pinned
+gravity wave set). No corrected moving Metal pixels, atlas expansion or
+new terrain acquisition is implied.
