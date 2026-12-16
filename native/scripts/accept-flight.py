@@ -90,7 +90,8 @@ def portable():
         **{name: ["node", f"native/scripts/{name}.mjs"] for name in (
             "airframe-controls", "airframe-optics", "livery-glb",
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff",
-            "flyby-local", "offline-library", "surface-stream", "lightning-shutter",
+            "flyby-local", "offline-library", "surface-stream", "global-scenery", "polar-surface",
+            "lightning-shutter",
             "audio-controls", "flight-soundscape", "showcase-plan", "showcase-preflight")},
     }
     failures = []

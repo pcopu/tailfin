@@ -4,6 +4,23 @@ import TailfinCore
 import FoundationNetworking
 #endif
 
+if CommandLine.arguments.dropFirst().first=="--check-polar-surface" {
+    do {
+        let fields=CommandLine.arguments
+        guard [3,5].contains(fields.count),let mode=PolarSurface(rawValue:fields[2]) else {throw PolarSurface.Issue.launch}
+        var point=SIMD2<Double>.zero
+        if fields.count==5 {
+            guard let x=Double(fields[3]),let z=Double(fields[4]),abs(x)<=10_000_000,abs(z)<=10_000_000 else {throw PolarSurface.Issue.launch}
+            point=SIMD2(x,z)
+        }
+        let snapshot=try mode.generate(at:PolarSurface.center(near:point),generation:1)
+        struct Report:Encodable {let mode:String;let procedural=true;let rendered=false;let surface:FlightCapture.Surface}
+        let report=Report(mode:mode.rawValue,surface:.init(snapshot))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-framed-capture" {
     do {
         let input=try await FramedCapture.prepare(Array(CommandLine.arguments.dropFirst(2)))
@@ -2651,6 +2668,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let terrainPlaceholder:MTLTexture
     private var surface:SurfaceMetal?,oldSurface:SurfaceMetal?,surfaceBlend:SurfaceTransition?,surfaceStart=0.0
     private var worldTask:Task<Void,Never>?,worldStatus=""
+    fileprivate var proceduralPole:PolarSurface? {
+        didSet {if let proceduralPole {worldStatus="\nWorld: procedural "+proceduralPole.title}}
+    }
     private var atlasTask:Task<Void,Never>?,atlasSequence=0
     private var mesh: GroundMesh?
     private var initialMesh:GroundMesh?
@@ -2838,7 +2858,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.flightSound=flightSound
         self.openingFlyby=openingFlyby
         self.profile=profile;initialProfile=profile
-        let mesh = terrain?.mesh
+        let mesh = terrain?.mesh ?? worldInitial?.mesh
         self.mesh = mesh
         initialMesh=mesh
         let spawn = terrain?.spawn ?? .zero
@@ -3787,7 +3807,40 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
         }
     }
+    private func preparePole(_ kind:PolarSurface,around point:SIMD2<Double>,now:Double) {
+        guard let surface,worldTask==nil,now>=nextStreamRequest,let gpu=device else {return}
+        let mesh=surface.snapshot.mesh
+        let oldCenter=mesh.origin+SIMD2(repeating:Double(mesh.count-1)*mesh.spacing/2)
+        let delta=point-oldCenter
+        guard max(abs(delta.x),abs(delta.y))>=PolarSurface.strideMeters else {return}
+        let nextCenter=PolarSurface.center(near:point),token=resetGeneration
+        let nextID=surface.snapshot.generation &+ 1
+        nextStreamRequest=now+1
+        worldTask=Task { [weak self] in
+            defer {self?.worldTask=nil}
+            do {
+                let next=try await Task.detached(priority:.userInitiated) {
+                    try kind.generate(at:nextCenter,generation:nextID)
+                }.value
+                guard let self,self.resetGeneration==token,!Task.isCancelled else {return}
+                let here=SIMD2(self.flight.position.x,self.flight.position.z)
+                guard let a=mesh.height(at:here),let b=next.mesh.height(at:here),abs(a-b)<1e-5 else {
+                    throw PolarSurface.Issue.launch
+                }
+                // Both arrays move together on the same anchored lattice.
+                let uploaded=try SurfaceMetal(next,gpu:gpu)
+                self.surface=uploaded;self.samples=uploaded.heights;self.mesh=next.mesh
+                self.worldStatus="\nWorld: procedural "+kind.title
+            } catch {
+                if let self,self.resetGeneration==token,!Task.isCancelled {
+                    self.worldStatus="\nWorld: procedural "+kind.title+" · retaining previous patch"
+                }
+            }
+        }
+    }
+
     private func prepareWorldSurface(around point:SIMD2<Double>,now:Double) {
+        if let proceduralPole {preparePole(proceduralPole,around:point,now:now);return}
         if surfaceBlend != nil,now-surfaceStart>=0.45 {surfaceBlend=nil;oldSurface=nil}
         guard let input=surfaceInput,let surface,worldTask==nil,surfaceBlend==nil,now>=nextStreamRequest else {return}
         nextStreamRequest=now+1.5
@@ -3950,7 +4003,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // Leave a safety margin for heading changes and never feed a new ground
         // step an unloaded cell. A missing window cannot reset height to zero.
         let nextPoint=point+travel*max(0.1,dt)
-        let waitingForTerrain=(terrainStream != nil || surfaceInput != nil || terrainCascade != nil) && mesh?.height(at:nextPoint)==nil
+        let waitingForTerrain=(terrainStream != nil || surfaceInput != nil || terrainCascade != nil || proceduralPole != nil) && mesh?.height(at:nextPoint)==nil
         if !waitingForTerrain,showcase==nil,framedWarmup==nil {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axes.roll,
                           rudder:axes.rudder, throttle:axes.throttle,responseScale:handling.turnResponse.scale,
@@ -4663,7 +4716,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if warmup != nil {showcaseWarmupIndex+=1}
         if let writer=showcaseWriter,let captureIndex {writer.consume(frame:captureIndex,command:submitted)}
         let outside = mesh.map { $0.height(at:SIMD2(flight.position.x,flight.position.z)) == nil } ?? false
-        let coverageNotice=waitingForTerrain ? "\nFlight paused: no local tiles ahead" :
+        let coverageNotice=waitingForTerrain ? (proceduralPole == nil ? "\nFlight paused: no local tiles ahead" : "\nFlight paused: preparing procedural ice") :
             (terrainIssue ? "\nNext terrain window unavailable; keeping last mesh" :
             (outside ? "\nOutside local terrain coverage" : ""))
         let waypoint = flight.route.map { route in
@@ -4730,6 +4783,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 return
             }
             guard args.count%2==0, args.count<=52 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
+            let polar=try PolarSurface.option(args)
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
@@ -4862,6 +4916,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     outerDEMFile=url
                 case "--terrain-base-atlas" where baseAtlasFile==nil:
                     baseAtlasFile=url
+                case "--polar-surface" where i==0 && polar != nil:
+                    break
                 case "--world-surface" where worldDirectory == nil:
                     worldDirectory=url
                 case "--terrain-stream" where terrain == nil && streamDirectory == nil:
@@ -4895,6 +4951,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     airframeURL=url
                 default: throw NSError(domain:"TailfinMetal: invalid options",code:3)
                 }
+            }
+            if let polar {
+                worldInitial=try await Task.detached(priority:.userInitiated) {
+                    try polar.generate(at:.zero,generation:1)
+                }.value
+                if originalClouds==nil {originalClouds=true}
             }
             if paintDirectory != nil && (airframeURL==nil || hangarURL != nil || finishURL != nil || !materialOptics || !controlRig) {
                 throw AirframeLiveFinish.Issue.material
@@ -5142,6 +5204,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint)
+            view.proceduralPole=polar
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let initialAtlasLabel {view.setInitialLocation(initialAtlasLabel,destinationID:initialAtlasID)}
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
@@ -5176,6 +5239,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             win.title=terrain?.region.map { "Tailfin Metal · "+$0.label } ?? (stream != nil ? "Tailfin Metal · Rolling local terrain" :
                 (terrain == nil ? "Tailfin Metal · Procedural development scene" : "Tailfin Metal · Local elevation tiles"))
             if esriImagery != nil {win.title="Tailfin Metal · Esri World Imagery"}
+            if let polar {win.title="Tailfin Metal · Procedural "+polar.title}
             win.contentView = view
             win.center()
             win.makeKeyAndOrderFront(nil)

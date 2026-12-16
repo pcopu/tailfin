@@ -33,6 +33,8 @@ swift run -c release --package-path native TailfinMetal --cloud-field original
 
 Default launch retains the existing development clouds. The current revision needs the Apple checks described below.
 
+For the upstream procedural ice and snow modes, see [Polar flight](GLOBAL-SCENERY.md#fly-the-procedural-poles).
+
 ## Offline flight library
 
 If you use local scenery, Atlas, aircraft and the album together, group them
