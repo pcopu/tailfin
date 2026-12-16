@@ -10,5 +10,5 @@ enum LivePairedWaterFlashMetal {
         return oceanSRGB(float3(182,214,255)/255.f)*d*(fresnel*.65f+.04f);
     }
     """
-    static let disabled="#define LIVE_WATER_FLASH_ARGS"
+    static let disabled="#define LIVE_WATER_FLASH_ARGS\n"
 }
