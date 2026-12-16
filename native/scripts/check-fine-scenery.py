@@ -162,6 +162,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("binary","plan","world","tfpair"):
         p.add_argument(name,type=Path)
+    p.add_argument("--photo",type=Path,help="optional exact same-source land raster; compare independent and joint factors")
     a=p.parse_args()
     corpus=a.tfpair.read_bytes()
     check(sha(corpus)==ORIGINAL and corpus[:8]==b"TFPAIR1\0","Unexpected private paired capsule")
@@ -192,7 +193,19 @@ def main():
         check(abs(witness["maximumLiftOrCutMetres"]-morph)<1e-10,"Different measured displacements")
         native(*paths[:2],"inlet-shore",paths[2],out/"wrong-shot",*opt,fail=True)
         native(*paths[:2],"ridge-light",paths[2],out/"mix",*opt,"--terrain-land-light","original-browser",fail=True)
-    print(json.dumps(dict(rendered=False, originalKnots=257**2,refinedCells=int(chosen.sum()),stitchedCells=joined,
+        if a.photo:
+            photo=("--terrain-photo-raster",str(a.photo.resolve()))
+            single=native(*paths[:2],"ridge-light",paths[2],out/"photo",*photo)
+            combined=native(*paths[:2],"ridge-light",paths[2],out/"combined",*opt,*photo)
+            color=single.pop("photo",None)
+            check(color and color.get("width")==2048 and color.get("height")==2048 and
+                  color.get("mipSHA256")=="17c0f4b8a3f64e3b456c6d3897d703ec87258ec1488af1d4caf3489df81c2ed4",
+                  "Wrong independent approved color-only input")
+            check(combined.pop("photo",None)==color and combined.pop("fineTerrain",None)==witness and
+                  baseline==single==combined, "Combined geometry/color changed another input or either factor")
+            native(*paths[:2],"ridge-light",paths[2],out/"wrong-extra",*opt,*photo,"--terrain-normals","original-browser",fail=True)
+            native(*paths[:2],"ridge-light",paths[2],out/"wrong-photo",*opt,"--terrain-photo-raster",str(out/"absent"),fail=True)
+    print(json.dumps(dict(rendered=False, photoCombinationChecked=bool(a.photo), originalKnots=257**2,refinedCells=int(chosen.sum()),stitchedCells=joined,
                           emptyInternalEdges=0,validatedInteriorEdges=no_gaps,triangles=int(index.size//3),
                           changedSamples=changed,maximumLiftOrCutMetres=morph)))
 if __name__=="__main__":

@@ -99,8 +99,11 @@ struct SceneryCapture:Sendable {
               options["--source-daylight-sky"].map({$0=="original-browser"}) ?? true,
               options["--terrain-fine-geometry"].map({$0=="local-z11"}) ?? true else {throw error}
         let fineGeometry=options["--terrain-fine-geometry"] != nil
-        guard !fineGeometry || (options.count==1 && args[1]=="ridge-light") else {
-            throw FramedCapture.Issue("Fine z11 geometry is an independent ridge-light treatment only.")
+        // Both independent factors retain their original input and receipt.
+        // This bounded composition is useful only after their individual A/Bs.
+        let fineFactors:Set<String>=["--terrain-fine-geometry","--terrain-photo-raster"]
+        guard !fineGeometry || (args[1]=="ridge-light" && Set(options.keys).isSubset(of:fineFactors)) else {
+            throw FramedCapture.Issue("Fine z11 geometry accepts ridge-light with only an optional admitted photo raster.")
         }
         let landLighting=options["--terrain-land-light"] != nil
         guard !landLighting || !["--terrain-normals","--terrain-photo-raster","--terrain-outer"].contains(where:{options[$0] != nil})

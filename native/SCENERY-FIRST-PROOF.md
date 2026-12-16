@@ -230,10 +230,15 @@ toward the 38 m floor, stitches edges back to the original raster, and
 keeps the old coastal scalar, imagery, water classification, weather, and
 physics. Cells adjacent to a refined cell can split their old triangles for
 a closed seam without gaining relief. The source/geometry hashes and actual
-triangles are recorded as a separate same-drawable witness. Combining this
-factor with an outer ring, color, lighting or other treatment, or with another
-camera, is refused. A same-binary Apple capture and a separately admitted
-matched original are still needed to judge pixels, cost and parity.
+triangles are recorded as a separate same-drawable witness. The fixed ridge camera can optionally combine this measured
+geometry with the independently admitted same-extent `--terrain-photo-raster`.
+Both receipts remain distinct: z11 geometry keeps the old extent and SCL
+classification, texture still supplies only land color. Keep exact single-factor
+controls before grading the combination. An outer ring, original low-raster
+land-light taps, macro normals, or any other extra treatment still refuses on the
+geometry arm. Apple verified the original pair's individual z11 mesh effect
+at `3f5f17d`; mixed-factor Apple pixels, cost and stock-reference matching
+are separate and not yet verified.
 
 For portable topology and source differential with the authorized local
 TFPAIR1 (independent NumPy reference, no GPU or asset files written):
