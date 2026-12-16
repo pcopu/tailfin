@@ -986,6 +986,35 @@ reference recipe. Same-original differences alone do not tell us
 whether Metal matches, which shading is better, or whether a user-facing
 1:1 scene is achieved.
 
+### Isolate original high-photo dry land material
+
+The physical browser photo run feeds the authored mip color into the
+starting land pigment and glacier tint. It intentionally keeps the 257²
+source albedo for the snow/forest/noise decisions, perturbation and coast.
+Native high-photo control previously sampled the same bytes but simply
+multiplied the high color by the coarse terrain light. Repeat the exact
+matched photo arm with no added option first. Then take two separate
+arms, with `--ridge-photo-land-material coarse-control` and
+`--ridge-photo-land-material original-browser` respectively. Both use
+the same original-based material on elevated dry sites (at least 38 m
+and the existing dry-candidate alpha), but only the second feeds the
+high photo into the pigment slot. Compare those two to isolate the
+pigment from the lighting change. Snow/forest terms, coarse color
+gradients, shore partition, geometry, photo footprint and display
+settings do not change between the two arms. Unknown or ambiguous
+shore stays out. Other land model parity gaps remain.
+
+Requires the exact refined Ridge geometry, daylight background and
+authored photo. Ordinary flight, alternate scenery and other optical
+experiments are refused or unchanged. The actual draw receipt must bind
+the same named fine mesh and 12-level sRGB texture, and the grader
+requires the verified WebGPU build and explicit `terrainLandLighting`
+factor. `node native/scripts/check-ridge-land-material.mjs` runs the
+literal compiled pigment expressions against the pinned shader on both
+branches. The scope is source/portable only until separately captured
+and independently labeled on Apple hardware. Do not promote the arm
+or infer a water, sky, stock scenery or motion improvement from it.
+
 ### Opt-in live elevated terrain lighting
 
 Ordinary paired flight can select `--terrain-land-light original-browser`

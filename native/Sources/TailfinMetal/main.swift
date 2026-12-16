@@ -2859,7 +2859,11 @@ private enum Scene {
         #ifdef TAILFIN_INLET_GRID_VOTE
             0.f,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),inletClasses,pairedPalette,normal);
         #else
-            0.f,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),float4(0),pairedPalette,normal);
+            0.f,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),float4(0),pairedPalette,normal
+        #ifdef TAILFIN_RIDGE_PHOTO_LAND_MATERIAL
+            ,landPhoto
+        #endif
+            );
         constexpr sampler pairImage(coord::normalized,address::clamp_to_edge,filter::linear);
         const float noPositiveWater=current.sample(pairImage,photoUV,level(0.f)).a;
         #endif
@@ -3517,6 +3521,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                terrainCascade==nil && rollingCascade==nil && !clipmap && !terrainBiome && baseAtlas==nil && startingAtlas==nil)
         else {throw CloudRenderGraph.Issue.layout}
         pairedPhoto=try pairedPhotoRaster.map {(try $0.upload(gpu),$0.evidence)}
+        if scenery?.ridgePhotoLand != nil {
+            guard let scene=scenery,scene.shot.id=="ridge-light",scene.landLighting,scene.daylightSky,
+                  scene.start.weather == .skyClear,sceneryFineTerrain != nil,localOcean,
+                  let (texture,proof)=pairedPhoto,texture.width==2048,texture.height==2048,
+                  texture.mipmapLevelCount==12,texture.pixelFormat == .rgba8Unorm_srgb,
+                  proof.width==2048,proof.height==2048,scene.pairedWaterOptics==false else {
+                throw CloudRenderGraph.Issue.layout
+            }
+        }
         guard !sourceOceanTerrainSun || (experimentalHDR && localOcean && worldInitial.map(PairedWaterSunMetal.admits)==true &&
                !distantOcean && !waterReflections && harborScene==nil && !cityReflections && startingAncillary==nil &&
                terrainStream==nil && worldInput==nil && terrainCascade==nil && rollingCascade==nil &&
@@ -3655,6 +3668,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let fineShader=sceneryFineTerrain == nil ? "":"\n"+SceneryFineTerrainMetal.source
             var inletPrefix=scenery?.pairedWaterOptics==true ?
                 "#define TAILFIN_INLET_MAPPED_WATER 1\n"+(scenery?.inletTransition?.prefix ?? ""):""
+            if scenery?.ridgePhotoLand == .original { inletPrefix+="#define TAILFIN_RIDGE_PHOTO_LAND_MATERIAL 1\n" }
             if let factor=scenery?.goldenLight {
                 if factor.directSun { inletPrefix+="#define TAILFIN_HELD_DIRECT_SUN 1\n" }
                 if factor.reflectedClouds { inletPrefix+="#define TAILFIN_HELD_CLOUD_REFLECTION 1\n" }
@@ -5668,7 +5682,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 photoRasterProof=pairedPhoto?.evidence
                 shoreRasterProof=sceneryShore?.evidence
                 if shoreRasterProof != nil,scenery?.shoreSurvey==true {shoreSurveyProof = .init()}
-                if scenery?.landLighting==true {landLightProof=PairedLandLightingMetal.Evidence(continuous:scenery?.inletTransition?.continuous==true)}
+                if let scenery,scenery.landLighting {
+                    guard scenery.ridgePhotoLand==nil || (fineTerrainProof != nil && photoRasterProof != nil) else {
+                        encoder.endEncoding();throw CloudRenderGraph.Issue.layout
+                    }
+                    landLightProof=PairedLandLightingMetal.Evidence(continuous:scenery.inletTransition?.continuous==true,
+                                                                ridgePhotoUsesAuthoredTint:scenery.ridgePhotoLand.map {$0 == .original})
+                }
                 if scenery?.normals==true {
                     normalProof=PairedTerrainNormalMetal.Evidence(sampleGrid:257,heightSHA256:FramedMotion.heightDigest)
                 }
@@ -6123,6 +6143,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       (scenery.outerPhoto==nil || outerPhotoProof != nil),(!scenery.outerSeam || outerSeamProof != nil),
                       (!scenery.normals || normalProof != nil),(!scenery.landLighting || landLightProof != nil),
                       (!scenery.daylightSky || skyProof != nil),(scenery.fineTerrain==nil || fineTerrainProof != nil),
+                      (scenery.photo==nil || photoRasterProof != nil),
                       (scenery.shoreRaster==nil || shoreRasterProof != nil),(!scenery.shoreSurvey || shoreSurveyProof != nil),
                       (!scenery.pairedWaterOptics || waterOpticsProof != nil),
                       (scenery.goldenLight==nil || (goldenProof != nil && renderedClouds)),

@@ -26,7 +26,11 @@ enum TerrainBiomeMetal {
     }
     float3 biomeLand(float3 p,float terrainH,float3 photo,float3 n,float3 eye,float3 up,float3 sun,float tropical,float rain,
     #ifdef TAILFIN_PAIRED_LAND_LIGHT
-                     float shadow,float2 satGrad,float4 waterClass,TerrainBiomeUniform u,float3 geometricNormal) {
+                     float shadow,float2 satGrad,float4 waterClass,TerrainBiomeUniform u,float3 geometricNormal
+    #ifdef TAILFIN_RIDGE_PHOTO_LAND_MATERIAL
+                     ,float3 authoredLand
+    #endif
+                     ) {
     #else
                      float shadow,float2 satGrad,float4 waterClass,constant TerrainBiomeUniform &u) {
     #endif
@@ -68,8 +72,16 @@ enum TerrainBiomeMetal {
         float3 normal=normalize(n+float3(perturbX,0,perturbZ)*mix(mix(mix(.28f,.38f,forest),.64f,rock),.36f,snow)*mid);
         float shore=(1.f-smoothstep(0.f,4.5f,h+(a-.5f)*2.2f))*smoothstep(-.7f,.15f,h);
         float wet=max(rain,shore*.74f)*(1.f-snow*.92f)*(1.f-inland);
-        float3 cliff=mix(tbColor(0x35393f),tbColor(0x575856),strata),ice=mix(rgb,tbColor(0xb9d2ea),.24f);
-        float3 albedo=mix(mix(rgb,cliff,snow0*cliffs*.58f),ice,snow*(1.f-crevasse)*mid*.42f)
+        // Only the photographed dry-land material gets the alternate tint.
+        // Snow, forest, roughness, luma relief, satGrad and shore still use
+        // the coarse photo and height grid, exactly as before.
+        #ifdef TAILFIN_RIDGE_PHOTO_LAND_MATERIAL
+        const float3 materialPaint=authoredLand;
+        #else
+        const float3 materialPaint=rgb;
+        #endif
+        float3 cliff=mix(tbColor(0x35393f),tbColor(0x575856),strata),ice=mix(materialPaint,tbColor(0xb9d2ea),.24f);
+        float3 albedo=mix(mix(materialPaint,cliff,snow0*cliffs*.58f),ice,snow*(1.f-crevasse)*mid*.42f)
             *mix(1.f,.68f,wet)*mix(1.f,.9f,-(micro-1.f));
         float mod=mix(mix(mix(.9f,1.1f,b*.45f+a*.35f+c*.2f),mix(.88f,1.12f,canopy),forest),mix(.84f,1.15f,strata*.55f+rd*.45f),rock);
         albedo*=mix(1.f,mod,mid*.72f*(1.f-inland)*(1.f-snow*.65f));

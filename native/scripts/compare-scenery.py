@@ -231,6 +231,10 @@ def browser_photo_witness(row,name,fine,photo):
                    "original live ridge photo")
 
 
+def is_ridge_photo_material(row):
+    return row.get("terrainLandLighting",{}).get("scope")=="finite-refined-photographic-land"
+
+
 def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo=False):
     name=case["id"]; golden=case["preset"]=="golden"
     pin(image,row["sha256"])
@@ -255,7 +259,19 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo
             len(set(selected))==len(selected) and set(selected)==present and
             all(row[k].get("transform")=="original-browser" for k in present),
             "Need actual explicitly declared independent Metal shader choices")
-    if name=="upward-daylight" or shore or photo: require(present=={"daylightSky"},"Unexpected matched-reference treatment")
+    ridge_material=photo and is_ridge_photo_material(row)
+    if photo and ridge_material:
+        require(name=="ridge-light" and fine and present=={"daylightSky","terrainLandLighting"},
+                "Unexpected refined photo land material composition")
+        land=row["terrainLandLighting"]
+        pin_fields(land,dict(scope="finite-refined-photographic-land",sampleGrid=257,minimumHeightMetres=38,
+            geometryChanged=False),"refined photo land projection")
+        require(land.get("albedoInput") in ("paired-257-control","paired-authored-2048-land-tint-only"),
+                "Unexpected authored terrain pigment selection")
+    else:
+        require(not is_ridge_photo_material(row),"Refined photo land needs the exact actual authored texture")
+        if name=="upward-daylight" or shore or photo:
+            require(present=={"daylightSky"},"Unexpected matched-reference treatment")
     inlet_water={"pairedWaterOptics","daylightSky"}
     inlet_composition=inlet_water | {"terrainAerial","terrainLandLighting"}
     transition=row.get("inletTransition",{})
@@ -504,8 +520,8 @@ def main():
     nf,nr,ni,ncolor,nlog=S["dimensions"](root,n)
     bf,br,bi,bcolor,blog=S["dimensions"](root,o)
     build=verified_build(root,o,case)
-    if "pairedWaterOptics" in nr or (case["id"]=="inlet-shore" and "terrainLandLighting" in nr):
-        require(build is not None,"The finite optical experiment requires the verified WebGPU reference build")
+    if "pairedWaterOptics" in nr or (case["id"]=="inlet-shore" and "terrainLandLighting" in nr) or is_ridge_photo_material(nr):
+        require(build is not None,"The scoped native material experiment requires the verified WebGPU reference build")
     fine,shore,photo="fineGeometry" in m,"measuredShore" in m,"ridgePhoto" in m
     require(not (fine and shore) and (not photo or (fine and case["id"]=="ridge-light")),
             "Do not mix shore, other views and refined ridge photography")
@@ -540,6 +556,8 @@ def main():
     if photo:
         result.update(ridgePhotoSHA256=PHOTO_SHA,ridgePhotoMipLevels=12,
                       geometryAndPhotoInputsMatched=True)
+        if is_ridge_photo_material(nr):
+            result["ridgeLandPigment"]=nr["terrainLandLighting"]["albedoInput"]
     if shore:
         result.update(measuredShoreSHA256=SHORE_SHA,completeSurveyCells=int(certified.sum()),
                       priorPairedPixelCenters=held_pair_pixels,excludedUncertainShoreCenters=held_pair_pixels-int(support.sum()))

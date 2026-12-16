@@ -38,6 +38,18 @@ def main():
         control=native(*fine,*daylight)
         hold=native(*fine,*raster)
         sharp=native(*fine,*raster,*daylight)
+        material=["--ridge-photo-land-material","original-browser"]
+        detailed=native(*fine,*raster,*daylight,*material)
+        color_control=native(*fine,*raster,*daylight,"--ridge-photo-land-material","coarse-control")
+        assert detailed["ridgePhotoLand"]=="original-browser" and detailed["terrainLandLighting"] is True
+        assert {**color_control,"ridgePhotoLand":"original-browser"}==detailed
+        assert {k:v for k,v in detailed.items() if k!="ridgePhotoLand"}=={**sharp,"terrainLandLighting":True}
+        for cases in ((*fine,*daylight,*material),(*raster,*daylight,*material),(*fine,*raster,*material),
+                      (*fine,*raster,*daylight,*material,"--terrain-aerial","original-browser"),
+                      (*fine,*raster,*daylight,*material,"--terrain-land-light","original-browser"),
+                      (*fine,*raster,*daylight,"--ridge-photo-land-material","try")):
+            native(*cases,pass_=False)
+        native(*fine,*raster,*daylight,*material,case="golden-sky",pass_=False)
         old=sharp["photo"]
         assert sharp["rendered"] is False and old==hold["photo"] and sharp["fineTerrain"]==control["fineTerrain"]
         assert {**control,"photo":old}==sharp
@@ -60,7 +72,7 @@ def main():
         truncated.write_bytes(photo.read_bytes()[:-1])
         refuse(lambda:N["ridge_photo_input"](truncated))
     print(json.dumps(dict(rendered=False,photoBytes=N["PHOTO_BYTES"],levels=12,
-      sameGeometryAndPose=True,nativeRefusals=2,receiptRefusals=9,payloadRefusals=1)))
+      sameGeometryAndPose=True,ridgeMaterialOnly=True,nativeRefusals=9,receiptRefusals=9,payloadRefusals=1)))
 
 
 if __name__=="__main__":
