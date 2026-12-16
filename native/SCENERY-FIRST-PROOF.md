@@ -608,3 +608,18 @@ or original pixel parity.
 `python native/scripts/check-outer-weld.py "$APP" "$PLAN" "$WORLD" "$OUTER" "$TFPAIR1"`
 checks the real held color difference, explicit input gate and emitted
 fade curve before a separately scheduled Apple test.
+
+### Original dependency handoff
+
+**Original dependency handoff.** The read-only `python native/scripts/plan-original-offline.py --include-exact-files`
+prints the exact npm archive integrity references from the original's
+unaltered two-document lockfile. The Doppler Linux x64/glibc closure is
+225 app archives plus two pnpm tool archives; the historical first-party
+CI installed the same 225 app packages. The optional `--archives`
+directory checks supplied raw tarballs by their exact pinned SHA-512
+identity without loading, extracting, contacting or changing anything.
+A complete raw archive set is not a verified pnpm store or a browser
+build. G0 still needs a legitimate writable offline store or authorized
+install on Doppler only, frozen dependency closure, separate stock and
+comparison builds, and actual WebGPU on the approved physical test
+host. The tool does not authorize additional downloads or Mac builds.
