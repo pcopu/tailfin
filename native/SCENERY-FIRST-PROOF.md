@@ -411,6 +411,43 @@ Evidence pins (SHA-256, separate private archive, no scene included):
 - Ridge receiver: `0de8ba2d4d50f8da5e49b214a8856c770d417a4e8d2b198f7ba28ff465cc65b5`.
 - Golden receiver: `5e23b93c665cee08c2cb25f3a37bedb4b447416e0dc1c8599a767d9d5ace4c0b`.
 
+### Isolate Golden cloud light
+
+The original terrain shader clamps the cloud visibility to [0.24, 1],
+multiplies by terrain visibility before illuminating land and water,
+and samples the cloud field along the water's reflection ray. The
+finite receiver currently samples terrain visibility but no cloud
+caches, and uses the unoccluded water sky directly. This is a causal
+hypothesis for the bright Golden receiver, not a reason to retint it.
+
+Repeat the exact `6af0e95` Golden receiver first; require its PNG **and**
+decoded scanline hashes above/below. Add exactly one switch to that
+full recipe on `golden-sky` only:
+
+| Additional option | Direct visibility | Three-band cloud reflection |
+|---|---|---|
+| none | terrain only | off |
+| `--golden-cloud-light direct` | terrain × cloud | off |
+| `--golden-cloud-light reflection` | terrain only | on |
+| `--golden-cloud-light both` | terrain × cloud | on |
+
+Control scanlines SHA-256: `32bd1ca5d74162f2271602120dbaa576de047f19e349e3a9c5d7563749193b5e`.
+Require the same command's original, full-size 3D near/far fields and
+light caches for each treatment; reject a missing resource, alternate
+pipeline or wrong active binding. No default change. At identical
+exposure, camera and geometry, reuse the registered common labels, not
+cherry-picked new boxes. Compare mean and p95 on the 29,768 water and
+4,855 land centers separately against receiver **and** retained aerial
+control. A gain over receiver alone is not evidence of an overall gain.
+The cloud bank and unpaired distance remain outside the quality score.
+
+On Dot the portable debug build and Apple syntax parse succeeded, with
+three positive dry recipes, exact retained receiver preflight and 33
+negative invocations refused. The four emitted shader variants had
+distinct bodies, non-overlapping receiver bindings and expected
+lighting terms after preprocessing. These are **not** MSL compilation,
+physical rendering or evidence of any visual improvement.
+
 ### Matched original-repeat envelope
 
 Calibrate repeat noise **before** evaluating subsequent candidates. First

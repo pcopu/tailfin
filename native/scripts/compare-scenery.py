@@ -31,7 +31,7 @@ FINE_SHA="46364c32245bd0ec406055d8b679a44473c4751ec23c466e34f64668ad530a21"
 FINE_SIDE,FINE_TRIANGLES=769,355_716
 FINE_VERTICES=FINE_SIDE**2
 FINE_BYTES=16*FINE_VERTICES+12*FINE_TRIANGLES
-SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting","pairedWaterOptics","inletTransition","heldSurface"))
+SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting","pairedWaterOptics","inletTransition","heldSurface","goldenLight"))
 NO_PLANE_CLASSES={2:"clearSky",3:"clouds",4:"pairedLand",5:"pairedWater"}
 
 
@@ -262,9 +262,18 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo
     mapped=False
     continuous=False
     held="heldSurface" in present
+    has_light="goldenLight" in present
+    if has_light:
+        arm=row["goldenLight"].get("arm")
+        require(held and name=="golden-sky" and arm in ("direct","reflection","both")
+                and row["goldenLight"]==dict(transform="original-browser",scope="finite-golden-cloud-receiver",
+                    arm=arm,directSun=arm!="reflection",reflectedClouds=arm!="direct",
+                    nearGrid=[256,256,56],farGrid=[208,208,32],geometryChanged=False),
+                "Unproven Golden direct or reflected cloud receiver")
     if held:
         require(name in ("ridge-light","golden-sky") and not (fine or shore or photo)
-                and present==inlet_composition | {"heldSurface"},"Unexpected cross-camera receiver recipe")
+                and present==inlet_composition | {"heldSurface"} | ({"goldenLight"} if has_light else set()),
+                "Unexpected cross-camera receiver recipe")
         require(row["heldSurface"]==dict(transform="original-browser",scope="finite-held-surface-transition",
                 sampleGrid=257,geometryChanged=False,arm="receiver",continuousLand=True,gridVote=True,
                 sourceReceiver=True),"Unmatched held receiver")

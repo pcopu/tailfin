@@ -27,6 +27,24 @@ struct SceneryCapture:Sendable {
     let shoreRaster:PairedShoreRaster?
     let haze,wetSun,normals,landLighting,daylightSky,shoreSurvey,outerSeam,pairedWaterOptics:Bool
     let inletTransition:InletTransition?
+    // Sealed Golden-only transfer diagnostic. Do not give a clear control
+    // fake clouds or admit these partial receivers to ordinary flights.
+    let goldenLight:GoldenLight?
+    enum GoldenLight:String,Sendable {
+        case direct,reflection,both
+        var directSun:Bool { self != .reflection }
+        var reflectedClouds:Bool { self != .direct }
+        var evidence:GoldenLightEvidence {
+            .init(arm:rawValue,directSun:directSun,reflectedClouds:reflectedClouds)
+        }
+    }
+    struct GoldenLightEvidence:Encodable,Sendable {
+        let transform="original-browser",scope="finite-golden-cloud-receiver"
+        let arm:String
+        let directSun,reflectedClouds:Bool
+        let nearGrid=[256,256,56],farGrid=[208,208,32]
+        let geometryChanged=false
+    }
     var heldSurface:Bool { shot.id != "inlet-shore" && inletTransition == .receiver }
     var inletEvidence:TransitionEvidence? { heldSurface ? nil : inletTransition?.evidence }
     var heldEvidence:TransitionEvidence? {
@@ -130,7 +148,7 @@ struct SceneryCapture:Sendable {
             guard options[args[i]]==nil,!args[i+1].isEmpty else {throw error}
             options[args[i]]=args[i+1]
         }
-        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-outer-photo","--terrain-aerial","--wet-terrain-sun","--terrain-normals","--terrain-land-light","--source-daylight-sky","--terrain-fine-geometry","--terrain-shore-mask","--shore-survey-trust","--terrain-outer-seam","--paired-water-optics","--inlet-transition","--held-surface"]),
+        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-outer-photo","--terrain-aerial","--wet-terrain-sun","--terrain-normals","--terrain-land-light","--source-daylight-sky","--terrain-fine-geometry","--terrain-shore-mask","--shore-survey-trust","--terrain-outer-seam","--paired-water-optics","--inlet-transition","--held-surface","--golden-cloud-light"]),
               options["--terrain-aerial"].map({$0=="original-browser"}) ?? true,
               options["--wet-terrain-sun"].map({$0=="original-browser"}) ?? true,
               options["--terrain-normals"].map({$0=="original-browser"}) ?? true,
@@ -149,7 +167,10 @@ struct SceneryCapture:Sendable {
         // Run the exact successful inlet receiver on separate shots of the
         // same local 257-square mesh. No independent tuning or subfactors.
         let held=options["--held-surface"] != nil
-        let heldKeys=inletComposition.union(["--held-surface"])
+        let goldenLight=options["--golden-cloud-light"].flatMap(GoldenLight.init(rawValue:))
+        guard options["--golden-cloud-light"]==nil || (goldenLight != nil && held && args[1]=="golden-sky")
+        else {throw FramedCapture.Issue("Only the sealed Golden receiver takes direct, reflection or both.")}
+        let heldKeys=inletComposition.union(["--held-surface"]).union(goldenLight==nil ? [] : ["--golden-cloud-light"])
         guard !held || (options["--held-surface"]=="receiver" &&
             ["ridge-light","golden-sky"].contains(args[1]) && Set(options.keys)==heldKeys)
         else {throw FramedCapture.Issue("Use receiver with all four original factors on the held ridge or Golden view.")}
@@ -256,7 +277,7 @@ struct SceneryCapture:Sendable {
         guard !normals || PairedTerrainNormalMetal.admits(detailed.surface) else {throw error}
         return Self(shot:shot,planSHA256:LocalDigest.sha256(bytes),pair:detailed.surface,start:start,
                     cloudPhase:phase,skyEnvelope:skyEnvelope,output:output,photo:photo,outer:outer,outerPhoto:outerPhoto,fineTerrain:fineTerrain,shoreRaster:shoreRaster,haze:options["--terrain-aerial"] != nil,
-                    wetSun:options["--wet-terrain-sun"] != nil,normals:normals,landLighting:landLighting,daylightSky:options["--source-daylight-sky"] != nil,shoreSurvey:shoreSurvey,outerSeam:outerSeam,pairedWaterOptics:pairedWaterOptics,inletTransition:transition)
+                    wetSun:options["--wet-terrain-sun"] != nil,normals:normals,landLighting:landLighting,daylightSky:options["--source-daylight-sky"] != nil,shoreSurvey:shoreSurvey,outerSeam:outerSeam,pairedWaterOptics:pairedWaterOptics,inletTransition:transition,goldenLight:goldenLight)
     }
 
     /// The browser adapter supplies these constants inside its square, not
@@ -292,13 +313,14 @@ struct SceneryCapture:Sendable {
         let shoreSurvey:PairedShoreRaster.SurveyEvidence?
         let pairedWaterOptics:WaterOpticsEvidence?
         let inletTransition,heldSurface:TransitionEvidence?
+        let goldenLight:GoldenLightEvidence?
         let terrainAerial,wetTerrainSun,terrainNormals,terrainLandLighting,sourceDaylightSky:Bool
     }
     var report:Report {
         Report(planSHA256:planSHA256,shot:shot,weather:start.weather.rawValue,
                sun:[start.sun.x,start.sun.y],cloudPhase:cloudPhase,
                cloudDensityMultiplier:start.weather.style.densityMultiplier,cirrusStrength:start.weather.style.cirrusStrength,
-               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainOuterPhoto:outerPhoto?.evidence,terrainOuterSeam:outerSeam ? .init():nil,skyEnvelope:skyEnvelope,fineTerrain:fineTerrain?.evidence,shoreRaster:shoreRaster?.evidence,shoreSurvey:shoreSurvey ? .init():nil,pairedWaterOptics:waterEvidence,inletTransition:inletEvidence,heldSurface:heldEvidence,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting,sourceDaylightSky:daylightSky)
+               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainOuterPhoto:outerPhoto?.evidence,terrainOuterSeam:outerSeam ? .init():nil,skyEnvelope:skyEnvelope,fineTerrain:fineTerrain?.evidence,shoreRaster:shoreRaster?.evidence,shoreSurvey:shoreSurvey ? .init():nil,pairedWaterOptics:waterEvidence,inletTransition:inletEvidence,heldSurface:heldEvidence,goldenLight:goldenLight?.evidence,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting,sourceDaylightSky:daylightSky)
     }
 
     struct Record:Encodable,Sendable {
@@ -339,6 +361,7 @@ struct SceneryCapture:Sendable {
         let shoreSurvey:PairedShoreRaster.SurveyEvidence?
         let pairedWaterOptics:WaterOpticsEvidence?
         let inletTransition,heldSurface:TransitionEvidence?
+        let goldenLight:GoldenLightEvidence?
         let cloudTemporal:FramedMotion.Temporal?
     }
 
