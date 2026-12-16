@@ -378,6 +378,39 @@ holdout plans passed; 20 incomplete or mixed cases refused. These are
 against the independently sealed reference masks before drawing
 conclusions about transfer. No default or live flight path changes.
 
+### M2 receiver transfer result
+
+All four 2000 × 1300 captures on one M2 build of `6af0e95` passed
+their input, generated shader, same-drawable and raster checks. The two
+controls repeated their `1e0f4c3` PNG and unfiltered scanlines exactly.
+The native-only observer confirmed the prior boxes and supplied additional
+conservative boxes for **both** the control and its treatment, still blind
+to all browser labels. The original annotations remained sealed. Thus the
+sample counts below differ from the earlier table. Compare **within a row**
+only. Lower-camera sky is still not admitted.
+
+| Shared interior | Pixels | Control MAE → receiver MAE | Control p95 → receiver p95 | Better / worse |
+|---|---:|---:|---:|---:|
+| Ridge land | 149,227 | 0.000066025 → 0.000066022 | 0 → 0 | 1 / 0 |
+| Ridge water | 4,810 | 0.02003821 → 0.00020659 | 0.03280953 → 0.00224850 | 4,810 / 0 |
+| Golden land | 4,855 | 0.02662997 → 0.00031079 | 0.07978465 → 0.00224850 | 4,854 / 1 |
+| Golden water | 29,768 | 0.01578727 → 0.01935816 | 0.05394085 → 0.06518569 | 8,747 / 21,021 |
+
+Mean absolute error here is computed in linear RGB. Ridge water
+improves by 98.97% and Golden land by 98.83%. **Reject global promotion:**
+Golden water error rises by 22.62%. Its mean linear luminance shifts
+from 0.11430 to 0.12375, away from WebGPU's 0.10656. The glancing
+bright patches are a concrete reason to isolate sunlight and reflection
+terms next, not to darken all water or alter the expected colors. The
+finite extent and stock-provider mismatch persist.
+
+Evidence pins (SHA-256, separate private archive, no scene included):
+
+- Release binary: `cfbdf3d777b0f64ea44290a40e80d64dbbd5c932f7f97bfa9b251015e26ff1a2`.
+- Four-arm receipt archive: `dceacb9e764e0c9b6dedd771fdc588784c0c34db121fc9c62530013e3329513e`.
+- Ridge receiver: `0de8ba2d4d50f8da5e49b214a8856c770d417a4e8d2b198f7ba28ff465cc65b5`.
+- Golden receiver: `5e23b93c665cee08c2cb25f3a37bedb4b447416e0dc1c8599a767d9d5ace4c0b`.
+
 ### Matched original-repeat envelope
 
 Calibrate repeat noise **before** evaluating subsequent candidates. First
@@ -411,6 +444,34 @@ smaller differences. Three captures do not estimate all possible GPU
 variation. These are descriptive controls of the local adapter, not
 measurements of the stock worldwide provider or of temporal motion.
 An empty intersection has no metric. This cannot rescue a visible defect.
+
+### M2 original-repeat observation
+
+All six independent WebGPU sessions passed the `e257709` calibration
+protocol. Both additional inlet PNGs are byte-identical to the anchor.
+The three upward PNGs differ: among 2,600,000 decoded pixels, 32,881
+vary by exactly one code in at least one channel. No channel varies by
+more than one. These are whole-frame **repeat** observations, not whole-
+frame Metal comparisons.
+
+| Independent common interior vs `1e0f4c3` | Pixels | WebGPU varying | Metal outside observed band | Metal outside band + 1 code |
+|---|---:|---:|---:|---:|
+| Upward clear sky | 26,136 | 227 | 2,379 | 0 |
+| Inlet land, receiver | 114,189 | 0 | 14,621 | 15 |
+| Inlet water, receiver | 244,604 | 0 | 26,430 | 0 |
+
+Median linear absolute error and p95 observed repeat spread are zero in
+each row. These do **not** imply equality. The strictly observed band,
+one-code sensitivity report and acceptance decision remain separate.
+No inherited tolerance applies to ridge, Golden, cloud, shore transition
+or unseen scenes. The calibration did not change any reference image.
+
+Private repeat archive SHA-256:
+
+- Upward #2: `b957d68f4005b1346e20a2df191161040d82dd190861d0444a5b76221d0c28f6`.
+- Upward #3: `3a3f661f1e4ed963cd2f8811ddb99bdf05282041f7bfbdec3a70de6f662be0d4`.
+- Inlet #2: `87d5bdad7c92b495ee947472d3d21214158388f1842c13c78b01938172f3ee32`.
+- Inlet #3: `429b4e00dd7676bf3b7917276cbb3143eac039507c5e88711f04656871cc670c`.
 
 ## Native camera entry
 
