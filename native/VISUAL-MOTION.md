@@ -119,6 +119,13 @@ independent visible-component labels from both renderers. The support
 mask alone cannot certify geometry visibility, transparency,
 occlusion or silhouette alignment.
 
+For the four saved anchors from the native and original-browser
+operators, use the [V3 registered anchors](VISUAL-MOTION-V3.md)
+check. It binds the unchanged renderer receipts and computes common
+geometry independently, without asking either renderer to invent a
+mask hash. The earlier V2 full-sequence contract below is not a
+shortcut for grading the four anchors.
+
 ```sh
 node native/scripts/compare-lofoten-motion.mjs admit "$PRIVATE_TRACE_MANIFEST"
 ```
