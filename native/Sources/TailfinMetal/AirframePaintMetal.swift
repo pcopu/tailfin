@@ -132,6 +132,47 @@ import UniformTypeIdentifiers
         return result
     }
 
+    static func cirrusInspection(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,
+                                 base:LocalCirrusBase.InspectionAtlas,art:LocalSponsorArt,current:[Draw])throws->[Draw] {
+        guard let plan=model.cirrusInspection,art.has(finish),current.count==model.surfaces.count,
+              let body=AirlinerWingPreview.cirrus(finish,original:base,art:art)
+        else {throw AirframeLiveFinish.Issue.material}
+        let loader=MTKTextureLoader(device:gpu)
+        func load(_ image:NSImage,width:Int,height:Int)throws->MTLTexture {
+            guard let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                  cg.width==width,cg.height==height else {throw AirframeLiveFinish.Issue.material}
+            // Preserve straight alpha for the CanvasTexture-equivalent wing maps.
+            let bytes=NSMutableData()
+            guard let dest=CGImageDestinationCreateWithData(bytes as CFMutableData,UTType.png.identifier as CFString,1,nil)
+            else {throw AirframeLiveFinish.Issue.material}
+            CGImageDestinationAddImage(dest,cg,nil)
+            guard CGImageDestinationFinalize(dest) else {throw AirframeLiveFinish.Issue.material}
+            let texture=try loader.newTexture(data:bytes as Data,options:[.SRGB:true,
+                .origin:MTKTextureLoader.Origin.topLeft.rawValue,.generateMipmaps:true])
+            guard texture.width==width,texture.height==height else {throw AirframeLiveFinish.Issue.material}
+            return texture
+        }
+        let sampler=MTLSamplerDescriptor()
+        sampler.minFilter = .linear;sampler.magFilter = .linear;sampler.mipFilter = .linear
+        sampler.sAddressMode = .clampToEdge;sampler.tAddressMode = .clampToEdge
+        guard let sampling=gpu.makeSamplerState(descriptor:sampler) else {throw AirframeLiveFinish.Issue.material}
+        let bodyTexture=try load(body,width:4096,height:4096)
+        var proposed=current
+        for index in plan.paintSurfaces {
+            proposed[index].texture=bodyTexture;proposed[index].sampler=sampling;proposed[index].options.x=1
+        }
+        var start=model.vertices.count
+        for decal in plan.decals {
+            guard let wing=AirlinerWingPreview.cirrusWing(decal.service,finish:finish,art:art,forUpload:true)
+            else {throw AirframeLiveFinish.Issue.material}
+            let texture=try load(wing,width:1536,height:256)
+            proposed.append(Draw(start:start,count:decal.vertices.count,decal:true,texture:texture,sampler:sampling,
+                emissionMap:bodyTexture,emissionSampler:sampling,optics:.inert,center:.zero,options:SIMD2(1,-2)))
+            start+=decal.vertices.count
+        }
+        return proposed
+    }
+
     static func draws(gpu:MTLDevice,model:AirframeMesh?,count:Int,plate:URL?=nil,generateCarrier:Bool=false)throws -> [Draw] {
         func address(_ gltf:Int)->MTLSamplerAddressMode {
             switch gltf {case 33071: .clampToEdge;case 33648: .mirrorRepeat;default: .repeat}

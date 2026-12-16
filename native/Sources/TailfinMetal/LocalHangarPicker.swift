@@ -91,13 +91,18 @@ import TailfinCore
         guard let current else {return}
         let start=choice?.finish ?? current.savedFinish
         let preview:((AircraftFinish)->Void)?
-        if current.profile == .heavy,current.choices.contains(where:{$0.id=="stock"}) {
+        if current.choices.contains(where:{$0.id=="stock"}) {
             let source=self.source,close=t("album.cancel")
             preview={finish in
-                HangarPreviewMetal.present(title:current.name,label:"A350 paint draft · Preview only. Nothing saved.",close:close) {
-                    let model=try source.inspectAirlinerDraft(finish,art:current.localBadges).model
-                    return try HangarPreviewMetal.make(model:model,profile:.heavy,span:current.wingspan,
-                                                       paint:(finish,current.localBadges))
+                HangarPreviewMetal.present(title:current.name,label:"Paint draft · Preview only. Nothing saved.",close:close) {
+                    let art=current.localBadges
+                    if current.profile == .light {
+                        let draft=try source.inspectCirrusDraft(finish,art:art)
+                        return try HangarPreviewMetal.make(model:draft.model,profile:.light,span:current.wingspan,
+                                                          paint:(finish,art),cirrus:draft.base)
+                    }
+                    let model=try source.inspectAirlinerDraft(finish,art:art).model
+                    return try HangarPreviewMetal.make(model:model,profile:.heavy,span:current.wingspan,paint:(finish,art))
                 }
             }
         } else {preview=nil}

@@ -129,6 +129,13 @@ struct LocalHangar:Sendable {
         return try AirlinerPaintAdmission.prepare(bytes,finish:finish,artwork:art.available)
     }
 
+    func inspectCirrusDraft(_ finish:AircraftFinish,art:LocalSponsorArt)throws->(model:AirframeMesh,base:LocalCirrusBase.InspectionAtlas) {
+        guard let stock=try choices(.light).first(where:{$0.id=="stock"}) else {throw Issue.unavailable}
+        let base=try LocalCirrusBase.inspectionAtlas(in:stock.path.deletingLastPathComponent())
+        let bytes=try HangarFinishes.read(stock.path,cap:32*1024*1024)
+        return (try CirrusInspectionPaint.prepare(bytes,finish:finish,artwork:art.available),base)
+    }
+
     func switching(to profile:FlightAirframe,id:String,optics:Bool)throws->Board {
         let candidate=try board(profile:profile,id:id,optics:optics)
         guard candidate.aircraft.admitsSwitch(to:profile,optics:optics) else {throw Issue.switchIncompatible}

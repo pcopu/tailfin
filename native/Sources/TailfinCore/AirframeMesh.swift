@@ -67,6 +67,7 @@ public struct AirframeMesh: Sendable {
     public let appliedFinishAccents:Int
     /// Unbaked UV0 maps admitted for explicit native painting only.
     public let airlinerMaps:[Int:String]
+    public let cirrusInspection:CirrusInspectionPaint?
     public let surfaces:[Surface]
     public let clips:[Clip]
     public let pilotEye:SIMD3<Double>?
@@ -227,7 +228,7 @@ public struct AirframeMesh: Sendable {
         return try AirframeMesh(data:bytes,finish:finish,optics:optics,paintAirliner:paintAirliner)
     }
 
-    public init(data: Data,finish:AircraftFinish?=nil,optics:Bool=false,paintAirliner:Bool=false) throws {
+    public init(data: Data,finish:AircraftFinish?=nil,optics:Bool=false,paintAirliner:Bool=false,inspectCirrus:Bool=false) throws {
         guard data.count >= 28, data.count <= 32*1024*1024 else { throw Issue.limits }
         sourceSHA256=LocalDigest.sha256(data)
         let data=Array(data)
@@ -303,6 +304,14 @@ public struct AirframeMesh: Sendable {
             paintBytes+=v.byteLength;paintIndices[id]=index
             return index
         }
+        if inspectCirrus {
+            guard optics,!paintAirliner,finish==nil,sealedPaint==nil,
+                  d.nodes.filter({$0.name=="Fuselage_Body"}).count==1,
+                  !(d.materials ?? []).contains(where:{$0.name=="GitHub_livery" || $0.name=="X_livery"})
+            else {throw AirframeLiveFinish.Issue.geometry}
+        }
+        var cirrusSurfaces=Set<Int>(),cirrusSpats=0
+        var github=[Vertex](),xDecal=[Vertex]()
         let root=try at(d.scenes,d.scene ?? 0)
         var out=[Vertex]()
         var parents=[Int?](repeating:nil,count:d.nodes.count),order=[Int]()
@@ -340,7 +349,10 @@ public struct AirframeMesh: Sendable {
                     guard factor.count==4,factor.allSatisfy({(0...1).contains($0)}) else {throw Issue.geometry}
                     let color:SIMD4<Float>
                     let liveMap=paintAirliner && namedMaps.contains(material?.name ?? "")
-                    if liveMap {
+                    let cirrusPaint=inspectCirrus && material?.name=="Mat_FuselagePaint"
+                    let cirrusWing=cirrusPaint &&
+                        (node.name=="Fuselage_Body" || ancestors.contains(where:{d.nodes[$0].name=="Fuselage_Body"}))
+                    if liveMap || cirrusPaint {
                         // The source bindPaint replaces the material factor with white.
                         color=SIMD4(repeating:1)
                     } else if let tint=finish?.accent(material?.name) {
@@ -382,7 +394,7 @@ public struct AirframeMesh: Sendable {
                               part.attributes["TEXCOORD_0"] != nil,count>0,dynamicMaps.count<256 else {throw AirframeLiveFinish.Issue.material}
                         dynamicMaps[surfaces.count]=name
                     }
-                    if (liveMap || pfd || mfd || readout || panes || airbusSpecial == .plate),uv==nil,let index=part.attributes["TEXCOORD_0"] {
+                    if (liveMap || cirrusPaint || pfd || mfd || readout || panes || airbusSpecial == .plate),uv==nil,let index=part.attributes["TEXCOORD_0"] {
                         let t=try at(d.accessors,index)
                         let slice=try access(index,type:"VEC2",dimensions:2,kinds:[5121,5123,5126],normalized:t.componentType != 5126)
                         guard slice.count==positions.count else {throw Issue.geometry}
@@ -461,6 +473,10 @@ public struct AirframeMesh: Sendable {
                     let airbusMetalness=material?.pbrMetallicRoughness?.metallicFactor ?? 1
                     guard airbusCoating==0 || (0...1).contains(airbusRoughness),
                           airbusSpecial.wetRoughness(0)==nil || (0...1).contains(airbusMetalness) else {throw Issue.geometry}
+                    if cirrusPaint {
+                        guard alpha=="OPAQUE",uv != nil,count>0 else {throw AirframeLiveFinish.Issue.material}
+                        cirrusSurfaces.insert(surfaces.count)
+                    }
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
                                             optics:binding,maps:maps,cockpit:cockpit,airbusGroup:airbusGroup,airbusCoating:airbusCoating,airbusSpecial:airbusSpecial,airbusBlend:airbusBlend,airbusCarrier:airbusSpecial == .plate && imageIndex==nil && uv != nil,airbusRoughness:airbusRoughness,airbusMetalness:airbusMetalness,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
                     let authoredTangent:Slice?
@@ -470,6 +486,7 @@ public struct AirframeMesh: Sendable {
                         authoredTangent=accessor
                     } else {authoredTangent=nil}
                     let mirrored=chain.reduce(false) { $0 != $1.flipped }
+                    var decalFace=[CirrusInspectionPaint.Point]()
                     for vertex in 0..<count {
                         let slot=vertex%3
                         let j=mirrored && slot != 0 ? vertex+3-2*slot : vertex
@@ -522,6 +539,18 @@ public struct AirframeMesh: Sendable {
                                 coordinate[axis]=u
                             }
                         }
+                        if cirrusWing {
+                            if (0.359...0.461).contains(Double(coordinate.x)),(0.2...0.29).contains(Double(coordinate.y)),p.y < -0.7 {
+                                coordinate.x=Float(0.163+(Double(coordinate.x)-0.36)*0.109);cirrusSpats+=1
+                            }
+                            decalFace.append(.init(p:p,n:n/length))
+                            if slot==2 {
+                                if mirrored {decalFace.swapAt(1,2)} // projector visits the source triangle order
+                                try CirrusInspectionPaint.append(decalFace,side:-1,to:&github)
+                                try CirrusInspectionPaint.append(decalFace,side:1,to:&xDecal)
+                                decalFace.removeAll(keepingCapacity:true)
+                            }
+                        }
                         out.append(Vertex(position:SIMD3<Float>(p),normal:SIMD3<Float>(n/length),color:shaded,uv:coordinate,localY:localY,cockpitLocal:SIMD4(metric,vertexAO),
                                           cockpitNormal:airbusCoating>0 ? SIMD4(factor[0],factor[1],factor[2],0):SIMD4(SIMD3<Float>(localNormal),0),cockpitTangent:SIMD4<Float>(brush)))
                     }
@@ -534,6 +563,13 @@ public struct AirframeMesh: Sendable {
         if paintAirliner,Set(dynamicMaps.values) != namedMaps || accents != ["Nacelle","Gold"] {
             throw AirframeLiveFinish.Issue.material
         }
+        if inspectCirrus {
+            guard !cirrusSurfaces.isEmpty,!github.isEmpty,!xDecal.isEmpty,
+                  out.count+github.count+xDecal.count<=750_000 else {throw AirframeLiveFinish.Issue.geometry}
+            cirrusInspection=CirrusInspectionPaint(paintSurfaces:cirrusSurfaces,
+                decals:[.init(service:.github,vertices:github),.init(service:.x,vertices:xDecal)],
+                rewrittenOccurrences:cirrusSpats)
+        } else {cirrusInspection=nil}
         self.airlinerMaps=dynamicMaps
         let identity=try Transform(Document.Node(name:nil,extras:nil,mesh:nil,children:nil,translation:nil,rotation:nil,scale:nil,matrix:nil,skin:nil))
         var parsed=[Clip](),known=Set<String>(),totalKeys=0

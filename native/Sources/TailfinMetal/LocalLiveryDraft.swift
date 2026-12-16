@@ -94,7 +94,10 @@ import TailfinCore
                 paintedBodyKey=key;body.image=nil;bodyWork?.cancel()
                 githubWing.image=AirlinerWingPreview.cirrusWing(.github,finish:finish,art:aircraft.localBadges)
                 xWing.image=AirlinerWingPreview.cirrusWing(.x,finish:finish,art:aircraft.localBadges)
-                if !FileManager.default.fileExists(atPath:base.path) {bodyStatus.stringValue="Cirrus preview needs the original local cirrus-base.png."}
+                if !FileManager.default.fileExists(atPath:base.path),
+                   !FileManager.default.fileExists(atPath:base.deletingLastPathComponent().appendingPathComponent("fuselage_color.webp").path) {
+                    bodyStatus.stringValue="Cirrus preview requires the local original fuselage color atlas."
+                }
                 else if !aircraft.localBadges.has(finish) {bodyStatus.stringValue="Add exact local sponsor outline files or hide those marks."}
                 else {
                     bodyStatus.stringValue="Generating original Cirrus paint…"

@@ -109,8 +109,18 @@ Skin, Wing and Fin recipes and Nacelle/Gold color factors are generated
 for that private inspector only. Visible sponsor marks require matching
 local outlines. Cancel closes the inspector to the unchanged draft; it
 does not select or board that draft, create an output file, or alter the
-saved paint. Another click previews further edits. Cirrus drafts still
-need prepared 3D variants; their existing 2D preview is unchanged.
+saved paint. Another click previews further edits.
+
+The SR22T draft uses the same action with an admitted local stock model
+and the exact original `fuselage_color.webp` in the `sr22t/` directory.
+It binds all seven original fuselage/control-surface regions, adjusts the
+wheel-spat UVs only on the original hull, and projects two transparent
+wing sheets using the original six-plane projector. These vertices and
+temporary textures exist only in the inspector; stock and prepared flight
+airframes are unchanged. No opaque, flat or synthetic wing sticker is
+substituted. The original texture is hash-pinned and required even for a
+draft with hidden marks. The existing local PNG-only 2D paint input does
+not satisfy the 3D asset check.
 
 `node native/scripts/hangar-inspection.mjs [CIRRUS_GLB A350_GLB]` checks
 pinned camera actions, depth projection and the vertex layout. With the

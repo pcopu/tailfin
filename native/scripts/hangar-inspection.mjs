@@ -6,6 +6,7 @@ import {mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'nod
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {stripTypeScriptTypes} from 'node:module';
+import {projectCirrus} from './cirrus-projection.mjs';
 
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
@@ -17,7 +18,9 @@ const editor=readFileSync('native/Sources/TailfinMetal/LocalLiveryDraft.swift','
 const draft=editor.match(/@objc private func inspectDraft\(\)\{([\s\S]+?)\n    \}/)?.[1]??'';
 assert.match(draft,/!composing[\s\S]*\.localBadges\.has\(finish\)[\s\S]*draftPreview\?\(finish\)/);
 assert.doesNotMatch(draft,/write\(|save\(|Saves?|book\(|Board\(/);
-assert.match(picker,/source\.inspectAirlinerDraft\(finish,art:current\.localBadges\)/);
+assert.match(picker,/source\.inspectAirlinerDraft\(finish,art:art\)/);
+assert.match(picker,/source\.inspectCirrusDraft\(finish,art:art\)/);
+assert.match(metal,/AirframePaintMetal\.cirrusInspection/);
 
 assert.match(metal,/AirframePaintMetal\.draws\(gpu:gpu,model:model/);
 assert.match(metal,/render\(plan\.opaque,solid,writeDepth\)[\s\S]*render\(plan\.transparent\(camera:camera\),alpha,readDepth\)/);
@@ -178,6 +181,7 @@ for f in fixtures {
 }
 precondition(HangarDrawPlan.acceptsAirframeBufferLayout)
 var assets=[Any]()
+var cirrusProjection=[Any]()
 for (i,path) in CommandLine.arguments.dropFirst(2).enumerated() {
  let mesh=try AirframeMesh.read(file:URL(fileURLWithPath:path),optics:true)
  precondition((try? mesh.hangarExterior(i==0 ? .heavy:.light))==nil)
@@ -214,6 +218,32 @@ for (i,path) in CommandLine.arguments.dropFirst(2).enumerated() {
           textured += d.usesLocalTexture ? d.count : 0
        }
     }
+ }
+ if i==0 {
+    let stock=try Data(contentsOf:URL(fileURLWithPath:path))
+    var draft=AircraftFinish.Draft(.factory(.light));draft.github.visible=false;draft.x.visible=false
+    let finish=try draft.finish(.light)
+    var sponsor=draft
+    sponsor.github = .init(true,"cirrus-demo")
+    let blocked=try sponsor.finish(.light)
+    precondition((try? CirrusInspectionPaint.prepare(stock,finish:blocked,artwork:[]))==nil)
+    precondition((try? CirrusInspectionPaint.prepare(stock,finish:.factory(.heavy),artwork:[]))==nil)
+    let painted=try CirrusInspectionPaint.prepare(stock,finish:finish,artwork:[])
+    let planned=try HangarDrawPlan(model:painted,profile:.light)
+    let cfg=painted.cirrusInspection!
+    precondition(planned.exterior.surfaces==body.surfaces && planned.exterior.bounds.center==body.bounds.center && planned.exterior.bounds.size==body.bounds.size)
+    precondition(painted.sourceSHA256==mesh.sourceSHA256 && mesh.cirrusInspection==nil)
+    for (a,b) in zip(mesh.vertices,painted.vertices) { precondition(a.position==b.position && a.normal==b.normal) }
+    for item in planned.opaque where cfg.paintSurfaces.contains(item.surface) {precondition(item.usesLocalTexture)}
+    let camera=HangarInspection().camera(bounds:body.bounds,span:11.68,viewport:.init(width:680,height:410)!)!
+    let decals=planned.transparent(camera:camera).filter{$0.surface>=mesh.surfaces.count}
+    let stream=HangarDrawPlan.vertices(for:painted)
+    precondition(decals.count==2 && decals.allSatisfy{$0.blends && $0.material == .decal && $0.usesLocalTexture})
+    precondition(decals.map{$0.count}.sorted()==cfg.decals.map{$0.vertices.count}.sorted())
+    precondition(stream.count==mesh.vertices.count+cfg.decals.reduce(0){$0+$1.vertices.count})
+    cirrusProjection=[cfg.paintSurfaces.count,cfg.rewrittenOccurrences,cfg.decals.map { decal in
+       decal.vertices.map { v in [v.position.x,v.position.y,v.position.z,v.normal.x,v.normal.y,v.normal.z,v.uv.x,v.uv.y] }
+    }]
  }
  if i==1 {
     let stockBytes=try Data(contentsOf:URL(fileURLWithPath:path))
@@ -253,13 +283,13 @@ for (i,path) in CommandLine.arguments.dropFirst(2).enumerated() {
  }
  assets.append([stock,visible,blades,vec(body.bounds.center),vec(body.bounds.size),counts,textured])
 }
-FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:[rows,assets]))
+FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:[rows,assets,cirrusProjection]))
 `);
  execFileSync('swiftc',[...(process.platform==='linux'?['-I','native/Sources/CZlib','-lz']:[]),
   '-I',join(build,'Modules'),swift,...objects,'-o',exe]);
  const paths=process.argv.slice(2);
  assert.ok(paths.length===0 || paths.length===2,'Supply both original local decoded GLBs, Cirrus then A350, or none.');
- const [actual,assets]=JSON.parse(execFileSync(exe,[data,...paths]));
+ const [actual,assets,cirrus]=JSON.parse(execFileSync(exe,[data,...paths],{maxBuffer:10_000_000}));
  const close=(a,b)=>{
    if(Array.isArray(b)){assert.ok(Array.isArray(a));assert.equal(a.length,b.length);a.forEach((x,i)=>close(x,b[i]))}
    else if(typeof b==='number')assert.ok(Math.abs(a-b)<1e-9*Math.max(1,Math.abs(b)),a+' != '+b);
@@ -338,6 +368,46 @@ FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:[rows,
    assert.deepEqual(assets[i].slice(0,3),expected.slice(0,3));
    for(const j of [3,4])expected[j].forEach((x,k)=>assert.ok(Math.abs(assets[i][j][k]-x)<5e-5,'original mesh bounds differ'));
    assert.deepEqual(assets[i].slice(5),expected.slice(5));
+ }
+ if(paths.length===2) {
+   const file=readFileSync(paths[0]),len=file.readUInt32LE(12);
+   const doc=JSON.parse(file.subarray(20,20+len)),bin=file.subarray(28+len);
+   const added=new Map();
+   const over=projectCirrus(doc,bin,(b,count,type)=>{
+      const index=doc.accessors.push({count,type})-1;
+      added.set(index,b);
+      return index;
+   });
+   const hull=doc.nodes.find(n=>n.name==='Fuselage_Body');
+   const uri=doc.meshes[hull.mesh].primitives.find(p=>doc.materials[p.material].name==='Mat_FuselagePaint');
+   const raw=JSON.parse(file.subarray(20,20+len));
+   const sourceHull=raw.nodes.find(n=>n.name==='Fuselage_Body');
+   const source=raw.meshes[sourceHull.mesh].primitives.find(p=>raw.materials[p.material].name==='Mat_FuselagePaint');
+   const [indices,uv]=[raw.accessors[source.indices],raw.accessors[source.attributes.TEXCOORD_0]];
+   const [iv,uvv]=[raw.bufferViews[indices.bufferView],raw.bufferViews[uv.bufferView]];
+   const readIndex=({5121:'readUInt8',5123:'readUInt16LE',5125:'readUInt32LE'})[indices.componentType];
+   const size=({5121:1,5123:2,5125:4})[indices.componentType];
+   const rewritten=added.get(uri.attributes.TEXCOORD_0);
+   let occurrences=0;
+   for(let i=0;i<indices.count;i++) {
+      const j=bin[readIndex]((iv.byteOffset??0)+(indices.byteOffset??0)+i*(iv.byteStride??size));
+      if(rewritten.readFloatLE(j*8)!==bin.readFloatLE((uvv.byteOffset??0)+(uv.byteOffset??0)+j*(uvv.byteStride??8))) occurrences++;
+   }
+   assert.deepEqual(cirrus.slice(0,2),[7,occurrences]);
+   assert.deepEqual(cirrus[2].map(v=>v.length),over.vertices);
+   let words=0,maxDelta=0;
+   for(const [i,name] of ['GitHub_livery','X_livery'].entries()){
+      const node=doc.nodes.find(n=>n.name===name);
+      const p=doc.meshes[node.mesh].primitives[0].attributes;
+      const [pos,normal,tex]=[added.get(p.POSITION),added.get(p.NORMAL),added.get(p.TEXCOORD_0)];
+      for(const [v,got] of cirrus[2][i].entries()){
+         const expected=[0,1,2].map(x=>pos.readFloatLE(v*12+x*4)).concat(
+           [0,1,2].map(x=>normal.readFloatLE(v*12+x*4)),[0,1].map(x=>tex.readFloatLE(v*8+x*4)));
+         for(let k=0;k<8;k++) {const delta=Math.abs(got[k]-expected[k]); maxDelta=Math.max(maxDelta,delta);words++;}
+      }
+   }
+   assert.ok(maxDelta<=2e-6,'Original projected decal geometry drift: '+maxDelta);
+   console.log('Actual Cirrus: '+words+' source projector words, '+occurrences+' wheel-spat UV occurrences; two transparent overlay draws. Max delta '+maxDelta+'.');
  }
  console.log(`${count} original preview pose/zoom/key/wheel actions matched, eight viewport/stage combinations and Metal near/far projection checked; ${paths.length} actual local aircraft verified by vertex bounds, surface/material membership, embedded paint, alpha and depth order.`);
 }finally{rmSync(root,{recursive:true,force:true})}

@@ -279,6 +279,30 @@ if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-live-finish
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-hangar-cirrus-draft" {
+    struct CirrusDraft: Encodable {
+        let modelSHA256,atlasSHA256: String
+        let fuselageSurfaces,wheelUVs:Int
+        let decalOccurrences:[Int]
+        let rendered=false,saved=false
+    }
+    do {
+        let a=CommandLine.arguments
+        guard a.count==4 else {throw LocalHangar.Issue.unavailable}
+        let root=URL(fileURLWithPath:a[2],isDirectory:true)
+        let bytes=try HangarFinishes.read(URL(fileURLWithPath:a[3]),cap:16_384)
+        let finish=try JSONDecoder().decode(AircraftFinish.Draft.self,from:bytes).finish(.light)
+        let input=try LocalHangar(root:root).inspectCirrusDraft(finish,art:LocalSponsorArt(root.appendingPathComponent("sr22t",isDirectory:true)))
+        guard let draft=input.model.cirrusInspection else {throw LocalHangar.Issue.integrity}
+        _=try HangarDrawPlan(model:input.model,profile:.light)
+        let report=CirrusDraft(modelSHA256:input.model.sourceSHA256,atlasSHA256:LocalDigest.sha256(input.base.bytes),
+            fuselageSurfaces:draft.paintSurfaces.count,wheelUVs:draft.rewrittenOccurrences,
+            decalOccurrences:draft.decals.map{$0.vertices.count})
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-hangar-airliner-draft" {
     struct DraftInspection: Encodable {
         let aircraft,sourceSHA256,livery:String

@@ -45,11 +45,32 @@ public struct HangarDrawPlan: Sendable {
                 center=(lo+hi)*0.5
             }
             let draw=Draw(surface:index,start:surface.start,count:surface.count,material:material,
-                usesLocalTexture:surface.paint != nil || model.airlinerMaps[index] != nil,cutoff:surface.cutoff ?? -1,opacity:opacity,center:center)
+                usesLocalTexture:surface.paint != nil || model.airlinerMaps[index] != nil || model.cirrusInspection?.paintSurfaces.contains(index)==true,cutoff:surface.cutoff ?? -1,opacity:opacity,center:center)
             if draw.blends {alpha.append(draw)} else {solid.append(draw)}
+        }
+        if let draft=model.cirrusInspection {
+            guard profile == .light else {throw AirframeMesh.Issue.geometry}
+            var start=model.vertices.count
+            for (index,decal) in draft.decals.enumerated() {
+                var lo=SIMD3<Double>(repeating:.infinity),hi = -lo
+                for v in decal.vertices {
+                    let p=SIMD3<Double>(v.position)
+                    for a in 0..<3 {lo[a]=min(lo[a],p[a]);hi[a]=max(hi[a],p[a])}
+                }
+                alpha.append(Draw(surface:model.surfaces.count+index,start:start,count:decal.vertices.count,material:.decal,
+                    usesLocalTexture:true,cutoff:-1,opacity:1,center:(lo+hi)*0.5))
+                start+=decal.vertices.count
+            }
         }
         guard !solid.isEmpty else {throw AirframeMesh.Issue.geometry}
         self.opaque=solid;translucent=alpha
+    }
+
+    public static func vertices(for model:AirframeMesh)->[AirframeMesh.Vertex] {
+        guard let draft=model.cirrusInspection else {return model.vertices}
+        var stream=model.vertices
+        for decal in draft.decals {stream.append(contentsOf:decal.vertices)}
+        return stream
     }
 
     public func transparent(camera:HangarInspection.Camera)->[Draw] {

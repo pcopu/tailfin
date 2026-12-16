@@ -24,22 +24,28 @@ import TailfinCore
     private var dragPoint:NSPoint?
     var onFailure:(()->Void)?
 
-    private init(model:AirframeMesh,profile:FlightAirframe,paint:(AircraftFinish,LocalSponsorArt)?,span:Double,gpu:MTLDevice)throws {
+    private init(model:AirframeMesh,profile:FlightAirframe,paint:(AircraftFinish,LocalSponsorArt)?,cirrus:LocalCirrusBase.InspectionAtlas?,span:Double,gpu:MTLDevice)throws {
         let plan=try HangarDrawPlan(model:model,profile:profile)
-        guard HangarDrawPlan.acceptsAirframeBufferLayout,
+        let stream=HangarDrawPlan.vertices(for:model)
+        guard (model.cirrusInspection != nil)==(cirrus != nil),cirrus==nil || paint != nil,
+              HangarDrawPlan.acceptsAirframeBufferLayout,
               let lighting=HangarInspection.lighting(bounds:plan.exterior.bounds,span:span),
               let queue=gpu.makeCommandQueue(),
-              let vertices=model.vertices.withUnsafeBytes({
+              let vertices=stream.withUnsafeBytes({
                   gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
               }) else {throw AirframeMesh.Issue.geometry}
         self.plan=plan;self.span=span;self.queue=queue;self.vertices=vertices;self.lighting=lighting
 
         var maps=try AirframePaintMetal.draws(gpu:gpu,model:model,count:model.vertices.count)
         if let (finish,art)=paint {
-            maps=try AirframePaintMetal.unbaked(gpu:gpu,model:model,finish:finish,art:art,current:maps)
+            if let cirrus {
+                maps=try AirframePaintMetal.cirrusInspection(gpu:gpu,model:model,finish:finish,base:cirrus,art:art,current:maps)
+            } else {
+                maps=try AirframePaintMetal.unbaked(gpu:gpu,model:model,finish:finish,art:art,current:maps)
+            }
         }
-        guard maps.count==model.surfaces.count,
-              plan.exterior.surfaces.allSatisfy({ (model.surfaces[$0].paint == nil && model.airlinerMaps[$0] == nil) || maps[$0].options.x > 0 })
+        guard maps.count==model.surfaces.count+(model.cirrusInspection?.decals.count ?? 0),
+              plan.opaque.allSatisfy({!$0.usesLocalTexture || maps[$0.surface].options.x > 0})
         else {throw AirframeMesh.Issue.format}
         materials=maps
         let lib=try gpu.makeLibrary(source:Self.shader,options:nil)
@@ -81,9 +87,10 @@ import TailfinCore
         try make(model:board.aircraft,profile:board.choice.aircraft,span:span,paint:board.paint.map {($0.finish,$0.art)})
     }
 
-    static func make(model:AirframeMesh,profile:FlightAirframe,span:Double,paint:(AircraftFinish,LocalSponsorArt)?)throws->HangarPreviewMetal {
+    static func make(model:AirframeMesh,profile:FlightAirframe,span:Double,paint:(AircraftFinish,LocalSponsorArt)?,
+                     cirrus:LocalCirrusBase.InspectionAtlas?=nil)throws->HangarPreviewMetal {
         guard let gpu=MTLCreateSystemDefaultDevice() else {throw AirframeMesh.Issue.format}
-        return try HangarPreviewMetal(model:model,profile:profile,paint:paint,span:span,gpu:gpu)
+        return try HangarPreviewMetal(model:model,profile:profile,paint:paint,cirrus:cirrus,span:span,gpu:gpu)
     }
 
     static func present(title:String,label:String,close:String,make:()throws->HangarPreviewMetal) {
@@ -105,7 +112,7 @@ import TailfinCore
             box.window.initialFirstResponder=preview
             _=box.runModal()
         } catch {
-            box.informativeText="The selected aircraft and paint could not be previewed locally. Your selection has not changed."
+            box.informativeText=error.localizedDescription+" Your selection has not changed."
             _=box.runModal()
         }
     }

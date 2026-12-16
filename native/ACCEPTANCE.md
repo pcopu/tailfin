@@ -219,3 +219,12 @@ not the previously selected finish; returning should preserve the editor's
 inputs and no board/persistence action should occur. Test a concealed
 sponsor and a visible sponsor with absent local outline. Inspect a stock
 A350 afterward to ensure no draft textures leaked across view lifetimes.
+
+
+Repeat draft inspection on the SR22T with the pinned local original
+`fuselage_color.webp`. Check unequal GitHub and X markings on the
+correct wings, correct UV flip and clear transparency when hidden,
+paint on deflected control surfaces in their original hangar rest
+pose, and unchanged wheel-spat shape/color. Verify the exact same
+stock and prepared aircraft after closing. Atlas/paint admission or
+the CPU projection oracle does not certify these rendered pixels.

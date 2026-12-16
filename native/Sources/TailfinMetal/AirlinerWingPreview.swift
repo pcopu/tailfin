@@ -15,6 +15,9 @@ import TailfinCore
         return AirlinerBodyPaint.draw(finish).flatMap {raster($0,width:4096,art:art)}
     }
     static func cirrus(_ finish:AircraftFinish,base:URL,art:LocalSponsorArt)->NSImage? {
+        if let original=try? LocalCirrusBase.inspectionAtlas(in:base.deletingLastPathComponent()) {
+            return cirrus(finish,original:original,art:art)
+        }
         guard let verified=try? LocalCirrusBase.read(base) else {return nil}
         return cirrus(finish,verified:verified,art:art)
     }
@@ -24,6 +27,15 @@ import TailfinCore
               let imageType=CGImageSourceGetType(source),imageType as String == "public.png",CGImageSourceGetCount(source)==1,
               let image=CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCache:false] as CFDictionary),
               image.width==bound.width,image.height==bound.height else {return nil}
+        return CirrusPaint.draw(finish).flatMap {raster($0,width:4096,height:4096,art:art,image:image,surface:.cirrus)}
+    }
+    static func cirrus(_ finish:AircraftFinish,original:LocalCirrusBase.InspectionAtlas,art:LocalSponsorArt)->NSImage? {
+        guard art.has(finish),
+              let source=CGImageSourceCreateWithData(original.bytes as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+              CGImageSourceGetCount(source)==1,
+              let image=CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCache:false] as CFDictionary),
+              image.width==4096,image.height==4096
+        else {return nil}
         return CirrusPaint.draw(finish).flatMap {raster($0,width:4096,height:4096,art:art,image:image,surface:.cirrus)}
     }
     static func cirrusWing(_ service:SponsorPaint.Service,finish:AircraftFinish,art:LocalSponsorArt,forUpload:Bool=false)->NSImage? {
