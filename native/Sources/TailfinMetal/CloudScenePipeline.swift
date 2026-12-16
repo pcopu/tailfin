@@ -29,13 +29,13 @@ import TailfinCore
     var canEncode:Bool { !clouds.isEncoding && !caches.isEncoding }
 
     init(gpu:MTLDevice,drawableFormat:MTLPixelFormat,lightning:Bool=false,glass:Bool=false,
-         outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false)throws {
+         outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,cockpitWisps:Bool=false)throws {
         guard !sourceBloom || outputTransform == .originalBrowser else {throw Issue.texture}
         targets=try CloudSceneTargets(gpu:gpu,drawableFormat:drawableFormat,transform:outputTransform)
         bloom=sourceBloom ? try FlightBloomEncoder(gpu:gpu) : nil
         caches=try CloudNativeCaches(gpu:gpu)
         depth=try SceneDistanceEncoder(gpu:gpu)
-        clouds=try CloudRenderGraph(gpu:gpu)
+        clouds=try CloudRenderGraph(gpu:gpu,cockpitWisps:cockpitWisps)
         windshield=glass ? try WindshieldMetal(gpu:gpu) : nil
         discharge=lightning ? try LightningMetal(gpu:gpu) : nil
         func two(_ size:Int,_ data:[UInt8])throws->MTLTexture {
@@ -156,7 +156,7 @@ import TailfinCore
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base)
             guard let encoded=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,
-                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve,observeTemporal:observeTemporal,notify:note) else {
+                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve,observeTemporal:observeTemporal,cockpitWispsForward:c.cockpitWispsForward,notify:note) else {
                 if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
                 resetHistory()
                 return nil

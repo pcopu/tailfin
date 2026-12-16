@@ -295,3 +295,17 @@ source. No provider or scenery files change and an ordinary nonscrolling
 capture still binds zero. `node native/scripts/precipitation.mjs` verifies
 the source origin transfer with both particle boxes as well as the existing
 wetness and wind clocks. Live GPU weather continuity needs Apple verification.
+
+For an independent original cockpit-cloud optic, add
+`--cloud-cockpit-wisps original-browser` only alongside
+`--cloud-camera-response original-browser`. In a real cockpit and local
+cloud above its source threshold, three short sampled cloud layers are
+composed over the already resolved sky/terrain, before lightning and the
+windshield. They use the camera ray, measured scene distance and the
+original horizontal flight-velocity direction, not camera aim or fuselage
+pitch. Outside that view the ordinary composed scene is unchanged. This
+does not add an aircraft, change any control, or affect frozen stills.
+
+`node native/scripts/check-cockpit-cloud-wisps.mjs` compares literal Metal
+arithmetic to the pinned original with controlled texture taps and depth.
+A physical Apple run inside moving clouds is still needed.

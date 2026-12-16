@@ -16,6 +16,7 @@ extension CloudRenderGraph {
         var flashPosition,flashAxis,portPosition,starboardPosition:SIMD3<Double>
         var lightning,strobe,wingLights:Double
         var styleOverride:WeatherStyle?=nil
+        var cockpitWispsForward:SIMD3<Float>?=nil
         var style:WeatherStyle {styleOverride ?? weather.style}
     }
 

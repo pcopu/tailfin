@@ -38,6 +38,7 @@ import TailfinCore
     private let gpu:MTLDevice
     private let storage:MTLStorageMode
     private let rawState,resolveState,compositeState,clearState:MTLComputePipelineState
+    private let cockpitWispsState:MTLComputePipelineState?
     private var schedule=CloudFrameSchedule()
     private var targets:Targets?
     private var tracking:UInt64?
@@ -46,7 +47,7 @@ import TailfinCore
     var isEncoding:Bool {tracking != nil}
     private(set) var completedOutput:MTLTexture?
 
-    init(gpu:MTLDevice, storage:MTLStorageMode = .private) throws {
+    init(gpu:MTLDevice, storage:MTLStorageMode = .private,cockpitWisps:Bool=false) throws {
         self.gpu=gpu;self.storage=storage
         let clear="""
             kernel void tailfinClearCloud(texture2d<float,access::write> image [[texture(0)]],
@@ -55,7 +56,8 @@ import TailfinCore
             }
             """
         let source="#include <metal_stdlib>\nusing namespace metal;\n"+CloudMoistureMetal.source+"\n" +
-            CloudRawMetal.source+"\n"+CloudTemporalMetal.source+"\n"+CloudCompositeMetal.source+"\n"+clear
+            CloudRawMetal.source+"\n"+CloudTemporalMetal.source+"\n"+CloudCompositeMetal.source+"\n"+
+            (cockpitWisps ? CloudCockpitWispsMetal.source+"\n":"")+clear
         let lib=try gpu.makeLibrary(source:source,options:nil)
         func named(_ name:String)throws->MTLComputePipelineState {
             guard let f=lib.makeFunction(name:name) else {throw Issue.pipeline}
@@ -64,6 +66,7 @@ import TailfinCore
         rawState=try named("tailfinRawClouds")
         resolveState=try named("tailfinResolveClouds")
         compositeState=try named("tailfinCompositeClouds")
+        cockpitWispsState=cockpitWisps ? try named("tailfinCompositeCockpitWisps"):nil
         clearState=try named("tailfinClearCloud")
     }
 
@@ -74,6 +77,7 @@ import TailfinCore
     /// A successful encoding must be committed or explicitly abandoned.
     func encode(_ command:MTLCommandBuffer,inputs:Inputs,target:MTLTexture,quality:FlightQuality,
                 history:CloudHistory.Step,enabled:Bool,rawUniform:Raw,resolveUniform:Resolve,observeTemporal:Bool=false,
+                cockpitWispsForward:SIMD3<Float>?=nil,
                 notify:(LiveHDRPolicy.Stage)throws->Void = {_ in}) throws -> Encoded? {
         guard target.width==inputs.scene.width,target.height==inputs.scene.height,
               target.width==inputs.distance.width,target.height==inputs.distance.height,
@@ -128,10 +132,21 @@ import TailfinCore
             }
             pendingResolved=textures.accum[work.writeSlot]
             try notify(.composite)
-            var enable:Float=enabled ? 1 : 0
-            try stage(command,compositeState,[inputs.scene,inputs.distance,textures.accum[work.writeSlot],target],
-                width:target.width,height:target.height) {
-                    $0.setBytes(&enable,length:MemoryLayout<Float>.stride,index:0)
+            if enabled,let forward=cockpitWispsForward {
+                guard let cockpitWispsState,rawUniform.nearSpecial.y<6,
+                      forward.x.isFinite,forward.y.isFinite,forward.z.isFinite else {throw Issue.layout}
+                var raw=rawUniform,axis=SIMD4(forward,0)
+                try stage(command,cockpitWispsState,[inputs.scene,inputs.distance,textures.accum[work.writeSlot],target,inputs.detail],
+                          width:target.width,height:target.height) {
+                    $0.setBytes(&raw,length:MemoryLayout<Raw>.stride,index:0)
+                    $0.setBytes(&axis,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
+                }
+            } else {
+                var enable:Float=enabled ? 1 : 0
+                try stage(command,compositeState,[inputs.scene,inputs.distance,textures.accum[work.writeSlot],target],
+                    width:target.width,height:target.height) {
+                        $0.setBytes(&enable,length:MemoryLayout<Float>.stride,index:0)
+                }
             }
         } catch {
             _=schedule.finish(serial:work.serial,succeeded:false)
