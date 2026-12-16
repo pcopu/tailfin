@@ -194,3 +194,22 @@ Use `python3 native/scripts/check-paired-terrain-normal.py` to reproduce
 the portable equation check. Add `--height-stdin` and pipe the verified
 raw 257² Float32 elevation layer from the paired capsule for the real
 fixture. Neither test renders a pixel.
+
+### Daylight sky factor
+
+`--source-daylight-sky original-browser` selects the source visible daytime
+sky on the *same* native HDR pass: Earth's altitude-dependent dip, the
+horizon, sunward and antisolar bands, mid-sky to zenith falloff, forward
+scatter and sun disc, and high cirrus sampling on the original noise/phase.
+Terrain, water optics, cloud raymarch and PMREM keep their own sampling.
+The day-only gate refuses a non-daylight input instead of substituting a
+night sky or claiming moon/stars. The most informative pair is Golden sky
+at the actual above-limb camera, not the prior downward-looking plane.
+
+`node native/scripts/check-visible-sky.mjs` compares the production helper
+to the executed pinned TSL with controlled repeat texture fetches and actual
+clear/Golden palette and camera inputs. This is arithmetic and coordinate
+proof, not a GPU image or the texture-sampler/half-float result. The GPU
+receipt names the executed background, dip, visibility and cirrus strength.
+Judge known visible sky separately; changes in uncovered below-limb
+background are not scored as sky or counted as restored terrain.

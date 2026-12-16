@@ -2945,6 +2945,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,hdrReflectionPSO,hdrHarborPSO:MTLRenderPipelineState?
     private var sceneryOuterPSO:MTLRenderPipelineState?
     private let sceneryOuter:SceneryOuterMetal?
+    private let sceneryDaylightSky:FlightDaylightSkyEncoder?
     private var cityShadow:CityShadowMetal?
     private var cityReflections=false
     private var vectorBuildingPipelines:VectorBuildingsMetal.Pipelines?
@@ -3264,6 +3265,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.scenery=scenery
         if let ring=scenery?.outer {sceneryOuter=try SceneryOuterMetal(ring,gpu:gpu)}
         else {sceneryOuter=nil}
+        sceneryDaylightSky = scenery?.daylightSky==true ? try FlightDaylightSkyEncoder(device:gpu):nil
         guard pairedPhotoRaster == nil || (experimentalHDR && worldInitial != nil && !distantOcean && !waterReflections &&
                harborScene==nil && !cityReflections && startingAncillary==nil && terrainStream==nil && worldInput==nil &&
                terrainCascade==nil && rollingCascade==nil && !clipmap && !terrainBiome && baseAtlas==nil && startingAtlas==nil)
@@ -4895,13 +4897,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var outerProof:SceneryOuterRing.Evidence?
         var normalProof:PairedTerrainNormalMetal.Evidence?
         var landLightProof:PairedLandLightingMetal.Evidence?
+        var skyProof:FlightDaylightSkyMetal.Evidence?
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil) throws {
             // Reset on every invocation: an abandoned HDR encoder may already
             // have emitted geometry before the legacy retry uses a new buffer.
             encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
-            encodedSurface=nil;shadowProof=nil;aerialProof=nil;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;normalProof=nil;landLightProof=nil
+            encodedSurface=nil;shadowProof=nil;aerialProof=nil;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterCount:Int
             if let capture=directedAncillary {
@@ -4967,8 +4970,24 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentTexture(rolling?[1].value ?? terrainFineAtlases?.0 ?? terrainPlaceholder,index:19)
                 encoder.setFragmentTexture(rolling?[2].value ?? terrainFineAtlases?.1 ?? terrainPlaceholder,index:20)
             }
-            encoder.setRenderPipelineState(sky)
             encoder.setDepthStencilState(skyDepth)
+            if let sceneryDaylightSky {
+                guard palette != nil,target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
+                      let weatherTexture,let detailTexture,framedDrawable != nil else {
+                    encoder.endEncoding()
+                    throw CloudRenderGraph.Issue.layout
+                }
+                let cam=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
+                    forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
+                let p=AircraftEnvironment.Radiance(weather:weather,enabled:layers.clouds,effects:layers.weatherEffects,
+                    cockpit:false,coverage:rawCoverage,camera:cam.eye,elevation:solarAngles.x,azimuth:solarAngles.y,
+                    elapsed:elapsed,wind:weatherTravel)
+                do {
+                    try sceneryDaylightSky.encode(encoder,camera:cam,sky:p.sky,weather:weatherTexture,detail:detailTexture)
+                } catch {encoder.endEncoding();throw error}
+                skyProof=FlightDaylightSkyMetal.Evidence(horizonDip:p.sky.dip,cirrusStrength:p.sky.cirrus,sunVisibility:p.sky.visibility)
+            } else {
+            encoder.setRenderPipelineState(sky)
             if palette==nil {encoder.setFragmentTexture(cloudTexture,index:0)}
             if palette==nil,let baseTexture,let weatherTexture,let samplingTexture,let detailTexture {
                 encoder.setFragmentTexture(baseTexture,index:1)
@@ -4983,6 +5002,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentBytes(&zenith,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
             }
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+            }
             if visible.terrain || (localOcean && layers.ocean) {
             if waterReflections,layers.ocean,cloudSurface != nil,let hdrReflectionPSO,palette != nil {
                 encoder.setRenderPipelineState(hdrReflectionPSO)
@@ -5564,6 +5584,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       let raster=rasterProof,let surface=encodedSurface,let transfer=outputTransfer,
                       let bloom=bloomMipSizes,bloom.count==5,(sceneryOuter==nil || outerProof != nil),
                       (!scenery.normals || normalProof != nil),(!scenery.landLighting || landLightProof != nil),
+                      (!scenery.daylightSky || skyProof != nil),
                       let pose=framedDrawable,pose.matches(width:raster.sceneWidth,height:raster.sceneHeight) else {
                     abortCapture("The same-drawable scenery scene, history, water or output proof was incomplete.")
                 }
@@ -5572,7 +5593,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let pair=FlightCapture.Surface(surface)
                 let temporal=motionTemporal,photo=photoRasterProof,outer=outerProof,aerial=aerialProof,sunlight=wetSunProof,normals=normalProof
                 let cloud=renderedClouds ? "original":"none"
-                let lightEvidence=landLightProof
+                let lightEvidence=landLightProof,skyEvidence=skyProof
                 let rowSun=[scenery.start.sun.x,scenery.start.sun.y]
                 let completeWarmups=sceneryCompletedWarmups
                 let optics=scenery.start.weather.style
@@ -5586,7 +5607,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                 up:[up.x,up.y,up.z],right:[right.x,right.y,right.z],sun:rowSun,
                                 cloudPhase:scenery.cloudPhase,cloudDensityMultiplier:optics.densityMultiplier,cirrusStrength:optics.cirrusStrength,
                                 zeroDeltaWarmupDraws:completeWarmups,raster:raster,surface:pair,bloomMipSizes:bloom,
-                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,terrainLandLighting:lightEvidence,cloudTemporal:temporal)
+                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,cloudTemporal:temporal)
                             try scenery.save(png:png,record:proof)
                             Task { @MainActor in print(scenery.output.path);exit(0) }
                         } catch {
