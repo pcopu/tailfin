@@ -67,7 +67,9 @@ import TailfinCore
         guard !current.choices.isEmpty else {mark.stringValue="No local model for this aircraft.";return}
         guard let p=choice else {mark.stringValue="Saved paint unavailable locally. Choose an available paint or prepare its local GLB.";return}
         pendingPaint[current.id]=p.id
-        if p.id=="stock" {
+        if p.paintsStock {
+            mark.stringValue="The selected local finish is rendered natively on the stock aircraft."
+        } else if p.id=="stock" {
             mark.stringValue="Local stock aircraft. No generated paint or markings are applied."
         } else {
             let marks=[p.finish.airline,p.finish.github,p.finish.x].filter(\.visible).map(\.text).joined(separator:" · ")

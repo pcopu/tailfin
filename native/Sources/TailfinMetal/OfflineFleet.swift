@@ -20,7 +20,7 @@ struct OfflineFleet {
         layout = library.report
         guard layout.hangar else { throw LocalHangar.Issue.unavailable }
         world = root.appendingPathComponent("world", isDirectory: true)
-        hangar = try LocalHangar(root: root.appendingPathComponent("hangar", isDirectory: true))
+        hangar = try LocalHangar(root: root.appendingPathComponent("hangar", isDirectory: true), useFleetPaint: true)
         let planes = try hangar.inventory(HangarFinishes())
         guard planes.count == HangarFinishes.aircraft.count,
               planes.allSatisfy({ $0.choices.contains(where: { $0.id == "stock" }) })
@@ -56,6 +56,7 @@ struct OfflineFleet {
     struct Profile: Encodable {
         let aircraft, airframeSHA256: String
         let bindings, surfaces: Int
+        let paint: LocalAirlinerPaint.Evidence?
     }
     struct Report: Encodable {
         let rendered = false
@@ -70,9 +71,11 @@ struct OfflineFleet {
     /// and no claim is made about destinations not explicitly selected.
     func check() async throws -> Report {
         let profiles = try HangarFinishes.aircraft.map { profile in
-            let model = try hangar.switching(to: profile, id: "stock", optics: true).aircraft
+            let board = try hangar.switching(to: profile, id: "stock", optics: true)
+            let model = board.aircraft
             return Profile(aircraft: HangarFinishes.id(profile), airframeSHA256: model.sourceSHA256,
-                           bindings: model.rigCoverage(profile).bound.count, surfaces: model.surfaces.count)
+                           bindings: model.rigCoverage(profile).bound.count, surfaces: model.surfaces.count,
+                           paint: board.paint?.evidence)
         }
         let input = try LocalSurfaceInput.open(world)
         let location = place.map { SIMD2($0.launch.lat, $0.launch.lon) }

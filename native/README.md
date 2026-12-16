@@ -95,6 +95,14 @@ The Atlas formation pose is not the separate golden Flyby from
 [the capture gate](ACCEPTANCE.md), and a decoded bare model does not contain the
 original paint or every external cockpit texture.
 
+Optionally place the same local A350 finish package as `--airliner-paint`
+in `hangar/a350-1000/stock-paint/`. The fleet preflight then includes the
+finish fingerprint and binding counts. The Hangar labels its stock choice
+**Native paint**. Switching to it prepares the textures before installing the
+aircraft; switching away clears that finish from subsequent photo receipts.
+Omit the folder for raw stock. A malformed package is rejected, not silently
+replaced. This does not modify sealed variants or the basic launcher.
+
 ## Verified in the cloud
 
 Run `node native/scripts/replay-parity.mjs` from the repository root to

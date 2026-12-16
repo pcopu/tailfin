@@ -2757,7 +2757,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     // temporal history; the shutter frame itself is proved by FlightPhotoMetal.
     private var framedWarmup:Int?
     private var framedWaterCoverage=false
-    private let paintedAirliner:LocalAirlinerPaint.Evidence?
+    private var paintedAirliner:LocalAirlinerPaint.Evidence?
     fileprivate func beginFramedCapture(classifiedWater:Bool) throws {
         guard hdrPolicy.enabled,openingFlyby != nil,album != nil,surface != nil,
               controlRigEnabled,materialOptics,animatedAircraft != nil else {
@@ -3435,18 +3435,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         let proposed=try hangar.board(profile:profile,id:choice.id,optics:materialOptics)
         try AirframeLiveFinish.verify(aircraft:original,variant:proposed.aircraft)
-        let vertices=proposed.aircraft.vertices
-        guard let buffer=vertices.withUnsafeBytes({
-            gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
-        }) else {throw AirframeMesh.Issue.limits}
-        let draws=try AirframePaintMetal.draws(gpu:gpu,model:proposed.aircraft,count:vertices.count,generateCarrier:materialOptics && profile == .heavy)
+        let uploaded=try uploadAirframe(proposed,gpu:gpu)
         if let store=flightHangarState {
             var saved=try HangarFinishes.load(store)
             try saved.saveFinish(proposed.choice.finish,for:profile)
             try saved.save(store)
         }
         // All checks, resource creation and persistence precede the single visible commit.
-        aircraftBuffer=buffer;aircraftDraws=draws;visiblePaintModel=proposed.aircraft;sessionPaint=nil;paintRevision+=1
+        aircraftBuffer=uploaded.buffer;aircraftDraws=uploaded.draws;visiblePaintModel=proposed.aircraft
+        paintedAirliner=proposed.paint?.evidence;sessionPaint=nil;paintRevision+=1
         photoStatus="\nApplied local paint · "+proposed.choice.label
     }
 
@@ -3460,8 +3457,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard !vertices.isEmpty,let buffer=vertices.withUnsafeBytes({
             gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
         }) else {throw AirframeMesh.Issue.limits}
-        let draws=try AirframePaintMetal.draws(gpu:gpu,model:board.aircraft,count:vertices.count,
+        var draws=try AirframePaintMetal.draws(gpu:gpu,model:board.aircraft,count:vertices.count,
             generateCarrier:materialOptics && board.choice.aircraft == .heavy)
+        if let paint=board.paint {
+            draws=try AirframePaintMetal.unbaked(gpu:gpu,model:board.aircraft,paint:paint,current:draws)
+        }
         return UploadedAirframe(board:board,buffer:buffer,draws:draws)
     }
     private func persistAirframeFinish(_ board:LocalHangar.Board)throws {
@@ -3479,6 +3479,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         flight=flight.reattached(next.tuning,ground:ground)
         profile=next;animatedAircraft=board.aircraft;visiblePaintModel=board.aircraft
         aircraftBuffer=loaded.buffer;aircraftDraws=loaded.draws;sessionPaint=nil;paintRevision+=1
+        paintedAirliner=board.paint?.evidence
         pilotEye=board.aircraft.pilotEye ?? .zero
         controlsRig=AirframeControls()
         let coverage=board.aircraft.rigCoverage(next)
@@ -4900,7 +4901,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             if let hangarURL {
                 guard hubRoot==nil,airframeURL==nil,finishURL==nil,photoID==nil else {throw LocalHangar.Issue.unavailable}
-                let hangar=try LocalHangar(root:hangarURL)
+                let hangar=try LocalHangar(root:hangarURL,useFleetPaint:fleetLaunch)
                 let saved=try hangarState.map(HangarFinishes.load) ?? HangarFinishes()
                 let language=try handlingURL.map(FlightHandling.load)?.language
                 let locale=FlightLanguage.choose(language,preferred:Locale.preferredLanguages)
@@ -4912,6 +4913,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     ? hangar.switching(to:pick.aircraft,id:pick.id,optics:materialOptics)
                     : hangar.board(profile:pick.aircraft,id:pick.id,optics:materialOptics)
                 aircraft=local.aircraft;profile=pick.aircraft;hangarChoice=local.choice
+                airlinerPaint=local.paint
             } else if hangarState != nil {throw LocalHangar.Issue.directory}
             var initialAtlasLabel:String?,initialAtlasID:String?,pendingRecent:String?
             if let atlasFile {
@@ -5041,7 +5043,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 prompt.addButton(withTitle:"Fly formation")
                 prompt.addButton(withTitle:"Cancel")
                 guard prompt.runModal() == .alertFirstButtonReturn else {NSApp.terminate(nil);return}
-
             }
             let chosenPhoto:FlightAlbum.Photo?
             if let id=photoID {
@@ -5147,7 +5148,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}
             if nasaNight {view.enableNASACredits(mapzen:mapzenOrigin != nil)}
             view.flybyShareBase=flybyShareBase
-            if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL);view.flightHangarState=hangarState}
+            if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL,useFleetPaint:fleetLaunch);view.flightHangarState=hangarState}
             if let handlingURL {
                 view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
                 view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)

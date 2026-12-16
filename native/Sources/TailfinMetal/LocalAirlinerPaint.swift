@@ -14,11 +14,15 @@ struct LocalAirlinerPaint: Sendable {
     let art: LocalSponsorArt
     let evidence: Evidence
 
+    static func readFinish(_ folder: URL) throws -> (AircraftFinish, Data) {
+        let data = try HangarFinishes.read(folder.appendingPathComponent("finish.json"), cap: 16_384)
+        let draft = try JSONDecoder().decode(AircraftFinish.Draft.self, from: data)
+        return (try draft.finish(.heavy), data)
+    }
+
     static func load(_ folder: URL, file: URL) throws -> (AirframeMesh, Self) {
         let root = folder.standardizedFileURL
-        let data = try HangarFinishes.read(root.appendingPathComponent("finish.json"), cap: 16_384)
-        let draft = try JSONDecoder().decode(AircraftFinish.Draft.self, from: data)
-        let finish = try draft.finish(.heavy)
+        let (finish, data) = try readFinish(root)
         func sponsor(_ service: SponsorPaint.Service, enabled: Bool) throws -> ([SponsorPath.Segment]?, String?) {
             guard enabled else { return (nil, nil) }
             let raw = try HangarFinishes.read(root.appendingPathComponent(service.rawValue + "-mark.path"), cap: 1024)

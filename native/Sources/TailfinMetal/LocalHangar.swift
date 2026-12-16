@@ -7,8 +7,11 @@ struct LocalHangar:Sendable {
         let id:String,aircraft:FlightAirframe,finish:AircraftFinish
         let bound,unbound:[String]
         fileprivate let bytes:Int?,path:URL
+        fileprivate var stockPaint:URL?=nil
+        var paintsStock:Bool {stockPaint != nil}
         enum CodingKeys:String,CodingKey {case id,aircraft,finish,bound,unbound}
         var label:String {
+            if paintsStock {return "Native paint · "+(AircraftFinish.Scheme(rawValue:finish.livery)?.name ?? finish.livery)}
             if id=="stock" {return "Factory · local stock GLB"}
             let title=AircraftFinish.Scheme(rawValue:finish.livery)?.name ?? finish.livery
             return title+" · "+(finish.airline.visible ? finish.airline.text : "No airline mark")+" · "+String(id.prefix(8))
@@ -27,6 +30,7 @@ struct LocalHangar:Sendable {
     }
     struct Board:Sendable {
         let aircraft:AirframeMesh,choice:Choice
+        var paint:LocalAirlinerPaint?=nil
     }
     enum Issue:LocalizedError {
         case directory,unavailable,integrity,switchIncompatible
@@ -46,7 +50,9 @@ struct LocalHangar:Sendable {
         let bound,unbound:[String]
     }
     private let root:URL
-    init(root:URL)throws {
+    private let useFleetPaint:Bool
+    init(root:URL,useFleetPaint:Bool=false)throws {
+        self.useFleetPaint=useFleetPaint
         let u=root.standardizedFileURL
         guard u.isFileURL,u.resolvingSymlinksInPath().path==u.path,
               (try u.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else {throw Issue.directory}
@@ -63,8 +69,20 @@ struct LocalHangar:Sendable {
         let stock=path.appendingPathComponent("stock.glb")
         if let props=try? stock.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
            props.isRegularFile==true,props.isSymbolicLink != true,stock.resolvingSymlinksInPath().path==stock.path {
-            choices.append(Choice(id:"stock",aircraft:profile,finish:.factory(profile),bound:[],unbound:[],
-                                  bytes:nil,path:stock))
+            let folder=path.appendingPathComponent("stock-paint",isDirectory:true)
+            var choice=Choice(id:"stock",aircraft:profile,finish:.factory(profile),bound:[],unbound:[],
+                              bytes:nil,path:stock)
+            if useFleetPaint && profile == .heavy {
+                if (try? FileManager.default.destinationOfSymbolicLink(atPath:folder.path)) != nil {throw Issue.directory}
+                if FileManager.default.fileExists(atPath:folder.path) {
+                    guard folder.resolvingSymlinksInPath().path==folder.path,
+                          try folder.resourceValues(forKeys:[.isDirectoryKey]).isDirectory==true else {throw Issue.directory}
+                    let (finish,_)=try LocalAirlinerPaint.readFinish(folder)
+                    choice=Choice(id:"stock",aircraft:profile,finish:finish,bound:[],unbound:[],
+                                  bytes:nil,path:stock,stockPaint:folder)
+                }
+            }
+            choices.append(choice)
         }
         let maps:Set<String>=profile == .light ? ["Mat_FuselagePaint","GitHub_livery","X_livery"] : ["Skin","Wing","Fin"]
         let required:Set<String>=profile == .light ? ["Mat_FuselagePaint"] : maps
@@ -94,9 +112,11 @@ struct LocalHangar:Sendable {
         try HangarFinishes.aircraft.map { profile in
             let light=profile == .light,id=HangarFinishes.id(profile)
             let list=try choices(profile),desired=state.finish(profile)
+            let matching=list.first(where:{$0.finish.matching(desired)})?.id
+            let stock=desired.matching(.factory(profile)) ? list.first(where:{$0.paintsStock})?.id:nil
             return Aircraft(id:id,name:light ? "Cirrus SR22T G7" : "Airbus A350-1000",tag:light ? "N227SR" : "N350FX",
                 profile:profile,wingspan:light ? 11.67 : 64.75,cruise:profile.tuning.propulsion.clean.cruise,
-                choices:list,selected:list.first(where:{$0.finish.matching(desired)})?.id,savedFinish:desired,
+                choices:list,selected:matching ?? stock,savedFinish:desired,
                 localBadges:LocalSponsorArt(root.appendingPathComponent(id,isDirectory:true)),
                 cirrusBase:light ? root.appendingPathComponent(id,isDirectory:true).appendingPathComponent("cirrus-base.png"):nil)
         }
@@ -109,6 +129,12 @@ struct LocalHangar:Sendable {
 
     func board(profile:FlightAirframe,id:String,optics:Bool=false)throws -> Board {
         guard let choice=try choices(profile).first(where:{$0.id==id}) else {throw Issue.unavailable}
+        if let folder=choice.stockPaint {
+            guard optics,profile == .heavy,choice.id=="stock" else {throw Issue.switchIncompatible}
+            let (model,paint)=try LocalAirlinerPaint.load(folder,file:choice.path)
+            guard paint.finish.matching(choice.finish) else {throw Issue.integrity}
+            return Board(aircraft:model,choice:choice,paint:paint)
+        }
         let image=try HangarFinishes.read(choice.path,cap:32*1024*1024)
         if let bytes=choice.bytes {
             guard image.count==bytes,LocalDigest.sha256(image)==choice.id else {throw Issue.integrity}
