@@ -302,6 +302,36 @@ both label records are locked. Unknown pixels are not mismatches or
 matches. The Golden reference itself visibly ends at the finite terrain
 extent; passing a local control would not prove original world coverage.
 
+### Carry the receiver to the held geography, not the product
+
+Use the same source math on the **same** 257² mesh under the two other
+predefined downward-facing cameras. Only `ridge-light` and `golden-sky`
+admit this isolated camera experiment. Supply the following as one exact
+combination:
+
+```sh
+--source-daylight-sky original-browser --terrain-aerial original-browser \
+--terrain-land-light original-browser --paired-water-optics original-browser \
+--held-surface receiver
+```
+
+The final argument is distinct from the inlet A/B: it cannot select an
+individual subfactor or any other combination. Use
+`["daylightSky","terrainAerial","terrainLandLighting","pairedWaterOptics","heldSurface"]`
+as the declared factors. Require the verified prebuilt browser reference,
+the actual 257-square sRGB surface, HDR color, matching aerial and
+continuous-land receipts, and the new `finite-held-adapter-optics` and
+`finite-held-surface-transition` witnesses. Reject added spatial inputs,
+a fine mesh, any old inlet treatment, or the upward-only shot. The
+renderer uses the very same shader defines as the inlet receiver. No
+new scene-specific weights, colors, thresholds or exposure changes.
+
+Portable CLI admission: all five prior inlet recipes and both positive
+holdout plans passed; 20 incomplete or mixed cases refused. These are
+**not** M2 receiver captures. Retain exact new controls and compare
+against the independently sealed reference masks before drawing
+conclusions about transfer. No default or live flight path changes.
+
 ## Native camera entry
 
 The private native diagnostic now accepts these exact poses without a GLB.

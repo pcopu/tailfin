@@ -5597,7 +5597,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             if encodedSurface != nil {
                 if scenery?.pairedWaterOptics==true {
-                    guard scenery?.shot.id=="inlet-shore",scenery?.daylightSky==true,
+                    guard let scene=scenery,scene.daylightSky,
+                          scene.shot.id=="inlet-shore" || (scene.heldSurface && ["ridge-light","golden-sky"].contains(scene.shot.id)),
                           palette != nil,framedDrawable != nil,blend==nil,visible.terrain,
                           target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
                           localOcean,layers.ocean,framedWaterCoverage,uniform.surface.w>0,
@@ -5612,7 +5613,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                             encoder.endEncoding();throw CloudRenderGraph.Issue.layout
                         }
                     }
-                    waterOpticsProof = .init(classificationChanged:scenery?.inletTransition?.mapped==true)
+                    waterOpticsProof=scene.waterEvidence
                 }
                 photoRasterProof=pairedPhoto?.evidence
                 shoreRasterProof=sceneryShore?.evidence
@@ -6097,7 +6098,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                 up:[up.x,up.y,up.z],right:[right.x,right.y,right.z],sun:rowSun,
                                 cloudPhase:scenery.cloudPhase,cloudDensityMultiplier:optics.densityMultiplier,cirrusStrength:optics.cirrusStrength,
                                 zeroDeltaWarmupDraws:completeWarmups,raster:raster,surface:pair,bloomMipSizes:bloom,
-                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainOuterPhoto:outerPhoto,terrainOuterSeam:outerSeam,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,fineTerrain:fineEvidence,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,skyEnvelope:scenery.skyEnvelope,shoreRaster:shoreEvidence,shoreSurvey:shoreSurvey,pairedWaterOptics:waterOptics,inletTransition:scenery.inletTransition?.evidence,cloudTemporal:temporal)
+                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainOuterPhoto:outerPhoto,terrainOuterSeam:outerSeam,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,fineTerrain:fineEvidence,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,skyEnvelope:scenery.skyEnvelope,shoreRaster:shoreEvidence,shoreSurvey:shoreSurvey,pairedWaterOptics:waterOptics,inletTransition:scenery.inletEvidence,heldSurface:scenery.heldEvidence,cloudTemporal:temporal)
                             try scenery.save(png:png,record:proof)
                             Task { @MainActor in print(scenery.output.path);exit(0) }
                         } catch {

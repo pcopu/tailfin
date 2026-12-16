@@ -27,6 +27,17 @@ struct SceneryCapture:Sendable {
     let shoreRaster:PairedShoreRaster?
     let haze,wetSun,normals,landLighting,daylightSky,shoreSurvey,outerSeam,pairedWaterOptics:Bool
     let inletTransition:InletTransition?
+    var heldSurface:Bool { shot.id != "inlet-shore" && inletTransition == .receiver }
+    var inletEvidence:TransitionEvidence? { heldSurface ? nil : inletTransition?.evidence }
+    var heldEvidence:TransitionEvidence? {
+        guard heldSurface else { return nil }
+        return .init(scope:"finite-held-surface-transition",arm:"receiver",continuousLand:true,gridVote:true,sourceReceiver:true)
+    }
+    var waterEvidence:WaterOpticsEvidence? {
+        guard pairedWaterOptics else { return nil }
+        return .init(scope:heldSurface ? "finite-held-adapter-optics" : "finite-inlet-adapter-optics",
+                     classificationChanged:inletTransition?.mapped==true)
+    }
 
     // Only the supplied finite WebGPU adapter has this synthetic coverage
     // policy. Its dry alpha is not a worldwide or surveyed classification.
@@ -35,7 +46,7 @@ struct SceneryCapture:Sendable {
         var continuous:Bool { self != .vote }
         var mapped:Bool { self != .light }
         var evidence:TransitionEvidence {
-            .init(arm:rawValue,continuousLand:continuous,gridVote:mapped,sourceReceiver:self == .receiver)
+            .init(scope:"finite-inlet-shore-transition",arm:rawValue,continuousLand:continuous,gridVote:mapped,sourceReceiver:self == .receiver)
         }
         var prefix:String {
             var result=""
@@ -46,7 +57,8 @@ struct SceneryCapture:Sendable {
         }
     }
     struct TransitionEvidence:Encodable,Sendable {
-        let transform="original-browser",scope="finite-inlet-shore-transition"
+        let transform="original-browser"
+        let scope:String
         let sampleGrid=257,geometryChanged=false
         let arm:String
         let continuousLand,gridVote,sourceReceiver:Bool
@@ -118,7 +130,7 @@ struct SceneryCapture:Sendable {
             guard options[args[i]]==nil,!args[i+1].isEmpty else {throw error}
             options[args[i]]=args[i+1]
         }
-        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-outer-photo","--terrain-aerial","--wet-terrain-sun","--terrain-normals","--terrain-land-light","--source-daylight-sky","--terrain-fine-geometry","--terrain-shore-mask","--shore-survey-trust","--terrain-outer-seam","--paired-water-optics","--inlet-transition"]),
+        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-outer-photo","--terrain-aerial","--wet-terrain-sun","--terrain-normals","--terrain-land-light","--source-daylight-sky","--terrain-fine-geometry","--terrain-shore-mask","--shore-survey-trust","--terrain-outer-seam","--paired-water-optics","--inlet-transition","--held-surface"]),
               options["--terrain-aerial"].map({$0=="original-browser"}) ?? true,
               options["--wet-terrain-sun"].map({$0=="original-browser"}) ?? true,
               options["--terrain-normals"].map({$0=="original-browser"}) ?? true,
@@ -134,11 +146,18 @@ struct SceneryCapture:Sendable {
         let pairedWaterOptics=options["--paired-water-optics"] != nil
         let opticalPair:Set<String>=["--source-daylight-sky","--paired-water-optics"]
         let inletComposition=opticalPair.union(["--terrain-aerial","--terrain-land-light"])
-        let transition=options["--inlet-transition"].flatMap(InletTransition.init(rawValue:))
+        // Run the exact successful inlet receiver on separate shots of the
+        // same local 257-square mesh. No independent tuning or subfactors.
+        let held=options["--held-surface"] != nil
+        let heldKeys=inletComposition.union(["--held-surface"])
+        guard !held || (options["--held-surface"]=="receiver" &&
+            ["ridge-light","golden-sky"].contains(args[1]) && Set(options.keys)==heldKeys)
+        else {throw FramedCapture.Issue("Use receiver with all four original factors on the held ridge or Golden view.")}
+        let transition:InletTransition?=held ? .receiver : options["--inlet-transition"].flatMap(InletTransition.init(rawValue:))
         let extended=inletComposition.union(["--inlet-transition"])
         guard options["--inlet-transition"]==nil || (transition != nil && Set(options.keys)==extended)
         else {throw FramedCapture.Issue("Use only continuous-land, grid-vote, composed or receiver with the full inlet composition.")}
-        guard !pairedWaterOptics || (args[1]=="inlet-shore" &&
+        guard !pairedWaterOptics || held || (args[1]=="inlet-shore" &&
               (Set(options.keys)==opticalPair || Set(options.keys)==inletComposition || Set(options.keys)==extended))
         else {throw FramedCapture.Issue("Use the daylight inlet optics pair alone or its exact aerial and land-light composition.")}
         let outerSeam=options["--terrain-outer-seam"] != nil
@@ -241,10 +260,10 @@ struct SceneryCapture:Sendable {
     }
 
     /// The browser adapter supplies these constants inside its square, not
-    /// actual worldwide bank distances. Only this fixed shot may use them.
+    /// actual worldwide bank distances. Only the frozen local pair may use them.
     struct WaterOpticsEvidence:Encodable,Sendable {
         let transform="original-browser"
-        let scope="finite-inlet-adapter-optics"
+        let scope:String
         let bankMetres=0,trustInside=1
         let geometryChanged=false
         let classificationChanged:Bool
@@ -272,14 +291,14 @@ struct SceneryCapture:Sendable {
         let shoreRaster:PairedShoreRaster.Evidence?
         let shoreSurvey:PairedShoreRaster.SurveyEvidence?
         let pairedWaterOptics:WaterOpticsEvidence?
-        let inletTransition:TransitionEvidence?
+        let inletTransition,heldSurface:TransitionEvidence?
         let terrainAerial,wetTerrainSun,terrainNormals,terrainLandLighting,sourceDaylightSky:Bool
     }
     var report:Report {
         Report(planSHA256:planSHA256,shot:shot,weather:start.weather.rawValue,
                sun:[start.sun.x,start.sun.y],cloudPhase:cloudPhase,
                cloudDensityMultiplier:start.weather.style.densityMultiplier,cirrusStrength:start.weather.style.cirrusStrength,
-               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainOuterPhoto:outerPhoto?.evidence,terrainOuterSeam:outerSeam ? .init():nil,skyEnvelope:skyEnvelope,fineTerrain:fineTerrain?.evidence,shoreRaster:shoreRaster?.evidence,shoreSurvey:shoreSurvey ? .init():nil,pairedWaterOptics:pairedWaterOptics ? .init(classificationChanged:inletTransition?.mapped==true):nil,inletTransition:inletTransition?.evidence,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting,sourceDaylightSky:daylightSky)
+               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainOuterPhoto:outerPhoto?.evidence,terrainOuterSeam:outerSeam ? .init():nil,skyEnvelope:skyEnvelope,fineTerrain:fineTerrain?.evidence,shoreRaster:shoreRaster?.evidence,shoreSurvey:shoreSurvey ? .init():nil,pairedWaterOptics:waterEvidence,inletTransition:inletEvidence,heldSurface:heldEvidence,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting,sourceDaylightSky:daylightSky)
     }
 
     struct Record:Encodable,Sendable {
@@ -319,7 +338,7 @@ struct SceneryCapture:Sendable {
         let shoreRaster:PairedShoreRaster.Evidence?
         let shoreSurvey:PairedShoreRaster.SurveyEvidence?
         let pairedWaterOptics:WaterOpticsEvidence?
-        let inletTransition:TransitionEvidence?
+        let inletTransition,heldSurface:TransitionEvidence?
         let cloudTemporal:FramedMotion.Temporal?
     }
 

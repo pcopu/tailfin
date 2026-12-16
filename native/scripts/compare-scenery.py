@@ -31,7 +31,7 @@ FINE_SHA="46364c32245bd0ec406055d8b679a44473c4751ec23c466e34f64668ad530a21"
 FINE_SIDE,FINE_TRIANGLES=769,355_716
 FINE_VERTICES=FINE_SIDE**2
 FINE_BYTES=16*FINE_VERTICES+12*FINE_TRIANGLES
-SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting","pairedWaterOptics","inletTransition"))
+SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting","pairedWaterOptics","inletTransition","heldSurface"))
 NO_PLANE_CLASSES={2:"clearSky",3:"clouds",4:"pairedLand",5:"pairedWater"}
 
 
@@ -261,6 +261,18 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo
     transition=row.get("inletTransition",{})
     mapped=False
     continuous=False
+    held="heldSurface" in present
+    if held:
+        require(name in ("ridge-light","golden-sky") and not (fine or shore or photo)
+                and present==inlet_composition | {"heldSurface"},"Unexpected cross-camera receiver recipe")
+        require(row["heldSurface"]==dict(transform="original-browser",scope="finite-held-surface-transition",
+                sampleGrid=257,geometryChanged=False,arm="receiver",continuousLand=True,gridVote=True,
+                sourceReceiver=True),"Unmatched held receiver")
+        require(row["terrainLandLighting"]==dict(transform="original-browser",scope="finite-continuous-paired-land",
+                sampleGrid=257,albedoInput="paired-257",geometryChanged=False),"Unmatched receiver land")
+        require(row["pairedWaterOptics"]==dict(transform="original-browser",scope="finite-held-adapter-optics",
+                bankMetres=0,trustInside=1,geometryChanged=False,classificationChanged=True),
+                "Unmatched receiver water")
     if "inletTransition" in present:
         arm=transition.get("arm")
         require(name=="inlet-shore" and present==inlet_composition | {"inletTransition"}
@@ -272,13 +284,13 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo
                 sampleGrid=257,geometryChanged=False,arm=arm,continuousLand=continuous,
                 gridVote=mapped,sourceReceiver=arm=="receiver"),"Contradictory transition witness")
         inlet_composition=inlet_composition | {"inletTransition"}
-    if "pairedWaterOptics" in present:
+    if "pairedWaterOptics" in present and not held:
         require(name=="inlet-shore" and present in (inlet_water,inlet_composition) and
                 not (fine or shore or photo),"Unexpected water optics recipe")
         require(row["pairedWaterOptics"]==dict(transform="original-browser",scope="finite-inlet-adapter-optics",
                 bankMetres=0,trustInside=1,geometryChanged=False,classificationChanged=mapped),
                 "Unexpected paired adapter water optics evidence")
-    if "terrainLandLighting" in present and name!="ridge-light":
+    if "terrainLandLighting" in present and name!="ridge-light" and not held:
         require(name=="inlet-shore" and present in ({"daylightSky","terrainLandLighting"},inlet_composition)
                 and not (fine or shore or photo),"Unmatched land treatment")
         land=dict(transform="original-browser",scope="finite-continuous-paired-land" if continuous
@@ -413,7 +425,7 @@ def main():
         proof=json.loads(read(root,paths["proof"],4096).read_bytes())
         adapter["bind"](build,proof,case["id"],o["completionSHA256"])
     if "pairedWaterOptics" in nr or (case["id"]=="inlet-shore" and "terrainLandLighting" in nr):
-        require(build is not None,"The inlet optical experiment requires the verified WebGPU reference build")
+        require(build is not None,"The finite optical experiment requires the verified WebGPU reference build")
     fine,shore,photo="fineGeometry" in m,"measuredShore" in m,"ridgePhoto" in m
     require(not (fine and shore) and (not photo or (fine and case["id"]=="ridge-light")),
             "Do not mix shore, other views and refined ridge photography")
