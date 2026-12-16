@@ -623,3 +623,22 @@ build. G0 still needs a legitimate writable offline store or authorized
 install on Doppler only, frozen dependency closure, separate stock and
 comparison builds, and actual WebGPU on the approved physical test
 host. The tool does not authorize additional downloads or Mac builds.
+
+### Original live cloud history cuts
+
+On an ordinary original-cloud HDR launch, `--cloud-history original-browser`
+adopts the browser's discrete conditions for discarding old cloud
+illumination and shape history. It triggers at a sun elevation change of
+at least 1° or an azimuth jump greater than 2° since the prior update, and
+on a changed camera, aircraft, weather, launch-region identity, or actual
+cloud-active state. Existing native terrain/navigation transaction resets
+remain separate. Discarding a history frame does not reset the 4096-step
+sampling sequence, move the weather origin or invent an extra draw.
+The opt-in does not affect ordinary defaults, fixed captures or video
+timing.
+
+`node native/scripts/check-live-cloud-history.mjs` directly executes the
+pinned original condition expressions and native Swift with threshold,
+mode, day/night and invalid-input control sequences. It proves the
+history and pending-wind decision, not the visible quality of subsequent
+physical Metal frames.

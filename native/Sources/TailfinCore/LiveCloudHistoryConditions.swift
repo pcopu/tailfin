@@ -1,0 +1,42 @@
+// The discrete/solar invalidation policy from the pinned original atmosphere
+// update. This layer neither resets the sample sequence nor moves the cloud field.
+import Foundation
+
+public struct LiveCloudHistoryConditions: Sendable {
+    public struct Key: Equatable, Sendable {
+        public let aircraft,weather:String
+        public let camera:Int
+        public let region:String?
+        public let cloudActive:Bool
+        public let solar:SIMD2<Double>
+        public init(aircraft:String,weather:String,camera:Int,region:String?,cloudActive:Bool,solar:SIMD2<Double>) {
+            self.aircraft=aircraft;self.weather=weather;self.camera=camera
+            self.region=region;self.cloudActive=cloudActive;self.solar=solar
+        }
+    }
+    public struct Change: Equatable, Sendable {
+        public let sun,discrete:Bool
+        public var resets:Bool {sun || discrete}
+    }
+    private var previous:Key?
+    public init() {}
+
+    /// Baseline observation is not counted as a second reset. The cloud
+    /// texture has no valid prior frame yet. An invalid sun is never stored.
+    public mutating func accept(_ key:Key)->Change? {
+        guard key.solar.x.isFinite,key.solar.y.isFinite else {return nil}
+        guard let old=previous else {
+            previous=key
+            return Change(sun:false,discrete:false)
+        }
+        let sun=abs(old.solar.x-key.solar.x)>=1 || abs(old.solar.y-key.solar.y)>2
+        let discrete=old.aircraft != key.aircraft || old.weather != key.weather || old.camera != key.camera ||
+            old.region != key.region || old.cloudActive != key.cloudActive
+        previous=key
+        return Change(sun:sun,discrete:discrete)
+    }
+
+    public static func admits(hdr:Bool,sourceClouds:Bool,interactive:Bool)->Bool {
+        hdr && sourceClouds && interactive
+    }
+}

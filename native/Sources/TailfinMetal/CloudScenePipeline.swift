@@ -12,6 +12,7 @@ import TailfinCore
     private let bloom:FlightBloomEncoder?
     private let base,weather,rank,detail:MTLTexture
     private var history=CloudHistory()
+    private var sourceHistory=LiveCloudHistoryConditions()
     private var previousWind:SIMD2<Double>?
     enum Issue:Error {case texture}
 
@@ -74,6 +75,7 @@ import TailfinCore
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
                 displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
+                sourceConditions:LiveCloudHistoryConditions.Key?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -83,6 +85,11 @@ import TailfinCore
         let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x,styleOverride:c.styleOverride)
+        if let sourceConditions {
+            guard sourceConditions.cloudActive==env.enabled,sourceConditions.solar==solar,
+                  let change=sourceHistory.accept(sourceConditions) else {throw CloudRenderGraph.Issue.layout}
+            if change.resets {resetHistory()}
+        }
         let displayExposure=displayLocalCloud.flatMap {
             targets.transform.exposure(sunElevation:solar.x,cameraInCloud:$0,skyCover:env.skyCover,cockpit:c.cockpit)
         }
