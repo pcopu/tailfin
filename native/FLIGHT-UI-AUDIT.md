@@ -98,10 +98,19 @@ The independent Metal view draws the admitted triangles with depth,
 embedded or local base paint, cutoff, and a sorted glass/decal pass. It
 uses the original 22° framing, transforms and local studio light directions,
 with simplified shading and a plain backdrop. It is not the original
-studio shadow-map/BRDF, a cockpit gallery, or a live editor for an unprepared
-draft. Overview, Profile, Above, Tail, drag, wheel, zoom keys and Home are
+studio shadow-map/BRDF or a cockpit gallery. Overview, Profile, Above,
+Tail, drag, wheel, zoom keys and Home are
 local to that view. The Cirrus preview hides prop blur and keeps solid
 blades; the A350 shows its exterior group and excludes FlightDeck.
+
+In **Edit Paint** on the A350, **Preview Draft in 3D** applies a snapshot
+of a valid unsaved draft to the admitted local stock geometry. The native
+Skin, Wing and Fin recipes and Nacelle/Gold color factors are generated
+for that private inspector only. Visible sponsor marks require matching
+local outlines. Cancel closes the inspector to the unchanged draft; it
+does not select or board that draft, create an output file, or alter the
+saved paint. Another click previews further edits. Cirrus drafts still
+need prepared 3D variants; their existing 2D preview is unchanged.
 
 `node native/scripts/hangar-inspection.mjs [CIRRUS_GLB A350_GLB]` checks
 pinned camera actions, depth projection and the vertex layout. With the

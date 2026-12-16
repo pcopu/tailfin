@@ -279,6 +279,31 @@ if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--check-live-finish
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-hangar-airliner-draft" {
+    struct DraftInspection: Encodable {
+        let aircraft,sourceSHA256,livery:String
+        let vertices:Int
+        let slots:AirlinerPaintAdmission.Slots
+        let rendered=false
+        let saved=false
+    }
+    do {
+        let a=CommandLine.arguments
+        guard a.count==4 else {throw LocalHangar.Issue.unavailable}
+        let root=URL(fileURLWithPath:a[2],isDirectory:true),hangar=try LocalHangar(root:root)
+        let bytes=try HangarFinishes.read(URL(fileURLWithPath:a[3]),cap:16_384)
+        let finish=try JSONDecoder().decode(AircraftFinish.Draft.self,from:bytes).finish(.heavy)
+        let art=LocalSponsorArt(root.appendingPathComponent("a350-1000",isDirectory:true))
+        let result=try hangar.inspectAirlinerDraft(finish,art:art)
+        let plan=try HangarDrawPlan(model:result.model,profile:.heavy)
+        let count=plan.exterior.surfaces.reduce(0) {$0+result.model.surfaces[$1].count}
+        let receipt=DraftInspection(aircraft:"a350-1000",sourceSHA256:result.model.sourceSHA256,livery:finish.livery,
+                                    vertices:count,slots:result.slots)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(receipt))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if ["--hangar-inventory","--hangar-board"].contains(CommandLine.arguments.dropFirst().first ?? "") {
     do {
         let a=CommandLine.arguments,boarding=a[1]=="--hangar-board"

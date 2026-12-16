@@ -13,14 +13,20 @@ const original=read('src/aircraft/inspection.ts');
 const input=read('src/ui/hangar/AircraftPreview.tsx');
 const metal=readFileSync('native/Sources/TailfinMetal/HangarPreviewMetal.swift','utf8');
 const picker=readFileSync('native/Sources/TailfinMetal/LocalHangarPicker.swift','utf8');
-assert.match(metal,/AirframePaintMetal\.draws\(gpu:gpu,model:board\.aircraft/);
+const editor=readFileSync('native/Sources/TailfinMetal/LocalLiveryDraft.swift','utf8');
+const draft=editor.match(/@objc private func inspectDraft\(\)\{([\s\S]+?)\n    \}/)?.[1]??'';
+assert.match(draft,/!composing[\s\S]*\.localBadges\.has\(finish\)[\s\S]*draftPreview\?\(finish\)/);
+assert.doesNotMatch(draft,/write\(|save\(|Saves?|book\(|Board\(/);
+assert.match(picker,/source\.inspectAirlinerDraft\(finish,art:current\.localBadges\)/);
+
+assert.match(metal,/AirframePaintMetal\.draws\(gpu:gpu,model:model/);
 assert.match(metal,/render\(plan\.opaque,solid,writeDepth\)[\s\S]*render\(plan\.transparent\(camera:camera\),alpha,readDepth\)/);
 assert.match(metal,/sourceRGBBlendFactor = \.sourceAlpha/);
 assert.match(metal,/if\(flags\.y>=0\.f && material\.a<flags\.y\) discard_fragment/);
 assert.match(metal,/m\.sampler/);
 assert.match(metal,/isPaused=true; enableSetNeedsDisplay=true/);
 assert.match(picker,/source\.switching\(to:plane\.profile,id:selected\.id,optics:true\)/);
-assert.match(picker,/Metal could not finish this local preview\. Your selection has not changed/);
+assert.match(metal,/Metal could not finish this local preview\. Your selection has not changed/);
 
 const bare=src=>stripTypeScriptTypes(src,{mode:'strip'}).replace(/^import [^;]+;$/gm,'').replace(/^export /gm,'');
 const wheel=input.match(/preview.current\?\.zoom\((Math.exp\([^;]+)\);/)[1];
@@ -210,13 +216,40 @@ for (i,path) in CommandLine.arguments.dropFirst(2).enumerated() {
     }
  }
  if i==1 {
-    let finish=AircraftFinish.factory(.heavy)
-    let dynamic=try AirframeMesh.read(file:URL(fileURLWithPath:path),finish:finish,optics:true,paintAirliner:true)
-    let painted=try HangarDrawPlan(model:dynamic,profile:.heavy)
-    let slots=dynamic.airlinerMaps
-    precondition(slots.values.filter{$0=="Skin"}.count==1 && slots.values.filter{$0=="Wing"}.count==9 && slots.values.filter{$0=="Fin"}.count==2)
-    precondition(painted.exterior.surfaces==body.surfaces && painted.exterior.bounds.center==body.bounds.center && painted.exterior.bounds.size==body.bounds.size)
-    precondition(Set(painted.opaque.filter{$0.usesLocalTexture && slots[$0.surface] != nil}.map{$0.surface})==Set(slots.keys))
+    let stockBytes=try Data(contentsOf:URL(fileURLWithPath:path))
+    let authoredRoles=mesh.airlinerAccentSurfaceIndices
+    var seen=[Set<SIMD3<Float>>]()
+    for scheme in AircraftFinish.schemes(.heavy) {
+       var draft=AircraftFinish.Draft(.factory(.heavy));draft.livery=scheme.rawValue
+       draft.github.visible=false;draft.x.visible=false
+       let finish=try draft.finish(.heavy),result=try AirlinerPaintAdmission.prepare(stockBytes,finish:finish,artwork:[])
+       let dynamic=result.model,painted=try HangarDrawPlan(model:dynamic,profile:.heavy)
+       let slots=dynamic.airlinerMaps
+       precondition(result.slots.skin==1 && result.slots.wing==9 && result.slots.fin==2 && result.slots.accents==5)
+       precondition(painted.exterior.surfaces==body.surfaces && painted.exterior.bounds.center==body.bounds.center && painted.exterior.bounds.size==body.bounds.size)
+       precondition(Set(painted.opaque.filter{$0.usesLocalTexture && slots[$0.surface] != nil}.map{$0.surface})==Set(slots.keys))
+       // The GLB shares Gold with one FlightDeck primitive. That interior
+       // primitive is not drawn in the inspection, so compare exterior colors.
+       let exterior=Set(body.surfaces)
+       var changed=Set<SIMD3<Float>>()
+       precondition(authoredRoles.count==4)
+       for (number,range) in mesh.surfaces.enumerated() {
+          for index in range.start..<(range.start+range.count) {
+             let a=mesh.vertices[index],b=dynamic.vertices[index]
+             precondition(a.position==b.position && a.normal==b.normal)
+             if authoredRoles.contains(number){changed.insert(SIMD3(b.color.x,b.color.y,b.color.z))}
+             else if exterior.contains(number) && slots[number]==nil {precondition(a.color==b.color)}
+          }
+       }
+       seen.append(changed)
+    }
+    precondition(seen.count==3 && Set(seen).count==3 && seen.allSatisfy{$0.count==2})
+    var sponsor=AircraftFinish.Draft(.factory(.heavy))
+    sponsor.github = .init(true,"tailfin-demo")
+    sponsor.x.visible=false
+    let visible=try sponsor.finish(.heavy)
+    precondition((try? AirlinerPaintAdmission.prepare(stockBytes,finish:visible,artwork:[]))==nil)
+    precondition((try? AirlinerPaintAdmission.prepare(stockBytes,finish:.factory(.light),artwork:[]))==nil)
  }
  assets.append([stock,visible,blades,vec(body.bounds.center),vec(body.bounds.size),counts,textured])
 }

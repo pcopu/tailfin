@@ -121,6 +121,14 @@ struct LocalHangar:Sendable {
                 cirrusBase:light ? root.appendingPathComponent(id,isDirectory:true).appendingPathComponent("cirrus-base.png"):nil)
         }
     }
+    func inspectAirlinerDraft(_ finish:AircraftFinish,art:LocalSponsorArt)throws->(model:AirframeMesh,slots:AirlinerPaintAdmission.Slots) {
+        // Only the checked factory path is used, never a baked variant, a
+        // pending picker choice, or the active flight's mutable GPU textures.
+        guard let stock=try choices(.heavy).first(where:{$0.id=="stock"}) else {throw Issue.unavailable}
+        let bytes=try HangarFinishes.read(stock.path,cap:32*1024*1024)
+        return try AirlinerPaintAdmission.prepare(bytes,finish:finish,artwork:art.available)
+    }
+
     func switching(to profile:FlightAirframe,id:String,optics:Bool)throws->Board {
         let candidate=try board(profile:profile,id:id,optics:optics)
         guard candidate.aircraft.admitsSwitch(to:profile,optics:optics) else {throw Issue.switchIncompatible}

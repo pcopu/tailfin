@@ -2,8 +2,8 @@
 import AppKit
 import TailfinCore
 
-/// Draft-only UI. A changed finish may select an already prepared model or be exported;
-/// it never uses an old model to simulate a live paint preview.
+/// A draft may be inspected, match an already prepared model, or be exported;
+/// opening the inspector never changes saved finishes or the current flight.
 @MainActor final class LocalLiveryDraft:NSObject,NSTextFieldDelegate {
     private let aircraft:LocalHangar.Aircraft,locale:String
     private var draft:AircraftFinish.Draft
@@ -12,6 +12,8 @@ import TailfinCore
     private let inputs=(0..<3).map {_ in NSTextField(string:"")}
     private let status=NSTextField(wrappingLabelWithString:""),save:NSButton
     private var selection:LocalHangar.Choice?
+    private let draftPreview:((AircraftFinish)->Void)?
+    private let inspect=NSButton(title:"Preview Draft in 3D…",target:nil,action:nil)
     private var liveApply=false
     private let wing=NSImageView(frame:.zero),fin=NSImageView(frame:.zero),body=NSImageView(frame:.zero)
     private let finStatus=NSTextField(labelWithString:"A350 tail texture · preview")
@@ -28,11 +30,12 @@ import TailfinCore
     private var composing:Bool {
         inputs.contains {($0.currentEditor() as? NSTextView)?.hasMarkedText() == true}
     }
-    init(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,_ locale:String,_ save:NSButton){
-        self.aircraft=aircraft;self.locale=locale;self.save=save;draft = .init(start)
+    init(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,_ locale:String,_ save:NSButton,preview:((AircraftFinish)->Void)?=nil){
+        self.aircraft=aircraft;self.locale=locale;self.save=save;self.draftPreview=preview;draft = .init(start)
         super.init()
         swatch.addItems(withTitles:AircraftFinish.schemes(aircraft.profile).map(\.name))
         swatch.target=self;swatch.action=#selector(change)
+        inspect.target=self;inspect.action=#selector(inspectDraft)
         for (i,label) in [t("studio.airline"),"GitHub","X"].enumerated() {
             toggles[i].title=label;toggles[i].target=self;toggles[i].action=#selector(change)
             inputs[i].delegate=self;inputs[i].setAccessibilityLabel(label)
@@ -110,6 +113,7 @@ import TailfinCore
         selection=matching
         let missingArtwork=(try? draft.finish(aircraft.profile)).map {!aircraft.localBadges.has($0)} ?? false
         save.isEnabled = !composing && draft.invalid.isEmpty && (!liveApply || !missingArtwork)
+        inspect.isEnabled = !composing && draft.invalid.isEmpty && !missingArtwork
         save.title=liveApply ? "Apply for This Flight":(selection == nil ? "Export Paint Draft…" : t("studio.save"))
         if let bad=draft.invalid.first, !composing {
             let labels=[t("studio.airline"),"GitHub","X"]
@@ -119,6 +123,12 @@ import TailfinCore
             status.stringValue=liveApply ? (missingArtwork ? "Add matching local sponsor outlines or hide those marks.":"Only these paint textures change. Flight and camera are kept.") : selection == nil ? "Export for local baking. The draft alone does not repaint the aircraft." :
                 "A matching prepared aircraft is available."
         }
+    }
+    @objc private func inspectDraft(){
+        read()
+        guard !composing,let finish=try? draft.finish(aircraft.profile),
+              aircraft.localBadges.has(finish) else {return}
+        draftPreview?(finish)
     }
     @objc private func change(){read();update()}
     @objc private func brand(){read();draft.preset(creator:false);reflect()}
@@ -155,7 +165,7 @@ import TailfinCore
             preview=[bodyStatus,body,NSTextField(labelWithString:"Cirrus wing decals · preview"),
                      NSStackView(views:[githubWing,xWing])]
         }
-        let p=NSStackView(views:[swatch]+(liveApply ? []:[actions])+rows+preview+[status])
+        let p=NSStackView(views:[swatch]+(liveApply ? []:[actions])+rows+preview+(draftPreview == nil ? []:[inspect])+[status])
         p.orientation = .vertical;p.alignment = .leading;p.spacing=9
         for input in inputs {input.widthAnchor.constraint(equalToConstant:260).isActive=true}
         status.widthAnchor.constraint(lessThanOrEqualToConstant:420).isActive=true
@@ -178,13 +188,13 @@ import TailfinCore
               aircraft.localBadges.has(finish) else {return nil}
         return finish
     }
-    static func edit(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,locale:String)->LocalHangar.Choice? {
+    static func edit(_ aircraft:LocalHangar.Aircraft,_ start:AircraftFinish,locale:String,preview:((AircraftFinish)->Void)?=nil)->LocalHangar.Choice? {
         let alert=NSAlert()
         alert.messageText=FlightLanguage.text("studio.edit",locale:locale)
         alert.informativeText=aircraft.name
         let save=alert.addButton(withTitle:"Export Paint Draft…")
         alert.addButton(withTitle:FlightLanguage.text("studio.cancel",locale:locale))
-        let editor=LocalLiveryDraft(aircraft,start,locale,save)
+        let editor=LocalLiveryDraft(aircraft,start,locale,save,preview:preview)
         alert.accessoryView=editor.panel()
         guard alert.runModal() == .alertFirstButtonReturn else {return nil}
         editor.read()

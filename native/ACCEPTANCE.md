@@ -211,3 +211,11 @@ Hangar. Check all four presets, focus and cancel, opacity, transparent
 depth order, source shape, paint consistency and no writes to preferences.
 The simplified studio material is not a claim of pixel parity with the
 browser's full shadowed preview. See [the preview audit](FLIGHT-UI-AUDIT.md).
+
+
+Also open **Edit Paint** on the A350 and check two different draft palettes
+and marks with **Preview Draft in 3D**. The preview must show the draft,
+not the previously selected finish; returning should preserve the editor's
+inputs and no board/persistence action should occur. Test a concealed
+sponsor and a visible sponsor with absent local outline. Inspect a stock
+A350 afterward to ensure no draft textures leaked across view lifetimes.

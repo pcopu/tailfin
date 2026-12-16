@@ -24,22 +24,22 @@ import TailfinCore
     private var dragPoint:NSPoint?
     var onFailure:(()->Void)?
 
-    private init(_ board:LocalHangar.Board,span:Double,gpu:MTLDevice)throws {
-        let plan=try HangarDrawPlan(model:board.aircraft,profile:board.choice.aircraft)
+    private init(model:AirframeMesh,profile:FlightAirframe,paint:(AircraftFinish,LocalSponsorArt)?,span:Double,gpu:MTLDevice)throws {
+        let plan=try HangarDrawPlan(model:model,profile:profile)
         guard HangarDrawPlan.acceptsAirframeBufferLayout,
               let lighting=HangarInspection.lighting(bounds:plan.exterior.bounds,span:span),
               let queue=gpu.makeCommandQueue(),
-              let vertices=board.aircraft.vertices.withUnsafeBytes({
+              let vertices=model.vertices.withUnsafeBytes({
                   gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
               }) else {throw AirframeMesh.Issue.geometry}
         self.plan=plan;self.span=span;self.queue=queue;self.vertices=vertices;self.lighting=lighting
 
-        var maps=try AirframePaintMetal.draws(gpu:gpu,model:board.aircraft,count:board.aircraft.vertices.count)
-        if let finish=board.paint {
-            maps=try AirframePaintMetal.unbaked(gpu:gpu,model:board.aircraft,paint:finish,current:maps)
+        var maps=try AirframePaintMetal.draws(gpu:gpu,model:model,count:model.vertices.count)
+        if let (finish,art)=paint {
+            maps=try AirframePaintMetal.unbaked(gpu:gpu,model:model,finish:finish,art:art,current:maps)
         }
-        guard maps.count==board.aircraft.surfaces.count,
-              plan.exterior.surfaces.allSatisfy({ (board.aircraft.surfaces[$0].paint == nil && board.aircraft.airlinerMaps[$0] == nil) || maps[$0].options.x > 0 })
+        guard maps.count==model.surfaces.count,
+              plan.exterior.surfaces.allSatisfy({ (model.surfaces[$0].paint == nil && model.airlinerMaps[$0] == nil) || maps[$0].options.x > 0 })
         else {throw AirframeMesh.Issue.format}
         materials=maps
         let lib=try gpu.makeLibrary(source:Self.shader,options:nil)
@@ -78,8 +78,36 @@ import TailfinCore
     required init(coder:NSCoder) {fatalError("Use a verified local Hangar aircraft")}
 
     static func make(_ board:LocalHangar.Board,span:Double)throws->HangarPreviewMetal {
+        try make(model:board.aircraft,profile:board.choice.aircraft,span:span,paint:board.paint.map {($0.finish,$0.art)})
+    }
+
+    static func make(model:AirframeMesh,profile:FlightAirframe,span:Double,paint:(AircraftFinish,LocalSponsorArt)?)throws->HangarPreviewMetal {
         guard let gpu=MTLCreateSystemDefaultDevice() else {throw AirframeMesh.Issue.format}
-        return try HangarPreviewMetal(board,span:span,gpu:gpu)
+        return try HangarPreviewMetal(model:model,profile:profile,paint:paint,span:span,gpu:gpu)
+    }
+
+    static func present(title:String,label:String,close:String,make:()throws->HangarPreviewMetal) {
+        let box=NSAlert()
+        box.messageText=title
+        box.addButton(withTitle:close).keyEquivalent="\u{1b}"
+        do {
+            let preview=try make()
+            let hint=NSTextField(wrappingLabelWithString:"Drag or use the arrow keys to orbit. Scroll or press + / − to zoom. Home resets the view.")
+            preview.onFailure={hint.stringValue="Metal could not finish this local preview. Your selection has not changed."}
+            let stack=NSStackView(views:[preview,preview.controls(),hint])
+            stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=7
+            preview.widthAnchor.constraint(equalToConstant:680).isActive=true
+            preview.heightAnchor.constraint(equalToConstant:410).isActive=true
+            hint.widthAnchor.constraint(equalTo:preview.widthAnchor).isActive=true
+            stack.frame.size=stack.fittingSize
+            box.informativeText=label
+            box.accessoryView=stack
+            box.window.initialFirstResponder=preview
+            _=box.runModal()
+        } catch {
+            box.informativeText="The selected aircraft and paint could not be previewed locally. Your selection has not changed."
+            _=box.runModal()
+        }
     }
 
     private func unavailable() {

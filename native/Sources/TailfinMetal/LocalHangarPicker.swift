@@ -81,35 +81,27 @@ import TailfinCore
     }
     @objc private func inspectAircraft(){
         guard let plane=current,let selected=choice else {return}
-        let box=NSAlert()
-        box.messageText=plane.name
-        box.addButton(withTitle:t("album.cancel")).keyEquivalent="\u{1b}"
-        do {
-            // Same strict local admission as a switch, but never board or save
-            // anything. A missing/mismatched selection cannot show a proxy.
+        HangarPreviewMetal.present(title:plane.name,label:selected.label,close:t("album.cancel")) {
             let board=try source.switching(to:plane.profile,id:selected.id,optics:true)
-            let preview=try HangarPreviewMetal.make(board,span:plane.wingspan)
-            let hint=NSTextField(wrappingLabelWithString:"Drag or use the arrow keys to orbit. Scroll or press + / − to zoom. Home resets the view.")
-            preview.onFailure={hint.stringValue="Metal could not finish this local preview. Your selection has not changed."}
-            let stack=NSStackView(views:[preview,preview.controls(),hint])
-            stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=7
-            preview.widthAnchor.constraint(equalToConstant:680).isActive=true
-            preview.heightAnchor.constraint(equalToConstant:410).isActive=true
-            hint.widthAnchor.constraint(equalTo:preview.widthAnchor).isActive=true
-            stack.frame.size=stack.fittingSize
-            box.informativeText=selected.label
-            box.accessoryView=stack
-            box.window.initialFirstResponder=preview
-            _=box.runModal()
-        } catch {
-            box.informativeText="The selected aircraft and paint could not be previewed locally. Your selection has not changed."
-            _=box.runModal()
+            return try HangarPreviewMetal.make(board,span:plane.wingspan)
         }
     }
+
     @objc private func editPaint(){
         guard let current else {return}
         let start=choice?.finish ?? current.savedFinish
-        guard let selected=LocalLiveryDraft.edit(current,start,locale:locale),
+        let preview:((AircraftFinish)->Void)?
+        if current.profile == .heavy,current.choices.contains(where:{$0.id=="stock"}) {
+            let source=self.source,close=t("album.cancel")
+            preview={finish in
+                HangarPreviewMetal.present(title:current.name,label:"A350 paint draft · Preview only. Nothing saved.",close:close) {
+                    let model=try source.inspectAirlinerDraft(finish,art:current.localBadges).model
+                    return try HangarPreviewMetal.make(model:model,profile:.heavy,span:current.wingspan,
+                                                       paint:(finish,current.localBadges))
+                }
+            }
+        } else {preview=nil}
+        guard let selected=LocalLiveryDraft.edit(current,start,locale:locale,preview:preview),
               let i=current.choices.firstIndex(where:{$0.id==selected.id}) else {return}
         paint.selectItem(at:i)
         changePaint()

@@ -34,8 +34,12 @@ import UniformTypeIdentifiers
     /// The raw model has no texture or sampler per role. Allocate each
     /// sRGB map once at flight admission; animated draws reuse that map.
     static func unbaked(gpu:MTLDevice,model:AirframeMesh,paint:LocalAirlinerPaint,current:[Draw])throws->[Draw] {
-        guard current.count==model.surfaces.count,Set(model.airlinerMaps.values)==["Skin","Wing","Fin"],
-              let scheme=AircraftFinish.Scheme(rawValue:paint.finish.livery) else {throw AirframeLiveFinish.Issue.material}
+        try unbaked(gpu:gpu,model:model,finish:paint.finish,art:paint.art,current:current)
+    }
+
+    static func unbaked(gpu:MTLDevice,model:AirframeMesh,finish:AircraftFinish,art:LocalSponsorArt,current:[Draw])throws->[Draw] {
+        guard art.has(finish), current.count==model.surfaces.count,Set(model.airlinerMaps.values)==["Skin","Wing","Fin"],
+              let scheme=AircraftFinish.Scheme(rawValue:finish.livery) else {throw AirframeLiveFinish.Issue.material}
         let d=MTLSamplerDescriptor()
         d.minFilter = .linear;d.magFilter = .linear;d.mipFilter = .linear;d.maxAnisotropy=16
         guard let sampler=gpu.makeSamplerState(descriptor:d) else {throw AirframeMesh.Issue.format}
@@ -44,9 +48,9 @@ import UniformTypeIdentifiers
         for role in ["Skin","Wing","Fin"] {
             let image:NSImage?
             switch role {
-            case "Skin": image=AirlinerWingPreview.body(paint.finish,art:paint.art)
+            case "Skin": image=AirlinerWingPreview.body(finish,art:art)
             case "Wing": image=AirlinerWingPreview.raster(scheme)
-            default: image=AirlinerWingPreview.fin(paint.finish)
+            default: image=AirlinerWingPreview.fin(finish)
             }
             guard let cg=image?.cgImage(forProposedRect:nil,context:nil,hints:nil),
                   cg.width==(role=="Skin" ? 4096:2048),cg.height==1024 else {throw AirframeLiveFinish.Issue.material}
