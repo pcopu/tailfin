@@ -1,0 +1,125 @@
+# Lofoten scenery-first verification
+
+The comparison is about scenery. A native frame already shows Lofoten
+mountains, dark fjord water and sunlit cloud, but also an obvious finite
+terrain edge and blurry mountain textures. The earlier plane-framed
+camera looks entirely below the actual Earth limb. The pale area beyond
+its local terrain does **not** demonstrate matched sky. Those genuine
+Metal frames are diagnostic, not original/native pairs.
+
+## First pass: three frozen views, one shared terrain asset
+
+Run on Dot from this checkout. Supply the actual 3,129,209-byte paired
+local capsule. The two original source files are verified against their
+exact fixture hashes. No model, network, pixels or provider key needed.
+
+```sh
+python3 native/scripts/plan-lofoten-scenery.py "$PRIVATE_TFPAIR1" \
+  examples/lofoten.json docs/sharing.md --exact-footprint > "$PRIVATE_PLAN"
+```
+
+The plan selects three controlled cameras in the same fixed local
+east/up/south metre basis. It borrows only original weather/lighting,
+not the original flight trajectory or stock provider. Each arm uses the
+same actual 2000 × 1300 scene and drawable, vertical FOV, camera eye
+and orthonormal forward/up vectors. A deterministic source grid,
+classified water alpha, RGB texels and elevation streams are pinned by
+SHA-256. It does not require a GLB.
+
+| Take | Original weather / sun | Look for |
+| --- | --- | --- |
+| ridge-light | Sky Clear, 24° elevation / 254° azimuth | Mountain silhouettes, close rock texture, ridge separation, leading vs shaded slopes. |
+| inlet-shore | Sky Clear, 24° / 254° | Shoreline shape, water level and roughness, land/sea transition, cliff detail. |
+| golden-sky | Golden Cumulus, 14° / 238° | Blue gradient and cloud volume/lighting above the geometry, then how they meet the horizon and scenery. |
+
+Coarse 320 × 208 CPU planning samples of the pinned local mesh found
+32,823 direct land rays for ridge-light; 23,068 directly classified
+water and 22,218 direct land rays for inlet-shore; and 28,940 rays
+above the spherical sea-level limb with no local hit for golden-sky.
+These categories do **not** determine rendered visibility. A ray with
+no local hit above a mathematical limb could still see a distant ridge
+outside the paired pack. The same sample found, respectively, 12,538,
+12,196 and 12,635 no-local-hit rays **below** the limb. Don't fill those
+with presumed sky. The exact raster option projects the full local
+mesh and applies the V3 two-pixel edge margin. Direct geometric support
+was 1,579,943; 2,007,452; and 965,479 of 2,600,000 pixels, respectively.
+This includes potentially occluded ground and excludes a legitimate sky
+background, so the remainder is not a visible gap count. Its digest is
+planning evidence, not a GPU object/water/cloud label output.
+
+## Real pair required for each take
+
+The optional, separately authorized capture runners still need scene
+camera admission. Existing `--capture-framed-once`,
+`--capture-framed-motion` and the private original overlay require an
+exact aircraft/exterior and old Flyby camera, not these poses. Their
+existing verifiers must not be bypassed or reused as scenery proof.
+In addition, native `FramedCapture.prepare` currently requires Golden
+Cumulus for the original display factor and refuses the original Flyby
+cloud phase for Sky Clear. A new controlled scene path must pair the
+actual Sky Clear optical/tonemapping values; don't force a Golden launch
+but relabel it. Normal app and stock original recorder are unaffected.
+
+Use these checkpoints before claiming a pair on either platform:
+
+1. **Same inputs.** Both capture runners consume the identical hashed
+   plan, named shot, original terrain/density inputs, explicit raster
+   and asset set. Record actual active geometry, imagery resolution and
+   colors, classified coastline inputs and applied material versions.
+   If using a higher-resolution imagery raster, require the exact same
+   admitted sampled bytes in both arms, or label the output an unscored
+   texture-source comparison. No procedural extension, extrapolated
+   background, streamed LOD changes, rebase, injected placeholder or
+   release fallback. Provider/worldwide coverage is a different task.
+2. **Same camera and time.** Lock the planned position, unit basis, FOV,
+   near/far and time before any render. Capture after eight identical dry
+   fixed-time history draws and one evidence draw, never a recorder
+   redraw. Disable temporal weather advancement. Bind actual weather,
+   sun vector, cloud config, atmospheric distance/height, per-frame
+   cloud history/jitter, sky output and exposure to the completed draw.
+   For Golden, use original geographic hero and six clamped original
+   weather-only settle steps before history warmup; never derive phase
+   from the relocated camera. Sample the same actual camera and fixed
+   original virtual weather-anchor point in both arms even when aircraft
+   geometry is omitted. Clear must positively confirm cloud
+   density and cirrus disabled, not merely a name.
+3. **Aircraft excluded, not foreground acceptance.** Prefer scene-only
+   captures that turn off aircraft color, depth and shadow in **both**
+   renderers. Camera, atmosphere, auto-exposure and other scenery
+   inputs must not change when the plane is hidden. If it remains
+   visible, use separate source-issued or blinded aircraft/shadow/occluder
+   labels. Exclude the **union** of its labeled pixels in both frames
+   (and uncertain shadow/reflection pixels); never inpaint. If its
+   shadow, light or occlusion isn't accounted for, mark those areas
+   ineligible. No airframe fidelity gate or score.
+4. **Same raster and actual completed draw.** Record each unchanged
+   PNG hash, exact source revision, physical GPU/backend, actual
+   color/depth/drawable, relevant cloud target sizes and observed
+   applied flags. Require renderer completion, not loop count, a
+   stale screenshot or software fallback. Tag sRGB or produce the
+   verified [same-context color
+   witness](PNG-COLOR-EVIDENCE.md); do not white-balance or change
+   tone/exposure after capture.
+5. **Independent visibility and joint support.** Use both measured
+   poses to derive the eroded dual footprint as in [V3](VISUAL-MOTION-V3.md).
+   Annotate each frame independently for known direct terrain, classified
+   water, cloud and clear sky. Exclude mixed/occluded edges and unknown
+   pixels on both sides. A genuine above-horizon sky/cloud view and
+   known visibility are required for sky scoring; a terrain polygon's
+   absence is never sky labeling evidence. Report disagreements and
+   excluded share first. No cross-render metric in an unpaired region.
+6. **Separate results.** Review full-resolution untouched left/right
+   panes for each named shot, then congruent unresized crops of ridge
+   contrast, coastline and sky/cloud. Compare color only within mutual
+   registered class support. Matching issued masks/poses alone does not
+   demonstrate good optical pixels. Record any hard boundary, coastline
+   crossing, missing texture or cloud breakup even if a crop earns low
+   RGB error. Report a still pass only for the exact known local inputs.
+   Motion shimmer and hardware FPS are separate measured runs.
+
+When the wider local surface is genuinely renderer-admitted on both
+sides, rerun the same three poses with a new declared input pin and an
+independent geometry mask for each tier. Do not retroactively increase
+coverage of this bounded pilot from CPU source availability. A
+non-Lofoten terrain case and holdout sky/weather case are needed before
+claiming broad scenery parity.
