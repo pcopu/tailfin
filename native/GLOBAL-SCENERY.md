@@ -373,3 +373,27 @@ rebases. Across 28,514 portable controls the maximum difference from
 provider chart arithmetic is about 7.58 mm (0.00279 rad for the pinned
 gravity wave set). No corrected moving Metal pixels, atlas expansion or
 new terrain acquisition is implied.
+
+## Original reflected clouds on regular paired water
+
+Select `--ocean-reflections original-browser` only with
+`--renderer experimental-hdr --cloud-field original --ocean-surface experimental`
+and a caller-supplied local classified `--world-surface`. Unlike the
+older separate `--ocean-reflections experimental` terrain PSO, the
+original-browser option keeps regular land, normals, aerial perspective,
+and water materials. Existing water reflection samples the same three
+bands of the current command's successfully prepared cloud field/light
+resources and contributes only to independently positive wet receivers.
+It does not add color or weather passes for positions outside the held pair.
+
+If the cloud field is disabled or not admitted, the receiver uses its
+unchanged existing sky, and it leaves all land, uncertain sites,
+bathymetry and coastline classification unchanged. This is distinct
+from synthetic apron, custom Harbor, packed-cascade or scheduled original
+capture paths. It is opt-in and does not claim a measured improvement
+on any particular actual view.
+
+`node native/scripts/check-live-paired-reflection.mjs` checks the live
+receiver and launch gates; `node native/scripts/water-reflection.mjs`
+checks the original cached optical transport and old Harbor controls.
+Real reflected pixels and performance still need hardware validation.
