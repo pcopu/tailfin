@@ -1,6 +1,25 @@
 // The native local layers are single-level image textures; all five taps
 // explicitly share level 0. Do not claim an anisotropic production mip chain.
 enum TerrainImageTapsMetal {
+    /// Independent current/previous photographic levels. Mix each tap before
+    /// nonlinear contrast; masks and ordinary L0 color remain elsewhere.
+    static let pairedMipSource="""
+    #define TAILFIN_LIVE_PAIRED_PHOTO_MIPS 1
+    #define LIVE_PHOTO_MIP_ARGS ,texture2d<float> currentPhotoMip [[texture(25)]],texture2d<float> previousPhotoMip [[texture(26)]]
+    TerrainImageTaps terrainPairedMipTaps(float2 uv,float size,texture2d<float> now,texture2d<float> previous,float blend) {
+        constexpr sampler mipFootprint(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(16));
+        const float3 w=float3(.2126f,.7152f,.0722f);
+        const float2 dx=dfdx(uv)*.84f,dy=dfdy(uv)*.84f;
+        const float2 r=clamp(max(abs(dx),abs(dy))*1.15f,1.2f/size,6.f/size);
+        const float2 ox=float2(r.x,0.f),oy=float2(0.f,r.y);
+        #define LIVE_PHOTO_TAP(q) mix(previous.sample(mipFootprint,q,gradient2d(dx,dy)).rgb,now.sample(mipFootprint,q,gradient2d(dx,dy)).rgb,blend)
+        const float3 c=LIVE_PHOTO_TAP(uv),n=LIVE_PHOTO_TAP(uv-oy),s=LIVE_PHOTO_TAP(uv+oy),e=LIVE_PHOTO_TAP(uv+ox),west=LIVE_PHOTO_TAP(uv-ox);
+        #undef LIVE_PHOTO_TAP
+        const float luma=dot(c,w),avg=dot((n+s+e+west)*.25f,w);
+        return {c,clamp((luma-avg)/(luma+.028f)*.61f,-.16f,.24f),float2(dot(e-west,w),dot(s-n,w))};
+    }
+    """
+    static let pairedMipDisabled="#define LIVE_PHOTO_MIP_ARGS"
     static let source="""
     struct TerrainImageTaps {float3 center;float detail;float2 grad;};
     TerrainImageTaps terrainTaps(float2 uv,float size,texture2d<float> now,texture2d<float> previous,float blend) {

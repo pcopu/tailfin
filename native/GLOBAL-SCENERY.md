@@ -434,3 +434,26 @@ rule, not the original multi-tier provider's missing coverage.
 The water-sun executable gate includes water-only cache visibility;
 `check-live-paired-land.py` independently compares the reused live
 eight-probe arithmetic against explicitly premixed DEMs.
+
+## Original anisotropic land photography footprint
+
+Set `--terrain-photo-filter original-browser` with the existing
+`--terrain-land-light original-browser` on the regular classified
+local HDR pair. In this exact scope the terrain shader gives its five
+photographic taps the original common .84-scale anisotropic gradient
+and 1.2–6 texel support. It blends corresponding current/previous
+taps before contrast and uses the existing elevated, dry-land
+illumination gate. A separate opaque RGB texture has mip levels
+materialized once at each admitted upload. Level zero preserves the
+original RGB bytes; following levels use Three r187's normalized
+linear pixel-center sample from the previous single-level view, with
+sRGB decode and encode at each step. Inner RGB photography and the
+wet/dry classification still travel separately. The original unfiltered
+RGBA, coast and ocean color, geometry, presets, default, and frozen
+diagnostics remain unchanged. Moving provider tier coverage is not
+part of this one-world-pair option.
+
+`python3 native/scripts/check-live-photo-mips.py "$TFPAIR1"` compares
+portable Swift mip bytes against the exact held pilot RGB plus odd
+and even synthetic inputs. Texture filtering/appearance, production
+timing and moving parities still require Apple and original GPU tests.
