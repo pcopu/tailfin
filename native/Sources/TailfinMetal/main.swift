@@ -5046,7 +5046,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
             var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,photoFacades=false,cascadeMotion=false,adaptiveCascades=false,cloudSurfaceShadows=false,terrainHorizonShadows=false,terrainBiome=false,hydrothermal=false
             var rollingCascade:RollingTerrainCascade?
-            var cascadeCohesion=false,cascadeRevision:String?
+            var cascadeCohesion=false,cascadeProgressive=false,cascadeRevision:String?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
@@ -5072,6 +5072,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 case "--city-shadows" where !cityShadows && args[i+1]=="experimental":cityShadows=true
                 case "--city-facades" where !photoFacades && args[i+1]=="experimental":photoFacades=true
                 case "--terrain-cascade-tiers" where !adaptiveCascades && args[i+1]=="experimental":adaptiveCascades=true
+                case "--terrain-cascade-progressive" where !cascadeProgressive && args[i+1]=="experimental":cascadeProgressive=true
                 case "--terrain-cascade-cohesion" where !cascadeCohesion && args[i+1]=="experimental":cascadeCohesion=true
                 case "--terrain-cascade-motion" where !cascadeMotion && args[i+1]=="experimental":cascadeMotion=true
                 case "--terrain-clipmap" where !clipmap && args[i+1]=="experimental":
@@ -5290,6 +5291,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
             if (adaptiveCascades || cascadeCohesion) && !cascadeMotion || (clipmap || cascadeMotion) && cascadeDirectory==nil {throw TerrainCascade.Issue.invalid}
+            if cascadeProgressive && (!adaptiveCascades || cascadeCohesion || rollingAtlasFolder != nil) {throw TerrainCascade.Issue.invalid}
             if let cascadeDirectory {
                 guard terrain==nil,worldDirectory==nil,streamDirectory==nil,destinationRoot==nil,hubRoot==nil,
                       destinationID==nil,atlasFile==nil,photoID==nil,!localOcean,!waterReflections,harborFile==nil
@@ -5297,7 +5299,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let stage=try await LocalTerrainCascade.load(cascadeDirectory,start:geographicStart,cohesive:cascadeCohesion)
                 terrain=OfflineTerrain.SceneData(anchor:stage.anchor,mesh:stage.rings.far.mesh,spawn:stage.origin,yaw:0,route:[],region:nil)
                 worldInitial=stage.rings.far.surface;cascades=stage.rings;cascadeRevision=stage.revision
-                if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage,adaptive:adaptiveCascades,cohesive:cascadeCohesion)}
+                if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage,adaptive:adaptiveCascades,cohesive:cascadeCohesion,progressive:cascadeProgressive)}
             }
             try MapzenRollingFlight.validate(enabled:mapzenRebase,mapzen:mapzenOrigin != nil,
                 sceneryOnly:atlasFile==nil && album==nil && photoID==nil && framed==nil && !nasaNight &&

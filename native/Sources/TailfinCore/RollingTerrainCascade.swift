@@ -38,21 +38,27 @@ public actor RollingTerrainCascade {
     public typealias Source=@Sendable (Int,SIMD2<Double>,Double) async throws->TerrainCascade.Ring?
     public typealias AdaptiveSource=@Sendable (Int,SIMD2<Double>,Double,Double,[SurfaceStream.Level]) async throws->TerrainCascade.Ring?
     public typealias SourceSeal=@Sendable ()throws->Void
+    public typealias WarmSource=@Sendable (TerrainTilePriority.Tier,SIMD2<Double>,SIMD2<Double>,Double,AdaptiveTerrainLayout,Int) async throws->(reads:Int,hits:Int)
     private let read:Source
     private let cohesive:Bool
     private let validate:SourceSeal?
     private let adaptive:AdaptiveSource?
+    private let warm:WarmSource?
+    private var lastPump = -Double.infinity, warmed=[false,false,false]
     private var attempts=[Double](repeating:-Double.infinity,count:3)
     private var serial:UInt64=0
     private var current:TerrainCascade
     private var lastProfile:SurfaceDetail.Profile?
-    public init(initial:TerrainCascade,adaptive:AdaptiveSource?=nil,cohesive:Bool=false,validate:SourceSeal?=nil,
+    public init(initial:TerrainCascade,adaptive:AdaptiveSource?=nil,cohesive:Bool=false,validate:SourceSeal?=nil,warm:WarmSource?=nil,
                 read:@escaping Source) {
-        current=initial;self.read=read;self.adaptive=adaptive;self.cohesive=cohesive;self.validate=validate
+        current=initial;self.read=read;self.adaptive=adaptive;self.cohesive=cohesive;self.validate=validate;self.warm=cohesive ? nil:warm
     }
     private func complete(_ rings:TerrainCascade)->Bool {rings.mid?.opacity==1 && rings.detail?.opacity==1}
     public func snapshot()->TerrainCascade {current}
-    public func reset(to initial:TerrainCascade) {serial &+= 1;current=initial;lastProfile=nil;attempts=[Double](repeating:-Double.infinity,count:3)}
+    public func reset(to initial:TerrainCascade) {
+        serial &+= 1;current=initial;lastProfile=nil;attempts=[Double](repeating:-Double.infinity,count:3)
+        lastPump = -Double.infinity;warmed=[false,false,false]
+    }
     public func prepare(_ view:Movement,now:Double=ProcessInfo.processInfo.systemUptime)async throws -> Candidate? {
         guard view.position.x.isFinite,view.position.y.isFinite,view.forward.x.isFinite,
               view.forward.y.isFinite,view.altitude.isFinite else {throw TerrainCascade.Issue.invalid}
@@ -69,6 +75,12 @@ public actor RollingTerrainCascade {
             guard ticket==serial else {throw SurfaceStream.Issue.stale}
         }
         let layout=view.latitude.flatMap {AdaptiveTerrainLayout(latitude:$0,profile:plan.detail)}
+        if warm != nil,lastProfile==nil,let detail=prior.detail,
+           abs(detail.span-Double(plan.detail.window))<1e-6 {
+            let center=detail.mesh.origin+SIMD2(repeating:detail.span*0.5)
+            let target=plan.snapped(2)
+            if hypot(center.x-target.x,center.y-target.y)<1e-6 {lastProfile=plan.detail}
+        }
         let touch=rings.indices.map { i in
             guard let old=rings[i] else {return true}
             let center=old.mesh.origin+SIMD2(repeating:old.span*0.5)
@@ -76,9 +88,28 @@ public actor RollingTerrainCascade {
                    i==2 && lastProfile != plan.detail ||
                    layout.map { abs($0.span(i,profile:plan.detail)-old.span)>1e-6 || !$0.levels(i).contains(old.surface.level) } == true
         }
+        // While moving, center changes and adaptive reprojection remain
+        // first priority. Between those changes, use the browser's idle job
+        // order on the current paired windows, not on imaginary new coverage.
+        let idle=warm != nil && !touch.contains(true)
+        if idle,let warm,let layout {
+            let tiers=TerrainTilePriority.idleOrder(nowMS:now*1000,lastMS:lastPump*1000,detailPending:0,farPending:0)
+            if !tiers.isEmpty {
+                lastPump=now
+                var remaining=12
+                for tier in tiers where remaining>0 {
+                    guard let ring=rings[tier.rawValue] else {continue}
+                    let center=ring.mesh.origin+SIMD2(repeating:ring.span*0.5)
+                    let result=try await warm(tier,center,view.forward,Double(plan.detail.window),layout,remaining)
+                    try ensureCurrent()
+                    remaining-=result.reads
+                    warmed[tier.rawValue] = warmed[tier.rawValue] || result.hits>0
+                }
+            }
+        }
         let order=adaptive != nil && layout != nil
-            ? AdaptiveTerrainLayout.stagingOrder(ready:rings.map {$0 != nil},touched:touch,
-                elapsedMS:attempts.map {(now-$0)*1000},pendingDetail:1)
+            ? AdaptiveTerrainLayout.stagingOrder(ready:rings.map {$0 != nil},touched:idle ? warmed:touch,
+                elapsedMS:attempts.map {(now-$0)*1000},pendingDetail:idle ? 0:1)
             : Array(rings.indices)
         if cohesive {
             // Stage the entire requested cohort. If one touched ring is still
@@ -92,8 +123,10 @@ public actor RollingTerrainCascade {
             let oldCenter=old.map {$0.mesh.origin+SIMD2(repeating:$0.span*0.5)}
             let recenter=oldCenter.map {plan.moves(index,from:$0)} ?? true
             let priority=index==0 && !prior.far.contains(view.position)
-            guard recenter || priority || (index==2 && lastProfile != plan.detail) || adaptive != nil && touch[index] else {continue}
-            let wanted=plan.snapped(index)
+            let refining=idle && warmed[index]
+            guard recenter || priority || (index==2 && lastProfile != plan.detail) || adaptive != nil && touch[index] || refining else {continue}
+            let wanted=refining ? oldCenter ?? plan.snapped(index):plan.snapped(index)
+            if refining {warmed[index]=false}
             let candidate:TerrainCascade.Ring?
             if let adaptive,let layout {
                 attempts[index]=now
@@ -110,6 +143,15 @@ public actor RollingTerrainCascade {
                 continue
             }
             if index==0 && !candidate.contains(view.position) {return nil}
+            if refining,let old {
+                let next=candidate.surface.mixedLevels ?? candidate.surface.level
+                let previous=old.surface.mixedLevels ?? old.surface.level
+                let floor=candidate.surface.level,priorFloor=old.surface.level
+                guard floor.dem>=priorFloor.dem,floor.color>=priorFloor.color,
+                      next.dem>=previous.dem,next.color>=previous.color,
+                      floor.dem>priorFloor.dem || floor.color>priorFloor.color ||
+                      next.dem>previous.dem || next.color>previous.color else {continue}
+            }
             if let old,old.surface.generation==candidate.surface.generation,
                old.mesh.origin==candidate.mesh.origin,old.mesh.spacing==candidate.mesh.spacing,old.surface.level==candidate.surface.level {continue}
             rings[index]=candidate;touched.append(index);updatedDetail=updatedDetail || index==2
@@ -140,6 +182,7 @@ public actor RollingTerrainCascade {
             for tier in candidate.touched {attempts[tier]=max(attempts[tier],completedAt)}
         }
         serial &+= 1;current=candidate.rings;if candidate.updatesDetail {lastProfile=candidate.plan.detail}
+        for tier in candidate.touched {warmed[tier]=false}
         return true
     }
 }

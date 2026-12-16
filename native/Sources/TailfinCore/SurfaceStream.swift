@@ -40,6 +40,7 @@ public actor SurfaceStream {
     private let overlay:Overlay?
     private let budgetFallbacks:[Level]
     private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
+    private var unavailable=Set<Key>(),warmOrder=[Key]()
     public private(set) var current:Snapshot?
     public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,budgetFallbacks:[Level]=[],source:@escaping Source)throws {
         guard (20...1000).contains(spacing),(9...257).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
@@ -50,7 +51,39 @@ public actor SurfaceStream {
     public func stagingFork()throws->SurfaceStream {
         try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,budgetFallbacks:budgetFallbacks,source:source)
     }
-    public func cancelPending() {generation &+= 1}
+    public func cancelPending() {generation &+= 1;unavailable.removeAll();warmOrder.removeAll()}
+    /// Prime selected decoded bytes only. This does not move or admit a
+    /// surface, write a cache file, synthesize a tile, or enlarge the LRU.
+    public func warm(layout:AdaptiveTerrainLayout,tier:TerrainTilePriority.Tier,
+                     at center:SIMD2<Double>,forward:SIMD2<Double>,window:Double,limit:Int) async throws -> (reads:Int,hits:Int) {
+        guard (1...12).contains(limit) else {return (0,0)}
+        let ticket=generation
+        let ordered=TerrainTilePriority.jobs(anchor:anchor,layout:layout,tier:tier,center:center,
+            forward:forward,detailWindow:window,available:{cache[$0] != nil || unavailable.contains($0)})
+        var reads=0,hits=0
+        for key in ordered.lazy.flatMap(\.keys).prefix(limit) {
+            try check(ticket)
+            reads+=1
+            let bytes:Data?
+            do {bytes=try await source(key)}
+            catch {try check(ticket);bytes=nil}
+            try check(ticket)
+            if let bytes,bytes.count==TerrainSourceCascade.rgbBytes {
+                remember(bytes,key)
+                warmOrder.append(key)
+                hits+=1
+            }
+            else if unavailable.count<1024 {unavailable.insert(key)}
+        }
+        return (reads,hits)
+    }
+    private func remember(_ bytes:Data,_ key:Key) {
+        cache[key]=bytes;lru.removeAll {$0==key};lru.append(key)
+        if lru.count>capacity {
+            let evicted=lru.removeFirst();cache.removeValue(forKey:evicted);warmOrder.removeAll {$0==evicted}
+        }
+        unavailable.remove(key)
+    }
     private func footprint(_ point:SIMD2<Double>,snap:Double?=nil,window:Double?=nil)throws -> (SIMD2<Double>,SIMD2<Double>) {
         guard point.x.isFinite,point.y.isFinite else {throw Issue.invalid}
         let step=snap ?? Double(count/4)*spacing
@@ -137,9 +170,14 @@ public actor SurfaceStream {
             let order=layer == .elevation ? demOrder.reversed().map {$0}:colorOrder
             for zoom in order {
                 guard remaining>0,calls>0 else {break}
-                guard let keys=try? TerrainStream.addresses(anchor:anchor,zoom:zoom,min:origin,max:end,limit:capacity/2)
-                else {continue}
-                for address in keys {
+                let keys=try? TerrainStream.addresses(anchor:anchor,zoom:zoom,min:origin,max:end,limit:capacity/2)
+                // A legal fine window can span more tiles than our working
+                // set. Only incorporate already warmed, intersecting cells;
+                // the real coarse/other pages must still cover every sample.
+                let selected=keys ?? warmOrder.lazy.filter {
+                    $0.layer==layer && $0.address.zoom==zoom && self.overlaps($0.address,origin:origin,end:end)
+                }.map(\.address)
+                for address in selected {
                     guard remaining>0,calls>0 else {break}
                     try check(ticket)
                     let key=Key(address:address,layer:layer)
@@ -151,8 +189,7 @@ public actor SurfaceStream {
                     }
                     try check(ticket)
                     guard let bytes,bytes.count==TerrainSourceCascade.rgbBytes else {continue}
-                    cache[key]=bytes;lru.removeAll {$0==key};lru.append(key)
-                    if lru.count>capacity {cache.removeValue(forKey:lru.removeFirst())}
+                    remember(bytes,key)
                     remaining-=1
                     if layer == .elevation {dem[address]=TerrariumTile(rgb:Array(bytes),stride:3)}
                     else {color[address]=bytes}
@@ -181,6 +218,13 @@ public actor SurfaceStream {
         return Snapshot(mesh:mesh,rgba:painted,buildings:buildings,level:.init(dem:demLow,color:colorLow),
                         generation:ticket,mixedLevels:.init(dem:demHigh,color:colorHigh))
     }
+    private func overlaps(_ address:TerrainStream.Address,origin:SIMD2<Double>,end:SIMD2<Double>)->Bool {
+        let z=address.zoom,n=Double(1<<z)
+        guard let a=anchor.tileFraction(world:origin,zoom:z),let b=anchor.tileFraction(world:end,zoom:z) else {return false}
+        let center=(a.x+b.x)/2,tile=Double(address.x)+0.5
+        let copy=tile+((center-tile)/n).rounded()*n,y=Double(address.y)
+        return copy+0.5>=a.x && copy-0.5<=b.x && y+1>=a.y && y<=b.y
+    }
     private func check(_ ticket:UInt64)throws {
         try Task.checkCancellation()
         guard generation==ticket else {throw Issue.stale}
@@ -197,8 +241,7 @@ public actor SurfaceStream {
                 guard let supplied,supplied.count==256*256*3 else {throw Issue.missing(key)}
                 bytes=supplied
             }
-            cache[key]=bytes;lru.removeAll {$0==key};lru.append(key)
-            if lru.count>capacity {cache.removeValue(forKey:lru.removeFirst())}
+            remember(bytes,key)
             if key.layer == .elevation {
                 heights[.init(x:key.address.x,y:key.address.y)]=TerrariumTile(rgb:Array(bytes),stride:3)
             } else {image[key.address]=bytes}

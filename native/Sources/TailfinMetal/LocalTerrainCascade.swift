@@ -34,9 +34,10 @@ enum LocalTerrainCascade {
         fileprivate let dataset:Dataset?
         var revision:String? {dataset?.revision}
     }
-    static func rolling(_ root:URL,initial:Prepared,adaptive:Bool=false,cohesive:Bool=false)throws -> RollingTerrainCascade {
+    static func rolling(_ root:URL,initial:Prepared,adaptive:Bool=false,cohesive:Bool=false,progressive:Bool=false)throws -> RollingTerrainCascade {
         let u=root.standardizedFileURL
         guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
+        guard !progressive || adaptive && !cohesive else {throw TerrainCascade.Issue.invalid}
         let validate:RollingTerrainCascade.SourceSeal?
         if cohesive {
             let dataset=try Dataset(u)
@@ -62,8 +63,16 @@ enum LocalTerrainCascade {
                 return try await source.stream.adaptive(at:center,snap:snap,window:window,levels:levels).flatMap {TerrainCascade.Ring($0)}
             }
         } else {adaptiveRead=nil}
+        let warm:RollingTerrainCascade.WarmSource?
+        if progressive {
+            warm={tier,center,forward,window,layout,limit in
+                guard let source=inputs[tier.rawValue] else {return (0,0)}
+                return try await source.stream.warm(layout:layout,tier:tier,
+                    at:center,forward:forward,window:window,limit:limit)
+            }
+        } else {warm=nil}
         try validate?()
-        return RollingTerrainCascade(initial:initial.rings,adaptive:adaptiveRead,cohesive:cohesive,validate:validate,read:{ index,center,snap in
+        return RollingTerrainCascade(initial:initial.rings,adaptive:adaptiveRead,cohesive:cohesive,validate:validate,warm:warm,read:{ index,center,snap in
             guard let source=inputs[index] else {return nil}
             do {
                 let staged=try await source.stream.request(at:center,base:source.base,detail:index==2 ? source.detail:nil,snap:snap)

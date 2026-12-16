@@ -152,3 +152,32 @@ new network or source assets are involved.
 and fixed/adaptive staged admission at a synthetic 78°N date-line route,
 including missing assets, strict-vs-progressive control, and upload refusal.
 Metal and native visual behavior still require Apple hardware validation.
+
+## View-prioritized local refinement
+
+For an opted-in local adaptive flight, add
+`--terrain-cascade-progressive experimental` alongside
+`--terrain-cascade-motion experimental`, `--terrain-cascade-tiers experimental`
+and `--terrain-cascades-experimental DIRECTORY`. It is off by default and
+cannot be combined with cohesive updates or the separately packed rolling
+atlas. No credentials, new data source, or persistent cache are involved.
+
+Between recenter/profile changes, the original browser scheduler's
+260 ms idle gate gives detail, mid, then far the chance to refine. The
+same view-dependent score, ring job caps, parent zoom ordering and X wrapping
+select the next 12 local decoded reads at most, interleaving elevation and
+imagery per job. Byte counts, LRU and paired admission still apply; loading an
+individual tile cannot change the visible terrain. The application stages one
+paired upgrade at a time. Fine pages can cover only part of a window, but
+real parents must fill everything else without fabricated pixels or elevation.
+If no complete upgrade is possible, retain the last committed pair. The idle
+upgrade must retain both minimum and maximum admitted zooms and improve at
+least one, so warming additional pages at an already admitted zoom may only
+prime the cache. The native rendering scheduler and upload must still admit
+the replacement. This is not the browser's global network atlas or its
+24-request network queue, and it does not implement satellite fallback or
+establish Metal performance parity.
+
+`node native/scripts/progressive-terrain.mjs` compares frame selection against
+the pinned original TypeScript and exercises the native reader and rolling
+coordinator over a synthetic localhost transport. It does not render.
