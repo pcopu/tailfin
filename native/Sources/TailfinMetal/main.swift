@@ -2372,7 +2372,7 @@ private enum Scene {
     }
 
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
-    constexpr float tailfinCurvature = 0.5f / 6371000.0f;
+    constant float tailfinCurvature = 0.5f / 6371000.0f;
     float2 cloudLayer(float y, float dy, float bottom, float top) {
         const float a=(1.0f-dy*dy)*tailfinCurvature;
         const float hi=dy*dy+a*4.0f*(top-y), lo=dy*dy+a*4.0f*(bottom-y);
