@@ -94,6 +94,10 @@ import TailfinCore
         let buffer=try targets.match(width:size.x,height:size.y,pixelBudget:quality.budget.pixels)
         let c=conditions,s=c.style
         let solar=c.solarOverride ?? c.daylight.anglesDegrees
+        let sun=Daylight.direction(for:solar)
+        guard !c.sourceVolumeKey || (!waterReflection && !cloudSurfaceShadow &&
+              solar.x.isFinite && (-90...90).contains(solar.x)) else {throw CloudRenderGraph.Issue.layout}
+        let sourceKey=c.sourceVolumeKey ? CloudVolumeKey.originalNight(elevation:solar.x):nil
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x,styleOverride:c.styleOverride)
         if let sourceConditions {
@@ -155,7 +159,7 @@ import TailfinCore
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
         let focus=SIMD2(camera.eye.x,camera.eye.z)+c.wind
         try note(.bake)
-        guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:Daylight.direction(for:solar),
+        guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:sourceKey?.direction ?? sun,
                                           sigma:env.density*env.sigma,noise:base,weather:weather)
         else {return nil}
         var graphTicket:UInt64?
@@ -170,7 +174,7 @@ import TailfinCore
             history.advect(x:wind.x,z:wind.y)
             let snapshot=history.begin(position:camera.eye,rotation:camera.rotation,viewProjection:camera.viewProjection)
             previousWind=c.wind
-            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:c,caches:baked)
+            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:c,caches:baked,volumeKey:sourceKey)
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base)
             guard let encoded=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,

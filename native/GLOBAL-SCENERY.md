@@ -298,6 +298,34 @@ compares the complete native column's changing and unchanged fields with
 the original TypeScript routine. No Apple runtime or temporal pixel match
 has been verified at this checkpoint.
 
+### Opt-in original moon key for cloud volume
+
+In ordinary original-cloud HDR flight, add `--cloud-volume-key original-browser`.
+The camera-facing cloud raymarch and both cached cloud-light volumes switch
+from the sun to the pinned original moon direction below −4°, following the
+source's −11° through −4° fade and blue radiance. Lake/water actors, sky,
+solar shaft color and phase, exposure, and terrain still keep their own
+solar input. Within the shaft sampling, cloud visibility follows the same
+volume key as the cached light, not a second sun-directed cache. Daytime
+and all old defaults continue using the original solar fields of the
+native path.
+
+The opt-in refuses frozen captures, shared surface-shadow and water
+reflection caches, or an unavailable original-cloud HDR path; it is
+deliberately not in the locked Golden/Ridge runs. This does not make
+moonlit photos, surfaces, cloud history, diurnal motion or the full
+original light graph verified. Compare separately on real Apple hardware
+before enabling it for anyone by default.
+
+`node native/scripts/check-cloud-volume-key.mjs` runs 6,413 pinned moon
+and daylight source cases (38,478 value comparisons), with exact Swift
+key/color results and maximum portable Float32 selector error of
+1.10e−7. Changing only moon color leaves the light bake reusable;
+sun-to-moon and back invalidate both light volumes without renormalizing
+the field. The portable Clang layout check independently verifies both
+uniform layouts and shader stages. These are not Metal compilation
+or physical twilight images.
+
 ### Original camera response for clouds and precipitation
 
 Add `--cloud-camera-response original-browser` independently of original

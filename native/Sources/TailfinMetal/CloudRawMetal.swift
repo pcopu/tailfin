@@ -16,7 +16,15 @@ struct TailfinRawUniforms {
     float4 midSky, horizon, warmSky, zenithSky; // horizon.w = Earth horizon dip
     float4 nearSpecial,portWing,starboardWing,flash,flashAxis; // local cloud/start/sunVis/strobe; port.w = lights
     float4x4 inverseProjection,cameraWorld;
+    float4 volumeLightDirection,volumeLightColor; // .w on direction selects the source moon key
 };
+
+float3 tailfinVolumeLightDir(constant TailfinRawUniforms &u) {
+    return u.volumeLightDirection.w>.5f ? u.volumeLightDirection.xyz:u.sun.xyz;
+}
+float3 tailfinVolumeLightColor(constant TailfinRawUniforms &u) {
+    return u.volumeLightDirection.w>.5f ? u.volumeLightColor.xyz:u.solarColor.xyz;
+}
 
 float3 tailfinRawView(float2 uv,float depth,float4x4 project) {
     const float4 p=project*float4(uv.x*2-1,1-uv.y*2,depth,1);
@@ -59,7 +67,7 @@ float3 tailfinRadiance(float3 phase,float4 light,float4 shape,float3 directSun,f
     const float height=smoothstep(0.02f,0.92f,shape.g), skyView=light.b*0.85f+0.15f;
     const float core=smoothstep(0.001f,0.014f,density), above=height*0.47f+skyView*0.53f;
     const float energy=phase.r*light.r*(core*0.3f+0.91f)+phase.g*light.g*(above*0.48f+0.52f)+phase.b*light.a*above;
-    const float low=1-smoothstep(-0.035f,0.18f,u.sun.y);
+    const float low=1-smoothstep(-0.035f,0.18f,tailfinVolumeLightDir(u).y);
     const float3 tint=mix(float3(0.53f,0.29f,0.13f),float3(1.35f,1.24f,0.96f),float3(shape.b));
     const float3 scatter=directSun*energy*(1-tower)*mix(float3(1),tint,float3(low));
     const float3 sky=mix(u.baseAmbient.xyz,u.topAmbient.xyz,float3(height));
@@ -73,9 +81,10 @@ float4 tailfinLocal(float3 p,float blend,float lod,float jitter,float density,fl
                     texture3d<float,access::sample> nearLight,texture3d<float,access::sample> farLight,
                     texture3d<float,access::sample> detail) {
     const float4 broad=tailfinLayer(p,blend,u,nearLight,farLight);
-    if(u.sun.y<= -0.069f) return broad;
+    const float3 key=tailfinVolumeLightDir(u);
+    if(key.y<= -0.069f) return broad;
     const float start=jitter-0.5f;
-    const float3 close=p+u.sun.xyz*(start*16+26),far=p+u.sun.xyz*(start*70+106);
+    const float3 close=p+key*(start*16+26),far=p+key*(start*70+106);
     const float4 farShape=tailfinLayer(far,blend,u,nearField,farField),nearShape=mix(shape,farShape,float4(0.245f));
     const float nearD=tailfinMoisture(close,lod,nearShape,u.optical.z,u.optical.w,u.optical.x,detail);
     const float optical=(density*6+nearD*62+farShape.a*u.optical.x*112)*u.optical.y;
@@ -94,6 +103,7 @@ float4 tailfinAirShafts(float3 ray,float start,float end,float phase,constant Ta
     const uint taps=rainColumn>0.01f ? 19 : 7;
     const float step=span/float(taps),mu=max(0.0f,dot(ray,u.sun.xyz));
     const float3 amber=u.solarColor.xyz*(pow(mu,7.0f)*1.34f+pow(mu,34.0f)*3.08f+0.19f);
+    const float3 key=tailfinVolumeLightDir(u);
     const float3 haze=u.midSky.xyz*0.52f+u.horizon.xyz*0.08f;
     const float3 rainColor=u.baseAmbient.xyz*0.72f+u.topAmbient.xyz*0.22f+float3(0.39f,0.54f,0.88f)*u.history.z;
     const float depth=u.weather.y-u.weather.x,source=u.weather.x+depth*0.28f;
@@ -103,8 +113,8 @@ float4 tailfinAirShafts(float3 ray,float start,float end,float phase,constant Ta
         const float distance=start+(float(i)+fract(phase+float(i)*0.75487767f))*step;
         const float3 d=ray*distance;
         const float3 p=u.camera.xyz+d+float3(u.weather.z,dot(d.xz,d.xz)*(0.5f/6371000.0f),u.weather.w);
-        const float lift=max(0.0f,u.weather.x-375-p.y),tLight=lift/max(u.sun.y,0.038f);
-        const float3 entry=p+float3(u.sun.x*tLight,lift,u.sun.z*tLight);
+        const float lift=max(0.0f,u.weather.x-375-p.y),tLight=lift/max(key.y,0.038f);
+        const float3 entry=p+float3(key.x*tLight,lift,key.z*tLight);
         const float2 e=entry.xz-u.camera.xz-u.weather.zw;
         const float fade=smoothstep(0.39f,0.49f,max(abs(tailfinCascadeCoord(entry,u.cacheFar,u).x-0.5f),
                                                        abs(tailfinCascadeCoord(entry,u.cacheFar,u).y-0.5f)));
@@ -249,13 +259,14 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
         const float4 ranks=blueNoise.sample(nearestRepeat,(float2(i)+0.5f)/64,level(0.0f))*(255.0f/256.0f)+0.5f/256.0f;
         const float4 rand=fract(ranks+float4(0.618034f,0.414214f,0.754878f,0.56984f)*u.history.x);
         const float stride=rand.b*0.088f+0.956f,skipScale=rand.a*0.19f+0.905f;
-        const float cosine=dot(ray,u.sun.xyz);
+        const float3 key=tailfinVolumeLightDir(u);
+        const float cosine=dot(ray,key);
         const float3 phase=tailfinPhase(cosine);
         const float3 horizonTint=tailfinSkyWithoutDiscs(float3(ray.x,max(ray.y,-u.horizon.w+0.005f),ray.z),u);
         const float sunward=pow(max(cosine,0.0f),7.0f);
         const float3 nearTint=mix(u.midSky.xyz*0.82f,horizonTint,float3(sunward*0.27f+0.095f));
         const float aerosol=(1-smoothstep(2200.0f,11000.0f,u.camera.y))*0.7f+sunward*0.18f;
-        const float3 direct=u.solarColor.xyz*smoothstep(-0.075f,0.055f,u.sun.y);
+        const float3 direct=tailfinVolumeLightColor(u)*smoothstep(-0.075f,0.055f,key.y);
         const TailfinNear near=tailfinNearField(ray,scene,rand.r,direct,u,noiseBase,detail);
         accum=near.light;trans=near.trans;hitDist=near.hit;hitWeight=near.weight;
         const float pixelAngle=abs((u.inverseProjection*float4(0,1,0,0)).y)*2*u.camera.w;

@@ -11,6 +11,8 @@ import simd
         var cacheNear,cacheFar,history,midSky,horizon,warmSky,zenithSky:SIMD4<Float>
         var nearSpecial,portWing,starboardWing,flash,flashAxis:SIMD4<Float>
         var inverseProjection,cameraWorld:simd_float4x4
+        var volumeLightDirection:SIMD4<Float> = .zero
+        var volumeLightColor:SIMD4<Float> = .zero
     }
     struct ResolveUniforms {
         var rawAndResolvedSize,subpixelHistory,position,windAndEffects,atmosphere:SIMD4<Float>
