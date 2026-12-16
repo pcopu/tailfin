@@ -213,3 +213,31 @@ proof, not a GPU image or the texture-sampler/half-float result. The GPU
 receipt names the executed background, dip, visibility and cirrus strength.
 Judge known visible sky separately; changes in uncovered below-limb
 background are not scored as sky or counted as restored terrain.
+
+### Measured interior ridge relief
+
+For a separate `ridge-light` pair, add only
+`--terrain-fine-geometry local-z11`. This reuses the already admitted sixteen
+Mapzen Terrarium z11 files and the same 22 km footprint. Those decoded files
+and every previous 257² height knot must match before draw; there is no
+new provider or interpolation presented as new DEM. This is local z11
+detail, not the original's z13 detail extent or a new data source.
+
+The indexed 769² address grid (28.65 m pitch) refines only interior cells
+with four original heights at least 38 m and no positive classified water,
+where source texels contribute measurable relief. It reduces lift or cut
+toward the 38 m floor, stitches edges back to the original raster, and
+keeps the old coastal scalar, imagery, water classification, weather, and
+physics. Cells adjacent to a refined cell can split their old triangles for
+a closed seam without gaining relief. The source/geometry hashes and actual
+triangles are recorded as a separate same-drawable witness. Combining this
+factor with an outer ring, color, lighting or other treatment, or with another
+camera, is refused. A same-binary Apple capture and a separately admitted
+matched original are still needed to judge pixels, cost and parity.
+
+For portable topology and source differential with the authorized local
+TFPAIR1 (independent NumPy reference, no GPU or asset files written):
+
+```sh
+python3 native/scripts/check-fine-scenery.py "$APP" "$PRIVATE_PLAN" "$WORLD" "$TFPAIR1"
+```
