@@ -241,6 +241,67 @@ an alpha value of one means "not voted water" *in the diagnostic*,
 not trustworthy dry land for a stock global provider. The independently
 sourced 1024² measured shore mask is not used by any of these arms.
 
+### M2 transition result
+
+On Apple M2, `1e0f4c3` reran the exact combined control from `45345b5`
+**bit for bit** and rendered four distinct alternatives from one binary.
+All five captures have separate successful same-drawable and build
+records. The original WebGPU image, input hashes, camera, sun, lens,
+exposure, source masks and all 2,007,452 eroded geometry centers stayed
+fixed. A native-only observer reconfirmed the six native rectangles on
+every arm without seeing the browser image or its labels.
+
+The serrated dark band visible in the prior control persists under
+`grid-vote` alone. It disappears with continuous base shading; adding
+the original water vote and receiver brings the boundary even closer.
+The original error was a hard material switch before mixing, not a
+missing geographic tile. Do **not** use this to hide the separate
+distant coverage cutoff.
+
+| Arm | Strip pixels with any channel >2 codes off | Strip exact RGB triples | Blinded water linear RGB MAE |
+|---|---:|---:|---:|
+| Retained combined | 47,179 | 216,619 | 0.0000886241 |
+| Continuous land | 8,041 | 249,514 | 0.0000886251 |
+| Grid vote | 47,072 | 216,620 | 0.0000886241 |
+| Composed | 0 | 267,844 | 0.0000886251 |
+| Receiver | 0 | 273,228 | 0.0000572300 |
+
+The first two columns describe the previously fixed **diagnostic**
+880 × 345 strip, unscaled, comparing RGB8 directly at identical
+coordinates. The two-code cut is a descriptive statistic, not a tolerance
+or an expansion of the class masks. The third column measures all
+244,604 previously admitted water centers in linear sRGB. Receiver
+reduces that error another 35.42%: 16,141 centers improved, 41 worsened,
+and the rest were unchanged. Mean water luminance bias remains +0.133%.
+All 114,189 admitted land centers are bit-identical to the prior control,
+not necessarily to the browser. Keep receiver as the best **finite
+inlet candidate**, not a new default or a whole-scene pass.
+
+- Binary SHA-256: `561ae6f2136ec62ba751ad0a347864a368862084eba362db4e0641ff828c4730`.
+- Receiver PNG: `ef0611652b7584f79a75e1ac0c86dae04a349b73829b95c0a21d7bc63b443d7a`.
+- Five-arm archive: `f14efe0b6b818dda3ec79e3707dea6f601d65e4cd44c4940a82f7daccf9ecc0b`.
+
+### Independent held views
+
+Before viewing the corresponding native outputs, freeze the WebGPU
+observations for three different cameras. Each used the original
+`242b4a4d` build, an isolated Chrome session, independent standard SDR
+swatches and the same local capsule. No aircraft. Compare native daylight
+controls first; do not extrapolate the inlet shader selection to any of them.
+
+| Shot | Exposure | Additional isolated comparison | Original PNG SHA-256 |
+|---|---:|---|---|
+| Ridge light | 1 | Aerial plus elevated land lighting | `0f22a1aa655f700877918a411472ee9d8cc301e6974726190761ba7f5fe893ce` |
+| Golden sky | 1.0054 | Aerial only | `bdebb83df753ccec42406043c5fe5cc42db76dc9db862f62ed903de19a0cc920` |
+| Upward daylight | 1.00027 | None; geometric absence of terrain alone cannot label clouds | `f610ba5214f218a1ae3d27a619d463dcf3f73e91de9668ae668867578ff88d25` |
+
+WebGPU-only observation manifest SHA-256:
+`6892485227676b90a474605378c7b622423973e54c74cbe8d17b1ebf65eb9919`.
+Keep the corresponding native observer blind and intersect only after
+both label records are locked. Unknown pixels are not mismatches or
+matches. The Golden reference itself visibly ends at the finite terrain
+extent; passing a local control would not prove original world coverage.
+
 ## Native camera entry
 
 The private native diagnostic now accepts these exact poses without a GLB.
