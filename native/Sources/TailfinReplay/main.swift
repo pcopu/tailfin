@@ -1795,11 +1795,29 @@ if CommandLine.arguments.contains("--cirrus-mfd-source") {
 }
 
 if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--cirrus-mfd-rgba" {
-    let supplied=CommandLine.arguments[2]=="fixture"
+    let arg=CommandLine.arguments[2]
+    let topo=arg=="fixture"
+    let satellite:CirrusMFD.Satellite?
+    let heading:Double
+    if arg.hasPrefix("sat-") {
+        let parts=arg.split(separator:"-")
+        guard (2...3).contains(parts.count), let a=Double(parts[1]), (0..<360).contains(a) else {exit(2)}
+        heading=a
+        let mesh=GroundMesh(count:13,spacing:1_000,origin:SIMD2(-6_000,-6_000)){_ in 100}!
+        var rgba=[UInt8]()
+        for y in 0..<13 {for x in 0..<13 {
+            rgba += [UInt8(x*15+18),UInt8(y*17+21),UInt8(x*3+y*8+5),UInt8(parts.last=="opaque" || (x+y)%2==0 ? 255 : 0)]
+        }}
+        if parts.last=="bad" {_=rgba.popLast()}
+        satellite=CirrusMFD.Satellite(.init(mesh:mesh,rgba:rgba,level:.init(dem:0,color:0),generation:1))
+    } else {
+        guard arg=="missing" || topo else {exit(2)}
+        heading=0;satellite=nil
+    }
     let f=FlightInstruments(positionY:1750,groundY:0,speedMPS:52,climbMPS:1,
-        yaw:0,pitch:0,roll:0,throttle:0.76,rpm:2300,baseLoad:1,load:1,flaps:0)
-    guard let rgba=CirrusMFD.render(f,map:.init(position:.zero,heading:f.headingDegrees),elevation:{ p in
-        supplied && abs(p.x)<15_000 && abs(p.y)<24_000 ? 300+0.1*abs(p.x) : nil
+        yaw:heading*Double.pi/180,pitch:0,roll:0,throttle:0.76,rpm:2300,baseLoad:1,load:1,flaps:0)
+    guard let rgba=CirrusMFD.render(f,map:.init(position:.zero,heading:heading),satellite:satellite,elevation:{ p in
+        topo || satellite != nil ? (abs(p.x)<15_000 && abs(p.y)<24_000 ? 300+0.1*abs(p.x) : nil) : nil
     }) else {exit(2)}
     FileHandle.standardOutput.write(Data(rgba));exit(0)
 }

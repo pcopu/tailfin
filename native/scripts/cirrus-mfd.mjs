@@ -31,3 +31,45 @@ assert.notDeepEqual(at(fixture,330,191),at(missing,330,191));
 assert.deepEqual(at(fixture,138,188),at(missing,138,188)); // outside fixture coverage stays uncharted
 assert.deepEqual(at(fixture,11,188),[40,199,111,255]);  // throttle/fuel flow bar
 console.log('Cirrus MFD: 256 original engine and heading-up projection cases (3,072 fields); live RGB fixture vs missing coverage.');
+
+// Replay the original drawImage extent in map-local display coordinates. At
+// half scale the current SW/NE corners must go through the same rotation as the
+// original route. The fixture samples a linear RGB field so its interpolated
+// value has a closed form, independent of the Swift sampler.
+const rectTerms=['spanW','spanH','imgLeft','imgTop'];
+const element=new Function('t','satelliteMapSource','pxPerMeter',
+  rectTerms.map(n=>'const '+n+'='+expr(n)+';').join('\n')+
+  'return [imgLeft/2,imgTop/2,spanW/2,spanH/2];');
+const dims={minX:-6000,maxX:6000,minZ:-6000,maxZ:6000};
+const extent=element({posX:0,posZ:0},dims,205/(25*1852));
+const color=src.match(/ctx.fillStyle = 'rgba\((5, 12, 24, 0\.16)\)'/)[1].split(', ').map(Number);
+const [, , , alpha]=color;
+let inside=0,outside=0;
+for(const heading of [0,90,173,270]) {
+ const b=pixels('sat-'+heading), t={posX:0,posZ:0,headingDeg:heading};
+ const center=projection(t,0,0,1024,1852);
+ const east=projection(t,1000,0,1024,1852).map((v,k)=>v-center[k]);
+ const south=projection(t,0,1000,1024,1852).map((v,k)=>v-center[k]);
+ const norm=east[0]**2+east[1]**2;
+ const [left,top,w,h]=extent;
+ const step=Math.sqrt(norm);
+ for(let y=148;y<206;y++) for(let x=289;x<348;x++) {
+   if((x>=315 && x<=321) && (y>=171 && y<=178)) continue; // ownship anchor
+   const dx=x-center[0],dy=y-center[1];
+   const wx=(dx*east[0]+dy*east[1])/step,wz=(dx*south[0]+dy*south[1])/step;
+   const u=(wx-left)/w,v=(wz-top)/h;
+   if([u,v].some(z=>Math.abs(z)<1e-10 || Math.abs(z-1)<1e-10)) continue; // independent algebra at the image edge
+   const rgb=at(b,x,y);
+   const rgbExpected=u>=0&&u<=1&&v>=0&&v<=1
+     ? [18+12*15*u,21+12*17*v,5+12*3*u+12*8*v].map((z,i)=>Math.round((1-alpha)*z+alpha*color[i]))
+     : [7,29,58];
+   if(u>=0&&u<=1&&v>=0&&v<=1) inside++;else outside++;
+   assert.deepEqual(rgb,[...rgbExpected,255],heading+': '+x+','+y);
+ }
+ for(let y=26;y<304;y++)assert.deepEqual(b.subarray(y*2048,y*2048+124*4),missing.subarray(y*2048,y*2048+124*4));
+ assert.notDeepEqual(b.subarray(5*2048,24*2048),fixture.subarray(5*2048,24*2048));
+}
+assert.deepEqual(pixels('sat-90'),pixels('sat-90-opaque'));
+assert.deepEqual(pixels('sat-90-bad'),missing);
+console.log('Cirrus satellite: '+inside+' original heading-up, tinted RGB hits and '+outside+
+ ' uncharted pixels across four headings; engine kept, water classification alpha ignored, malformed grid refused.');

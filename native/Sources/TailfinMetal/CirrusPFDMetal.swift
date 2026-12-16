@@ -6,17 +6,17 @@ import TailfinCore
 @MainActor struct CirrusPFDMetal {
     private var schedule=CirrusAvionics(),radar=CirrusRadar(),vision=CirrusTerrainVision()
     private var pfd:MTLTexture?,mfd:MTLTexture?
-    private var previousTerrain:String?
+    private var previousTerrain:String?, hadSatellite=false
     private var absorbingRadar=false, radarWeather:Weather?,radarLocation:String?,lastElapsed=0.0
     mutating func update(gpu:MTLDevice,dt:Double,cockpit:Bool,instruments:FlightInstruments,
                          position:SIMD2<Double>,station:CabinRadio.Station,radioPhase:CabinRadio.Phase,overlay:CirrusNavigation.Display,route:ScenicRoute?,coordinates:SIMD2<Double>?,altitude:Double,terrainRevision:String?,elapsed:Double,weather:Weather,location:String?,
-                         primary:Bool,multi:Bool,density:((SIMD3<Double>)->Double)?,
+                         primary:Bool,multi:Bool,density:((SIMD3<Double>)->Double)?,satellite:CirrusMFD.Satellite?,
                          elevation:(SIMD2<Double>)->Double?)->(pfd:MTLTexture?,mfd:MTLTexture?) {
         guard primary || multi else {return (nil,nil)}
         let wanted=cockpit && density != nil && weather.style.rainIntensity>0
-        if wanted != absorbingRadar || radarWeather != weather || radarLocation != location || elapsed<lastElapsed || terrainRevision != previousTerrain {
+        if wanted != absorbingRadar || radarWeather != weather || radarLocation != location || elapsed<lastElapsed || terrainRevision != previousTerrain || (satellite != nil) != hadSatellite {
             schedule.invalidateMap()
-            absorbingRadar=wanted;radarWeather=weather;radarLocation=location;previousTerrain=terrainRevision
+            absorbingRadar=wanted;radarWeather=weather;radarLocation=location;previousTerrain=terrainRevision;hadSatellite=(satellite != nil)
         }
         lastElapsed=elapsed
         let refresh=schedule.update(dt:dt,cockpit:cockpit,roll:instruments.rollDegrees,
@@ -31,7 +31,7 @@ import TailfinCore
         if multi && (refresh.mfd || mfd==nil) {
             let navigation=overlay.nav
             let radarImage=radar.step(position:position,elapsed:elapsed,weather:weather,location:location,density:wanted ? density : nil)
-            if let pixels=CirrusMFD.render(instruments,map:.init(position:position,heading:instruments.headingDegrees),radar:radarImage,navigation:navigation,route:route,coordinates:coordinates,elevation:elevation) {
+            if let pixels=CirrusMFD.render(instruments,map:.init(position:position,heading:instruments.headingDegrees),satellite:satellite,radar:radarImage,navigation:navigation,route:route,coordinates:coordinates,elevation:elevation) {
                 mfd=Self.upload(pixels,gpu:gpu) ?? mfd
             }
         }

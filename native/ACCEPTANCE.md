@@ -174,3 +174,32 @@ was approximately 120 MiB allocated (including about 20 MiB of module cache);
 Apple SDK cache/release optimizer transients are unmeasured. Reserve at least
 512 MiB of isolated staging/build space for the first attempt, independently
 of the device's free-space floor. This is not a measured Mac peak.
+
+### Cockpit on Apple hardware
+
+Use a private, authorized fleet with the two original models and real
+Lofoten scenery. First check the CPU sample with
+`TailfinMetal --check-cirrus-map "$LIB/world" 67.98178,12.90236 180`.
+This fingerprints the grid and raster; it does not render a flight.
+
+On the authorized Mac, launch
+`TailfinMetal --offline-fleet "$LIB" --atlas-place lofoten-islands`.
+Use Flight Menu to choose Cockpit, then exercise the following sequence:
+
+1. In the SR22T, confirm there is one correct flight root rather than a
+   duplicate exterior, the panel and instruments are present, and the
+   canopy is viewable both ways. In the MFD verify the admitted coastline
+   rotates with heading, does not stretch outside the loaded square, and
+   remains underneath route and simulated precipitation. Compare a turn
+   and camera exit/return to a matched browser state. Allow confirmed
+   imagery-provider differences, not wrong position or rotation.
+2. Switch to the A350. Open Cockpit and verify the 23-surface FlightDeck
+   selection, not the 81-surface exterior, with separate Panes/FCU
+   readouts. Check approach and cruise indications, heading/speed/altitude
+   response, selected destination label and headset/speaker balance. Check
+   the reverse switch for stale textures or visibility.
+3. Repeat both aircraft with a changed sun and a wet-weather preset. Check
+   panel readability, clouds through the glass, camera transitions, and no
+   stale geometry, flight context or imagery. Capture paired observations
+   and native frame times; the one-shot exterior HDR photo gate cannot
+   certify this interactive cockpit sequence.

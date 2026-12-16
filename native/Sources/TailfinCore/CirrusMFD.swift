@@ -35,8 +35,44 @@ public enum CirrusMFD {
 }
 
 extension CirrusMFD {
-    /// Nil is uncharted; only available supplied terrain becomes map pixels.
-    public static func render(_ f:FlightInstruments,map:Map,radar:CirrusRadar.Image?=nil,navigation:CirrusNavigation.Nav?=nil,route:ScenicRoute?=nil,coordinates:SIMD2<Double>?=nil,elevation:(SIMD2<Double>)->Double?)->[UInt8]? {
+    /// Only paired, committed imagery. Local snapshot alpha can mean classified
+    /// water, not opacity. The browser MFD uses opaque satellite RGB under a
+    /// 16% navy tint. This samples the admitted grid, not another tile source.
+    public struct Satellite: Sendable {
+        private let bytes: [UInt8]
+        private let side: Int
+        private let inverseSpacing: Double
+        private let origin: SIMD2<Double>
+
+        public init?(_ snapshot: SurfaceStream.Snapshot) {
+            let mesh = snapshot.mesh
+            guard snapshot.rgba.count == mesh.count * mesh.count * 4 else { return nil }
+            bytes = snapshot.rgba
+            side = mesh.count
+            inverseSpacing = 1 / mesh.spacing
+            origin = mesh.origin
+        }
+
+        public func pixel(world: SIMD2<Double>) -> Int? {
+            let uv = (world - origin) * inverseSpacing
+            let end = Double(side - 1)
+            guard uv.x >= 0, uv.y >= 0, uv.x <= end, uv.y <= end else { return nil }
+            let x = min(side - 2, Int(uv.x)), y = min(side - 2, Int(uv.y))
+            let s = uv.x - Double(x), t = uv.y - Double(y)
+            let i = 4 * (y * side + x), j = i + 4 * side
+            func channel(_ k: Int, tint: Double) -> Int {
+                let a = Double(bytes[i+k]), b = Double(bytes[j+k])
+                let top = a + (Double(bytes[i+k+4]) - a) * s
+                let bottom = b + (Double(bytes[j+k+4]) - b) * s
+                return Int((0.84 * (top + (bottom - top) * t) + 0.16 * tint).rounded())
+            }
+            return (channel(0, tint: 5) << 16) | (channel(1, tint: 12) << 8) | channel(2, tint: 24)
+        }
+    }
+
+    /// With an available image, its finite extent is authoritative. Otherwise
+    /// use the locally known elevation colors; never stretch an edge or fetch.
+    public static func render(_ f:FlightInstruments,map:Map,satellite:Satellite?=nil,radar:CirrusRadar.Image?=nil,navigation:CirrusNavigation.Nav?=nil,route:ScenicRoute?=nil,coordinates:SIMD2<Double>?=nil,elevation:(SIMD2<Double>)->Double?)->[UInt8]? {
         guard [f.rpm,f.throttle,f.altitudeFeet,map.heading,map.position.x,map.position.y]
             .allSatisfy({$0.isFinite && abs($0)<100_000_000}) else {return nil}
         let engine=Engine(rpm:f.rpm,throttle:f.throttle,altFeet:f.altitudeFeet)
@@ -94,7 +130,9 @@ extension CirrusMFD {
             let d=SIMD2(Double(x),Double(y))-Map.center
             if abs(hypot(d.x,d.y)-102.5)<0.55 {paint(x,y,0x8c9bb5);continue}
             let point=map.world(pixel:SIMD2(Double(x),Double(y)))
-            if let h=elevation(point),h.isFinite {
+            if let satellite {
+                paint(x,y,satellite.pixel(world:point) ?? 0x071d3a)
+            } else if let h=elevation(point),h.isFinite {
                 available=true
                 let n=Int(min(115,max(0,h*0.022)))
                 paint(x,y,h<0 ? 0x0d3057 : ((34+n)<<16)|((75+n)<<8)|(39+n))
@@ -121,7 +159,7 @@ extension CirrusMFD {
                 if x<479,y>35,y<295 {label(a.label,x+21,y-2,a.active ? 0xf5d0fe : 0xf8fafc)}
             }
         }
-        label(available ? "TOPO MAP" : "NO MAP",318,12,0xeef5ff)
+        label(satellite != nil ? "SAT MAP" : available ? "TOPO MAP" : "NO MAP",318,12,0xeef5ff)
         if let nav=navigation {
             let bearing=Int(floor(nav.bearing+0.5))%360
             label((nav.isGPS ? "DTK " : "HDG ")+String(format:"%03d",bearing==0 ? 360 : bearing),36,10,0xe879f9)

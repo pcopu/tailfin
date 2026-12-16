@@ -731,6 +731,40 @@ if CommandLine.arguments.count==4 && ["--check-vector-building-geometry","--chec
         FileHandle.standardOutput.write(output);exit(0)
     } catch {FileHandle.standardError.write(Data("Building geometry unavailable.\n".utf8));exit(1)}
 }
+if CommandLine.arguments.dropFirst().first=="--check-cirrus-map" {
+    struct Report:Encodable {
+        let source:String
+        let width,height:Int
+        let imageSHA256:String
+        let surface:FlightCapture.Surface
+        let pixels:[[UInt8]]
+        let renderedOnGPU=false
+    }
+    do {
+        let args=CommandLine.arguments
+        guard args.count==5,let coordinate=TerrainStart.parse(args[3]),
+              let heading=Double(args[4]),(0..<360).contains(heading) else {throw SurfaceStream.Issue.invalid}
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:args[2],isDirectory:true))
+        let result=try await input.initial(coordinate,checkDetail:true)
+        let pair=result.surface,point=try input.origin(coordinate)
+        let flight=FlightInstruments(positionY:6_000,groundY:pair.mesh.height(at:point) ?? 0,
+            speedMPS:80,climbMPS:0,yaw:heading*Double.pi/180,pitch:0,roll:0,
+            throttle:0.76,rpm:2300,baseLoad:1,load:1,flaps:0)
+        guard let satellite=CirrusMFD.Satellite(pair),
+              let pixels=CirrusMFD.render(flight,map:.init(position:point,heading:heading),satellite:satellite,
+                  coordinates:coordinate,elevation:{ pair.mesh.height(at:$0) }) else {throw SurfaceStream.Issue.invalid}
+        let w=CirrusPFD.width,h=CirrusPFD.height
+        let samples=[(329,175),(329,192),(305,171),(303,190),(155,174)].map { x,y in
+            let i=(y*w+x)*4
+            return Array(pixels[i..<(i+4)])
+        }
+        let report=Report(source:"SAT MAP",width:w,height:h,imageSHA256:LocalDigest.sha256(Data(pixels)),
+            surface:.init(pair),pixels:samples)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if [4,5].contains(CommandLine.arguments.count) && ["--check-world-surface","--check-world-base","--check-world-detail"].contains(CommandLine.arguments[1]) {
     struct Result:Encodable {
         let status:String
@@ -4181,7 +4215,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 "\(resetGeneration):\(surface?.snapshot.generation ?? 0):\(m.origin.x):\(m.origin.y):\(m.spacing):\(m.count)"
             }}
             let instrument=flight.instruments
-            let navigation=CirrusNavigation.Nav(position:p,heading:instrument.headingDegrees,route:flight.route,location:nil)
+            // The procedural poles are not satellite maps. Use only the last
+            // committed, georeferenced RGB grid, in the same frame as flight.
+            let satellite=multi && proceduralPole == nil && (surfaceInput != nil || geoAnchor != nil)
+                ? surface.flatMap { CirrusMFD.Satellite($0.snapshot) } : nil
+            let navigation=CirrusNavigation.Nav(position:p,heading:instrument.headingDegrees,route:flight.route,location:navigationStatus.location)
             let overlay=CirrusNavigation.Display(nav:navigation,flight:instrument,elapsed:elapsed,weather:weather,
                 knownGround:terrainKey != nil,onGround:false,reducedFlashes:reducedFlashes,autopilot:flight.autopilot,
                 selection:flight.selectedAltitude,target:max(flight.selectedAltitude,flight.msaFloor),
@@ -4190,7 +4228,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             displays=pfdDisplay.update(gpu:gpu,dt:dt,cockpit:cockpit,instruments:instrument,
                 position:p,station:flightSound?.radioStation ?? .off,radioPhase:flightSound?.radioPhase ?? .off,
                 overlay:overlay,route:flight.route,coordinates:coords,altitude:flight.position.y,terrainRevision:terrainKey,elapsed:elapsed,weather:weather,location:String(resetGeneration),
-                primary:primary,multi:multi,density:radarDensity) { [mesh,blend] p in
+                primary:primary,multi:multi,density:radarDensity,satellite:satellite) { [mesh,blend] p in
                     // Use the supplied terrain window only, never the synthetic preview or flight-height fallback.
                     blend?.height(at:p,elapsed:time) ?? mesh?.height(at:p)
                 }
@@ -4207,8 +4245,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let position=SIMD2(flight.position.x,flight.position.z)
             let coords=mesh?.height(at:position) != nil ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:position) : nil
             panesTexture=airbusPanes.update(gpu:gpu,elapsed:elapsed,frame:.init(flight:flight.instruments,
-                selectedMeters:flight.selectedAltitude,autopilot:flight.autopilot,waypoint:flight.route?.current.name,
-                coordinates:coords,altMode:Altitude.mode(current:flight.position.y,target:flight.effectiveAltitude,verticalSpeed:flight.velocity.y).rawValue))
+                selectedMeters:flight.selectedAltitude,autopilot:flight.autopilot,location:navigationStatus.location,
+                waypoint:flight.route?.current.name,coordinates:coords,altMode:Altitude.mode(current:flight.position.y,target:flight.effectiveAltitude,verticalSpeed:flight.velocity.y).rawValue))
         } else {panesTexture=nil}
         let oceanPalette=(localOcean || directedAncillary != nil) ? FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,
             weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),
