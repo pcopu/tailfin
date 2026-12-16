@@ -241,3 +241,29 @@ TFPAIR1 (independent NumPy reference, no GPU or asset files written):
 ```sh
 python3 native/scripts/check-fine-scenery.py "$APP" "$PRIVATE_PLAN" "$WORLD" "$TFPAIR1"
 ```
+
+### Separate upward atmosphere holdout
+
+`native/scripts/scenery-upward-plan.json` defines `upward-daylight`, not
+a replacement for `golden-sky`. Use the same previously admitted local pair
+only to keep all other render inputs honest. At 11,500 m every in-frustum
+ray points upward, and the whole view volume starts above an explicit
+10,000 m terrain envelope. A ray's vertical sign is affine across the
+unnormalized frustum, so checking all four corners proves the entire
+raster cannot intersect that envelope; actual cloud visibility and clear
+sky still require separate labels.
+
+```sh
+"$APP" --check-scenery-once native/scripts/scenery-upward-plan.json upward-daylight "$WORLD" "$CONTROL"
+"$APP" --check-scenery-once native/scripts/scenery-upward-plan.json upward-daylight "$WORLD" "$DAYLIGHT" --source-daylight-sky original-browser
+```
+
+Only the same Golden weather, upward camera and optional daylight draw may
+select this dedicated input; other factors, old plan/new name, and new
+plan/old name are rejected. For an approved GPU run substitute
+`--capture-scenery-once`. Exact same-drawable evidence includes the camera
+and the positive minimum corner ray elevation component, eight completed
+warm-ups, weather phase, physical GPU, source inputs and full depth/scene
+dimensions. A native-only A/B can prove the stage and its isolation. Original
+visual comparison additionally requires the independently built original
+WebGPU mode with the same upward plan/hash and the same-display capture check.

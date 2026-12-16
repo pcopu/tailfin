@@ -7,6 +7,8 @@ struct SceneryCapture:Sendable {
     static let width=2000,height=1300
     static let clip=[0.08,160000.0]
     static let planMode="paired-fixed-scenery-plan-only"
+    static let atmospherePlanMode="paired-fixed-upward-atmosphere-plan-only"
+    static let maximumTerrainHeightMetres=10000.0
     static let reference="522c6550e0181cd64bef41434d4a724f6037a105"
     static let capsuleDigest="8fe11358605b5c5dcedbbb870274c625d11d1e96af6c0194c47ac21f304f629c"
     static let minimumFree=6*1024*1024*1024+48*1024*1024
@@ -16,6 +18,7 @@ struct SceneryCapture:Sendable {
     let pair:SurfaceStream.Snapshot
     let start:PreparedFlyby
     let cloudPhase:CloudLaunchPhase?
+    let skyEnvelope:SkyEnvelope?
     let output:URL
     let photo:PairedPhotoRaster?
     let outer:SceneryOuterRing?
@@ -40,6 +43,25 @@ struct SceneryCapture:Sendable {
         let preset:String
     }
 
+    struct SkyEnvelope:Encodable,Sendable {
+        let scope="fixed-upward-rays-above-terrain-envelope"
+        let startHeightMetres,maximumTerrainHeightMetres,minimumCornerRayUpComponent:Double
+        let requiresVisibleCloudLabels=true
+        init?(_ c:Camera) {
+            let height=c.eye[1],span=tan(c.verticalFOVDeg*Double.pi/360)
+            let x=span*Double(SceneryCapture.width)/Double(SceneryCapture.height)
+            // y's sign is affine over the unnormalized frustum. Thus the
+            // lowest corner controls every ray before normalization.
+            let y=c.forward[1]-abs(c.right[1])*x-abs(c.up[1])*span
+            let len=sqrt(1+x*x+span*span)
+            guard height>SceneryCapture.maximumTerrainHeightMetres,y.isFinite,y>0,
+                  len.isFinite,len>0 else {return nil}
+            startHeightMetres=height
+            maximumTerrainHeightMetres=SceneryCapture.maximumTerrainHeightMetres
+            minimumCornerRayUpComponent=y/len
+        }
+    }
+
     private struct Plan:Decodable {
         let mode,originalRevision,nativeHeightSHA256,nativeRGBASHA256,capsuleSHA256,sourceGridSHA256:String
         let rendered,noExtraCaptureDraw:Bool
@@ -48,6 +70,7 @@ struct SceneryCapture:Sendable {
         let simulationTimeSeconds:Double
         let zeroDeltaWarmupDraws:Int
         let shots:[Shot]
+        let maximumTerrainHeightMetres:Double?
     }
 
     private static func rigid(_ id:String,_ p:SIMD3<Double>,_ look:SIMD3<Double>,_ fov:Double,_ preset:String)->Shot {
@@ -91,20 +114,26 @@ struct SceneryCapture:Sendable {
         guard bytes.count==count else {throw error}
         let config=try JSONDecoder().decode(Plan.self,from:bytes)
         let coordinate=SIMD2(67.98178,12.90236)
-        let expected=[
+        let isUpward=args[1]=="upward-daylight"
+        let expected=isUpward ? [rigid("upward-daylight",SIMD3(0,11500,0),SIMD3(-10000,18900,6300),42,"golden")]:[
             rigid("ridge-light",SIMD3(2100,1550,-1800),SIMD3(6050,400,-5700),34,"clear"),
             rigid("inlet-shore",SIMD3(5000,1550,5900),SIMD3(7650,75,2500),38,"clear"),
             rigid("golden-sky",SIMD3(2400,2800,7300),SIMD3(7300,1800,-4000),42,"golden")
         ]
-        guard config.mode==planMode,!config.rendered,config.originalRevision==reference,config.capsuleSHA256==capsuleDigest,
+        let selectedMode=isUpward ? atmospherePlanMode:planMode
+        guard (!isUpward || (config.maximumTerrainHeightMetres==maximumTerrainHeightMetres &&
+                      (options.isEmpty || Set(options.keys)==["--source-daylight-sky"]))),
+              config.mode==selectedMode,!config.rendered,config.originalRevision==reference,config.capsuleSHA256==capsuleDigest,
               config.nativeHeightSHA256==FramedMotion.heightDigest,config.nativeRGBASHA256==FramedMotion.rgbaDigest,
               config.sourceGridSHA256==FramedMotion.gridDigest,config.anchor==[coordinate.x,coordinate.y],
               config.drawable==[width,height],config.nearFarMetres==clip,config.noExtraCaptureDraw,
               config.simulationTimeSeconds==0,config.zeroDeltaWarmupDraws==warmups,config.shots.count==expected.count,
               zip(config.shots,expected).allSatisfy({$0.0.id==$0.1.id && $0.0.preset==$0.1.preset && $0.0.camera.matching($0.1.camera)}),
               let shot=expected.first(where:{$0.id==args[1]}) else {
-            throw FramedCapture.Issue("Scenery plan does not match the three pinned cameras and finite Lofoten inputs.")
+            throw FramedCapture.Issue("Scenery plan does not match the selected pinned camera and finite Lofoten inputs.")
         }
+        let skyEnvelope=isUpward ? SkyEnvelope(shot.camera):nil
+        guard !isUpward || skyEnvelope != nil else {throw error}
         let output=URL(fileURLWithPath:args[3],isDirectory:true).standardizedFileURL
         let parent=output.deletingLastPathComponent()
         guard output.path != parent.path,output.path==output.resolvingSymlinksInPath().path,
@@ -138,7 +167,7 @@ struct SceneryCapture:Sendable {
         let normals=options["--terrain-normals"] != nil
         guard !normals || PairedTerrainNormalMetal.admits(detailed.surface) else {throw error}
         return Self(shot:shot,planSHA256:LocalDigest.sha256(bytes),pair:detailed.surface,start:start,
-                    cloudPhase:phase,output:output,photo:photo,outer:outer,fineTerrain:fineTerrain,haze:options["--terrain-aerial"] != nil,
+                    cloudPhase:phase,skyEnvelope:skyEnvelope,output:output,photo:photo,outer:outer,fineTerrain:fineTerrain,haze:options["--terrain-aerial"] != nil,
                     wetSun:options["--wet-terrain-sun"] != nil,normals:normals,landLighting:landLighting,daylightSky:options["--source-daylight-sky"] != nil)
     }
 
@@ -157,6 +186,7 @@ struct SceneryCapture:Sendable {
         let surface:FlightCapture.Surface
         let photo:PairedPhotoRaster.Evidence?
         let terrainOuter:SceneryOuterRing.Evidence?
+        let skyEnvelope:SkyEnvelope?
         let fineTerrain:SceneryFineTerrain.Evidence?
         let terrainAerial,wetTerrainSun,terrainNormals,terrainLandLighting,sourceDaylightSky:Bool
     }
@@ -164,7 +194,7 @@ struct SceneryCapture:Sendable {
         Report(planSHA256:planSHA256,shot:shot,weather:start.weather.rawValue,
                sun:[start.sun.x,start.sun.y],cloudPhase:cloudPhase,
                cloudDensityMultiplier:start.weather.style.densityMultiplier,cirrusStrength:start.weather.style.cirrusStrength,
-               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,fineTerrain:fineTerrain?.evidence,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting,sourceDaylightSky:daylightSky)
+               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,skyEnvelope:skyEnvelope,fineTerrain:fineTerrain?.evidence,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting,sourceDaylightSky:daylightSky)
     }
 
     struct Record:Encodable,Sendable {
@@ -198,6 +228,7 @@ struct SceneryCapture:Sendable {
         let fineTerrain:SceneryFineTerrain.Evidence?
         let terrainLandLighting:PairedLandLightingMetal.Evidence?
         let daylightSky:FlightDaylightSkyMetal.Evidence?
+        let skyEnvelope:SkyEnvelope?
         let cloudTemporal:FramedMotion.Temporal?
     }
 

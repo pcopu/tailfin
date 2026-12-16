@@ -1,0 +1,55 @@
+{
+  "originalRevision": "522c6550e0181cd64bef41434d4a724f6037a105",
+  "rendered": false,
+  "drawable": [
+    2000,
+    1300
+  ],
+  "sourceGridSHA256": "7332bbb1de8b3d425d2a49bad01b115cdb0845de2149f3fc1d83972d5beb2f69",
+  "nativeHeightSHA256": "3c1bc0d3b14ba4e92328cd8d6da620382dbc9a0a9b93d3b1dea2f611de5574f3",
+  "nativeRGBASHA256": "411348b978c945674fd68d236e3bbe1f23c3c3250fdae6ca80acbb1817e028ff",
+  "capsuleSHA256": "8fe11358605b5c5dcedbbb870274c625d11d1e96af6c0194c47ac21f304f629c",
+  "anchor": [
+    67.98178,
+    12.90236
+  ],
+  "nearFarMetres": [
+    0.08,
+    160000
+  ],
+  "noExtraCaptureDraw": true,
+  "simulationTimeSeconds": 0,
+  "zeroDeltaWarmupDraws": 8,
+  "mode": "paired-fixed-upward-atmosphere-plan-only",
+  "scope": "all upward rays start above 10000 metres; clouds dynamically occlude sky",
+  "maximumTerrainHeightMetres": 10000,
+  "shots": [
+    {
+      "id": "upward-daylight",
+      "preset": "golden",
+      "camera": {
+        "eye": [
+          0.0,
+          11500.0,
+          0.0
+        ],
+        "forward": [
+          -0.7171269210035113,
+          0.5306739215425984,
+          0.45178996023221213
+        ],
+        "right": [
+          -0.5330376563645239,
+          0.0,
+          -0.8460915180389269
+        ],
+        "up": [
+          0.4489987038616475,
+          0.8475760667896424,
+          -0.2828691834328379
+        ],
+        "verticalFOVDeg": 42
+      }
+    }
+  ]
+}
