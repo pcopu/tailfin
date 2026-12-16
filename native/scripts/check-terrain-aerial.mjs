@@ -1,0 +1,143 @@
+// Execute pinned Tailfin TSL arithmetic and the actual Metal helper body on
+// matched linear inputs. Does not create an original screenshot or a Metal result.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=fileURLToPath(new URL('../..',import.meta.url));
+const read=p=>readFileSync(join(root,p),'utf8');
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const original=path=>execFileSync('git',['show',pin+':'+path],{cwd:root,encoding:'utf8'});
+const app=original('src/world/terrain/terrain-shader.ts');
+assert.match(app,/return applyAerialPerspective\(resolved, wp\)/);
+const sky=original('src/atmosphere/sky-shader.ts');
+const graph=stripTypeScriptTypes(sky.slice(sky.indexOf('export function createSkyRadianceEval')),{mode:'strip'}).replaceAll('export ','');
+const support=read('native/scripts/replay-parity.mjs');
+const shim=support.slice(support.indexOf('class N {'),support.indexOf('const sampleTexture='));
+const oracle=new Function(shim+`
+N.prototype.toVar=function(){return new N(this.v.slice());};
+N.prototype.addAssign=function(x){this.v=this.add(x).v;};
+N.prototype.assign=function(x){this.v=node(x).v.slice();};
+N.prototype.negate=function(){return this.mul(-1);};
+N.prototype.greaterThan=function(x){return this.zip(x,(a,b)=>a>b);};
+N.prototype.and=function(x){return this.zip(x,(a,b)=>a&&b);};
+const Fn=f=>(...x)=>f(x),float=node,vec2=vector,vec3=vector,exp=unary(Math.exp);
+const pow=(a,b)=>node(a).zip(b,Math.pow),max=(a,b)=>node(a).zip(b,Math.max),mix=mixNode,clamp=clampNode;
+const smoothstep=smoothNode,dot=dtNode,length=v=>node(Math.hypot(...v.v)),normalize=v=>v.div(length(v));
+const If=(test,f)=>{if(test.v[0])f();};
+`+graph+';return {createAerialPerspectiveFn,vector,node};')();
+const radiance=read('native/Sources/TailfinMetal/TerrainAerialMetal.swift').match(/static let math = """\n([^]*?)\n"""/)[1]
+  .replace(/\bconstant\b/g,'const');
+let inspected=read('native/Sources/TailfinMetal/main.swift');
+inspected=inspected.slice(inspected.indexOf('fragment half4 hdrHarborLandscape'),inspected.indexOf('fragment half4 landscape'));
+assert.equal((inspected.match(/TERRAIN_AERIAL_ARGS\)/g)||[]).length,3);
+assert.equal((inspected.match(/return half4\(half3\(TERRAIN_AERIAL\(/g)||[]).length,8);
+assert(!inspected.includes('skyFragment'));
+
+const work=mkdtempSync(join(tmpdir(),'tailfin-terrain-aerial-'));
+const f=(...p)=>join(work,...p);
+try {
+  writeFileSync(f('main.swift'),`
+import Foundation
+let eye = SIMD3(-203.17769,6153.2583,-46.086838)
+let all:[(Weather,Double,Double,Double)] = [(.goldenCumulus,14,238,eye.y),(.skyClear,24,254,6000),
+    (.overcastRain,8,211,2200),(.thunderstorm,8,155,5100),(.skyClear,-8,251,10250),(.skyClear,45,20,3200)]
+let clearEye=SIMD3(-203.91669979989248,6103.541139835503,-329.99585481720624)
+let rows=all.enumerated().map {index,row -> [[Double]] in
+    let (weather,elevation,azimuth,altura)=row
+    let camera=index==1 ? clearEye:SIMD3(eye.x,altura,eye.z)
+    let env=FlightAtmosphere(weather:weather,cloudsVisible:true,weatherEffects:true,cockpit:false,
+        rawCoverage:0.51,altitude:camera.y,sunElevation:elevation)
+    let p=env.palette
+    func v(_ x:SIMD3<Double>,_ w:Double=0)->[Double] {[x.x,x.y,x.z,w]}
+    return [v(camera,weather.style.aerialExtinction),v(Daylight.direction(for:SIMD2(elevation,azimuth)),env.skyCover),
+            v(p.sun,env.sunVisibility),v(p.zenith),v(p.mid),v(p.horizon,env.horizonDip),v(p.warm),v(p.cloudBase)]
+}
+FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
+`);
+  const dir='native/Sources/TailfinCore/';
+  const swifts=['Atmosphere','WeatherStyle','FlightLayers','FlightAtmosphere','SkyLighting'].map(n=>join(root,dir+n+'.swift'));
+  execFileSync('swiftc',[...swifts,f('main.swift'),'-o',f('swift')]);
+  const uniforms=JSON.parse(execFileSync(f('swift')));
+  const probes=[];
+  for(const [k,block] of uniforms.entries()){
+    const p=block[0];
+    // Case zero uses the verified frozen Golden eye. The clear control uses
+    // the independently replayed showcase frame 90 eye, not a captured image.
+    for(const d of [300,1930,4700,7370,9800,11300,14000,24500,44400,65000,101000,142000,180000]){
+      for(const h of [-20,0,680,3200,6200]){
+        for(const a of [0.41,1.16,1.71,2.64,4.82]){
+          const xyz=[p[0]+d*Math.cos(a),h,p[2]+d*Math.sin(a)];
+          for(const rgb of [[.03,.07,.018],[.07,.24,.48],[.91,.85,.62]])probes.push({k,xyz,rgb,apron:0});
+        }
+      }
+    }
+    probes.push({k,xyz:[p[0]+12000,18,p[2]+27000],rgb:[.125,.375,.75],apron:1});
+  }
+  writeFileSync(f('aerial.cpp'),`
+#include <cmath>
+#include <iostream>
+#include <iomanip>
+#include <algorithm>
+using std::min;using std::max;using std::clamp;using std::exp;using std::pow;
+struct float2{float x,y;float2(float a,float b):x(a),y(b){}};
+struct float3{float x,y,z;float3(float a=0):x(a),y(a),z(a){};float3(float a,float b,float c):x(a),y(b),z(c){}};
+struct float4{float x,y,z,w;float3 xyz;float4(float a=0,float b=0,float c=0,float d=0):x(a),y(b),z(c),w(d),xyz(a,b,c){}};
+#define OP(o) float3 operator o(float3 a,float3 b){return {a.x o b.x,a.y o b.y,a.z o b.z};}
+OP(+) OP(-) OP(*) OP(/)
+float3 operator-(float3 a){return {-a.x,-a.y,-a.z};}
+float dot(float3 a,float3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+float length(float3 a){return std::sqrt(dot(a,a));}
+float length(float2 a){return std::hypot(a.x,a.y);}
+float3 normalize(float3 a){return a/length(a);}
+float3 exp(float3 a){return {exp(a.x),exp(a.y),exp(a.z)};}
+float3 mix(float3 a,float3 b,float3 t){return a+(b-a)*t;}
+float mix(float a,float b,float t){return a+(b-a)*t;}
+float smoothstep(float a,float b,float x){const auto t=clamp((x-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);}
+`+radiance+`
+float4 read4(){float r,g,b,a;std::cin>>r>>g>>b>>a;return {r,g,b,a};}
+int main(){
+  unsigned k;std::cout<<std::setprecision(10);
+  TerrainAerial u[${uniforms.length}];
+  for(auto &t:u)t={read4(),read4(),read4(),read4(),read4(),read4(),read4(),read4()};
+  while(std::cin>>k){
+    float3 p,c;float apron;
+    std::cin>>p.x>>p.y>>p.z>>c.x>>c.y>>c.z>>apron;
+    auto output=terrainAerial(c,p,u[k],apron);
+    std::cout<<output.x<<' '<<output.y<<' '<<output.z<<'\\n';
+  }
+}
+`);
+  execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off',f('aerial.cpp'),'-o',f('aerial')]);
+  const input=uniforms.map(x=>x.flat().join(' ')).concat(probes.map(p=>[p.k,...p.xyz,...p.rgb,p.apron].join(' '))).join('\n');
+  const result=execFileSync(f('aerial'),{input,encoding:'utf8',maxBuffer:2_000_000}).trim().split('\n').map(s=>s.split(' ').map(Number));
+  const {vector,node}=oracle;
+  const source=uniforms.map(([camera,sun,solar,zenith,mid,horizon,warm,base])=>{
+    const color=v=>vector(...v.slice(0,3));
+    return oracle.createAerialPerspectiveFn({uCameraPos:color(camera),uSunDir:color(sun),uSunColor:color(solar),
+      uZenithColor:color(zenith),uMidSkyColor:color(mid),uHorizonColor:color(horizon),uHorizonWarmColor:color(warm),
+      uCloudBaseAmbient:color(base),uEarthHorizonDip:node(horizon[3]),uSkyCover:node(sun[3]),
+      uSunVisibility:node(solar[3]),uCirrusStrength:node(0),uAerialExtinction:node(camera[3])});
+  });
+  assert.equal(result.length,probes.length);
+  let delta=0,apronCases=0;
+  for(const [i,{k,xyz,rgb,apron}] of probes.entries()){
+    const expected=apron?rgb:source[k](vector(...rgb),vector(...xyz)).v;
+    if(apron){apronCases++;assert.deepEqual(result[i],rgb);}
+    result[i].forEach((v,j)=>{assert(Number.isFinite(v));delta=Math.max(delta,Math.abs(v-expected[j]));});
+  }
+  assert(delta<3e-5,delta);
+  console.log(probes.length+' terrain/water sample points / '+(3*probes.length)+' color components compared to executed original TSL, max delta '+delta+'.');
+  for (const [k,label] of ['frozen Golden camera altitude','clear showcase frame 90 replay eye'].entries()){
+    const i=probes.findIndex(p=>p.k===k && Math.abs(Math.hypot(p.xyz[0]-uniforms[k][0][0],p.xyz[2]-uniforms[k][0][2])-9800)<1e-7
+      && p.xyz[1]===680 && p.rgb[0]===.03);
+    const p=probes[i],baseline=p.rgb.map(x=>x.toFixed(4)),next=result[i].map(x=>x.toFixed(4));
+    console.log(label+' example 9.8 km dark land: '+baseline.join('/')+' → '+next.join('/')+' linear RGB; not observed imagery.');
+  }
+  console.log(apronCases+' synthetic apron passthroughs unchanged; no Apple shader or GPU pixel claims.');
+} finally {
+  rmSync(work,{recursive:true,force:true});
+}

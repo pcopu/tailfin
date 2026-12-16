@@ -122,7 +122,7 @@ def portable():
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff", "atlas-coordinate-bookmarks",
             "live-hangar-switch",
             "flyby-local", "offline-library", "surface-stream", "ocean-surface", "global-scenery", "progressive-terrain", "polar-surface", "city-facade-reflections",
-            "lightning-shutter", "cloud-launch-phase", "check-display-transfer", "check-source-bloom", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
+            "lightning-shutter", "cloud-launch-phase", "check-display-transfer", "check-source-bloom", "check-terrain-aerial", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
             "cirrus-map-route", "cirrus-radar", "cirrus-vision", "cirrus-overlay", "cirrus-com-position",
             "airbus-panes", "airbus-readout", "airbus-cabin-coat", "airbus-exterior", "airbus-self-shadow",
             "audio-controls", "flight-soundscape", "showcase-plan", "showcase-preflight", "showcase-director")},
@@ -216,7 +216,7 @@ def paint_spec(folder):
     return spec
 
 
-def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False):
+def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False):
     # No provider, online tiles, generic flag passthrough or automatic export.
     args = ["--framed-flyby", flight_code(proof), "--world-surface", world, "--airframe", model,
             "--airframe-rig", "enabled", "--airframe-optics", "experimental",
@@ -239,6 +239,8 @@ def capture_args(model, world, album, paint=None, ocean=False, proof=None, horiz
         args.extend(["--source-bloom", "original-browser"])
     if shadow:
         args.extend(["--airbus-self-shadow", "experimental"])
+    if aerial:
+        args.extend(["--terrain-aerial", "original-browser"])
     return args
 
 
@@ -273,7 +275,7 @@ def same_grid(actual, expected):
         require(actual[field] == expected[field], f"Wrong local grid: {field}")
 
 
-def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False):
+def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False):
     expected_paint = paint_spec(paint)
     # The local pilot can be regenerated independently. Require the exact
     # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
@@ -321,7 +323,7 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
     report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
     with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
         album = Path(directory) / "unwritten-album"
-        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow))
+        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial))
         require(dry["rendered"] is False and not album.exists() and dry["flyby"] == flyby
                 and dry["airframeSHA256"] == model_sha and dry["bindings"] == 13,
                 "Frozen launch did not match independent input checks")
@@ -337,6 +339,10 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
         require(dry.get("sourceBloom") is (True if bloom else None), "Framed launch selected the wrong source bloom")
         require(dry.get("airbusSelfShadow") is (True if shadow else None),
                 "Framed launch selected the wrong A350 self-shadow option")
+        require(dry.get("sourceTerrainAerial") is (True if aerial else None),
+                "Framed launch selected the wrong paired terrain aerial perspective")
+        if aerial:
+            report("source-terrain-aerial-inputs", rendered=False, grid=grid)
         if phase:
             report("original-cloud-phase", rendered=False, settleSeconds=.6, wind=dry["cloudPhase"]["wind"])
         segments = dry.get("proceduralOceanSegments")
@@ -441,7 +447,7 @@ def verify_locked_raster(receipt, selected):
             "Expected full-size high-quality HDR color/depth without enlargement")
 
 
-def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False):
+def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False):
     photo = json.loads((folder / "photo.json").read_text())
     receipt = json.loads((folder / "receipt.json").read_text())
     image = folder / "original.png"
@@ -463,6 +469,10 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
             "The completed GPU frame did not use the exact requested A350 shadow casters")
     if shadow:
         report("a350-self-shadow", **expected_shadow)
+    expected_aerial = dict(transform="original-browser", stage="resolved-paired-surface",
+                           sampleGrid=sample["grid"]) if aerial else None
+    require(receipt.get("terrainAerial") == expected_aerial,
+            "The completed draw did not use the requested original paired-terrain aerial perspective")
     require(photo["hasReceipt"] is True and receipt["version"] == photo["version"] == 1
             and photo["id"] == receipt["photoID"]
             and uuid.UUID(photo["id"]) == uuid.UUID(folder.name)
@@ -509,13 +519,15 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
            originalFlybyPhase=phase, sha256=receipt["sha256"], width=width, height=height,
            draws=receipt["airframeDraws"], metersFromStart=distance,
            projectionErrorPx=composition(receipt, width, height, subject_height))
+    if aerial:
+        report("original-terrain-aerial", **expected_aerial)
     report("browser-visual-parity", "not-run")
 
 
-def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False):
+def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False):
     require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
     album.mkdir(mode=0o700)
-    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow), timeout=240)
+    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial), timeout=240)
     photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
     require(len(photos) == 1, "Expected exactly one new saved photo")
     return photos[0]
@@ -555,6 +567,8 @@ def main():
                                 help="Require the original glow on the full-size original-output capture")
             parser.add_argument("--airbus-self-shadow", choices=("experimental",),
                                 help="Require exact A350 exterior self-shadow casters on the matched drawable")
+            parser.add_argument("--terrain-aerial", choices=("original-browser",),
+                                help="Require original paired terrain aerial perspective on the locked drawable")
             parser.add_argument("--airliner-paint", type=Path, metavar="DIR",
                                 help="Match a locally supplied A350 finish and any visible mark artwork")
         if name == "launch":
@@ -562,6 +576,9 @@ def main():
         if name == "verify":
             parser.add_argument("photo_folder", type=Path)
     args = cli.parse_args()
+    aerial = getattr(args, "terrain_aerial", None) == "original-browser"
+    require(not aerial or (args.capture_drawable == "2000x1300" and args.ocean_horizon is None),
+            "Source terrain aerial perspective requires the locked drawable and no procedural ocean continuation")
     if args.lane == "portable":
         return portable()
     if args.lane == "proof":
@@ -596,12 +613,12 @@ def main():
     require(not shadow or (drawable and exterior), "The A350 self-shadow requires exterior optics and the locked drawable")
     require(not bloom or (drawable and output), "Source bloom requires the locked drawable and original-browser output")
     require(not output or phase, "Original-browser output requires the original Flyby cloud phase")
-    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow)
+    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial)
     if args.lane == "launch":
-        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow)
-        verify_photo(photo, model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable, bloom, shadow)
+        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial)
+        verify_photo(photo, model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable, bloom, shadow, aerial)
     if args.lane == "verify":
-        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable, bloom, shadow)
+        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable, bloom, shadow, aerial)
 
 
 if __name__ == "__main__":
