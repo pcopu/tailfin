@@ -947,6 +947,45 @@ runs the exact portable chain/profile admission. The already proved
 native-only ridge composite is not the paired proof. No data transfer is
 implied; keep the Copernicus-derived files private and outside Git.
 
+### M2 original Ridge source detail
+
+Three independent 2000 × 1300 Chrome WebGPU records on the same physical
+Apple M2 locked the clear Ridge camera, receiver pair, lighting, exposure,
+clock and eight completed zero-delta warmups. Their PNGs, independent
+physical-renderer logs and full 3,072-code color-transport witnesses pass
+the existing original-side admission. The original's full stock streaming
+and map providers are not enabled.
+
+| Same-original input | Fingerprint (first 8 SHA-256 characters) | What changed |
+|---|---|---|
+| 257² paired coarse | `0f22a1aa` | Baseline. |
+| Exact refined geometry | `06839864` | 355,716 triangles; same albedo and classification. |
+| Same relief plus authored photo | `abf666b2` | Same triangles; add only the 12-level 2048² land photo. |
+
+The independent CPU-projected, two-pixel-eroded **intersection** has
+1,579,872 supported centers, not all visible terrain. Analyze only the
+509,436 unchanged observed land-interior labels and 20,172 unchanged
+water-interior labels inside that intersection. Using the largest
+absolute channel change per pixel, original coarse → fine gives land
+median / p95 **1 / 2 sRGB8 codes** (21,734 exceed two). Adding the photo
+gives **17 / 52 codes** (505,224 exceed two). The photo increases mean
+absolute within-land adjacent linear-luminance gradients **2.29×**;
+only 70 labeled water pixels change at all, three by more than two codes.
+These labels are conservative rectangles, not a complete shoreline or
+sky assessment.
+
+Use a fresh single-build native coarse / fine / fine+photo run with
+`--source-daylight-sky original-browser` on all three arms and the same
+unchanged photo and fine-geometry fingerprints. Require actual GPU, High
+scene/depth/drawable, aircraft-free and independent no-fallback evidence.
+Reproduce the prior native coarse PNG and decoded scanlines before
+accepting candidate output. Against each original, require independent
+native labels and the per-arm common geometry. Keep the known old native
+fine/photo captures separate; they did not exercise this exact original
+reference recipe. Same-original differences alone do not tell us
+whether Metal matches, which shading is better, or whether a user-facing
+1:1 scene is achieved.
+
 ### Opt-in live elevated terrain lighting
 
 Ordinary paired flight can select `--terrain-land-light original-browser`
