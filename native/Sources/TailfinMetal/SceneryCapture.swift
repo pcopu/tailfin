@@ -18,6 +18,7 @@ struct SceneryCapture:Sendable {
     let cloudPhase:CloudLaunchPhase?
     let output:URL
     let photo:PairedPhotoRaster?
+    let outer:SceneryOuterRing?
     let haze,wetSun:Bool
 
     struct Camera:Decodable,Encodable,Sendable {
@@ -59,14 +60,14 @@ struct SceneryCapture:Sendable {
     }
 
     static func prepare(_ args:[String]) async throws -> Self {
-        let error=FramedCapture.Issue("Scenery needs PLAN_JSON named-shot WORLD new-result-directory, with optional terrain photo, aerial or wet sun.")
-        guard (4...10).contains(args.count),args.count.isMultiple(of:2) else {throw error}
+        let error=FramedCapture.Issue("Scenery needs PLAN_JSON named-shot WORLD new-result-directory, with optional terrain photo, outer ring, aerial or wet sun.")
+        guard (4...12).contains(args.count),args.count.isMultiple(of:2) else {throw error}
         var options=[String:String]()
         for i in stride(from:4,to:args.count,by:2) {
             guard options[args[i]]==nil,!args[i+1].isEmpty else {throw error}
             options[args[i]]=args[i+1]
         }
-        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-aerial","--wet-terrain-sun"]),
+        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-aerial","--wet-terrain-sun"]),
               options["--terrain-aerial"].map({$0=="original-browser"}) ?? true,
               options["--wet-terrain-sun"].map({$0=="original-browser"}) ?? true else {throw error}
         let source=URL(fileURLWithPath:args[0]).standardizedFileURL
@@ -117,8 +118,11 @@ struct SceneryCapture:Sendable {
         let photo=try options["--terrain-photo-raster"].map {
             try PairedPhotoRaster.open(URL(fileURLWithPath:$0,isDirectory:true),for:detailed.surface)
         }
+        let outer=try options["--terrain-outer"].map {
+            try SceneryOuterRing.open(URL(fileURLWithPath:$0,isDirectory:true),pairedWith:detailed.surface)
+        }
         return Self(shot:shot,planSHA256:LocalDigest.sha256(bytes),pair:detailed.surface,start:start,
-                    cloudPhase:phase,output:output,photo:photo,haze:options["--terrain-aerial"] != nil,
+                    cloudPhase:phase,output:output,photo:photo,outer:outer,haze:options["--terrain-aerial"] != nil,
                     wetSun:options["--wet-terrain-sun"] != nil)
     }
 
@@ -136,13 +140,14 @@ struct SceneryCapture:Sendable {
         let cloudDensityMultiplier,cirrusStrength:Double
         let surface:FlightCapture.Surface
         let photo:PairedPhotoRaster.Evidence?
+        let terrainOuter:SceneryOuterRing.Evidence?
         let terrainAerial,wetTerrainSun:Bool
     }
     var report:Report {
         Report(planSHA256:planSHA256,shot:shot,weather:start.weather.rawValue,
                sun:[start.sun.x,start.sun.y],cloudPhase:cloudPhase,
                cloudDensityMultiplier:start.weather.style.densityMultiplier,cirrusStrength:start.weather.style.cirrusStrength,
-               surface:.init(pair),photo:photo?.evidence,terrainAerial:haze,wetTerrainSun:wetSun)
+               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainAerial:haze,wetTerrainSun:wetSun)
     }
 
     struct Record:Encodable,Sendable {
@@ -169,6 +174,7 @@ struct SceneryCapture:Sendable {
         let bloomMipSizes:[[Int]]
         let outputTransfer:FlightCapture.Output
         let terrainPhotoRaster:PairedPhotoRaster.Evidence?
+        let terrainOuter:SceneryOuterRing.Evidence?
         let terrainAerial:FlightCapture.TerrainAerial?
         let wetTerrainSun:FlightCapture.WetTerrainSun?
         let cloudTemporal:FramedMotion.Temporal?

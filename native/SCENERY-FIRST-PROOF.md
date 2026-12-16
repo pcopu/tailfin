@@ -154,3 +154,28 @@ separate same-build A/Bs, add exactly one of `--terrain-aerial original-browser`
 `--wet-terrain-sun original-browser` or `--terrain-photo-raster "$PHOTO"`.
 Admission and runtime evidence are different; the dry check does not
 verify an image and does not establish appearance parity or broad coverage.
+
+### Finite six-tile outer ring
+
+The scenery-only command also accepts `--terrain-outer "$OUTER"` for the
+separately prepared, authorized z10 Mapzen/Sentinel-2 package. This option
+is off by default and does not load a provider, alter the fine elevation or
+RGBA, extend physics, or use the procedural ocean apron. The renderer first
+draws the unchanged fine square. It draws the outer cells with measured
+geometry and photo data at the exact welded edge, counts one same-command
+draw, omits all 65,536 interior cells, and uses the same Earth curvature
+and clipping. The 768 × 512 area-centered sRGB atlas is not sampled using
+fine-grid UVs. The pair hashes, all eight payloads and 1,024 raw shared
+height samples are rechecked; mismatches fail before output.
+
+The synchronized receipt records the actual admitted outer mesh and color,
+water and unknown payloads separately. A water material is allowed only for a
+known exterior cell with a fully known four-texel classification footprint
+and positive measured water fraction; an uncertain region shows observed
+image color, not an assumed wet/dry material. The complete data cover
+148,840 exterior triangles; 8,448 transition and 2,540 unknown cells are
+explicitly ungraded. The six tiles cannot add an actual higher distant
+skyline or perfectly blend materials at every seam. The northern/eastern
+remaining source boundaries are unresolved. This opt-in is not part of the
+existing registered core/stock comparison, and no Apple render is claimed
+until a separate GPU-assigned capture is verified.
