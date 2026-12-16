@@ -139,3 +139,28 @@ is provided here. The real Metal compiler/target still needs verification
 in exterior day/rain/dusk and paired original screenshots. The pilot's
 view, original aircraft shadow map and point-source lightning reflection,
 and image-level rendering parity are not validated by the probe.
+
+### Experimental A350 exterior self-shadow
+
+On an admitted local A350, `--airbus-self-shadow experimental` is a second,
+separate opt-in and requires `--airbus-exterior-optics experimental`. It submits
+one 2048² directional depth pass before the color pass in the same command.
+The captured frame uses the same airframe model, attitude, control poses,
+and selected sun or moon direction as exterior lighting. The near/far fit,
+42 m half extent, snapped target, biases, face culling and five rotated PCF
+locations follow the original. The lighting mask affects direct light on the
+base and clearcoat, not the hemisphere, indirect sky or glow. Nothing is
+written to the model, paint, or terrain. Non-opaque casters are not admitted
+to this stock-airframe-only pass; it doesn't cast ground/building or
+FlightDeck shadows. Unflagged launch, album and sealed frozen proof stay
+unchanged.
+
+Build TailfinCore then run `node native/scripts/airbus-self-shadow.mjs
+[local-decoded-A350.glb]`. The portable proof checks the reference matrix
+(including a vertical look-at edge case), receiver biases, original frustum,
+and literal MSL tap math against an independent implementation. The optional
+local asset check confirms 81 eligible draws, 158,116 triangles, 2 two-sided
+materials, and 33 changed exterior transforms at nonzero controls, with no
+FlightDeck casting. The actual Metal depth compare sampler, raster winding,
+same-command depth hazard behavior and pixel parity still need an Apple
+run and a matched original screenshot before enabling the pipeline by default.

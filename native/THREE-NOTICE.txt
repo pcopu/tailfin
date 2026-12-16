@@ -1,4 +1,4 @@
-Three.js r187 (src/nodes/functions/BSDF, src/nodes/functions/PhysicalLightingModel.js, src/nodes/display/ToneMappingFunctions.js and ColorSpaceFunctions.js, and translated environment formulas)
+Three.js r187 (src/nodes/functions/BSDF, src/nodes/functions/PhysicalLightingModel.js, src/nodes/display/ToneMappingFunctions.js and ColorSpaceFunctions.js, examples/jsm/tsl/display/BloomNode.js, and translated environment formulas)
 https://github.com/mrdoob/three.js/tree/r187
 The MIT License
 

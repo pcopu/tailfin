@@ -140,3 +140,15 @@ full-scene target, not that all cloud intermediate samples or visual
 effects have the same result. A failed locked drawable, shader compile,
 encoder or command buffer stops the capture and retains the concrete
 reason; it does not report a fallback as a successful photo.
+
+The source bloom and exterior self-shadow are two further independent
+factors. `--source-bloom original-browser` adds the original bloom
+pyramid before ACES, and requires both the locked drawable and the
+original-browser output. `--airbus-self-shadow experimental` requires the
+locked drawable and the separate exterior material option; its 2,048 ×
+2,048 map covers only original A350 exterior casters/receivers. The
+exterior shadow receipt is not proof of terrain, cockpit, city or
+aircraft-to-ground shadows. Compare each against the same-frame rounded
+source inputs without enabling the other factor, before scoring all
+candidates together. Neither CPU math nor an armed option by itself
+counts as a visual result.

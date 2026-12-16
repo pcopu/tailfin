@@ -1934,9 +1934,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+(aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled)+"\n"+AirbusCabinCoatMetal.source+"\n"+(airbusExterior ? "#define TAILFIN_AIRBUS_EXTERIOR 1\n"+AirbusExteriorMetal.source+"\n":"")+renderBody
+        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+(aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled)+"\n"+AirbusCabinCoatMetal.source+"\n"+(airbusExterior ? "#define TAILFIN_AIRBUS_EXTERIOR 1\n"+AirbusExteriorMetal.source+"\n":"")+(airbusSelfShadow ? AirbusSelfShadowMetal.source+"\n":"")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -1952,13 +1952,27 @@ private enum Scene {
     struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; float localY; float4 cockpitLocal,cockpitNormal,cockpitTangent; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
     struct NodePose { float4 x,y,z,t,nx,ny,nz; };
+    float3 aircraftPart(ModelVertex v,constant NodePose &node) {
+        return node.t.w==0.f ? v.position : node.x.xyz*v.position.x+node.y.xyz*v.position.y+node.z.xyz*v.position.z+node.t.xyz;
+    }
+    #ifdef TAILFIN_AIRBUS_SELF_SHADOW
+    vertex float4 airbusShadowVertex(uint id [[vertex_id]],constant AirbusShadowInputs &shadow [[buffer(0)]],
+                                     device const ModelVertex *vertices [[buffer(1)]],constant ModelPose &m [[buffer(2)]],
+                                     constant NodePose &node [[buffer(3)]]) {
+        const float3 part=aircraftPart(vertices[id],node);
+        const float3 delta=(m.origin.xyz-shadow.anchor.xyz)+m.right.xyz*part.x+m.up.xyz*part.y-m.forward.xyz*part.z;
+        return float4(airbusShadowProject(delta,shadow),1.f);
+    }
+    #define TAILFIN_AIRBUS_SHADOW_ARGS ,constant AirbusShadowInputs &airbusShadow [[buffer(3)]],depth2d<float> airbusShadowMap [[texture(7)]]
+    #else
+    #define TAILFIN_AIRBUS_SHADOW_ARGS
+    #endif
     struct ModelSurface { float4 position [[position]]; float3 normal; float4 color; float2 uv; float localY; float3 viewRay; float3 part,partNormal; float4 cockpitLocal; float3 cockpitNormal; float4 cockpitTangent; };
     vertex ModelSurface aircraftVertex(uint id [[vertex_id]], constant Pose &p [[buffer(0)]],
                              device const ModelVertex *vertices [[buffer(1)]],
                              constant ModelPose &m [[buffer(2)]],constant NodePose &node [[buffer(3)]]) {
         const ModelVertex v=vertices[id];
-        const float3 part=node.t.w==0.0f ? v.position :
-            node.x.xyz*v.position.x+node.y.xyz*v.position.y+node.z.xyz*v.position.z+node.t.xyz;
+        const float3 part=aircraftPart(v,node);
         const float3 n=node.t.w==0.0f ? v.normal :
             node.nx.xyz*v.normal.x+node.ny.xyz*v.normal.y+node.nz.xyz*v.normal.z;
         float3 world=m.origin.xyz + m.right.xyz*part.x + m.up.xyz*part.y - m.forward.xyz*part.z;
@@ -2021,7 +2035,7 @@ private enum Scene {
                                     texture2d<float> glow [[texture(1)]],sampler glowSampler [[sampler(1)]],
                                     texture2d<float> normalMap [[texture(2)]],sampler normalSampler [[sampler(2)]],
                                     texture2d<float> armMap [[texture(3)]],sampler armSampler [[sampler(3)]],
-                                    texture2d<float> aoMap [[texture(4)]],sampler aoSampler [[sampler(4)]] TAILFIN_AIRCRAFT_ENV) {
+                                    texture2d<float> aoMap [[texture(4)]],sampler aoSampler [[sampler(4)]] TAILFIN_AIRCRAFT_ENV TAILFIN_AIRBUS_SHADOW_ARGS) {
         if(optics.controls.w>1.5f) {
             const float3 face=(optics.controls.w>2.5f ? float3(.002125f,.003347f,.004391f) : float3(.002428f,.003347f,.005605f))*0.3f;
             return half4(half3(face+glow.sample(glowSampler,s.uv).rgb*optics.emission.w),1);
@@ -2209,7 +2223,12 @@ private enum Scene {
             constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
             fab=aircraftDFG.sample(linear,float2(baseRough,clamp(dot(n,v),0.f,1.f)),level(0.f)).rg;
             #endif
-            float3 outgoing=airbusExtDirect(n,v,l,optics.coatLight.xyz,color.rgb,baseRough,metal,fab.x+fab.y)
+            float visibility=1.f;
+            #ifdef TAILFIN_AIRBUS_SELF_SHADOW
+            visibility=airbusShadowReceive(s.position.xy,s.viewRay+(p.eye.xyz-airbusShadow.anchor.xyz),n,airbusShadow,airbusShadowMap);
+            #endif
+            const float3 key=optics.coatLight.xyz*visibility;
+            float3 outgoing=airbusExtDirect(n,v,l,key,color.rgb,baseRough,metal,fab.x+fab.y)
                            +airbusExtHemi(n,optics.deckCool.xyz,optics.deckWarm.xyz,color.rgb,metal,ao,fab);
             #ifdef TAILFIN_AIRCRAFT_IBL
             if(optics.env.x>.5f) {
@@ -2218,7 +2237,7 @@ private enum Scene {
             #endif
             if(optics.coat.x>0.f) {
                 const float coatRough=airbusCoatRoughness(optics.coat.y,dx,dy);
-                float3 coat=airbusExtGGX(geometric,v,l,coatRough,float3(.04f))*optics.coatLight.xyz;
+                float3 coat=airbusExtGGX(geometric,v,l,coatRough,float3(.04f))*key;
                 #ifdef TAILFIN_AIRCRAFT_IBL
                 if(optics.env.x>.5f) {
                     coat+=airbusCoatSky(geometric,v,coatRough,optics.env.y,aircraftEnv,aircraftDFG)*ao;
@@ -2872,6 +2891,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let controlRigEnabled,materialOptics,airbusExteriorOptics:Bool
     private struct OpticalMaterial {var emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection,trim,deckCoat,deckCool,deckWarm:SIMD4<Float>}
     private var aircraftEnvironment:AircraftEnvironmentMetal.Live?
+    private var airbusSelfShadow:AirbusSelfShadowMetal?
     private var aircraftMoisture:CloudMoisture?,aircraftLocalCloud=AircraftEnvironment.LocalCloud()
     private var controlsRig=AirframeControls()
     private var rigStatus=""
@@ -3029,7 +3049,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var framedCloudPhase:CloudLaunchPhase?
     private var framedDrawable:FramedCapture.Drawable?
     private var framedProgress="waiting for a drawable"
-    private let outputTransform:FlightDisplayTransform
+    private let outputTransform:FlightDisplayTransform,sourceBloom:Bool
     private var paintedAirliner:LocalAirlinerPaint.Evidence?
     fileprivate func beginFramedCapture(classifiedWater:Bool,horizonSegments:Int=0,phase:CloudLaunchPhase?=nil,
                                         drawable:FramedCapture.Drawable?=nil) throws {
@@ -3075,9 +3095,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
-         outputTransform:FlightDisplayTransform = .nativeLinear,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false) throws {
-        self.outputTransform=outputTransform
+         outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false) throws {
+        self.outputTransform=outputTransform;self.sourceBloom=sourceBloom
         paintedAirliner=airlinerPaint?.evidence
         self.rollingAtlasSource=rollingAtlasSource;self.rollingPackedDEM=rollingPackedDEM
         directedAncillary=startingAncillary
@@ -3161,7 +3181,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let scene=try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics),options:nil)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics),options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
                 ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows,photoFacades:photoFacades):nil
             return (scene,buildings)
@@ -3185,6 +3205,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } else {
             let staged=try makeScene(false,false)
             lib=staged.0;vectorBuildingPipelines=staged.1
+        }
+        if airbusSelfShadowOptics {
+            guard airbusExteriorOptics else {throw AirframeMesh.Issue.geometry}
+            airbusSelfShadow=try AirbusSelfShadowMetal(device:gpu,library:lib)
         }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"terrain")
@@ -3313,7 +3337,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
                 if decalPipeline != nil {hdrDecalPipeline=try makeDecalPipeline(.rgba16Float)}
                 hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat,lightning:stormVisual,glass:exteriorRain,
-                                           outputTransform:outputTransform)
+                                           outputTransform:outputTransform,sourceBloom:sourceBloom)
                 hdrPolicy=LiveHDRPolicy(requested:true,available:true)
                 hdrStatus="\nExperimental HDR"
             } catch {
@@ -4658,15 +4682,22 @@ private final class FlightView: MTKView, MTKViewDelegate {
             materialEffects=controlsRig.step(u,allowFlashes:!reducedFlashes)
             animated=animatedAircraft.controlledPose(profile:profile,input:u,state:controlsRig)
         } else {animated=airframeClip.flatMap {animatedAircraft?.pose(clip:$0,seconds:elapsed)}}
+        let yaw=Float(flight.yaw),pitch=Float(flight.pitch),bank=Float(flight.bank)
+        let f=SIMD3<Float>(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
+        let r=SIMD3<Float>(cos(yaw),0,-sin(yaw)),u=simd_cross(r,f)
+        let rolledRight=r*cos(bank)-u*sin(bank),rolledUp=u*cos(bank)+r*sin(bank)
+        var model=AircraftPose(origin:SIMD4(body,0),forward:SIMD4(f,0),
+            right:SIMD4(rolledRight,0),up:SIMD4(rolledUp,0))
         var encodedDraws=0,encodedOceanSegments=0,encodedAirbus=0,encodedAirbusCoats=0
         var encodedSurface:SurfaceStream.Snapshot?
+        var shadowProof:FlightCapture.Shadow?
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil) throws {
             // Reset on every invocation: an abandoned HDR encoder may already
             // have emitted geometry before the legacy retry uses a new buffer.
             encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
-            encodedSurface=nil
+            encodedSurface=nil;shadowProof=nil
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterCount:Int
             if let capture=directedAncillary {
@@ -4680,6 +4711,31 @@ private final class FlightView: MTKView, MTKViewDelegate {
                projection.active {
                 let params=CityShadowMetal.Params(projection)
                 if cityShadow.encode(command:buffer,positions:caster,count:casterCount,params:params) {shadow=params}
+            }
+            var aircraftShadow=AirbusSelfShadowMetal.Inputs.disabled
+            if let airbusSelfShadow,let aircraftBuffer,let exteriorLighting,
+               let animated, animated.count==aircraftDraws.count,
+               let sunShadow=AirbusSelfShadow(position:flight.position,light:exteriorLighting.keyDirection) {
+                let bodyDraws=aircraftDraws.enumerated().filter {$0.element.airbusGroup==1}
+                // The original stock exterior is all opaque. Decline unsupported alpha casters as a group.
+                if aircraftDraws.contains(where:{$0.airbusGroup==2}),!bodyDraws.isEmpty,
+                   bodyDraws.allSatisfy({!$0.element.decal && !$0.element.airbusBlend && !$0.element.optics.canopy && $0.element.options.y<0}) {
+                    aircraftShadow=AirbusSelfShadowMetal.Inputs(sunShadow)
+                    try airbusSelfShadow.encode(buffer) { caster in
+                        caster.setVertexBytes(&aircraftShadow,length:MemoryLayout<AirbusSelfShadowMetal.Inputs>.stride,index:0)
+                        caster.setVertexBuffer(aircraftBuffer,offset:0,index:1)
+                        caster.setVertexBytes(&model,length:MemoryLayout<AircraftPose>.stride,index:2)
+                        for (i,surface) in bodyDraws {
+                            // Three r187 non-VSM shadows cast the back faces of one-sided materials.
+                            caster.setCullMode(surface.airbusSpecial.doubleSided ? .none:.front)
+                            var node=NodePose(animated[i])
+                            caster.setVertexBytes(&node,length:MemoryLayout<NodePose>.stride,index:3)
+                            caster.drawPrimitives(type:.triangle,vertexStart:surface.start,vertexCount:surface.count)
+                        }
+                    }
+                    shadowProof=FlightCapture.Shadow(mapWidth:airbusSelfShadow.map.width,mapHeight:airbusSelfShadow.map.height,
+                        casterDraws:bodyDraws.count,twoSidedCasterDraws:bodyDraws.filter {$0.element.airbusSpecial.doubleSided}.count)
+                }
             }
             guard let encoder=buffer.makeRenderCommandEncoder(descriptor:target) else {throw CloudRenderGraph.Issue.encoder}
             if cloudSurfaceShadows {
@@ -4862,13 +4918,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:directedAncillary?.count ?? surface.snapshot.buildings.count)
             }
             if visible.aircraft,(!cockpit || materialOptics), let aircraftBuffer, let aircraftPipeline=modelPipeline {
-                let yaw=Float(flight.yaw), pitch=Float(flight.pitch), bank=Float(flight.bank)
-                let f=SIMD3<Float>(-sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
-                let r=SIMD3<Float>(cos(yaw),0,-sin(yaw)), u=simd_cross(r,f)
-                let rolledRight=r*cos(bank)-u*sin(bank),rolledUp=u*cos(bank)+r*sin(bank)
-                var model=AircraftPose(origin:SIMD4(body,0),forward:SIMD4(f,0),
-                    right:SIMD4(rolledRight,0),up:SIMD4(rolledUp,0))
                 encoder.setRenderPipelineState(aircraftPipeline)
+                if let airbusSelfShadow {
+                    encoder.setFragmentBytes(&aircraftShadow,length:MemoryLayout<AirbusSelfShadowMetal.Inputs>.stride,index:3)
+                    encoder.setFragmentTexture(airbusSelfShadow.map,index:7)
+                }
                 if let aircraftEnvironment {
                     encoder.setFragmentTexture(committedAircraftCube ?? aircraftEnvironment.fallback,index:5)
                     encoder.setFragmentTexture(aircraftEnvironment.dfg,index:6)
@@ -5048,6 +5102,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var renderedClouds=false
         var outputTransfer:FlightCapture.Output?
         var rasterProof:FlightCapture.Raster?
+        var bloomMipSizes:[[Int]]?
         if let hdr,let hdrScenePSO,let hdrSkyPSO,case .experimental(let ticket)=hdrPolicy.begin() {
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
@@ -5114,6 +5169,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let exposure=work.displayExposure,let displayLocalCloud {
                     outputTransfer=FlightCapture.Output(exposure:exposure,settledCameraDensity:displayLocalCloud)
                 }
+                if let sizes=work.bloomMipSizes {
+                    bloomMipSizes=sizes.map {[$0.x,$0.y]}
+                }
                 renderedClouds=work.renderedClouds
                 presentedLight=work.presentedLight;useLegacy=false
                 command.addCompletedHandler { [weak self] result in
@@ -5163,6 +5221,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                   encodedOceanSegments==framedHorizonSegments,
                   (outputTransform != .originalBrowser || outputTransfer != nil),
                   (framedDrawable == nil || rasterProof != nil),
+                  (!sourceBloom || bloomMipSizes?.count == 5),
+                  (airbusSelfShadow == nil || shadowProof != nil),
                   (!airbusExteriorOptics || (encodedAirbus>0 && committedAircraftCube != nil)),
                   framedCloudPhase.map({$0.wind==weatherTravel && $0.hero==weatherHero && !useLegacy && renderedClouds}) ?? true else {
                 abortCapture("Incomplete aircraft, rig or surface on shutter frame.")
@@ -5193,7 +5253,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     outputTransfer:useLegacy ? nil:outputTransfer,
                     airbusExterior:!useLegacy && encodedAirbus>0 ?
                         .init(shadedDraws:encodedAirbus,clearcoatedDraws:encodedAirbusCoats,environmentReady:committedAircraftCube != nil):nil,
-                    raster:useLegacy ? nil:rasterProof,eye:eye,forward:forward,up:up,fov:Double(fov))
+                    raster:useLegacy ? nil:rasterProof,bloomMipSizes:useLegacy ? nil:bloomMipSizes,
+                    airbusSelfShadow:useLegacy ? nil:shadowProof,eye:eye,forward:forward,up:up,fov:Double(fov))
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
@@ -5314,7 +5375,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var landmarkInput:String?,landmark:LocalLandmarkFlyby?
-            var renderingRequested:Bool?,controlRig=false,materialOptics=false,airbusExteriorOptics=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,exteriorRain=false,wingSpill=false,reducedFlashes:Bool?
+            var renderingRequested:Bool?,controlRig=false,materialOptics=false,airbusExteriorOptics=false,airbusSelfShadowOptics=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,exteriorRain=false,wingSpill=false,reducedFlashes:Bool?
             var tropicalOverride:Double?,harborFile:URL?
             var courseConfiguration:TimedCourse.Configuration?,handlingURL:URL?
             var enableAudio=false,internetRadio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
@@ -5458,6 +5519,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     materialOptics=true
                 case "--airbus-exterior-optics" where !airbusExteriorOptics && args[i+1]=="experimental":
                     airbusExteriorOptics=true
+                case "--airbus-self-shadow" where !airbusSelfShadowOptics && args[i+1]=="experimental":
+                    airbusSelfShadowOptics=true
                 case "--airframe-rig" where !controlRig && args[i+1]=="enabled":
                     controlRig=true
                 case "--airframe-clip" where airframeClip == nil:
@@ -5684,6 +5747,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if airbusPlate != nil && (!materialOptics || profile != .heavy || aircraft==nil || hangarURL != nil) {
                 throw NSError(domain:"--a350-plate requires an experimental A350 with an explicit local airframe and no Hangar switching.",code:3)
             }
+            if airbusSelfShadowOptics && !airbusExteriorOptics {throw AirframeMesh.Issue.geometry}
             if airbusExteriorOptics {
                 guard materialOptics,controlRig,let aircraft,
                       (profile == .heavy ? aircraft.admitsSwitch(to:.heavy,optics:true):hangarURL != nil) else {
@@ -5750,7 +5814,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics)
             view.proceduralPole=polar
             view.mapzenDiskCache=streamInput?.diskCache
             if mapzenRebase {try view.enableMapzenRebase()}
@@ -5816,7 +5880,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:input.model,profile:input.frame.airframe,
             useOriginalClouds:true,album:album,openingFlyby:start,experimentalHDR:true,controlRig:true,
             worldInitial:input.pair,localOcean:input.ocean,distantOcean:input.horizonSegments>0,materialOptics:true,
-            outputTransform:input.outputTransform,airlinerPaint:input.paint,airbusExteriorOptics:input.airbusExterior)
+            outputTransform:input.outputTransform,sourceBloom:input.sourceBloom,airlinerPaint:input.paint,
+            airbusExteriorOptics:input.airbusExterior,airbusSelfShadowOptics:input.airbusSelfShadow)
         let win=NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),styleMask:[.titled],backing:.buffered,defer:false)
         win.title="Tailfin Metal · Framed flight"
         win.ignoresMouseEvents=true

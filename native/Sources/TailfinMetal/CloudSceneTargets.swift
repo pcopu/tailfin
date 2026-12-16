@@ -51,12 +51,16 @@ import TailfinCore
             }
             fragment float4 tailfinPresentOriginalColor(TailfinPresentVertex v [[stage_in]],
                                                         texture2d<half,access::sample> image [[texture(0)]],
+                                                        texture2d<float,access::sample> bloom [[texture(1)]],
                                                         constant uint &scaled [[buffer(0)]],
-                                                        constant float &exposure [[buffer(1)]]) {
+                                                        constant float &exposure [[buffer(1)]],
+                                                        constant uint &hasBloom [[buffer(2)]]) {
                 constexpr sampler samplePixels(coord::normalized,address::clamp_to_edge,filter::nearest);
                 constexpr sampler interpolate(coord::normalized,address::clamp_to_edge,filter::linear);
                 const float3 linear=float3((scaled != 0 ? image.sample(interpolate,v.uv) : image.sample(samplePixels,v.uv)).rgb);
-                return float4(tailfinOriginalDisplay(linear,exposure),1);
+                float3 combined=linear;
+                if (hasBloom != 0) combined+=bloom.sample(interpolate,v.uv,level(0.0f)).rgb;
+                return float4(tailfinOriginalDisplay(combined,exposure),1);
             }
             """
         let lib=try gpu.makeLibrary(source:shader,options:nil)
@@ -85,11 +89,11 @@ import TailfinCore
         return a
     }
     func encodeDisplay(command:MTLCommandBuffer,image:MTLTexture,drawable:MTLTexture,
-                       sourceExposure:Double?)throws {
+                       sourceExposure:Double?,bloom:MTLTexture?=nil)throws {
         guard image !== drawable else {throw Issue.texture}
         if transform == .originalBrowser {
             guard let sourceExposure,(1...3).contains(sourceExposure) else {throw Issue.pipeline}
-        }
+        } else if bloom != nil {throw Issue.pipeline}
         let pass=MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture=drawable;pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
@@ -101,6 +105,9 @@ import TailfinCore
         if let sourceExposure,transform == .originalBrowser {
             var exposure=Float(sourceExposure)
             e.setFragmentBytes(&exposure,length:MemoryLayout<Float>.stride,index:1)
+            var hasBloom:UInt32=bloom == nil ? 0 : 1
+            e.setFragmentBytes(&hasBloom,length:MemoryLayout<UInt32>.stride,index:2)
+            e.setFragmentTexture(bloom ?? image,index:1)
         }
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
         e.endEncoding()

@@ -9,6 +9,7 @@ import TailfinCore
     private let depth:SceneDistanceEncoder,clouds:CloudRenderGraph
     private let discharge:LightningMetal?
     private let windshield:WindshieldMetal?
+    private let bloom:FlightBloomEncoder?
     private let base,weather,rank,detail:MTLTexture
     private var history=CloudHistory()
     private var previousWind:SIMD2<Double>?
@@ -17,6 +18,7 @@ import TailfinCore
     struct Work {
         let presentedLight:Double
         let displayExposure:Double?
+        let bloomMipSizes:[SIMD2<Int>]?
         var renderedClouds:Bool {rawSerial != nil}
         fileprivate let rawSerial:UInt64?
         fileprivate let cacheSerial:UInt64?
@@ -25,8 +27,10 @@ import TailfinCore
     var canEncode:Bool { !clouds.isEncoding && !caches.isEncoding }
 
     init(gpu:MTLDevice,drawableFormat:MTLPixelFormat,lightning:Bool=false,glass:Bool=false,
-         outputTransform:FlightDisplayTransform = .nativeLinear)throws {
+         outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false)throws {
+        guard !sourceBloom || outputTransform == .originalBrowser else {throw Issue.texture}
         targets=try CloudSceneTargets(gpu:gpu,drawableFormat:drawableFormat,transform:outputTransform)
+        bloom=sourceBloom ? try FlightBloomEncoder(gpu:gpu) : nil
         caches=try CloudNativeCaches(gpu:gpu)
         depth=try SceneDistanceEncoder(gpu:gpu)
         clouds=try CloudRenderGraph(gpu:gpu)
@@ -85,9 +89,20 @@ import TailfinCore
         let wet=glass.flatMap {$0.strength>0.01 && $0.wetness>0.005 && windshield != nil ? $0 : nil}
         let wantsSurfaceShadow=cloudSurfaceShadow && Daylight.direction(for:solar).y>0
         let sceneNeedsCurrentCaches=waterReflection || wantsSurfaceShadow
-        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive,waterReflection:waterReflection,cloudSurfaceShadow:wantsSurfaceShadow,windshield:wet != nil)
+        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive,waterReflection:waterReflection,cloudSurfaceShadow:wantsSurfaceShadow,windshield:wet != nil,bloom:bloom != nil)
         func note(_ stage:LiveHDRPolicy.Stage)throws {
             guard order.append(stage) else {throw CloudRenderGraph.Issue.layout}
+        }
+        func present(_ image:MTLTexture)throws->[SIMD2<Int>]? {
+            let glow:FlightBloomEncoder.Encoded?
+            if let bloom {
+                try note(.bloom)
+                glow=try bloom.encode(command:command,image:image,drawable:drawable)
+            } else {glow=nil}
+            try note(.display)
+            guard order.complete else {throw CloudRenderGraph.Issue.layout}
+            try targets.encodeDisplay(command:command,image:image,drawable:drawable,sourceExposure:displayExposure,bloom:glow?.image)
+            return glow?.mipSizes
         }
         let light=env.palette
         let sky=MTLClearColor(red:light.horizon.x,green:light.horizon.y,blue:light.horizon.z,alpha:1)
@@ -113,10 +128,8 @@ import TailfinCore
                 image=try windshield.encode(command,image:image,scene:buffer.scene,distance:buffer.distance,resolved:nil,
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
-            try note(.display)
-            guard order.complete else {throw CloudRenderGraph.Issue.layout}
-            try targets.encodeDisplay(command:command,image:image,drawable:drawable,sourceExposure:displayExposure)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,rawSerial:nil,cacheSerial:nil)
+            let bloomMips=try present(image)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,rawSerial:nil,cacheSerial:nil)
         }
         let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
@@ -158,10 +171,8 @@ import TailfinCore
                 image=try windshield.encode(command,image:image,scene:buffer.scene,distance:buffer.distance,resolved:resolved,
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
-            try note(.display)
-            guard order.complete else {throw CloudRenderGraph.Issue.layout}
-            try targets.encodeDisplay(command:command,image:image,drawable:drawable,sourceExposure:displayExposure)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,rawSerial:graphTicket,cacheSerial:baked.ticket)
+            let bloomMips=try present(image)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,rawSerial:graphTicket,cacheSerial:baked.ticket)
         } catch {
             if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
             if let graphTicket {clouds.abandon(serial:graphTicket)}

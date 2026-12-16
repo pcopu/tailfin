@@ -4,21 +4,22 @@
 public struct LiveHDRPolicy:Sendable {
     public enum Choice:Sendable,Equatable {case legacy,hold,experimental(UInt64)}
     public enum Stage:String,Sendable {
-        case scene,bake,depth,raw,resolve,composite,lightning,windshield,display
+        case scene,bake,depth,raw,resolve,composite,lightning,windshield,bloom,display
     }
-    public static func stages(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,windshield:Bool=false)->[Stage] {
+    public static func stages(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,windshield:Bool=false,bloom:Bool=false)->[Stage] {
         var result:[Stage]
         if cloudy {result=(waterReflection || cloudSurfaceShadow ? [.bake,.scene] : [.scene,.bake])+[.depth,.raw,.resolve,.composite]}
         else {result=(lightning || windshield) ? [.scene,.depth] : [.scene]}
         if lightning {result.append(.lightning)}
         if windshield {result.append(.windshield)}
+        if bloom {result.append(.bloom)}
         result.append(.display)
         return result
     }
     public struct PassCursor:Sendable {
         private let required:[Stage]
         private var next=0
-        public init(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,windshield:Bool=false) {required=LiveHDRPolicy.stages(cloudy:cloudy,lightning:lightning,waterReflection:waterReflection,cloudSurfaceShadow:cloudSurfaceShadow,windshield:windshield)}
+        public init(cloudy:Bool,lightning:Bool=false,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,windshield:Bool=false,bloom:Bool=false) {required=LiveHDRPolicy.stages(cloudy:cloudy,lightning:lightning,waterReflection:waterReflection,cloudSurfaceShadow:cloudSurfaceShadow,windshield:windshield,bloom:bloom)}
         public var complete:Bool {next==required.count}
         @discardableResult public mutating func append(_ stage:Stage)->Bool {
             guard !complete,required[next]==stage else {return false}

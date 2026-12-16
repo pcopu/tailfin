@@ -16,6 +16,8 @@ struct FlightCapture: Sendable {
     let outputTransfer:Output?
     let airbusExterior:Exterior?
     let raster:Raster?
+    let bloomMipSizes:[[Int]]?
+    let airbusSelfShadow:Shadow?
     let eye, forward, up: SIMD3<Float>
     let fov: Double
 
@@ -34,6 +36,11 @@ struct FlightCapture: Sendable {
     struct Raster:Encodable,Sendable {
         let drawableWidth,drawableHeight,sceneWidth,sceneHeight,depthWidth,depthHeight:Int
         let quality,metalDevice:String
+    }
+
+    struct Shadow:Encodable,Sendable {
+        let scope="a350-exterior-self"
+        let mapWidth,mapHeight,casterDraws,twoSidedCasterDraws:Int
     }
 
     struct Surface: Encodable, Sendable {
@@ -78,6 +85,8 @@ struct FlightCapture: Sendable {
             let outputTransfer:Output?
             let airbusExterior:Exterior?
             let raster:Raster?
+            let bloomMipSizes:[[Int]]?
+            let airbusSelfShadow:Shadow?
             let surface: Surface?
             let eye, forward, up: SIMD3<Float>
             let fov: Double
@@ -94,7 +103,7 @@ struct FlightCapture: Sendable {
             paint: model == nil || cockpit ? nil : paint,
             rig: model != nil && rig, optics: model != nil && optics,
             pairedSurface: snapshot != nil, blending: blending, cockpit: cockpit,
-            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,outputTransfer:outputTransfer,airbusExterior:airbusExterior,raster:raster,surface: snapshot.map(Surface.init),
+            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,outputTransfer:outputTransfer,airbusExterior:airbusExterior,raster:raster,bloomMipSizes:bloomMipSizes,airbusSelfShadow:airbusSelfShadow,surface: snapshot.map(Surface.init),
             eye: eye, forward: forward, up: up, fov: fov, frame: photo.frame)
         return try JSONEncoder().encode(record)
     }
