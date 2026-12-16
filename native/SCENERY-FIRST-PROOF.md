@@ -582,3 +582,29 @@ the actual live arithmetic with the source previously verified on the
 fixed grid and independently evaluates its elevated transition weight.
 `node native/scripts/check-paired-land-light.mjs` still checks the original
 direct/ambient/material transport. Moving pixels need physical validation.
+
+### Bounded dry albedo at the six-tile weld
+
+The held fine imagery and coarse outer imagery do not quite agree at
+the shared geometry edge. The inlet camera has 990 tested in-frustum
+border sites with measured dry source support and elevation at least
+38 m. The input linear-RGB difference has p95 about 0.033 and peaks at
+0.152. These are perimeter source samples, not visible GPU pixels, and
+do not measure geometry-normal or wet/water discontinuities.
+
+For an independent same-binary inlet treatment add
+`--terrain-outer-seam measured-albedo` alongside `--terrain-outer "$OUTER"`.
+It samples the admitted fine RGB exactly at the already welded edge and
+fades into the existing outer RGB over at most 512 m of existing mapped
+transition, only on elevated known dry land. Both ends of the smooth
+weight are continuous. Neither the fine interior, geometry, water and
+unknown classification, footprint, cloud path, nor more distant exterior
+photos change. Separate source/color continuity is not proof that the
+actual lit seam is invisible. This opt-in is deliberately incompatible
+with the sharper outer-photo arm and unrelated factors. Actual results
+include a dedicated `terrainOuterSeam` witness; this is not stock-provider
+or original pixel parity.
+
+`python native/scripts/check-outer-weld.py "$APP" "$PLAN" "$WORLD" "$OUTER" "$TFPAIR1"`
+checks the real held color difference, explicit input gate and emitted
+fade curve before a separately scheduled Apple test.

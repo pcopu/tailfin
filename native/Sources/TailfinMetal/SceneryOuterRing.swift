@@ -152,6 +152,23 @@ struct SceneryOuterRing:Sendable {
     }
 }
 
+enum SceneryOuterSeam {
+    struct Evidence:Encodable,Sendable {
+        let transform="measured-albedo"
+        let scope="known-elevated-dry-outer-weld-only"
+        let widthMetres=512
+        let fineRGBASHA256=FramedMotion.rgbaDigest
+        let exteriorManifestSHA256=SceneryOuterRing.pin
+        let geometryOrCoverageChanged=false
+    }
+    static let shader="""
+    #define TAILFIN_OUTER_DRY_SEAM 1
+    float measuredOuterSeamWeight(float edgeDistance) {
+        return 1.f-smoothstep(0.f,512.f,edgeDistance);
+    }
+    """
+}
+
 #if os(macOS)
 import Metal
 
@@ -188,7 +205,7 @@ struct SceneryOuterMetal {
         photoEvidence=detail?.evidence
     }
 
-    func encode(_ enc:MTLRenderCommandEncoder,_ pipe:MTLRenderPipelineState) {
+    func encode(_ enc:MTLRenderCommandEncoder,_ pipe:MTLRenderPipelineState,fineSeam:MTLTexture?=nil) {
         var footprint=origin
         enc.setRenderPipelineState(pipe)
         enc.setVertexBuffer(vertices,offset:0,index:1)
@@ -197,12 +214,14 @@ struct SceneryOuterMetal {
         enc.setFragmentTexture(water,index:29)
         enc.setFragmentTexture(unknown,index:30)
         if let photo {enc.setFragmentTexture(photo,index:31)}
+        if let fineSeam {enc.setFragmentTexture(fineSeam,index:5)}
         enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
     }
 
     /// Appended to the admitted local-ocean HDR library, after shared Pose and optics.
-    static func source(photo:Bool)->String {
-        (photo ? "#define TAILFIN_OUTER_HIGH_PHOTO 1\n":"")+shader
+    static func source(photo:Bool,seam:Bool=false)->String {
+        [photo ? "#define TAILFIN_OUTER_HIGH_PHOTO 1":"",seam ? SceneryOuterSeam.shader:"",
+         shader].joined(separator:"\n")
     }
     private static let shader="""
     struct OuterSceneVertex {
@@ -234,6 +253,9 @@ struct SceneryOuterMetal {
         #ifdef TAILFIN_OUTER_HIGH_PHOTO
         ,texture2d<float> detailedPhoto [[texture(31)]]
         #endif
+        #ifdef TAILFIN_OUTER_DRY_SEAM
+        ,texture2d<float> fineColor [[texture(5)]]
+        #endif
         TERRAIN_AERIAL_ARGS) {
         if(dot(s.world-p.eye.xyz,p.forward.xyz)>TAILFIN_SCENERY_FAR) discard_fragment();
         constexpr sampler local(coord::normalized,address::clamp_to_edge,filter::linear);
@@ -257,6 +279,18 @@ struct SceneryOuterMetal {
             // Keep the exact older optical inputs wherever any positively
             // classified water is present, including partially wet banks.
             if(observedWater==0.f) land=detailRGB;
+            #endif
+            #ifdef TAILFIN_OUTER_DRY_SEAM
+            // Match only the photo at the already welded edge, never extend
+            // fine geometry/coverage or substitute an inferred shore.
+            if(s.cellTag==1u && observedWater==0.f && s.coastal.x>=38.f) {
+                const float2 closest=clamp(s.world.xz,p.grid.xy,p.grid.xy+p.grid.z*(p.grid.w-1.f));
+                const float2 separation=abs(s.world.xz-closest);
+                const float distance=max(separation.x,separation.y);
+                const float2 fineUV=((closest-p.grid.xy)/p.grid.z+.5f)/p.grid.w;
+                const float4 exact=fineColor.sample(local,fineUV,level(0.f));
+                if(exact.a>=.9999f) land=mix(land,exact.rgb,measuredOuterSeamWeight(distance));
+            }
             #endif
             resolved=land*(.38f+.62f*max(0.f,dot(normal,p.sun.xyz)*p.sun.w));
             if (wet>.001f) {

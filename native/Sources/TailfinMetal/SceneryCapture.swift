@@ -25,7 +25,7 @@ struct SceneryCapture:Sendable {
     let outerPhoto:SceneryOuterPhoto?
     let fineTerrain:SceneryFineTerrain?
     let shoreRaster:PairedShoreRaster?
-    let haze,wetSun,normals,landLighting,daylightSky,shoreSurvey:Bool
+    let haze,wetSun,normals,landLighting,daylightSky,shoreSurvey,outerSeam:Bool
 
     struct Camera:Decodable,Encodable,Sendable {
         let eye,forward,up,right:[Double]
@@ -93,17 +93,21 @@ struct SceneryCapture:Sendable {
             guard options[args[i]]==nil,!args[i+1].isEmpty else {throw error}
             options[args[i]]=args[i+1]
         }
-        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-outer-photo","--terrain-aerial","--wet-terrain-sun","--terrain-normals","--terrain-land-light","--source-daylight-sky","--terrain-fine-geometry","--terrain-shore-mask","--shore-survey-trust"]),
+        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-outer-photo","--terrain-aerial","--wet-terrain-sun","--terrain-normals","--terrain-land-light","--source-daylight-sky","--terrain-fine-geometry","--terrain-shore-mask","--shore-survey-trust","--terrain-outer-seam"]),
               options["--terrain-aerial"].map({$0=="original-browser"}) ?? true,
               options["--wet-terrain-sun"].map({$0=="original-browser"}) ?? true,
               options["--terrain-normals"].map({$0=="original-browser"}) ?? true,
               options["--terrain-land-light"].map({$0=="original-browser"}) ?? true,
               options["--source-daylight-sky"].map({$0=="original-browser"}) ?? true,
               options["--terrain-fine-geometry"].map({$0=="local-z11"}) ?? true,
-              options["--shore-survey-trust"].map({$0=="original-browser"}) ?? true else {throw error}
+              options["--shore-survey-trust"].map({$0=="original-browser"}) ?? true,
+              options["--terrain-outer-seam"].map({$0=="measured-albedo"}) ?? true else {throw error}
         guard options["--terrain-outer-photo"]==nil || (args[1]=="inlet-shore" &&
                 Set(options.keys)==["--terrain-outer","--terrain-outer-photo"])
         else {throw FramedCapture.Issue("Improved exterior photography requires the exact sealed inlet-shore outer ring alone.")}
+        let outerSeam=options["--terrain-outer-seam"] != nil
+        guard !outerSeam || (args[1]=="inlet-shore" && Set(options.keys)==["--terrain-outer","--terrain-outer-seam"])
+        else {throw FramedCapture.Issue("Measured outer seam requires only the exact held inlet ring.") }
         let fineGeometry=options["--terrain-fine-geometry"] != nil
         let shoreSurvey=options["--shore-survey-trust"] != nil
         let onlyShore:Set<String>=["--terrain-shore-mask","--shore-survey-trust"]
@@ -197,7 +201,7 @@ struct SceneryCapture:Sendable {
         guard !normals || PairedTerrainNormalMetal.admits(detailed.surface) else {throw error}
         return Self(shot:shot,planSHA256:LocalDigest.sha256(bytes),pair:detailed.surface,start:start,
                     cloudPhase:phase,skyEnvelope:skyEnvelope,output:output,photo:photo,outer:outer,outerPhoto:outerPhoto,fineTerrain:fineTerrain,shoreRaster:shoreRaster,haze:options["--terrain-aerial"] != nil,
-                    wetSun:options["--wet-terrain-sun"] != nil,normals:normals,landLighting:landLighting,daylightSky:options["--source-daylight-sky"] != nil,shoreSurvey:shoreSurvey)
+                    wetSun:options["--wet-terrain-sun"] != nil,normals:normals,landLighting:landLighting,daylightSky:options["--source-daylight-sky"] != nil,shoreSurvey:shoreSurvey,outerSeam:outerSeam)
     }
 
     struct Report:Encodable {
@@ -216,6 +220,7 @@ struct SceneryCapture:Sendable {
         let photo:PairedPhotoRaster.Evidence?
         let terrainOuter:SceneryOuterRing.Evidence?
         let terrainOuterPhoto:SceneryOuterPhoto.Evidence?
+        let terrainOuterSeam:SceneryOuterSeam.Evidence?
         let skyEnvelope:SkyEnvelope?
         let fineTerrain:SceneryFineTerrain.Evidence?
         let shoreRaster:PairedShoreRaster.Evidence?
@@ -226,7 +231,7 @@ struct SceneryCapture:Sendable {
         Report(planSHA256:planSHA256,shot:shot,weather:start.weather.rawValue,
                sun:[start.sun.x,start.sun.y],cloudPhase:cloudPhase,
                cloudDensityMultiplier:start.weather.style.densityMultiplier,cirrusStrength:start.weather.style.cirrusStrength,
-               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainOuterPhoto:outerPhoto?.evidence,skyEnvelope:skyEnvelope,fineTerrain:fineTerrain?.evidence,shoreRaster:shoreRaster?.evidence,shoreSurvey:shoreSurvey ? .init():nil,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting,sourceDaylightSky:daylightSky)
+               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainOuterPhoto:outerPhoto?.evidence,terrainOuterSeam:outerSeam ? .init():nil,skyEnvelope:skyEnvelope,fineTerrain:fineTerrain?.evidence,shoreRaster:shoreRaster?.evidence,shoreSurvey:shoreSurvey ? .init():nil,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting,sourceDaylightSky:daylightSky)
     }
 
     struct Record:Encodable,Sendable {
@@ -255,6 +260,7 @@ struct SceneryCapture:Sendable {
         let terrainPhotoRaster:PairedPhotoRaster.Evidence?
         let terrainOuter:SceneryOuterRing.Evidence?
         let terrainOuterPhoto:SceneryOuterPhoto.Evidence?
+        let terrainOuterSeam:SceneryOuterSeam.Evidence?
         let terrainAerial:FlightCapture.TerrainAerial?
         let wetTerrainSun:FlightCapture.WetTerrainSun?
         let terrainNormals:PairedTerrainNormalMetal.Evidence?
