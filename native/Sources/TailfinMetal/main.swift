@@ -1976,7 +1976,7 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false,shoreSurvey:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false,shoreSurvey:Bool=false,livePairedNormals:Bool=false)->String {
         let aerial=sourceTerrainAerial ? TerrainAerialMetal.enabled : TerrainAerialMetal.disabled
         let waterSun=(sourceOceanTerrainSun || sourcePairedLand) ? PairedWaterSunMetal.source : PairedWaterSunMetal.disabled
         let waterSwitch=sourcePairedLand && !sourceOceanTerrainSun ? "\n#undef TAILFIN_PAIRED_WATER_TERRAIN_SUN\n":""
@@ -1984,7 +1984,8 @@ private enum Scene {
         let shore=sceneryShore ? PairedShoreRaster.shader+(shoreSurvey ? "\n"+PairedShoreRaster.trustedArithmetic:""):
                                                   PairedShoreRaster.disabled
         let normals:String
-        if sourceTerrainNormals {normals=PairedTerrainNormalMetal.source}
+        if livePairedNormals {normals=PairedTerrainNormalMetal.source+"\n"+LivePairedTerrainNormalMetal.shader}
+        else if sourceTerrainNormals {normals=PairedTerrainNormalMetal.source}
         else if sourcePairedLand {
             normals=PairedTerrainNormalMetal.source+"\n#undef TAILFIN_PAIRED_TERRAIN_NORMALS\n#undef PAIRED_TERRAIN_NORMAL_ARGS\n"+PairedTerrainNormalMetal.disabled
         } else {normals=PairedTerrainNormalMetal.disabled}
@@ -2744,7 +2745,10 @@ private enum Scene {
         #endif
         // Only diffuse land light uses the source macro normal. Preserve
         // geometric slope, water partition/sun, and actual geometry.
-        #ifdef TAILFIN_PAIRED_TERRAIN_NORMALS
+        #if defined(TAILFIN_LIVE_PAIRED_TERRAIN_NORMALS)
+        const float3 landNormal=p.surface.x>.5f && p.ocean.x>.5f && s.coastal.z<.5f ?
+            livePairedMacroNormal(s.world.xz,p.grid,pairedNormalElevations,previousPairedNormalElevations,p.surface.y):normal;
+        #elif defined(TAILFIN_PAIRED_TERRAIN_NORMALS)
         const float3 landNormal=pairedTerrainMacroNormal(s.world.xz,p.grid,pairedNormalElevations);
         #else
         const float3 landNormal=normal;
@@ -2976,6 +2980,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var sceneryFineTerrainPSO:MTLRenderPipelineState?
     private let sceneryDaylightSky:FlightDaylightSkyEncoder?
     private let liveSourceSky:Bool
+    private let livePairedNormals:Bool
     private let sceneryShore:(texture:MTLTexture,evidence:PairedShoreRaster.Evidence)?
     private var cityShadow:CityShadowMetal?
     private var cityReflections=false
@@ -3305,7 +3310,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false) throws {
         guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
               !materialOptics && !controlRig && aircraft==nil && album==nil && worldInitial != nil &&
               worldInput==nil && terrainStream==nil && terrainCascade==nil && !clipmap &&
@@ -3354,6 +3359,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else {throw CloudRenderGraph.Issue.layout}
         self.sourceTerrainAerial=sourceTerrainAerial
         self.liveTerrainAerial=liveTerrainAerial
+        guard !livePairedNormals || (scenery==nil &&
+              LivePairedTerrainNormalMetal.admitsLaunch(hdr:experimentalHDR,originalClouds:useOriginalClouds,
+                  localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,
+                  otherTerrainShader:distantOcean || waterReflections || terrainBiome || terrainCascade != nil ||
+                      clipmap || harborScene != nil || cityReflections || startingAncillary != nil))
+        else {throw CloudRenderGraph.Issue.layout}
+        self.livePairedNormals=livePairedNormals
         self.outputTransform=outputTransform;self.sourceBloom=sourceBloom
         paintedAirliner=airlinerPaint?.evidence
         self.rollingAtlasSource=rollingAtlasSource;self.rollingPackedDEM=rollingPackedDEM
@@ -3438,7 +3450,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let source=Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals)
             let fineShader=sceneryFineTerrain == nil ? "":"\n"+SceneryFineTerrainMetal.source
             let scene=try gpu.makeLibrary(source:source+(sceneryOuter == nil ? "":"\n"+SceneryOuterMetal.source(photo:scenery?.outerPhoto != nil))+fineShader,options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
@@ -5056,7 +5068,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var encodedSurface:SurfaceStream.Snapshot?
         var shadowProof:FlightCapture.Shadow?
         var aerialProof:FlightCapture.TerrainAerial?
-        var admittedAerial=false
+        var admittedAerial=false,admittedLiveNormals=false
         var wetSunProof:FlightCapture.WetTerrainSun?
         var photoRasterProof:PairedPhotoRaster.Evidence?
         var outerProof:SceneryOuterRing.Evidence?
@@ -5073,7 +5085,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             // Reset on every invocation: an abandoned HDR encoder may already
             // have emitted geometry before the legacy retry uses a new buffer.
             encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
-            encodedSurface=nil;shadowProof=nil;aerialProof=nil;admittedAerial=false;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;outerPhotoProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil;shoreRasterProof=nil;shoreSurveyProof=nil
+            encodedSurface=nil;shadowProof=nil;aerialProof=nil;admittedAerial=false;admittedLiveNormals=false;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;outerPhotoProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil;shoreRasterProof=nil;shoreSurveyProof=nil
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterCount:Int
             if let capture=directedAncillary {
@@ -5193,6 +5205,30 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     throw CloudRenderGraph.Issue.layout
                 }
                 encoder.setFragmentTexture(sceneryShore.texture,index:PairedShoreRaster.textureSlot)
+            }
+            if livePairedNormals {
+                let actualHDR=palette != nil && target.colorAttachments[0].texture?.pixelFormat == .rgba16Float
+                let paired=surface.map {$0.heights === samples}==true
+                let aligned:Bool
+                if let a=surface?.snapshot.mesh,let b=oldSurface?.snapshot.mesh {
+                    aligned=a.count==b.count && a.spacing==b.spacing && a.origin==b.origin
+                } else {aligned=false}
+                switch LivePairedTerrainNormalMetal.admission(hdr:actualHDR,paired:paired,
+                    visibleLand:visible.terrain,blending:blend != nil,previousAligned:aligned) {
+                case .inactive:
+                    // The HDR ocean-only draw still declares both resources.
+                    // They are not sampled for a legacy retry or synthetic apron.
+                    if actualHDR {
+                        encoder.setFragmentBuffer(samples,offset:0,index:LivePairedTerrainNormalMetal.currentSlot)
+                        encoder.setFragmentBuffer(samples,offset:0,index:LivePairedTerrainNormalMetal.previousSlot)
+                    }
+                case .refuse:encoder.endEncoding();throw CloudRenderGraph.Issue.layout
+                case .bind:
+                    encoder.setFragmentBuffer(samples,offset:0,index:LivePairedTerrainNormalMetal.currentSlot)
+                    encoder.setFragmentBuffer(blend == nil ? samples:(oldSurface?.heights ?? samples),
+                                              offset:0,index:LivePairedTerrainNormalMetal.previousSlot)
+                    admittedLiveNormals=true
+                }
             }
             if scenery?.normals==true {
                 guard palette != nil,target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
@@ -5920,6 +5956,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let skyStatus=liveSourceSky ? (useLegacy ? "\nOriginal sky inactive on legacy fallback":"\nOriginal sky radiance · native live display"):""
         let aerialStatus=liveTerrainAerial ? (useLegacy ? "\nOriginal terrain haze inactive on legacy fallback" :
             admittedAerial ? "\nOriginal terrain haze · admitted paired surface":""):""
+        let terrainNormalStatus=livePairedNormals ?
+            (useLegacy ? "\nOriginal land normals inactive on legacy fallback" :
+                admittedLiveNormals ? "\nOriginal land normal rule · admitted live pair":""):""
         let displayStatus=liveSourceDisplay ?
             (useLegacy || outputTransfer==nil ? "\nOriginal color inactive · no admitted HDR camera sample" : "\nOriginal HDR color"+(bloomMipSizes==nil ? "":" · bloom")):""
         let cameraWeatherStatus=liveCloudCamera ?
@@ -5930,7 +5969,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } ?? ""
         let geographicStatus=liveGeographicWeather ? (liveCloudCoordinates == nil ?
             "\nGeographic cloud phase inactive · no local chart" : "\nOriginal geographic cloud phase"):""
-        hud.stringValue="\(lead)\(type) · TAS \(display.tas) kt · HDG \(display.heading)° · ALT \(display.altitude.formatted(.number.locale(numeric))) m · V/S \(display.vertical.formatted(.number.locale(numeric))) fpm · \(mode)\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverageNotice)\(photoStatus)\(hdrStatus)\(skyStatus)\(aerialStatus)\(geographicStatus)\(displayStatus)\(turretStatus)\(cameraWeatherStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
+        hud.stringValue="\(lead)\(type) · TAS \(display.tas) kt · HDG \(display.heading)° · ALT \(display.altitude.formatted(.number.locale(numeric))) m · V/S \(display.vertical.formatted(.number.locale(numeric))) fpm · \(mode)\(warning)\n\(weather.rawValue)\(waypoint) · \(Int(d.heightFeet)) ft AGL · ALT SEL \(Int(flight.selectedAltitude)) m\(coverageNotice)\(photoStatus)\(hdrStatus)\(skyStatus)\(aerialStatus)\(terrainNormalStatus)\(geographicStatus)\(displayStatus)\(turretStatus)\(cameraWeatherStatus)\(rigStatus)\(worldStatus)\(courseHUD)"
     }
 }
 
@@ -6000,7 +6039,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var hangarURL:URL?,hangarState:URL?,hangarChoice:LocalHangar.Choice?
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
-            var liveSourceSky=false,liveTerrainAerial=false,liveGeographicWeather=false
+            var liveSourceSky=false,liveTerrainAerial=false,liveGeographicWeather=false,livePairedNormals=false
             var liveSourceDisplay=false,liveSourceBloom=false,liveCloudTurrets=false,liveCloudCamera=false,liveCockpitWisps=false
             var landmarkInput:String?,landmark:LocalLandmarkFlyby?
             var renderingRequested:Bool?,controlRig=false,materialOptics=false,airbusExteriorOptics=false,airbusSelfShadowOptics=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,exteriorRain=false,wingSpill=false,reducedFlashes:Bool?
@@ -6067,6 +6106,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     liveGeographicWeather=true
                 case "--terrain-aerial" where !liveTerrainAerial && args[i+1]=="original-browser":
                     liveTerrainAerial=true
+                case "--terrain-normals" where !livePairedNormals && args[i+1]=="original-browser":
+                    livePairedNormals=true
                 case "--sky-radiance" where !liveSourceSky && args[i+1]=="original-browser":
                     liveSourceSky=true
                 case "--renderer" where renderingRequested == nil:
@@ -6479,9 +6520,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 proceduralHorizon:distantOcean) {
                 throw NSError(domain:"Original terrain haze requires original-cloud HDR and a local paired surface, without a procedural horizon.",code:3)
             }
+            if livePairedNormals && !LivePairedTerrainNormalMetal.admitsLaunch(hdr:renderingRequested==true,
+                originalClouds:originalClouds==true,localPair:worldDirectory != nil &&
+                    worldInput?.acceptsFramingWindow==true && worldInitial != nil,
+                otherTerrainShader:distantOcean || waterReflections || terrainBiome || cascades != nil ||
+                    clipmap || harborScene != nil || cityReflections) {
+                throw NSError(domain:"Original land normals require original-cloud HDR and regular paired local terrain.",code:3)
+            }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,liveGeographicWeather:liveGeographicWeather,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,liveGeographicWeather:liveGeographicWeather,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps,livePairedNormals:livePairedNormals)
             view.proceduralPole=polar
             view.mapzenDiskCache=streamInput?.diskCache
             if mapzenRebase {try view.enableMapzenRebase()}

@@ -484,3 +484,28 @@ grader refuses to score the treatment as parity.
 compares the source rule with the independently executed shader arithmetic,
 then checks the exact built native admission and unsupported combinations.
 Same-binary Apple pixels are not yet available.
+
+### Opt-in live terrain macro normals
+
+During ordinary flight over a caller-supplied local pair,
+`--terrain-normals original-browser` uses the same original local
+macro-normal rule tested in the finite held landscape. Enable it with
+`--renderer experimental-hdr --cloud-field original --world-surface "$WORLD"`.
+It replaces the constant-per-triangle diffuse land normal with normalized
+one-cell raw DEM gradients at the actual fragment, including the original
+vertical floor. It changes neither the triangles nor shoreline/water
+slope, bathymetry, photo, distant apron or other material paths.
+
+During real paired movements the two previously aligned native height
+buffers are sampled at identical world points and blended **before**
+normalization with the same per-frame mesh fraction. The opt-in refuses
+an unmatched previous grid and does not affect native legacy fallback,
+packed/global cascades or stock frozen captures. The HUD reports the
+admitted live rule or legacy inactivity. This is the controlled finite
+rule, not the original's stock global multiscale normal atlas.
+
+Off Apple, `bash native/scripts/check-live-terrain-normals.sh` checks
+runtime admission and `python native/scripts/check-paired-terrain-normal.py --live`
+runs the actual shader arithmetic under an independent barycentric
+reference across both aligned DEMs and seven fractions. Native moving
+images and original browser comparison are still required.

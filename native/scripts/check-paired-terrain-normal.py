@@ -47,11 +47,14 @@ def reference(xz, heights, origin, cell):
     return unit(np.column_stack((n1[:, 0], y, n1[:, 2])))
 
 
-def compile_msl(directory, clang):
+def compile_msl(directory, clang, live):
     source = (ROOT / "native/Sources/TailfinMetal/PairedTerrainNormalMetal.swift").read_text()
     msl = re.search(r'static let source="""\n(.*?)^    #define', source, re.M | re.S)[1]
     # Adapt address-space spelling and provide vector operators only. The
     # arithmetic functions under test are the literal renderer source.
+    if live:
+        motion = (ROOT / "native/Sources/TailfinMetal/LivePairedTerrainNormalMetal.swift").read_text()
+        msl += re.search(r'static let shader="""\n(.*?)^    #undef', motion, re.M | re.S)[1]
     msl = msl.replace("device const float*", "const float*")
     shims = r"""
 #include <algorithm>
@@ -60,6 +63,7 @@ def compile_msl(directory, clang):
 #include <vector>
 using uint=unsigned;
 using std::max;
+float mix(float a,float b,float t){return (1.f-t)*a+t*b;}
 struct float2 {float x,y;};
 struct float3 {float x,y,z;};
 struct float4 {float x,y,z,w;float2 xy;};
@@ -94,18 +98,29 @@ int main(){
   }
 }
 """
+    if live:
+        runner = runner.replace("  float2 p;", """  std::vector<float> old(n*n);
+  if(!std::cin.read(reinterpret_cast<char*>(old.data()),old.size()*sizeof(float))) return 4;
+  float blend;
+  if(!std::cin.read(reinterpret_cast<char*>(&blend),sizeof(blend))) return 5;
+  float2 p;""").replace("pairedTerrainMacroNormal(p,", "livePairedMacroNormal(p,").replace("y.data());", "y.data(),old.data(),blend);")
     src, exe = directory / "shader.cpp", directory / "probe"
     src.write_text(shims + msl + runner)
     subprocess.run([clang, "-std=c++20", "-O2", "-ffp-contract=off", str(src), "-o", str(exe)], check=True)
     return exe
 
 
-def probe(exe, h, origin, spacing, points):
+def probe(exe, h, origin, spacing, points, old=None, blend=1.):
     xz = np.asarray(points, dtype="<f4")
     grid = np.array([*origin, spacing, len(h)], dtype="<f4")
-    run = subprocess.run([exe], input=grid.tobytes() + h.tobytes() + xz.tobytes(), capture_output=True, check=True)
+    fixed = grid.tobytes() + h.tobytes()
+    if old is not None:
+        fixed += old.tobytes() + np.array([blend], dtype="<f4").tobytes()
+    run = subprocess.run([exe], input=fixed + xz.tobytes(), capture_output=True, check=True)
     got = np.frombuffer(run.stdout, dtype="<f4").reshape(-1, 3)
-    want = reference(xz, h.astype(float), np.asarray(origin, dtype=np.float32), spacing)
+    fraction = float(np.float32(blend))
+    heights = h.astype(float) if old is None else ((1-fraction)*old + fraction*h).astype(float)
+    want = reference(xz, heights, np.asarray(origin, dtype=np.float32), spacing)
     error = np.max(np.abs(got - want))
     assert got.shape == want.shape and np.all(np.isfinite(got)) and np.all(got[:, 1] >= .14)
     assert error < 1.7e-5, error
@@ -125,6 +140,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--clang", default="clang++")
     cli.add_argument("--height-stdin", action="store_true")
+    cli.add_argument("--live", action="store_true", help="check pre-aligned previous/current terrain transitions")
     args = cli.parse_args()
     x, z = np.meshgrid(np.arange(33), np.arange(33))
     # Analytic plane, nonplanar diagonal, negative shelf and steep Y-floor cases.
@@ -137,13 +153,23 @@ def main():
             cli.error("expected the exact private Lofoten DEM payload")
         cases.append((np.frombuffer(raw, dtype="<f4").reshape(257, 257), (-11000., -11000.), 85.9375))
     with tempfile.TemporaryDirectory(prefix="tailfin-macro-normal-") as tmp:
-        exe = compile_msl(Path(tmp), args.clang)
+        exe = compile_msl(Path(tmp), args.clang, args.live)
         error, rows = 0., 0
         for h, origin, spacing in cases:
             points = visits(len(h), origin, spacing)
-            error = max(error, probe(exe, h, origin, spacing, points))
-            rows += len(points)
-        print(f"{rows} exact-source normals verified, max component error {error:.7g}; elevation only, no GPU render.")
+            if args.live:
+                # Vary both gradient axes, slope cancellation, edges, and
+                # extended finite shadow slopes. Real pinned DEM is optional;
+                # the alternate is explicitly synthetic, not new coverage.
+                old = np.ascontiguousarray(h.T * -0.52 + 319, dtype="<f4")
+                for f in (0., .0003, .25, .5, .79, .9997, 1.):
+                    error = max(error, probe(exe, h, origin, spacing, points, old, f))
+                    rows += len(points)
+            else:
+                error = max(error, probe(exe, h, origin, spacing, points))
+                rows += len(points)
+        mode = "live-transition" if args.live else "fixed"
+        print(f"{rows} {mode} exact-source normals verified, max component error {error:.7g}; elevation only, no GPU render.")
 
 
 if __name__ == "__main__":
