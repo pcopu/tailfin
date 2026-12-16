@@ -55,9 +55,16 @@ import TailfinCore
                 if(all(pixel<uint2(image.get_width(),image.get_height()))) image.write(float4(0,0,0,1),pixel);
             }
             """
-        let source="#include <metal_stdlib>\nusing namespace metal;\n"+CloudMoistureMetal.source+"\n" +
-            CloudRawMetal.source+"\n"+CloudTemporalMetal.source+"\n"+CloudCompositeMetal.source+"\n"+
-            (cockpitWisps ? CloudCockpitWispsMetal.source+"\n":"")+clear
+        let shaderParts: [String] = [
+            "#include <metal_stdlib>\nusing namespace metal;\n",
+            CloudMoistureMetal.source, "\n",
+            CloudRawMetal.source, "\n",
+            CloudTemporalMetal.source, "\n",
+            CloudCompositeMetal.source, "\n",
+            (cockpitWisps ? CloudCockpitWispsMetal.source+"\n":""),
+            clear
+        ]
+        let source=shaderParts.joined()
         let lib=try gpu.makeLibrary(source:source,options:nil)
         func named(_ name:String)throws->MTLComputePipelineState {
             guard let f=lib.makeFunction(name:name) else {throw Issue.pipeline}

@@ -2007,8 +2007,33 @@ private enum Scene {
                         livePairedLand ? "#define TAILFIN_LIVE_PAIRED_LAND_LIGHT 1\n"+LivePairedLandLightingMetal.shader:""].joined(separator:"\n")
         } else {groundCode=TerrainBiomeMetal.disabled}
         let photoMipCode=livePhotoMips ? TerrainImageTapsMetal.pairedMipSource : TerrainImageTapsMetal.pairedMipDisabled
-        return prefix+groundCode+"\n"+photoMipCode+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary || livePairedWaterReflection) ? CloudWaterReflectionMetal.source+"\n" : "")+
-            (livePairedWaterReflection ? LivePairedWaterReflectionMetal.shader+"\n":LivePairedWaterReflectionMetal.disabled)+(livePairedWaterSun && cloudShadows ? LivePairedWaterSunMetal.shader+"\n":"")+(livePairedWaterFlash ? LivePairedWaterFlashMetal.shader+"\n":LivePairedWaterFlashMetal.disabled)+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+(aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled)+"\n"+AirbusCabinCoatMetal.source+"\n"+(airbusExterior ? "#define TAILFIN_AIRBUS_EXTERIOR 1\n"+AirbusExteriorMetal.source+"\n":"")+(airbusSelfShadow ? AirbusSelfShadowMetal.source+"\n":"")+renderBody
+        let shaderParts: [String] = [
+            prefix,
+            groundCode, "\n",
+            photoMipCode, "\n",
+            (packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled), "\n",
+            (terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled), "\n",
+            (cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled), "\n",
+            (cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : ""),
+            (nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : ""),
+            (captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled), "\n",
+            (clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : ""),
+            (cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : ""),
+            (useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : ""),
+            (localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : ""),
+            (reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : ""),
+            ((reflections || captureAncillary || livePairedWaterReflection) ? CloudWaterReflectionMetal.source+"\n" : ""),
+            (livePairedWaterReflection ? LivePairedWaterReflectionMetal.shader+"\n":LivePairedWaterReflectionMetal.disabled),
+            (livePairedWaterSun && cloudShadows ? LivePairedWaterSunMetal.shader+"\n":""),
+            (livePairedWaterFlash ? LivePairedWaterFlashMetal.shader+"\n":LivePairedWaterFlashMetal.disabled),
+            (harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : ""),
+            (aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled), "\n",
+            AirbusCabinCoatMetal.source, "\n",
+            (airbusExterior ? "#define TAILFIN_AIRBUS_EXTERIOR 1\n"+AirbusExteriorMetal.source+"\n":""),
+            (airbusSelfShadow ? AirbusSelfShadowMetal.source+"\n":""),
+            renderBody
+        ]
+        return shaderParts.joined()
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
