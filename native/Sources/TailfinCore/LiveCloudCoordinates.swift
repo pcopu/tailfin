@@ -1,0 +1,54 @@
+// Native reference weather translation for a successful local reframe. Original:
+// src/atmosphere/atmosphere-system.ts and src/app/scene-director.ts (MIT).
+import Foundation
+
+public struct LiveCloudCoordinates: Sendable {
+    public enum Arrival: String, Encodable, Sendable {
+        case geographicOnly
+        case restoredWeather
+    }
+    public let seed:CloudLaunchPhase
+    public let arrival:Arrival
+    public let localAtReset,renderOriginAtReset:SIMD2<Double>
+    private var normalizedWind:SIMD2<Double>
+
+    public init?(location:SIMD2<Double>,local:SIMD2<Double>,renderOrigin:SIMD2<Double>,weatherWind:SIMD2<Double>,
+                 arrival:Arrival) {
+        guard local.x.isFinite,local.y.isFinite,renderOrigin.x.isFinite,renderOrigin.y.isFinite,
+              let seed=CloudLaunchPhase.originalFlyby(latitude:location.x,longitude:location.y,aircraft:.zero,
+                                                      windMetresPerSecond:weatherWind)
+        else {return nil}
+        self.seed=seed
+        self.arrival=arrival
+        localAtReset=local
+        renderOriginAtReset=renderOrigin
+        let initial=arrival == .restoredWeather ? seed.wind:seed.geographic
+        normalizedWind=initial/seed.weatherTextureSpan
+    }
+
+    public var hero:SIMD2<Double> {seed.hero}
+
+    public mutating func advance(seconds:Double,wind:SIMD2<Double>) {
+        guard seconds.isFinite,wind.x.isFinite,wind.y.isFinite else {return}
+        let dt=min(max(seconds,0),0.1)
+        let next=normalizedWind+(wind*dt)*(1/seed.weatherTextureSpan)
+        guard next.x.isFinite,next.y.isFinite else {return}
+        normalizedWind=next
+    }
+
+    /// Source setWeather settles contributions at the new wind without
+    /// advancing the aircraft or the preview playback clock.
+    public mutating func settle(wind:SIMD2<Double>) {
+        for _ in 0..<seed.settleSteps {advance(seconds:seed.requestedStep,wind:wind)}
+    }
+
+    // The original destination resets the plane to chart local zero. Here
+    // a held coverage window may preserve its nonzero native local point,
+    // so subtract that point in cloud-space only. Terrain/ocean coordinates
+    // are untouched. Future frame shifts preserve the translated weather.
+    public func offset(renderOrigin:SIMD2<Double>)->SIMD2<Double>? {
+        guard renderOrigin.x.isFinite,renderOrigin.y.isFinite else {return nil}
+        let offset=normalizedWind*seed.weatherTextureSpan-localAtReset+(renderOrigin-renderOriginAtReset)
+        return offset.x.isFinite && offset.y.isFinite ? offset:nil
+    }
+}

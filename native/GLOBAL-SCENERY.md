@@ -210,3 +210,21 @@ equivalent, not the browser's full multi-tier survey footprint. The existing
 `node native/scripts/atlas-handoff.mjs` gate verifies covered wide and
 date-line views, the motion/release decision, and failure retention without
 an imagery provider or Metal rendering.
+
+### Original geographic cloud phase in a local flight
+
+On a real paired `--world-surface`, launch the ordinary app with
+`--renderer experimental-hdr --cloud-field original --flyby-cloud-phase original-browser`.
+This opt-in leaves the terrain, water and imagery chart untouched. It translates
+only the original cloud field and clear anchor into the admitted local scene.
+Saved Flybys and accepted album revisits restore the destination's geographic
+phase and six source weather-settle steps; a live Atlas jump with automatic
+weather disabled keeps its selected conditions and does not settle. An unframed
+local launch seeds from its selected chart. A manual weather change settles the
+new wind without moving the aircraft or playback clock.
+
+The same active cloud point survives local origin translation; a refused or
+cancelled landing cannot reseed the current weather. Default and frozen
+capture paths are unchanged. `node native/scripts/cloud-launch-phase.mjs`
+compares the phase against executable pinned original source; it does not
+validate moving GPU clouds, their temporal output, or original visual parity.
