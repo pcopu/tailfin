@@ -15,12 +15,15 @@ struct TerrainStreamInput: Sendable {
     let yaw:Double
     let route:[ScenicRoute.Waypoint]
 
-    static func mapzen(center:SIMD2<Double>,start geographicStart:SIMD2<Double>?=nil,zoom:Int=10)throws->Self {
+    static func mapzen(center:SIMD2<Double>,start geographicStart:SIMD2<Double>?=nil,zoom:Int=10,
+                       transport:@escaping MapzenTerrain.Transport=MapzenTerrain.download)throws->Self {
         guard MapzenTerrain.zoomRange.contains(zoom),let anchor=GeoAnchor(latitude:center.x,longitude:center.y),
               let start=anchor.world(latitude:(geographicStart ?? center).x,longitude:(geographicStart ?? center).y)
         else {throw TerrainStream.Issue.configuration}
-        let stream=try TerrainStream(anchor:anchor,zoom:zoom,spacing:125,capacity:32,provider:{ address in
-            try await MapzenTerrain.read(address)
+        // At z10 a 16 km window can straddle six tile rows and columns at
+        // valid high latitudes. Budget both sides of those bilinear seams.
+        let stream=try TerrainStream(anchor:anchor,zoom:zoom,spacing:125,capacity:36,provider:{ address in
+            try await MapzenTerrain.read(address,transport:transport)
         })
         return Self(anchor:anchor,region:nil,stream:stream,start:start,yaw:0,route:[])
     }
