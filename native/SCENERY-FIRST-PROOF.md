@@ -179,3 +179,18 @@ skyline or perfectly blend materials at every seam. The northern/eastern
 remaining source boundaries are unresolved. This opt-in is not part of the
 existing registered core/stock comparison, and no Apple render is claimed
 until a separate GPU-assigned capture is verified.
+
+### Isolated finite macro-normal factor
+
+For an independent same-binary inlet-shore or ridge-light A/B, add
+`--terrain-normals original-browser` only on the treatment. The exact
+257² raw DEM's endpoint-clamped one-cell gradients and normal Y floor
+replace only the fine mesh's diffuse land normal. The vertices, camera,
+curvature, shoreline/wet-sun inputs, geometric water slope, and coarse
+ring are untouched. This can change obvious triangular shading without
+making a smooth silhouette or claiming finer real terrain. The receipt
+is emitted only if the exact scene height buffer is actually bound.
+Use `python3 native/scripts/check-paired-terrain-normal.py` to reproduce
+the portable equation check. Add `--height-stdin` and pipe the verified
+raw 257² Float32 elevation layer from the paired capsule for the real
+fixture. Neither test renders a pixel.
