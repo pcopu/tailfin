@@ -397,3 +397,24 @@ on any particular actual view.
 receiver and launch gates; `node native/scripts/water-reflection.mjs`
 checks the original cached optical transport and old Harbor controls.
 Real reflected pixels and performance still need hardware validation.
+
+## Original direct cloud sunlight on regular paired water
+
+Use `--ocean-cloud-sun original-browser` in original-cloud HDR, in the
+regular local classified `--world-surface` with
+`--ocean-surface experimental --cloud-surface-shadows experimental`.
+The main paired renderer already receives cloud sunlight for terrain,
+but it previously sent no cloud attenuation to the water optics. The
+new opt-in samples that same command's original direct sunlight cache
+at the uncurved DEM height, clamped to sea level. It multiplies the
+existing water sunlight term only on positive wet receivers, with
+the same visible-cloud activation and 0.24–1 transmission clamp as the
+original terrain entry. Reflected clouds are a separate option. The
+geometry, default material, unknown places, old alternative renderers
+and frozen still policy remain unchanged. A disabled cache or nonpositive sun
+does not change the previous water sunlight.
+
+Run `node native/scripts/check-live-paired-water-sun.mjs` with the pinned
+original source available as a Git object. It checks the source call
+contract and compares the literal Metal arithmetic on CPU, not images or
+the correctness of a physical sampler on Apple hardware.
