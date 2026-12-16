@@ -302,3 +302,18 @@ the paired source boundary. A new receipt must contain
 The baseline command still draws no apron. A matched receipt proves admission
 and encoding, not the visual quality of the seam or parity with the browser's
 220 km source coverage.
+
+### Optional original Flyby cloud phase
+
+The separate `--cloud-phase original-flyby` flag on `inputs`, `launch`
+and `verify` restores the original geographic weather phase and hero center
+on a frozen, cloudy Flyby whose paired chart is centered exactly at the
+launch point. The six original 0.45 s requested settle updates are each
+clamped to 0.1 s by the atmosphere implementation. That is 0.6 s of weather
+advection, not 2.7 s of flight or video time. Neither terrain/ocean origin,
+camera, aircraft pose nor coverage selection changes. The launch verifier
+requires this exact, separately reported phase on the successful HDR cloud
+drawable. Unmatched charts, sky-clear launches and unsupported modes are
+refused. Old captures and launches without this flag are unchanged. The
+option does not claim equal clouds on screen without a matched original
+render.

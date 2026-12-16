@@ -1426,6 +1426,31 @@ if CommandLine.arguments.contains("--ocean-reef-source") {
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
 
+if CommandLine.arguments.dropFirst().first=="--cloud-launch-phases" {
+    struct Row:Encodable {
+        let weather:String
+        let latitude,longitude:Double
+        let aircraft:SIMD2<Double>
+        let phase:CloudLaunchPhase
+    }
+    let places:[SIMD2<Double>]=[.init(67.98178,12.90236),.init(46.58,7.98),.init(-47.5,-167.75),
+        .init(0,180),.init(0,-180),.init(85.05,179.8),.init(-88,-178),.init(37.82,-122.47),.init(30.7,31.1)]
+    var rows=[Row]()
+    for (i,point) in places.enumerated() {
+        let aircraft:SIMD2<Double>=i%2==0 ? .zero : SIMD2(125.75,-484.125)
+        for weather in Weather.allCases {
+            let s=weather.style
+            let phase=CloudLaunchPhase.originalFlyby(latitude:point.x,longitude:point.y,aircraft:aircraft,
+                                                      windMetresPerSecond:SIMD2(s.windX,s.windZ))!
+            rows.append(Row(weather:weather.rawValue,latitude:point.x,longitude:point.y,aircraft:aircraft,phase:phase))
+        }
+    }
+    precondition(CloudLaunchPhase.originalFlyby(latitude:91,longitude:0,aircraft:.zero,windMetresPerSecond:.zero)==nil)
+    precondition(CloudLaunchPhase.originalFlyby(latitude:0,longitude:181,aircraft:.zero,windMetresPerSecond:.zero)==nil)
+    precondition(CloudLaunchPhase.originalFlyby(latitude:0,longitude:0,aircraft:SIMD2(.infinity,0),windMetresPerSecond:.zero)==nil)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+}
+
 if CommandLine.arguments.contains("--ocean-horizon-plan") {
     struct Sample:Encodable {let raw:Double,offset:[Double],y:Double}
     struct Result:Encodable {

@@ -16,6 +16,7 @@ struct FramedCapture {
     let albumFolder: URL
     let ocean, classifiedWater: Bool
     let horizonSegments:Int
+    let cloudPhase:CloudLaunchPhase?
 
     private static let expected: Set<String> = [
         "--capture-framed-once", "--framed-flyby", "--world-surface", "--airframe",
@@ -24,7 +25,7 @@ struct FramedCapture {
 
     static func prepare(_ args: [String]) async throws -> Self {
         let error = Issue("Framed capture requires local surface, Flyby, model with rig and optics, experimental HDR and a new or empty album.")
-        guard [16,18,20,22].contains(args.count) else { throw error }
+        guard [16,18,20,22,24].contains(args.count) else { throw error }
         var fields: [String:String] = [:]
         for i in stride(from: 0, to: args.count, by: 2) {
             guard fields[args[i]] == nil, !args[i+1].isEmpty else { throw error }
@@ -32,7 +33,8 @@ struct FramedCapture {
         }
         let extra = Set(fields.keys).subtracting(expected)
         guard expected.isSubset(of: fields.keys),
-              extra.isSubset(of: ["--ocean-surface","--airliner-paint","--ocean-horizon"]),
+              extra.isSubset(of: ["--ocean-surface","--airliner-paint","--ocean-horizon","--cloud-phase"]),
+              fields["--cloud-phase"] == nil || fields["--cloud-phase"] == "original-flyby",
               fields["--ocean-horizon"] == nil || (fields["--ocean-horizon"] == "experimental" && fields["--ocean-surface"] == "experimental"),
               fields["--ocean-surface"] == nil || fields["--ocean-surface"] == "experimental",
               fields["--capture-framed-once"] == "enabled", fields["--renderer"] == "experimental-hdr",
@@ -76,15 +78,28 @@ struct FramedCapture {
             guard input.hasWaterCoverage,!arcs.isEmpty else {throw Issue("The procedural horizon needs a positively classified sea-level perimeter.")}
             horizon=OceanHorizon.admits(detailed.surface.mesh) ? 4*(detailed.surface.mesh.count-1) : arcs.count
         }
+        var phase:CloudLaunchPhase?
+        if fields["--cloud-phase"] != nil {
+            let spawn=SIMD2(flight.position.x,flight.position.z)
+            let style=flight.weather.style
+            // The original rebases to the Flyby point. A translated or
+            // differently scaled native chart is not an exact field lock.
+            guard hypot(spawn.x,spawn.y)<1e-6,flight.weather != .skyClear,
+                  let verified=CloudLaunchPhase.originalFlyby(latitude:frame.lat,longitude:frame.lon,aircraft:.zero,
+                                                                windMetresPerSecond:SIMD2(style.windX,style.windZ))
+            else {throw Issue("Original Flyby phase needs an exactly anchored, cloudy local launch.")}
+            phase=verified
+        }
         return FramedCapture(frame: frame, view: flight, model: mesh, paint: paint, pair: detailed.surface,
                              albumFolder: folder, ocean: fields["--ocean-surface"] != nil, classifiedWater: input.hasWaterCoverage,
-                             horizonSegments:horizon)
+                             horizonSegments:horizon,cloudPhase:phase)
     }
 
     struct Report: Encodable {
         let rendered = false
         let ocean, classifiedWater: Bool
         let proceduralOceanSegments:Int?
+        let cloudPhase:CloudLaunchPhase?
         let airframeSHA256: String
         let bindings: Int
         let paint: LocalAirlinerPaint.Evidence?
@@ -94,7 +109,7 @@ struct FramedCapture {
 
     var report: Report {
         Report(ocean: ocean, classifiedWater: ocean && classifiedWater,
-               proceduralOceanSegments:horizonSegments>0 ? horizonSegments:nil,airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
+               proceduralOceanSegments:horizonSegments>0 ? horizonSegments:nil,cloudPhase:cloudPhase,airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
                paint: paint?.evidence, surface: .init(pair), flyby: view.report(frame))
     }
 }

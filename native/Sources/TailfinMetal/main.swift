@@ -2854,8 +2854,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var baseTexture, weatherTexture, samplingTexture, detailTexture: MTLTexture?
     private var originalCloudField: CloudField?
     private var weatherDisplacement=SIMD2<Double>.zero,cloudOrigin=SIMD2<Double>.zero
-    private var weatherTravel:SIMD2<Double> {weatherDisplacement+cloudOrigin}
+    private var weatherTravel:SIMD2<Double> {weatherDisplacement+cloudOrigin+(framedCloudPhase?.wind ?? .zero)}
     private let heroPosition:SIMD2<Double>
+    private var weatherHero:SIMD2<Double> {framedCloudPhase?.hero ?? heroPosition}
     private let cloudVolume = CloudVolume()
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
@@ -2994,13 +2995,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var framedWarmup:Int?
     private var framedWaterCoverage=false
     private var framedHorizonSegments=0
+    private var framedCloudPhase:CloudLaunchPhase?
     private var paintedAirliner:LocalAirlinerPaint.Evidence?
-    fileprivate func beginFramedCapture(classifiedWater:Bool,horizonSegments:Int=0) throws {
+    fileprivate func beginFramedCapture(classifiedWater:Bool,horizonSegments:Int=0,phase:CloudLaunchPhase?=nil) throws {
         guard hdrPolicy.enabled,openingFlyby != nil,album != nil,surface != nil,
               controlRigEnabled,materialOptics,animatedAircraft != nil else {
             throw FramedCapture.Issue("Cannot arm a complete HDR flight capture.")
         }
-        flightPaused=true;framedWarmup=8;framedWaterCoverage=classifiedWater;framedHorizonSegments=horizonSegments
+        flightPaused=true;framedWarmup=8;framedWaterCoverage=classifiedWater;framedHorizonSegments=horizonSegments;framedCloudPhase=phase
         DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self] in
             if self?.framedWarmup != nil { self?.abortCapture("Timed out waiting for the HDR flight photo.") }
         }
@@ -4316,7 +4318,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let originalCloudField {
             weatherDisplacement+=SIMD2(style.windX,style.windZ)*dt
             let sample=flight.position+SIMD3(weatherTravel.x,0,weatherTravel.y)
-            inCloud=coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:heroPosition).w : 0
+            inCloud=coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:weatherHero).w : 0
         } else {
             inCloud=visible.clouds ? cloudVolume.density(at:flight.position+SIMD3(cloudOrigin.x,0,cloudOrigin.y),elapsed:elapsed,weather:weather) : 0
         }
@@ -4445,7 +4447,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if jump {rainWeather=weather;rainLocalCloud=visible.imc ? 0.96 : 0}
             if visible.clouds {
                 let point=SIMD3<Double>(eye)+SIMD3(weatherTravel.x,0,weatherTravel.y)
-                let cloud=originalCloudField?.sample(point,style:style,coverage:coverage,hero:heroPosition).w ?? inCloud
+                let cloud=originalCloudField?.sample(point,style:style,coverage:coverage,hero:weatherHero).w ?? inCloud
                 rainLocalCloud+=(cloud-rainLocalCloud)*(1-exp(-dt*5.8))
             } else {rainLocalCloud=0}
             let amount=FlightPrecipitation.intensity(cameraAltitude:Double(eye.y),style:style,localCloud:rainLocalCloud,imc:visible.imc)
@@ -4476,7 +4478,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let eyes=SIMD3<Double>(eye)
             let env=FlightAtmosphere(weather:weather,cloudsVisible:visible.clouds,weatherEffects:layers.weatherEffects,
                                     cockpit:cockpit,rawCoverage:rawCoverage,altitude:eyes.y,sunElevation:solarAngles.x)
-            let offset=SIMD3(weatherTravel.x,0,weatherTravel.y),hero=heroPosition
+            let offset=SIMD3(weatherTravel.x,0,weatherTravel.y),hero=weatherHero
             let density:(SIMD3<Double>)->Double={ p in
                 field.flightDensity(at:p+offset,enabled:env.enabled,style:style,coverage:env.coverage,
                                     hero:hero,heroStrength:env.heroClearance,moisture:moisture)
@@ -4507,7 +4509,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let multi=aircraftDraws.contains(where:{$0.optics.mfd})
             let radarDensity:((SIMD3<Double>)->Double)?
             if let field=originalCloudField,visible.clouds,layers.weatherEffects {
-                let travel=SIMD3(weatherTravel.x,0,weatherTravel.y),hero=heroPosition
+                let travel=SIMD3(weatherTravel.x,0,weatherTravel.y),hero=weatherHero
                 radarDensity={field.sample($0+travel,style:style,coverage:coverage,hero:hero).w}
             } else {radarDensity=nil}
             let p=SIMD2(flight.position.x,flight.position.z)
@@ -4567,7 +4569,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             wind:SIMD4(Float(originalCloudField == nil ? style.windX : weatherTravel.x),
                        Float(originalCloudField == nil ? style.windZ : weatherTravel.y),Float(elapsed),Float(style.stormDarkening)),
             cloudLayers:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.stormDarkening),Float(style.overcastMix)),
-            cloudStyle:SIMD4(Float(heroPosition.x),Float(heroPosition.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
+            cloudStyle:SIMD4(Float(weatherHero.x),Float(weatherHero.y),Float(style.heroClearance),Float(style.imcCoreStrength)),
             cloudCoverage:SIMD4(Float(coverage),1/Float(max(1,drawableSize.height)),Float(style.densityMultiplier),Float(style.extinctionSigma)),
             surface:SIMD4(surface == nil ? 0 : 1,Float(blend == nil ? 1 : SurfaceTransition.weight(time)),0,
                           (framedWaterCoverage || surfaceInput?.hasWaterCoverage==true) ? 1:0),
@@ -4961,7 +4963,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let hdr,let hdrScenePSO,let hdrSkyPSO,case .experimental(let ticket)=hdrPolicy.begin() {
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
-            let detailField=originalCloudField,travel=weatherTravel,hero=heroPosition
+            let detailField=originalCloudField,travel=weatherTravel,hero=weatherHero
             let transient:LightningMetal.Frame?=lightningCell.map { cell in
                 LightningMetal.Frame(cell:cell,flash:thunder.state,reduced:reducedFlashes,imc:imc,density:{ p in
                     guard visible.clouds,let detailField else {return 0}
@@ -4995,7 +4997,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         surface:cityReflections ? surface:nil,sun:SIMD3(sun.x,sun.y,sun.z))
                 }
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
-                                     hero:heroPosition,quality:showcase == nil ? renderQuality.level : .balanced,flash:transient,
+                                     hero:weatherHero,quality:showcase == nil ? renderQuality.level : .balanced,flash:transient,
                                      waterReflection:(waterReflections || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,renderScene:{ target,palette,cloudSurface in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,harborView)
                 }) else {throw CloudRenderGraph.Issue.encoder}
@@ -5040,7 +5042,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else if wasArmed && !shutter.armed {photoStatus="\nLightning shutter disarmed"}
         if framedWarmup==0 {
             guard encodedDraws>0,encodedSurface != nil,blend==nil,animated != nil,
-                  encodedOceanSegments==framedHorizonSegments else {
+                  encodedOceanSegments==framedHorizonSegments,
+                  framedCloudPhase.map({$0.wind==weatherTravel && $0.hero==weatherHero && !useLegacy && renderedClouds}) ?? true else {
                 abortCapture("Incomplete aircraft, rig or surface on shutter frame.")
             }
             photographRequested=true
@@ -5063,7 +5066,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     modelDigest:visiblePaintModel?.sourceSHA256,paint:paintedAirliner,rig:controlRigEnabled && animated != nil,
                     optics:materialOptics,snapshot:encodedSurface,blending:blend != nil,cockpit:cockpit,
                     ocean:encodedOcean,classifiedWater:encodedOcean && uniform.surface.w>0,
-                    proceduralOceanSegments:encodedOceanSegments>0 ? encodedOceanSegments:nil,eye:eye,forward:forward,up:up,fov:Double(fov))
+                    proceduralOceanSegments:encodedOceanSegments>0 ? encodedOceanSegments:nil,
+                    cloudPhase:!useLegacy && renderedClouds ? framedCloudPhase:nil,eye:eye,forward:forward,up:up,fov:Double(fov))
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
@@ -5678,7 +5682,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:input.model,profile:input.frame.airframe,
             useOriginalClouds:true,album:album,openingFlyby:start,experimentalHDR:true,controlRig:true,
             worldInitial:input.pair,localOcean:input.ocean,distantOcean:input.horizonSegments>0,materialOptics:true,airlinerPaint:input.paint)
-        try view.beginFramedCapture(classifiedWater:input.classifiedWater,horizonSegments:input.horizonSegments)
+        try view.beginFramedCapture(classifiedWater:input.classifiedWater,horizonSegments:input.horizonSegments,phase:input.cloudPhase)
         let win=NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),styleMask:[.titled],backing:.buffered,defer:false)
         win.title="Tailfin Metal · Framed flight"
         win.ignoresMouseEvents=true

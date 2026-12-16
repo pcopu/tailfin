@@ -26,3 +26,15 @@ Use full-size originals without a crop, warp, sharpening, or a color edit. A reg
 On the same authorized offline Mac and with the same original stock aircraft, exact selected world pack, camera, sun and still frame, compare the existing `--ocean-surface experimental` baseline to a new capture with `--ocean-horizon experimental`. Require separate same-drawable PNG/receipt hashes; only the second receipt may contain admitted procedural ocean segments. Compare the previously measured boundary in original pixels and mark any remaining uncovered stretch. The new apron is drawn only outside the paired grid, not new geographic data. Assess extended skyscape, ocean shading and silhouette separately; source-image comparisons outside common coverage remain out of scope.
 
 For performance, use matched runs on the same Mac, output size and rendering quality, with warmup/collection rules declared before rendering. Report elapsed frame-time percentiles and whether CPU/GPU timed. A frozen still or Dot timing is not a head-to-head FPS result.
+
+### Independent cloud-phase control
+
+Use `--cloud-phase original-flyby` separately from the ocean-horizon flag
+to isolate the original geographic offset and hero. The original weather
+settle submits six 0.45 s updates, but its atmosphere clamps each to
+0.1 s before advection. At Golden Cumulus wind this adds (+12, −8.4) metres
+to the restored geographic phase, while the hero stays at the restored
+anchor. Use separate same-drawable receipts for baseline, one-factor
+comparisons and an optional combined frame. Do not count the changed cloud
+pattern as improved original pixel fidelity without a real matched browser
+render.
