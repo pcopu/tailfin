@@ -247,6 +247,18 @@ TFPAIR1 (independent NumPy reference, no GPU or asset files written):
 python3 native/scripts/check-fine-scenery.py "$APP" "$PRIVATE_PLAN" "$WORLD" "$TFPAIR1"
 ```
 
+To stage the *same indexed geometry* for a separately authorized original
+diagnostic, add `--emit-comparison-geometry "$NEW_PRIVATE_FILE"`. The writer
+requires a new file in a real local directory (owner-readable only), and
+exports only after the independent relief and topology calculation matches
+the exact native staging report. The file is 13,730,368 little-endian bytes:
+769² Float32x4 sites (height, rendered height, coast, zero) followed by
+355,716 UInt32 triangles in native winding. The SHA-256 is
+`46364c32245bd0ec406055d8b679a44473c4751ec23c466e34f64668ad530a21`.
+This is derived local data: do not add it to Git, publicly distribute it,
+or pass it off as an original browser capture. Classify coverage from the
+refined mesh in each actually observed camera, not the old 257² mask.
+
 ### Separate upward atmosphere holdout
 
 `native/scripts/scenery-upward-plan.json` defines `upward-daylight`, not

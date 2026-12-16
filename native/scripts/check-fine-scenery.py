@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -158,11 +159,31 @@ def data(old,raw,chosen):
     return values,int(changed.sum()),float(np.abs(extra).max())
 
 
+def emit_exact_geometry(destination, vertices, indices, digest):
+    """Write the exact independently matched GPU-upload bytes to a new private file."""
+    root=Path(os.path.abspath(destination.parent))
+    check(root.resolve(strict=True)==root and root.is_dir(),"Choose an existing, non-symlink private directory")
+    check(destination.name not in ("", ".", ".."),"Choose a new file in that directory")
+    # x=open-exclusive does not follow a symlink or change an existing user's file.
+    path=root/destination.name
+    try:
+        with open(path,"x+b",opener=lambda name,flags: os.open(name,flags,0o600)) as out:
+            out.write(vertices)
+            out.write(indices)
+            out.seek(0)
+            check(sha(out.read())==digest,"Written geometry failed its exact raster-input digest")
+    except FileExistsError:
+        raise SystemExit("Refusing to replace an existing file or symlink") from None
+    return len(vertices)+len(indices)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("binary","plan","world","tfpair"):
         p.add_argument(name,type=Path)
     p.add_argument("--photo",type=Path,help="optional exact same-source land raster; compare independent and joint factors")
+    p.add_argument("--emit-comparison-geometry",type=Path,
+                   help="optional NEW private file, raw Float32x4 sites then UInt32 triangles, after exact native admission")
     a=p.parse_args()
     corpus=a.tfpair.read_bytes()
     check(sha(corpus)==ORIGINAL and corpus[:8]==b"TFPAIR1\0","Unexpected private paired capsule")
@@ -175,7 +196,8 @@ def main():
     mesh,changed,morph=data(old,raw,chosen)
     index,joined=draw_list(chosen)
     no_gaps=verify_edges(index)
-    digest=sha(mesh.tobytes()+index.tobytes())
+    vertices,indices=mesh.tobytes(),index.tobytes()
+    digest=sha(vertices+indices)
     with tempfile.TemporaryDirectory() as temp:
         out=Path(temp)
         opt=("--terrain-fine-geometry","local-z11")
@@ -205,7 +227,11 @@ def main():
                   baseline==single==combined, "Combined geometry/color changed another input or either factor")
             native(*paths[:2],"ridge-light",paths[2],out/"wrong-extra",*opt,*photo,"--terrain-normals","original-browser",fail=True)
             native(*paths[:2],"ridge-light",paths[2],out/"wrong-photo",*opt,"--terrain-photo-raster",str(out/"absent"),fail=True)
-    print(json.dumps(dict(rendered=False, photoCombinationChecked=bool(a.photo), originalKnots=257**2,refinedCells=int(chosen.sum()),stitchedCells=joined,
+    export={}
+    if a.emit_comparison_geometry:
+        export=dict(comparisonGeometrySHA256=digest,
+                    comparisonGeometryBytes=emit_exact_geometry(a.emit_comparison_geometry,vertices,indices,digest))
+    print(json.dumps(dict(rendered=False, **export, photoCombinationChecked=bool(a.photo), originalKnots=257**2,refinedCells=int(chosen.sum()),stitchedCells=joined,
                           emptyInternalEdges=0,validatedInteriorEdges=no_gaps,triangles=int(index.size//3),
                           changedSamples=changed,maximumLiftOrCutMetres=morph)))
 if __name__=="__main__":
