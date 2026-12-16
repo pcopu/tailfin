@@ -31,6 +31,11 @@ struct LocalHangar:Sendable {
     struct Board:Sendable {
         let aircraft:AirframeMesh,choice:Choice
         var paint:LocalAirlinerPaint?=nil
+        var appearance:FlightAlbum.Appearance {Self.appearance(aircraft,paint:paint?.evidence)}
+        static func appearance(_ aircraft:AirframeMesh,paint:LocalAirlinerPaint.Evidence?,draft:UUID?=nil)->FlightAlbum.Appearance {
+            .init(modelSHA256:aircraft.sourceSHA256,paintSHA256:paint?.finishSHA256,githubMarkSHA256:paint?.githubMarkSHA256,
+                  xMarkSHA256:paint?.xMarkSHA256,sessionDraft:draft)
+        }
     }
     enum Issue:LocalizedError {
         case directory,unavailable,integrity,switchIncompatible
@@ -134,6 +139,17 @@ struct LocalHangar:Sendable {
         let base=try LocalCirrusBase.inspectionAtlas(in:stock.path.deletingLastPathComponent())
         let bytes=try HangarFinishes.read(stock.path,cap:32*1024*1024)
         return (try CirrusInspectionPaint.prepare(bytes,finish:finish,artwork:art.available),base)
+    }
+
+    func archivedBoard(_ profile:FlightAirframe,appearance:FlightAlbum.Appearance,optics:Bool)throws -> Board {
+        // Ephemeral paint is verifiable only on the still-active aircraft.
+        guard appearance.sessionDraft==nil else {throw Issue.unavailable}
+        let list=try choices(profile)
+        guard let choice=list.first(where:{$0.id==appearance.modelSHA256}) ?? list.first(where:{$0.id=="stock"})
+        else {throw Issue.unavailable}
+        let loaded=try switching(to:profile,id:choice.id,optics:optics)
+        guard loaded.appearance==appearance else {throw Issue.integrity}
+        return loaded
     }
 
     func switching(to profile:FlightAirframe,id:String,optics:Bool)throws->Board {

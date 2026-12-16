@@ -161,3 +161,8 @@ leave the active flight, current camera, selection and preferences unchanged.
 Check hardware drag/scroll/keyboard and the error message on unavailable
 materials. The native view and MSL compile/render are not verified by a
 portable build or Swift's Apple syntax parser.
+
+
+### Album revisit admission
+
+The pinned Album waits for `restoreFrame` before closing; a superseded aircraft selection does not close it. Native album details keep their selected photo on cancel or refusal. Admission reloads the bounded UUID record before staging and again before publication; a changed, removed, symlinked or out-of-range record cannot redirect the live session. The existing Flyby Hangar admission is shared. Current-window revisits can retain covered terrain even when aircraft changes. Ordinary paired regional moves use a private surface actor and require both launch and framing coverage. Both GPU allocations and all identity checks happen before applying aircraft/terrain/pose. Old v1 records keep using the selected appropriate Hangar finish; new appearance fields are local content digests, optional for unsupported draws, and never supply paths or lookup outside the user's local Hangar. Revisit does not write a saved finish, the gallery, or history. A same-session draft remains usable only while it is still being shown. The `live-hangar-switch.mjs` fixture compares the original exact pose/control calls and exercises stale, missing, modified and mismatching records and finishes through the native CLI. AppKit sheets, Metal publication and timing still need real Apple verification.

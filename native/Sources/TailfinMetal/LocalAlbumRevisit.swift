@@ -18,22 +18,25 @@ enum LocalAlbumRevisit {
         return result
     }
 
-    static func stage(_ photo:FlightAlbum.Photo,current:FlightAirframe,input:LocalSurfaceInput,
-                      hangar:LocalHangar?,finishes:HangarFinishes,optics:Bool)async throws->Candidate {
+    static func needsBoard(_ photo:FlightAlbum.Photo,current:FlightAirframe,appearance:FlightAlbum.Appearance?)->Bool {
+        photo.frame.aircraft != current.rawValue || (photo.frame.appearance != nil && photo.frame.appearance != appearance)
+    }
+
+    static func board(_ photo:FlightAlbum.Photo,current:FlightAirframe,appearance:FlightAlbum.Appearance?,
+                      hangar:LocalHangar?,finishes:HangarFinishes,optics:Bool)async throws->LocalHangar.Board? {
+        try Task.checkCancellation()
+        guard needsBoard(photo,current:current,appearance:appearance) else {return nil}
+        guard let model=FlightAirframe(rawValue:photo.frame.aircraft),let hangar else {throw LocalHangar.Issue.unavailable}
+        return try await CrossAircraftAtlas.selectedBoard(for:model,in:hangar,finishes:finishes,optics:optics,
+                                                           appearance:photo.frame.appearance)
+    }
+
+    static func stage(_ photo:FlightAlbum.Photo,current:FlightAirframe,appearance:FlightAlbum.Appearance?=nil,
+                      input:LocalSurfaceInput,hangar:LocalHangar?,finishes:HangarFinishes,optics:Bool)async throws->Candidate {
         try Task.checkCancellation()
         guard let model=FlightAirframe(rawValue:photo.frame.aircraft),let lat=photo.frame.lat,let lon=photo.frame.lon
         else {throw FlightAlbum.Issue.badFrame}
-        let next:LocalHangar.Board?
-        if current==model {next=nil}
-        else {
-            guard let hangar else {throw LocalHangar.Issue.unavailable}
-            next=try await Task.detached(priority:.userInitiated) {
-                let cards=try hangar.inventory(finishes)
-                guard let choice=cards.first(where:{$0.profile==model})?.selected else {throw LocalHangar.Issue.unavailable}
-                return try hangar.switching(to:model,id:choice,optics:optics)
-            }.value
-        }
-        try Task.checkCancellation()
+        let next=try await board(photo,current:current,appearance:appearance,hangar:hangar,finishes:finishes,optics:optics)
         let staged=try await input.stagingFork()
         let surface=try await staged.initial(SIMD2(lat,lon),checkDetail:true)
         try Task.checkCancellation()

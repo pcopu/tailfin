@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// Local photo browsing and explicit Save panels. Never contacts a share recipient.
 @MainActor final class LocalPhotoHandoff: NSObject {
-    enum Outcome { case exported(URL), revisit(FlightAlbum.Photo), capture }
+    enum Outcome { case exported(URL), restored, capture }
     private let previous = NSButton(title: "", target: nil, action: nil)
     private let next = NSButton(title: "", target: nil, action: nil)
     private let share = NSButton(title: "", target: nil, action: nil)
@@ -269,8 +269,27 @@ import UniformTypeIdentifiers
         } catch { notice = t(collage ? "collage.error" : "album.error") }
     }
 
-    func run() throws -> Outcome? {
-        while true {
+    private func restore(_ photo: FlightAlbum.Photo, parent: NSWindow,
+                         action: @escaping @MainActor (FlightAlbum.Photo) async throws -> Void) async throws {
+        let progress = NSAlert()
+        progress.messageText = t("hud.loading").replacingOccurrences(of: "{{place}}", with: caption(photo))
+        progress.addButton(withTitle: t("album.cancel")).keyEquivalent = "\u{1b}"
+        let pending = Task { @MainActor in
+            defer {
+                if progress.window.sheetParent === parent { parent.endSheet(progress.window) }
+            }
+            try await action(photo)
+        }
+        progress.beginSheetModal(for: parent) { response in
+            if response == .alertFirstButtonReturn { pending.cancel() }
+        }
+        try await withTaskCancellationHandler(operation: { try await pending.value },
+                                              onCancel: { pending.cancel() })
+    }
+
+    func run(parent: NSWindow,
+             restore action: @escaping @MainActor (FlightAlbum.Photo) async throws -> Void) async -> Outcome? {
+        while !Task.isCancelled {
             switch journey.route {
             case .grid:
                 notice = ""
@@ -286,16 +305,27 @@ import UniformTypeIdentifiers
                     for slot in slots { slot.removeAllItems(); slot.addItems(withTitles: titles) }
                 }
             case .photo:
-                let action = photoDialog()
+                let response = photoDialog()
                 guard let photo = current else { continue } // A successful delete returned to the grid.
-                if action == .alertThirdButtonReturn { return .revisit(photo) }
-                if action == .alertFirstButtonReturn { exportAndReturn(photo: photo, collage: false) }
+                if response == .alertThirdButtonReturn {
+                    do {
+                        try await restore(photo, parent: parent, action: action)
+                        return .restored
+                    } catch is CancellationError {
+                        notice = ""
+                    } catch {
+                        notice = t("album.error")
+                    }
+                    continue
+                }
+                if response == .alertFirstButtonReturn { exportAndReturn(photo: photo, collage: false) }
                 else { journey.back() }
             case .collage:
                 if collageDialog() == .alertFirstButtonReturn { exportAndReturn(photo: nil, collage: true) }
                 else { journey.back() }
             }
         }
+        return nil
     }
 }
 #endif

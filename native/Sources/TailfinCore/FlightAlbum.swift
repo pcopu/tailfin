@@ -24,6 +24,23 @@ public struct FlightAlbum:Sendable {
                 && (subject?.valid ?? true)
         }
     }
+    // A local identity, never a URL, search hint, file path or serialized GLB.
+    // Old v1 records without it remain readable and use the current Hangar finish.
+    public struct Appearance:Codable,Sendable,Equatable {
+        public let modelSHA256:String
+        public let paintSHA256,githubMarkSHA256,xMarkSHA256:String?
+        public let sessionDraft:UUID?
+        public init(modelSHA256:String,paintSHA256:String?=nil,githubMarkSHA256:String?=nil,
+                    xMarkSHA256:String?=nil,sessionDraft:UUID?=nil) {
+            self.modelSHA256=modelSHA256;self.paintSHA256=paintSHA256;self.githubMarkSHA256=githubMarkSHA256
+            self.xMarkSHA256=xMarkSHA256;self.sessionDraft=sessionDraft
+        }
+        var valid:Bool {
+            [modelSHA256,paintSHA256,githubMarkSHA256,xMarkSHA256].compactMap {$0}.allSatisfy {
+                $0.utf8.count==64 && $0.utf8.allSatisfy {(48...57).contains($0) || (97...102).contains($0)}
+            } && (paintSHA256 != nil || (githubMarkSHA256==nil && xMarkSHA256==nil))
+        }
+    }
     public struct Frame:Codable,Sendable,Equatable {
         public let lat,lon:Double?
         public let altM,headingDeg:Double
@@ -31,16 +48,17 @@ public struct FlightAlbum:Sendable {
         public let shotId:Int
         public let orbit:CameraInput.Saved?
         public let conditions:Conditions?
+        public let appearance:Appearance?
         public init(location:SIMD2<Double>?,altM:Double,headingDeg:Double,aircraft:FlightAirframe,
-                    weather:Weather,daylight:Daylight,shot:FlightCameraMode,orbit:CameraInput.Saved?=nil,conditions:Conditions?=nil) {
+                    weather:Weather,daylight:Daylight,shot:FlightCameraMode,orbit:CameraInput.Saved?=nil,conditions:Conditions?=nil,appearance:Appearance?=nil) {
             self.lat=location?.x;self.lon=location?.y;self.altM=altM;self.headingDeg=headingDeg
-            self.aircraft=aircraft.rawValue;self.weather=weather.rawValue;self.daylight=daylight.rawValue;self.shotId=shot.rawValue;self.orbit=orbit;self.conditions=conditions
+            self.aircraft=aircraft.rawValue;self.weather=weather.rawValue;self.daylight=daylight.rawValue;self.shotId=shot.rawValue;self.orbit=orbit;self.conditions=conditions;self.appearance=appearance
         }
         var valid:Bool {
-            guard let mode=FlightCameraMode(rawValue:shotId),orbit?.valid(for:mode) ?? true,conditions?.valid ?? true else {return false}
+            guard let mode=FlightCameraMode(rawValue:shotId),orbit?.valid(for:mode) ?? true,conditions?.valid ?? true,appearance?.valid ?? true else {return false}
             return (lat == nil)==(lon == nil) && (lat.map {(-90...90).contains($0)} ?? true)
                 && (lon.map {(-180...180).contains($0)} ?? true)
-                && altM.isFinite && (0...360).contains(headingDeg)
+                && (-1_000...100_000).contains(altM) && (0...360).contains(headingDeg)
                 && FlightAirframe(rawValue:aircraft) != nil && Weather(rawValue:weather) != nil
                 && Daylight(rawValue:daylight) != nil && FlightCameraMode(rawValue:shotId) != nil
         }
@@ -124,6 +142,13 @@ public struct FlightAlbum:Sendable {
         guard p.id==id,p.version==1,p.frame.valid,p.captured.isFinite,(1...4096).contains(p.width),
               (1...4096).contains(p.height) else {throw Issue.badRecord}
         return p
+    }
+    /// An asynchronous restore must not use a deleted or edited gallery record.
+    /// Use the same bounded, local-only read as the viewer and compare before commit.
+    public func confirm(_ expected:Photo)throws -> Photo {
+        let saved=try photo(expected.id)
+        guard saved==expected else {throw Issue.badRecord}
+        return saved
     }
     public func image(_ id:UUID,thumbnail:Bool=false)throws -> Data {
         let p=try photo(id),base=try verified(id)

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,symlinkSync,rmSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -18,7 +19,7 @@ const configs={
  heavy:[...read('config/fleet.catalog').split('requiredNodes: [')[1].split(']')[0].matchAll(/'([^']+)'/g)].map(x=>x[1])
 };
 assert.equal(configs.light.length,21);assert.equal(configs.heavy.length,16);
-function fixture(type,missing='',wrongUV=false){
+function fixture(type,missing='',wrongUV=false,stamp=null){
  const nodes=configs[type].filter(x=>x!==missing).map(name=>{
    let node={name};
    if(name==='Pilot_Eye_Anchor')node.translation=type==='heavy'?[-.45,1.4,-32]:[.04,1.1,-.38];
@@ -48,6 +49,7 @@ function fixture(type,missing='',wrongUV=false){
  const doc={asset:{version:'2.0'},scene:0,scenes:[{nodes:nodes.map((_,i)=>i).filter(i=>!child.has(i))}],nodes,materials,meshes,
   buffers:[{byteLength:raw.length}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:36},
   {buffer:0,byteOffset:72,byteLength:24}],accessors:['VEC3','VEC3','VEC2'].map((type,bufferView)=>({type,bufferView,count:3,componentType:5126}))};
+ if(stamp)doc.extras={tailfinLocalFinish:stamp};
  let json=Buffer.from(JSON.stringify(doc));json=Buffer.concat([json,Buffer.alloc((4-json.length%4)%4,32)]);
  const h=Buffer.alloc(20),b=Buffer.alloc(8);
  h.writeUInt32LE(0x46546c67);h.writeUInt32LE(2,4);h.writeUInt32LE(28+json.length+raw.length,8);
@@ -160,6 +162,63 @@ try{
  const unframed=revisit();assert(unframed.unchanged&&unframed.isolated);assert.equal(unframed.aircraft,undefined);
  writeFileSync(manifest,bytes);
  assert.equal(revisit().orbit.yaw,photo.frame.orbit.yaw);
+ // New v1 records pin the aircraft and prepared finish by identity. The
+ // ordinary factory preference remains unset after an archive lookup.
+ const finish={livery:'meridian',airline:{visible:true,text:'ALBUM FIXTURE'},
+   github:{visible:false,text:'fixture'},x:{visible:false,text:'fixture'}};
+ const stamp={aircraft:'a350-1000',source:pin,finish,bound:['Skin','Wing','Fin'],unbound:[]};
+ const version=fixture('heavy','',false,stamp),digest=createHash('sha256').update(version).digest('hex');
+ const variant=join(airbus,digest+'.glb');
+ writeFileSync(variant,version);
+ writeFileSync(join(airbus,digest+'.json'),JSON.stringify({schema:1,bytes:version.length,digest,...stamp}));
+ const pinned=structuredClone(photo);pinned.frame.appearance={modelSHA256:digest};
+ const pinnedBytes=JSON.stringify(pinned);writeFileSync(manifest,pinnedBytes);
+ const presented=revisit();assert.equal(presented.reopenedModel,digest);
+ assert.equal(presented.finish,'meridian');assert(presented.unchanged&&presented.isolated&&presented.confirmed);
+ assert.equal(revisit('--cancelled').reopenedModel,undefined);
+ const useSame=(...more)=>JSON.parse(execFileSync(cli,['--check-album-regional-revisit',album,photoID,terrain,from.join(','),'heavy',root,...more]));
+ const active=useSame('--active-model',digest);assert.equal(active.aircraft,'a350-1000');
+ assert.equal(active.reopenedModel,undefined);assert(active.unchanged&&active.isolated);
+ assert.equal(useSame('--active-model','0'.repeat(64)).reopenedModel,digest);
+ // A preliminary read cannot silently revisit a replaced file of the same ID.
+ const oldGallery=join(root,'gallery-snapshot'),oldEntry=join(oldGallery,photoID);
+ mkdirSync(oldEntry,{recursive:true});writeFileSync(join(oldEntry,'photo.json'),bytes);
+ const stale=revisit('--gallery-snapshot',oldGallery);assert(!stale.confirmed&&!stale.aircraft&&stale.unchanged);
+ writeFileSync(join(oldEntry,'photo.json'),pinnedBytes);
+ assert(revisit('--gallery-snapshot',oldGallery).confirmed);
+ rmSync(join(oldEntry,'photo.json'));symlinkSync(manifest,join(oldEntry,'photo.json'));
+ assert(!revisit('--gallery-snapshot',oldGallery).confirmed);
+ assert.equal(readFileSync(manifest,'utf8'),pinnedBytes);
+ assert.deepEqual(readFileSync(join(entry,'original.png')),originalPNG);
+ assert.deepEqual(readFileSync(join(entry,'thumbnail.png')),originalPNG);
+ writeFileSync(variant,Buffer.concat([version.subarray(0,-1),Buffer.from([255])]));
+ const substituted=revisit();assert(substituted.confirmed&&substituted.unchanged&&!substituted.aircraft);
+ writeFileSync(variant,version);
+ for(const appearance of [
+   {modelSHA256:'0'.repeat(64)},{modelSHA256:digest,paintSHA256:'1'.repeat(64)},
+   {modelSHA256:digest,sessionDraft:'BA8D965F-3650-4501-875D-7AE4377ADF75'}
+ ]){
+   writeFileSync(manifest,JSON.stringify({...pinned,frame:{...pinned.frame,appearance}}));
+   const rejected=revisit();assert(rejected.confirmed&&rejected.isolated&&rejected.unchanged&&!rejected.aircraft);
+ }
+ for(const frame of [{...photo.frame,appearance:{modelSHA256:'../../stock.glb'}},
+   {...photo.frame,appearance:{modelSHA256:digest,githubMarkSHA256:digest}},
+   {...photo.frame,altM:1e30}]){
+   writeFileSync(manifest,JSON.stringify({...pinned,frame}));
+   const rejected=revisit();assert(!rejected.confirmed&&rejected.unchanged&&!rejected.aircraft);
+ }
+ writeFileSync(manifest,pinnedBytes);
+ assert.equal(revisit().reopenedModel,digest);
+ // The browser closes its album only after restoration is accepted.
+ const browserAlbum=execFileSync('git',['show',pin+':src/ui/album/Album.tsx'],{encoding:'utf8'});
+ assert.match(browserAlbum,/await revisitPhoto\(handle, current\);\s+close\(\);/);
+ let closed=false;
+ await assert.rejects(async()=>{
+   await originalRestore({getMetrics:()=>({aircraft:'sr22t'}),setAircraft:async()=>{}},originalInput);
+   closed=true;
+ },/superseded/);
+ assert.equal(closed,false);
+ console.log('Album archive restores only the exact admitted finish, keeps the current scene on cancellation/unavailable or modified inputs, and refuses stale/symlink gallery records and unbounded altitude.');
  console.log('Original album restoration: exact unrounded saved pose/conditions across airframes/regions; missing look target, incompatible aircraft and cancellation isolate the old scene.');
  console.log('Pinned A350 Flyby verified with disjoint local DEM+imagery and compatible GLB; cancellation, missing imagery and wrong airframe keep old snapshot.');
  console.log('42 original in-flight model transitions and focus resets, both directions, complete named local GLB on both sides and six incompatible candidates rejected.');

@@ -58,10 +58,10 @@ if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--f
     }
 }
 
-if [8,9].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--check-album-regional-revisit" {
+if CommandLine.arguments.dropFirst().first=="--check-album-regional-revisit" {
     struct AlbumProof:Encodable {
-        let unchanged,isolated:Bool
-        let aircraft:String?
+        let unchanged,isolated,confirmed:Bool
+        let aircraft,reopenedModel,finish:String?
         let position:[Double]?
         let yaw:Double?
         let weather:String?
@@ -71,26 +71,43 @@ if [8,9].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--c
     }
     do {
         let a=CommandLine.arguments
-        guard let id=UUID(uuidString:a[3]),let point=TerrainStart.parse(a[5]),let profile=FlightAirframe(rawValue:a[6])
+        guard a.count>=8,let id=UUID(uuidString:a[3]),let point=TerrainStart.parse(a[5]),let profile=FlightAirframe(rawValue:a[6])
         else {throw FlightAlbum.Issue.badFrame}
-        let album=try FlightAlbum(directory:URL(fileURLWithPath:a[2],isDirectory:true)),photo=try album.photo(id)
+        let album=try FlightAlbum(directory:URL(fileURLWithPath:a[2],isDirectory:true))
+        var selection=album,appearance:FlightAlbum.Appearance?,cancelled=false
+        var options=ArraySlice(a.dropFirst(8))
+        while let flag=options.popFirst() {
+            switch flag {
+            case "--cancelled": cancelled=true
+            case "--active-model":
+                guard let digest=options.popFirst() else {throw FlightAlbum.Issue.badFrame}
+                appearance=FlightAlbum.Appearance(modelSHA256:digest)
+            case "--gallery-snapshot":
+                guard let dir=options.popFirst() else {throw FlightAlbum.Issue.badFrame}
+                selection=try FlightAlbum(directory:URL(fileURLWithPath:dir,isDirectory:true))
+            default:throw FlightAlbum.Issue.badFrame
+            }
+        }
+        let photo=(try? selection.photo(id)).flatMap {try? album.confirm($0)}
         let terrain=try LocalSurfaceInput.open(URL(fileURLWithPath:a[4],isDirectory:true))
         let old=try await terrain.initial(point).surface
         let hangar=try LocalHangar(root:URL(fileURLWithPath:a[7],isDirectory:true))
         let candidate:LocalAlbumRevisit.Candidate?
-        if a.last=="--cancelled" {
+        if let photo {
             let job=Task {
-                withUnsafeCurrentTask {$0?.cancel()}
-                return try await LocalAlbumRevisit.stage(photo,current:profile,input:terrain,hangar:hangar,finishes:HangarFinishes(),optics:true)
+                if cancelled {withUnsafeCurrentTask {$0?.cancel()}}
+                let staged=try await LocalAlbumRevisit.stage(photo,current:profile,appearance:appearance,input:terrain,
+                                                              hangar:hangar,finishes:HangarFinishes(),optics:true)
+                _=try album.confirm(photo)
+                return staged
             }
             candidate=try? await job.value
-        } else {
-            candidate=try? await LocalAlbumRevisit.stage(photo,current:profile,input:terrain,hangar:hangar,finishes:HangarFinishes(),optics:true)
-        }
+        } else {candidate=nil}
         let held=await terrain.stream.current,plan=candidate?.viewed
-        let summary=AlbumProof(unchanged:held?.rgba==old.rgba && held?.mesh.origin==old.mesh.origin,
-                               isolated:candidate.map {$0.staged.stream !== terrain.stream} ?? true,
+        let summary=AlbumProof(unchanged:held?.rgba==old.rgba && held?.mesh.origin==old.mesh.origin && held?.mesh.heights==old.mesh.heights,
+                               isolated:candidate.map {$0.staged.stream !== terrain.stream} ?? true,confirmed:photo != nil,
                                aircraft:plan.map {HangarFinishes.id($0.aircraft)},
+                               reopenedModel:candidate?.aircraft?.aircraft.sourceSHA256,finish:candidate?.aircraft?.choice.finish.livery,
                                position:plan.map {[$0.position.x,$0.position.y,$0.position.z]},
                                yaw:plan?.yaw,weather:plan?.weather.rawValue,shot:plan?.camera.rawValue,
                                orbit:plan?.orbit,conditions:plan?.conditions)
@@ -2793,6 +2810,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let airframeClip:String?
     private var visiblePaintModel:AirframeMesh?,sessionPaint:AircraftFinish?
     private var paintRevision=0
+    private var photoDraftID:UUID?
     private var airframeTask:Task<Void,Never>?
     private let controlRigEnabled,materialOptics:Bool
     private struct OpticalMaterial {var emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection,trim,deckCoat,deckCool,deckWarm:SIMD4<Float>}
@@ -2943,6 +2961,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
     private var lightningCell:LightningChannel.Cell?
     private let album:FlightAlbum?
+    private var albumPresentation:Task<Void,Never>?,albumShortcut:Task<Void,Never>?
     private var photographRequested=false,photographInFlight=false
     // nil for interactive flight. Only completed HDR frames count toward
     // temporal history; the shutter frame itself is proved by FlightPhotoMetal.
@@ -3335,7 +3354,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         updateQuickControls()
     }
     private func openFlightMenu(_ page:FlightHubPage?) {
-        guard showcase==nil,!quickMenuOpen else {return}
+        guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
         if let page {hubPage=page}
         quickMenuOpen=true;updateQuickControls()
         defer {quickMenuOpen=false;updateQuickControls();focusFlight()}
@@ -3401,7 +3420,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             case .share: try showFlybyShare()
             case .photograph: if album != nil,!photographInFlight {photographRequested=true}
             case .album:
-                if let album {try handleAlbumOutcome(LocalPhotoHandoff(album:album,deployment:flybyShareBase,locale:FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)).run())}
+                openAlbum()
             }
         } catch {photoStatus="\nFlight options: "+error.localizedDescription}
     }
@@ -3441,8 +3460,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 return
             }
             if event.keyCode==9,let album {
+                guard albumPresentation==nil,albumShortcut==nil else {return}
                 if let photo=(try? album.list())?.first {
-                    do {try revisitFromAlbum(photo)} catch {photoStatus="\nPhoto not revisited · "+error.localizedDescription}
+                    albumShortcut=Task { [weak self] in
+                        defer {self?.albumShortcut=nil}
+                        do {try await self?.revisitFromAlbum(photo)}
+                        catch is CancellationError {}
+                        catch {self?.photoStatus="\nPhoto not revisited · compatible local aircraft, finish and terrain required"}
+                    }
                 } else {photoStatus="\nNo local photo available to revisit"}
                 return
             }
@@ -3450,15 +3475,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 openFlightMenu(nil)
                 return
             }
-            if event.keyCode==34,let album {
-                let wasPaused=flightPaused
-                flightPaused=true;keys.clear()
-                defer {flightPaused=wasPaused;last=nil}
-                do {
-                    try handleAlbumOutcome(LocalPhotoHandoff(album:album,deployment:flybyShareBase,locale:FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)).run())
-                } catch {photoStatus="\nPhoto export failed: "+error.localizedDescription}
-                return
-            }
+            if event.keyCode==34,album != nil {openAlbum();return}
             if event.keyCode==31,let album {
                 NSWorkspace.shared.open(album.directory)
                 return
@@ -3511,55 +3528,92 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     fileprivate func showRadio(_ status:String) {photoStatus="\n"+status}
 
-    private func handleAlbumOutcome(_ outcome:LocalPhotoHandoff.Outcome?)throws {
-        switch outcome {
-        case .exported(let path)?:photoStatus="\nSaved "+path.lastPathComponent
-        case .revisit(let photo)?:try revisitFromAlbum(photo)
-        case .capture?:if showcase==nil,album != nil,!photographInFlight {photographRequested=true}
-        case nil:break
+    private func openAlbum() {
+        guard let album,let parent=window,albumPresentation==nil,albumShortcut==nil else {return}
+        albumPresentation=Task { [weak self] in
+            guard let self else {return}
+            defer {self.albumPresentation=nil}
+            guard !Task.isCancelled,self.window===parent else {return}
+            let wasPaused=self.flightPaused
+            self.flightPaused=true;self.keys.clear()
+            defer {self.flightPaused=wasPaused;self.last=nil;self.focusFlight()}
+            do {
+                let gallery=try LocalPhotoHandoff(album:album,deployment:self.flybyShareBase,
+                                                   locale:FlightLanguage.choose(self.handling.language,preferred:Locale.preferredLanguages))
+                let outcome=await gallery.run(parent:parent) { [weak self] photo in
+                    guard let self else {throw CancellationError()}
+                    try await self.revisitFromAlbum(photo)
+                }
+                switch outcome {
+                case .exported(let path)?:self.photoStatus="\nSaved "+path.lastPathComponent
+                case .capture?:if self.showcase==nil,!self.photographInFlight {self.photographRequested=true}
+                case .restored?,nil:break
+                }
+            } catch {self.photoStatus="\nPhoto album unavailable"}
         }
     }
 
+    private var activeAlbumAppearance:FlightAlbum.Appearance? {
+        guard let visiblePaintModel,
+              visiblePaintModel.appliedFinishAccents==0 || visiblePaintModel.sealedPaint != nil || paintedAirliner != nil,
+              !visiblePaintModel.paints.contains(where:{$0.authored != nil})
+        else {return nil}
+        return LocalHangar.Board.appearance(visiblePaintModel,paint:paintedAirliner,draft:photoDraftID)
+    }
+
     fileprivate func revisit(_ photo:FlightAlbum.Photo)->Bool {
-        guard let anchor=geoAnchor,let mesh,
+        guard let album,(try? album.confirm(photo)) != nil,let anchor=geoAnchor,let mesh,
+              !LocalAlbumRevisit.needsBoard(photo,current:profile,appearance:activeAlbumAppearance),
               let plan=try? LocalAlbumRevisit.prepare(photo,anchor:anchor,mesh:mesh,profile:profile)
-        else {photoStatus="\nCan't revisit: photo needs matching aircraft and loaded local terrain";return false}
-        atlasTask?.cancel();atlasSequence+=1;navigationStatus.cancel();airframeTask?.cancel()
+        else {photoStatus="\nCan't revisit: photo needs matching aircraft, finish and loaded local terrain";return false}
         applyAlbumRevisit(plan,photo:photo,admitted:nil)
         return true
     }
 
-    private func revisitFromAlbum(_ photo:FlightAlbum.Photo)throws {
-        guard let model=FlightAirframe(rawValue:photo.frame.aircraft),let anchor=geoAnchor else {throw FlightAlbum.Issue.badFrame}
-        if let mesh,model==profile,let plan=try? LocalAlbumRevisit.prepare(photo,anchor:anchor,mesh:mesh,profile:profile) {
-            atlasTask?.cancel();atlasSequence+=1;navigationStatus.cancel();airframeTask?.cancel()
-            applyAlbumRevisit(plan,photo:photo,admitted:nil)
-            return
-        }
-        guard let input=surfaceInput,airframeTask==nil,showcase==nil,!photographInFlight else {throw LocalAtlas.Issue.terrain}
-        if model != profile {
+    private func revisitFromAlbum(_ requested:FlightAlbum.Photo)async throws {
+        try Task.checkCancellation()
+        guard let album,let anchor=geoAnchor,let parent=window,let gpu=device,
+              airframeTask==nil,showcase==nil,!photographInFlight,!photographRequested,
+              let model=FlightAirframe(rawValue:requested.frame.aircraft)
+        else {throw FlightAlbum.Issue.badFrame}
+        let photo=try album.confirm(requested),appearance=activeAlbumAppearance
+        let needsBoard=LocalAlbumRevisit.needsBoard(photo,current:profile,appearance:appearance)
+        if needsBoard {
             guard flightHangar != nil,controlRigEnabled,airframeClip==nil else {throw LocalHangar.Issue.unavailable}
         }
-        let hangar=flightHangar,finishes=try flightHangarState.map(HangarFinishes.load) ?? HangarFinishes()
-        atlasTask?.cancel();atlasSequence+=1;navigationStatus.cancel()
-        let sequence=atlasSequence,generation=resetGeneration,revision=paintRevision,prior=profile,optics=materialOptics
-        photoStatus="\nPreparing saved view from local terrain · current flight unchanged"
-        atlasTask=Task { [weak self] in
-            defer {if let self,self.atlasSequence==sequence {self.atlasTask=nil;self.navigationStatus.finish(token:sequence,committed:false);self.updateNavigationBadge()}}
-            do {
-                let stage=try await LocalAlbumRevisit.stage(photo,current:prior,input:input,hangar:hangar,finishes:finishes,optics:optics)
-                guard let self,self.atlasSequence==sequence,self.resetGeneration==generation,self.paintRevision==revision,
-                      self.profile==prior,self.airframeTask==nil,!self.photographInFlight,!Task.isCancelled,let gpu=self.device else {return}
-                let aircraft=try stage.aircraft.map {try self.uploadAirframe($0,gpu:gpu)}
-                let surface=try SurfaceMetal(stage.surface.surface,gpu:gpu)
-                if let aircraft {self.commitAirframe(aircraft)}
-                self.applyAlbumRevisit(stage.viewed,photo:photo,admitted:(stage.staged,surface))
-            } catch {
-                if let self,self.atlasSequence==sequence,self.resetGeneration==generation,!Task.isCancelled {
-                    self.photoStatus="\nPhoto not revisited · compatible local aircraft, launch and framing terrain required"
-                }
-            }
+        let finish=needsBoard ? (try flightHangarState.map(HangarFinishes.load) ?? HangarFinishes()) : HangarFinishes()
+        let sequence=atlasSequence,generation=resetGeneration,revision=paintRevision,prior=profile
+        let openedHere=mesh.flatMap {try? LocalAlbumRevisit.prepare(photo,anchor:anchor,mesh:$0,profile:model)}
+        let plan:FlightAlbum.Revisit,board:LocalHangar.Board?,admitted:(LocalSurfaceInput,SurfaceMetal)?
+        if openedHere != nil {
+            board=try await LocalAlbumRevisit.board(photo,current:prior,appearance:appearance,hangar:flightHangar,
+                                                   finishes:finish,optics:materialOptics)
+            // Read the current mesh again: streaming may advance while the GLB is decoded.
+            guard let anchor=geoAnchor,let mesh else {throw FlightAlbum.Issue.badFrame}
+            plan=try LocalAlbumRevisit.prepare(photo,anchor:anchor,mesh:mesh,profile:model)
+            admitted=nil
+        } else {
+            // Do not install a base-only pack into an anchored multi-tier,
+            // custom harbor, or rebased renderer. Keep that scene intact.
+            guard let input=surfaceInput,pairedRolling==nil,mapzenRolling==nil,
+                  terrainCascade==nil,harborRenderer==nil,nightLights==nil
+            else {throw LocalAtlas.Issue.terrain}
+            let staged=try await LocalAlbumRevisit.stage(photo,current:prior,appearance:appearance,input:input,
+                                                        hangar:flightHangar,finishes:finish,optics:materialOptics)
+            plan=staged.viewed;board=staged.aircraft
+            admitted=(staged.staged,try SurfaceMetal(staged.surface.surface,gpu:gpu))
         }
+        try Task.checkCancellation()
+        guard atlasSequence==sequence,resetGeneration==generation,paintRevision==revision,
+              profile==prior,airframeTask==nil,showcase==nil,!photographInFlight,!photographRequested,window===parent
+        else {throw CancellationError()}
+        let loaded=try board.map {try uploadAirframe($0,gpu:gpu)}
+        _=try album.confirm(photo)
+        // Gallery records, finish preferences and current flight remained
+        // untouched through admission. No throw or suspension after this gate.
+        atlasTask?.cancel();atlasTask=nil;atlasSequence+=1
+        if let loaded {commitAirframe(loaded)}
+        applyAlbumRevisit(plan,photo:photo,admitted:admitted)
     }
 
     private func applyAlbumRevisit(_ plan:FlightAlbum.Revisit,photo:FlightAlbum.Photo,
@@ -3572,7 +3626,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             oldSurface=nil;surfaceBlend=nil
         }
         flight=FixedWing(tuning:profile.tuning,position:plan.position,yaw:plan.yaw,altitude:photo.frame.altM)
-        navigationStatus=FlightNavigationStatus();atlasWeatherPolicy.editConditions()
+        navigationStatus=FlightNavigationStatus()
+        if let label=NativeAlbumGallery.location(photo) {navigationStatus.arrive(at:label)}
+        updateNavigationBadge();atlasWeatherPolicy.editConditions()
         weather=plan.weather;daylight=plan.daylight
         flybySun=plan.conditions.map {SIMD2($0.sunElevation,$0.sunAzimuth)}
         flybyCoverage=plan.conditions?.coverage
@@ -3615,7 +3671,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                             guard let base=card.cirrusBase else {throw AirframeLiveFinish.Issue.material}
                             proposed=try AirframePaintMetal.generatedCirrus(gpu:gpu,model:old,finish:finish,art:card.localBadges,base:base,current:self.aircraftDraws)
                         }
-                        self.aircraftDraws=proposed;self.sessionPaint=finish;self.paintRevision+=1
+                        self.aircraftDraws=proposed;self.sessionPaint=finish;self.photoDraftID=UUID();self.paintRevision+=1
                         self.photoStatus="\nDraft paint applied for this flight"
                     } catch {self.photoStatus="\nDraft not applied · retained the previous paint"}
                 }
@@ -3636,7 +3692,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         // All checks, resource creation and persistence precede the single visible commit.
         aircraftBuffer=uploaded.buffer;aircraftDraws=uploaded.draws;visiblePaintModel=proposed.aircraft
-        paintedAirliner=proposed.paint?.evidence;sessionPaint=nil;paintRevision+=1
+        paintedAirliner=proposed.paint?.evidence;sessionPaint=nil;photoDraftID=nil;paintRevision+=1
         photoStatus="\nApplied local paint · "+proposed.choice.label
     }
 
@@ -3671,7 +3727,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             (mesh==nil ? Scene.height(point.x,point.y):nil)
         flight=flight.reattached(next.tuning,ground:ground)
         profile=next;animatedAircraft=board.aircraft;visiblePaintModel=board.aircraft
-        aircraftBuffer=loaded.buffer;aircraftDraws=loaded.draws;sessionPaint=nil;paintRevision+=1
+        aircraftBuffer=loaded.buffer;aircraftDraws=loaded.draws;sessionPaint=nil;photoDraftID=nil;paintRevision+=1
         paintedAirliner=board.paint?.evidence
         pilotEye=board.aircraft.pilotEye ?? .zero
         controlsRig=AirframeControls()
@@ -3913,6 +3969,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             NotificationCenter.default.removeObserver(self,name:NSWindow.didResignKeyNotification,object:window)
         }
         keys.clear()
+        if newWindow==nil {albumPresentation?.cancel();albumShortcut?.cancel()}
         if let newWindow {
             NotificationCenter.default.addObserver(self,selector:#selector(flightWindowResigned(_:)),
                                                    name:NSWindow.didResignKeyNotification,object:newWindow)
@@ -4926,7 +4983,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let conditions=FlightAlbum.Conditions(sun:flybySun ?? daylight.anglesDegrees,coverage:flybyCoverage ?? 0.51,
                                                  subject:geographicSubject())
             let frame=FlightAlbum.Frame(location:location,altM:flight.position.y,headingDeg:flight.instruments.headingDegrees,
-                                        aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved,conditions:conditions)
+                                        aircraft:profile,weather:weather,daylight:daylight,shot:camera.mode,orbit:camera.saved,conditions:conditions,
+                                        appearance:encodedDraws>0 ? activeAlbumAppearance:nil)
             photographInFlight=true
             do {
                 // Local ocean runs inside the paired terrain pass. A supplied
