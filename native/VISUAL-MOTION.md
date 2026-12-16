@@ -41,13 +41,20 @@ multi-location flight is still necessary.
 Portable evidence, using the exact private masked local pilot:
 
 ```sh
-node native/scripts/compare-lofoten-motion.mjs plan "$TAILFIN_METAL" "$WORLD_WATER" > "$PRIVATE_CONTRACT"
+node native/scripts/compare-lofoten-motion.mjs plan "$TAILFIN_METAL" "$WORLD_WATER" \
+  "$DECODED_A350" "$ORIGINAL_A350" > "$PRIVATE_CONTRACT"
 ```
 
 The actual pinned original director's pointer generation is compared
 to the native `--showcase-plan` CLI for all 180 ticks. The CLI also
 admits the exact local paired terrain and classified water inputs.
-The result contains expected camera/phase values, `rendered:false`.
+With both model paths, the tool pins the actual original compressed and
+native decoded model bytes, then calls native read-only
+`--check-framed-capture` with the exact material, color, bloom, original
+phase and High drawable options. It checks the sampled pair and camera
+target again and refuses a dry check that creates an album. The result
+contains real start-input admission and expected camera/phase only,
+`rendered:false`. Omitting both model paths runs schedule/terrain only.
 Missing source or local data causes failure, not a substitute fixture.
 
 ## Future private capture, authorized hardware only
@@ -57,7 +64,14 @@ this timed, camera-only loop**. Add bounded wrappers reusing the
 actual renderers/inputs and record at their completed drawable; never
 animate an existing PNG to fill this gap. The stock browser recorder
 moves the body before starting the cut and needs a full map/archive,
-so do not substitute its warmup/provider flow. Its original source,
+so do not substitute its warmup/provider flow. The smallest missing
+renderer API is a **held-body, clocked capture step**: update camera
+and atmosphere once at a supplied index while keeping the current
+airframe rig and terrain, await that exact drawable and atomically emit
+its timestamp, phase, pose and PNG. Native's one-shot stays at dt = 0 and
+exits after one save; the browser overlay rejects any nonzero elapsed
+time or moved eye. Four separate frozen launches cannot serve as
+three-second anchors; they reset weather and render history each time. Its original source,
 rights, hardware WebGPU, provenance and private loopback controls
 still apply. Do not contact a provider, publish the inputs or use
 another computer without the needed authorization.
@@ -77,12 +91,18 @@ node native/scripts/compare-lofoten-motion.mjs admit "$PRIVATE_TRACE_MANIFEST"
 ```
 
 The manifest lives in a private folder. Enter relative local filenames,
-not symbolic links. It contains:
-- `version:1` and `native`/`browser`, each with `trace`,
+not symbolic links. Preserve all 180 original PNGs per renderer (prepare
+local storage for 360 large images) rather than a GIF, an interpolated
+clip or four unrelated files. The trace's times are post-step output
+cadence; neither file timestamps nor 60 Hz is proof of device FPS.
+Use the ordered image sequences for synchronized review. If a local
+preview encoder is used, treat the preview as playback only; preserve
+the unaltered originals. The version 2 manifest contains:
+- `version:2` and `native`/`browser`, each with `trace`,
   `traceSHA256`, `hardwareLog`, `hardwareLogSHA256`. Preserve actual
   build, GPU-device, capture-path and no-fallback evidence in the
   logs; hash checks do not certify a manual attestation.
-- Each trace includes `version:1`, exact lowercase 40-hex `revision`,
+- Each trace includes `version:2`, a unique capture `takeID`, exact lowercase 40-hex `revision`,
   `renderer:"Metal"` or `"WebGPU"`, `rawModelSHA256`, `quality:"high"`,
   `drawable:[2000,1300]`, `hdrScene:[2000,1300]`, `fps:60`,
   `displayEncoding:"sRGB"`, `hardwareAttested:true`, `cacheFallback:false`,
@@ -96,11 +116,22 @@ not symbolic links. It contains:
   and geometry, not the intended inputs), `projectedMaskPoseIndex`,
   `poseMaskSHA256`, `eye`, `forward`, `up`, `fov`,
   `aircraftPosition`, `orbit:[yaw,pitch,zoom]`, `wind` and `hero`.
-  At each anchor also provide `anchorPNG`, `anchorPNGSHA256`,
-  and `anchorMask` for the original-size PNG and raw binary mask.
-  A dropped tick, mismatched camera, fallback or reused anchor
-  frame/mask fails admission. True hardware and sRGB capture provenance
-  still require operator corroboration from the logs/PNG metadata.
+  Each frame also carries its relative original `png` path and `pngSHA256`;
+  all are checked at full dimensions. At each anchor add a relative
+  `anchorMask`, plus `anchorReceipt` and `anchorReceiptSHA256` for the
+  actual renderer's same-drawable JSON. The native and browser retain
+  their existing renderer-specific still receipt fields, including
+  live GPU/transfer/physical-raster evidence; native must record the same
+  observed exterior, shadow and bloom options as the dry start.
+  The native receipt retains `cloudPhase` as **initial** launch phase
+  and the original uses its actual per-frame elapsed and current wind
+  in `elapsedSeconds` and `restoredWindOffset`. Both must include
+  `motion:{takeID,index,time,weatherAdvances,inputSHA256,poseMaskSHA256,
+  fallback,hdrScene,displayEncoding,wind,hero}`. This metadata is from
+  that actual encode, not a copy of the plan. A dropped tick, mismatched
+  phase/raster/camera, fallback or reused anchor PNG/mask/receipt fails
+  admission. True hardware/capture provenance and sRGB transfer still
+  require independent corroboration from the logs/PNG metadata.
 
 ## Review
 

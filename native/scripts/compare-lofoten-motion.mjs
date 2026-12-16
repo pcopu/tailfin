@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync, realpathSync, statSync} from 'node:fs';
+import {mkdtempSync,readFileSync,realpathSync,rmSync,statSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -96,7 +97,8 @@ function projection(row, expected) {
 }
 
 function windowTrace(trace, rows, renderer) {
-  assert.equal(trace.version,1);
+  assert.equal(trace.version,2);
+  assert.match(trace.takeID,/^[a-zA-Z0-9-]{8,64}$/);
   assert.equal(trace.renderer,renderer);
   assert.deepEqual(trace.drawable,drawable);
   assert.deepEqual(trace.hdrScene,drawable);
@@ -124,7 +126,7 @@ function windowTrace(trace, rows, renderer) {
     assert.equal(row.gpuCompleted,true);
     assert.equal(row.fallback,false);
     assert.equal(row.projectedMaskPoseIndex,i);
-    assert(sha256(row.inputSHA256) && sha256(row.poseMaskSHA256));
+    assert(sha256(row.inputSHA256) && sha256(row.poseMaskSHA256) && sha256(row.pngSHA256));
     assert.equal(row.inputSHA256,gridSHA256,'Possibly changed paired inputs');
     assert(row.eye.length===3 && row.eye.every(Number.isFinite));
     assert(vector(row.forward,3) && vector(row.up,3));
@@ -139,6 +141,126 @@ function windowTrace(trace, rows, renderer) {
     'Reused the still-frame geometry mask across time anchors');
 }
 
+// Admission only: require the exact shared static starting state without
+// creating an album or drawing. A future timed loop starts from this state.
+function admitStart(metal,world,nativeModel,originalGLB) {
+  assert(statSync(nativeModel).size<=16_000_000 && statSync(originalGLB).size<=16_000_000);
+  const localHash=sha(readFileSync(nativeModel)), upstreamHash=sha(readFileSync(originalGLB));
+  assert(decoded.has(localHash),'Need admitted native decoded A350');
+  assert.equal(upstreamHash,originalModel,'Need the exact original compressed A350');
+  const code=read('docs/sharing.md').split('\n').find(line=>line.startsWith('tf:version=1;lat=67.98178;'));
+  assert(code,'Missing pinned frozen scene code');
+  const dir=mkdtempSync(join(tmpdir(),'tailfin-motion-admission-'));
+  const album=join(dir,'unwritten');
+  const args=['--framed-flyby',code,'--world-surface',world,'--airframe',nativeModel,
+    '--airframe-rig','enabled','--airframe-optics','experimental','--renderer','experimental-hdr',
+    '--capture-framed-once','enabled','--album',album,
+    '--ocean-surface','experimental','--cloud-phase','original-flyby',
+    '--output-transform','original-browser','--capture-drawable','2000x1300',
+    '--source-bloom','original-browser','--airbus-exterior-optics','experimental',
+    '--airbus-self-shadow','experimental'];
+  try {
+    const r=JSON.parse(execFileSync(metal,['--check-framed-capture',...args],{encoding:'utf8'}));
+    assert(!existsSync(album),'Read-only preflight created an album');
+    assert.equal(r.rendered,false);
+    assert.equal(r.airframeSHA256,localHash);
+    assert.equal(r.bindings,13);
+    assert.equal(r.ocean,true);
+    assert.equal(r.classifiedWater,true);
+    assert.equal(r.proceduralOceanSegments,undefined);
+    assert.equal(r.paint,undefined);
+    assert.equal(r.outputTransform,'original-browser');
+    assert.equal(r.sourceBloom,true);
+    assert.equal(r.airbusExteriorOptics,true);
+    assert.equal(r.airbusSelfShadow,true);
+    assert.deepEqual(r.requestedDrawable,{width:2000,height:1300,quality:'high'});
+    assert.equal(r.surface.heightSHA256,heightSHA256);
+    assert.equal(r.surface.rgbaSHA256,rgbaSHA256);
+    assert.equal(r.flyby.canonicalCode,code);
+    verifyVector(r.flyby.position,start,1e-6,'Unexpected preflight aircraft position');
+    verifyVector(r.flyby.subjectPosition,target,1e-6,'Unexpected preflight target');
+    verifyVector(r.cloudPhase.wind,initialWind,1e-5,'Unexpected settled wind');
+    verifyVector(r.cloudPhase.hero,hero,1e-5,'Unexpected settled hero');
+    return {rendered:false,nativeModelSHA256:localHash,originalModelSHA256:upstreamHash,
+            actualDryFramedReport:r};
+  } finally {
+    // No cleanup beyond the helper's own isolated temporary directory.
+    rmSync(dir,{recursive:true,force:true});
+  }
+}
+
+function pngBytes(folder,file,expectedSHA) {
+  const image=evidence(folder,file,24_000_000);
+  assert.equal(image.toString('hex',0,16),'89504e470d0a1a0a0000000d49484452','Need original PNG');
+  assert.deepEqual([image.readUInt32BE(16),image.readUInt32BE(20)],drawable);
+  assert.equal(image[24],8);
+  assert([2,6].includes(image[25]),'Need truecolor PNG');
+  assert.equal(image.subarray(-12).toString('hex'),'0000000049454e44ae426082','Truncated PNG');
+  assert.equal(sha(image),expectedSHA,'PNG bytes do not match the actual completed-draw trace');
+}
+
+function anchorReceipt(folder,row,trace) {
+  const bytes=evidence(folder,row.anchorReceipt,65536);
+  assert.equal(sha(bytes),row.anchorReceiptSHA256);
+  const r=JSON.parse(bytes);
+  const metal=trace.renderer==='Metal';
+  assert.equal(r.renderer,metal?'experimental-hdr':'WebGPU');
+  assert.equal(r.gpuCompleted,true);
+  assert.equal(metal?r.sha256:r.pngSHA256,row.pngSHA256);
+  assert.equal(metal?r.airframeSHA256:r.rawModelSHA256,trace.rawModelSHA256);
+  assert.equal(metal?r.surface.heightSHA256:r.heightSHA256,heightSHA256);
+  assert.equal(metal?r.surface.rgbaSHA256:r.rgbaSHA256,rgbaSHA256);
+  if (metal) {
+    assert.equal(r.fallback,false);
+    assert.equal(r.blending,false);
+    assert.equal(r.cockpit,false);
+    assert.equal(r.airframeDraws,81);
+    assert.equal(r.paint,undefined);
+    assert.equal(r.proceduralOceanSegments,undefined);
+    assert.equal(r.cloudField,'original');
+    assert.equal(r.ocean,true);
+    assert.equal(r.classifiedWater,true);
+    assert.equal(r.outputTransfer.transform,'original-browser');
+    assert.equal(r.airbusExterior.environmentReady,true);
+    assert(r.airbusExterior.shadedDraws>0 && r.airbusExterior.clearcoatedDraws>0);
+    assert.equal(r.airbusSelfShadow.scope,'a350-exterior-self');
+    assert(r.airbusSelfShadow.casterDraws>0);
+    assert.deepEqual(r.bloomMipSizes,[[1000,650],[500,325],[250,162],[125,81],[62,40]]);
+    verifyVector(r.cloudPhase.wind,initialWind,1e-5,'Native anchor did not start at the pinned phase');
+    assert.deepEqual([r.width,r.height],drawable);
+    const {drawableWidth,drawableHeight,sceneWidth,sceneHeight,depthWidth,depthHeight,quality,metalDevice}=r.raster;
+    assert.deepEqual([drawableWidth,drawableHeight,sceneWidth,sceneHeight,depthWidth,depthHeight],[...drawable,...drawable,...drawable]);
+    assert.equal(quality,'high');
+    assert(typeof metalDevice==='string' && metalDevice.length>0);
+  } else {
+    assert.equal(r.pinnedOriginal,pin);
+    assert.equal(r.stockProviderCoverage,false);
+    assert.equal(r.finiteLocalGrid,true);
+    assert.equal(r.paint,'authored-no-repaint');
+    assert.deepEqual(r.rasterDimensions,drawable);
+    verifyVector(r.restoredWindOffset,row.wind,1e-5,'Original GPU state has stale weather');
+    verifyVector(r.restoredHeroCenter,row.hero,1e-5,'Original GPU state has stale hero');
+    assert(Math.abs(r.elapsedSeconds-row.time)<1e-7,'Original GPU state is from a different frame');
+    assert(Math.abs(r.effectiveCloudCoverage-.7092)<1e-6,'Unexpected effective cloud coverage');
+  }
+  // Must be emitted with the actual PNG, not inferred from a sidecar
+  // template or a timestamp. Current one-shot receipts lack this record.
+  const m=r.motion;
+  assert.equal(m.takeID,trace.takeID);
+  assert.equal(m.index,row.index);
+  assert.equal(m.time,row.time);
+  assert.equal(m.weatherAdvances,row.weatherAdvances);
+  assert.equal(m.inputSHA256,row.inputSHA256);
+  assert.equal(m.poseMaskSHA256,row.poseMaskSHA256);
+  assert.equal(m.fallback,false);
+  assert.deepEqual(m.hdrScene,drawable);
+  assert.equal(m.displayEncoding,'sRGB');
+  for (const k of ['eye','forward','up']) verifyVector(r[k],row[k],1e-6,'Anchor pose does not match completed draw');
+  verifyVector(m.wind,row.wind,1e-6,'Anchor weather has stale phase');
+  verifyVector(m.hero,row.hero,1e-6,'Anchor hero differs from trace');
+  assert(Math.abs(r.fov-row.fov)<1e-6,'Anchor lens differs from trace');
+}
+
 function evidence(folder, file, cap) {
   assert(typeof file==='string'&&!isAbsolute(file));
   const path=join(folder,file);
@@ -150,7 +272,7 @@ function evidence(folder, file, cap) {
 
 const [mode, ...args]=process.argv.slice(2);
 const rows=await schedule();
-if (mode==='plan' && args.length===2) {
+if (mode==='plan' && [2,4].includes(args.length)) {
   const [metal,world]=args.map(path=>realpathSync(path));
   const result=JSON.parse(execFileSync(metal,['--showcase-plan',planPath,String(fps)],{encoding:'utf8'}));
   assert.equal(result.frames.length,total);
@@ -168,12 +290,14 @@ if (mode==='plan' && args.length===2) {
   assert.deepEqual([cov.water,cov.land,cov.covered],[44823,21226,66049]);
   console.log(JSON.stringify({version:1,source:pin,cue:'camera track only; not original clear overfly',
     test:'original CDP pointer schedule vs Swift on all ticks',rendered:false,anchors,drawable,fps,
-    terrain:LOCAL_GRID,gridSHA256,start,target,initialWind,hero,rows},null,2));
+    terrain:LOCAL_GRID,gridSHA256,start,target,initialWind,hero,
+    startingInputAdmission:args.length===4?admitStart(metal,world,...args.slice(2).map(f=>realpathSync(f))):'not run',
+    rows},null,2));
 } else if(mode==='admit' && args.length===1) {
   const manifest=realpathSync(args[0]);
   const folder=manifest.slice(0,manifest.lastIndexOf('/'));
   const spec=JSON.parse(evidence(folder,manifest.slice(folder.length+1),65536));
-  assert.equal(spec.version,1);
+  assert.equal(spec.version,2);
   const raw=[];
   for (const kind of ['native','browser']) {
     const entry=spec[kind];
@@ -182,15 +306,17 @@ if (mode==='plan' && args.length===2) {
     assert.equal(sha(input),entry.traceSHA256);
     const trace=JSON.parse(input);
     windowTrace(trace,rows,kind==='native'?'Metal':'WebGPU');
+    const files=new Set();
+    for (const row of trace.frames) {
+      assert(!files.has(row.png),'Reused an image file as a separate completed draw');
+      files.add(row.png);
+      pngBytes(folder,row.png,row.pngSHA256);
+    }
     const pngs=new Set();
     for (const i of anchors) {
       const row=trace.frames[i];
-      const image=evidence(folder,row.anchorPNG,24_000_000);
-      assert.equal(image.toString('hex',0,16),'89504e470d0a1a0a0000000d49484452','Need original PNG');
-      assert.deepEqual([image.readUInt32BE(16),image.readUInt32BE(20)],drawable);
-      assert.equal(image[24],8);
-      assert.equal(sha(image),row.anchorPNGSHA256);
-      pngs.add(row.anchorPNGSHA256);
+      anchorReceipt(folder,row,trace);
+      pngs.add(row.pngSHA256);
       const mask=evidence(folder,row.anchorMask,2_600_000);
       assert.equal(mask.length,2_600_000);
       assert(mask.every(v=>v===0 || v===1));
@@ -207,9 +333,10 @@ if (mode==='plan' && args.length===2) {
     verifyVector(n.forward,b.forward,1e-5,'Different camera direction');
     verifyVector(n.up,b.up,1e-5,'Different camera rotation');
   }
-  console.log(JSON.stringify({status:'capture declarations, timing, camera, and anchor bytes checked',
-    anchors,total,visualVerdict:'not assessed; inspect both complete clips privately',performance:'not measured'}));
+  console.log(JSON.stringify({status:'scene declarations and capture sequence checked',
+    anchors,total,pngFilesVerified:2*total,anchorReceiptsVerified:2*anchors.length,
+    timeline:'post-advance 60Hz event cadence, not a wall-clock speed claim',visualVerdict:'not assessed; inspect both complete clips privately',performance:'not measured'}));
 } else {
-  console.error('Usage: node native/scripts/compare-lofoten-motion.mjs plan TAILFIN_METAL WORLD | admit MANIFEST');
+  console.error('Usage: node native/scripts/compare-lofoten-motion.mjs plan TAILFIN_METAL WORLD [DECODED_A350 ORIGINAL_A350] | admit MANIFEST');
   process.exit(2);
 }
