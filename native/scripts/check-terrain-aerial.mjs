@@ -35,7 +35,8 @@ let inspected=read('native/Sources/TailfinMetal/main.swift');
 inspected=inspected.slice(inspected.indexOf('fragment half4 hdrHarborLandscape'),inspected.indexOf('fragment half4 landscape'));
 // Check every actual color return instead of counting the old eight total.
 // The optional live reflection/flash branch added a dry and a wet return.
-const fragments=[['hdrHarborLandscape',2],['hdrReflectiveLandscape',2],['hdrLandscape',6]];
+// A further return resolves the finite adapter's explicit wet/dry mix.
+const fragments=[['hdrHarborLandscape',2],['hdrReflectiveLandscape',2],['hdrLandscape',7]];
 for(const [name,expected] of fragments) {
   const start=inspected.indexOf('fragment half4 '+name+'(');
   assert(start>=0,name);

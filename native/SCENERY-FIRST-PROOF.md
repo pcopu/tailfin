@@ -218,6 +218,29 @@ Private evidence pins (SHA-256; no imagery or local paths distributed):
 - Combined: `65d66e18a5bb2403a94394f16215162aa393075d8f6750f0d74f04c902296636`.
 - Five-arm archive: `cd83e4a13a6453cce91ce4590cb2d9bc39c74a5f6e6ce4cf840d09b5a15fb6f6`.
 
+### Diagnose the rejected shoreline, not a different picture
+
+Use the retained combined recipe above as the control, then repeat it
+with exactly one additional `--inlet-transition` option. The option is
+invalid on the other cameras or without all four combined factors. No
+new photograph, geometry, provider flag, exposure change or screen-space
+feather is involved.
+
+| Value | Only differences from that control |
+|---|---|
+| `continuous-land` | Shade the same base material under the shoreline as on the hills, before water mixing. Preserve the old water vote. |
+| `grid-vote` | Preserve the elevated-only selector and apply the adapter's continuous alpha complement, source marine / inland split, sampled height and macro slope; keep the old optical inputs. |
+| `composed` | Both changes together. Check for interactions at the edge. |
+| `receiver` | As composed, plus the original receiver's sharpened albedo, non-mipped ring centre, sampled height and eight-tap direct terrain sunlight. |
+
+Each treatment must report `inletTransition` in `shaderFactors`, its actual
+arm and three independent booleans, plus matching land coverage and
+water-classification receipts. If the base control cannot repeat, stop.
+All changes are limited to the locked inlet's interior. In particular,
+an alpha value of one means "not voted water" *in the diagnostic*,
+not trustworthy dry land for a stock global provider. The independently
+sourced 1024² measured shore mask is not used by any of these arms.
+
 ## Native camera entry
 
 The private native diagnostic now accepts these exact poses without a GLB.

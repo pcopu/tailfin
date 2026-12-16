@@ -31,7 +31,7 @@ FINE_SHA="46364c32245bd0ec406055d8b679a44473c4751ec23c466e34f64668ad530a21"
 FINE_SIDE,FINE_TRIANGLES=769,355_716
 FINE_VERTICES=FINE_SIDE**2
 FINE_BYTES=16*FINE_VERTICES+12*FINE_TRIANGLES
-SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting","pairedWaterOptics"))
+SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting","pairedWaterOptics","inletTransition"))
 NO_PLANE_CLASSES={2:"clearSky",3:"clouds",4:"pairedLand",5:"pairedWater"}
 
 
@@ -258,17 +258,33 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo
     if name=="upward-daylight" or shore or photo: require(present=={"daylightSky"},"Unexpected matched-reference treatment")
     inlet_water={"pairedWaterOptics","daylightSky"}
     inlet_composition=inlet_water | {"terrainAerial","terrainLandLighting"}
+    transition=row.get("inletTransition",{})
+    mapped=False
+    continuous=False
+    if "inletTransition" in present:
+        arm=transition.get("arm")
+        require(name=="inlet-shore" and present==inlet_composition | {"inletTransition"}
+                and arm in ("continuous-land","grid-vote","composed","receiver") and not (fine or shore or photo),
+                "Unexpected inlet transition treatment")
+        mapped=arm!="continuous-land"
+        continuous=arm!="grid-vote"
+        require(transition==dict(transform="original-browser",scope="finite-inlet-shore-transition",
+                sampleGrid=257,geometryChanged=False,arm=arm,continuousLand=continuous,
+                gridVote=mapped,sourceReceiver=arm=="receiver"),"Contradictory transition witness")
+        inlet_composition=inlet_composition | {"inletTransition"}
     if "pairedWaterOptics" in present:
         require(name=="inlet-shore" and present in (inlet_water,inlet_composition) and
                 not (fine or shore or photo),"Unexpected water optics recipe")
         require(row["pairedWaterOptics"]==dict(transform="original-browser",scope="finite-inlet-adapter-optics",
-                bankMetres=0,trustInside=1,geometryChanged=False,classificationChanged=False),
+                bankMetres=0,trustInside=1,geometryChanged=False,classificationChanged=mapped),
                 "Unexpected paired adapter water optics evidence")
     if "terrainLandLighting" in present and name!="ridge-light":
         require(name=="inlet-shore" and present in ({"daylightSky","terrainLandLighting"},inlet_composition)
                 and not (fine or shore or photo),"Unmatched land treatment")
-        pin_fields(row["terrainLandLighting"],dict(scope="finite-elevated-paired-land",sampleGrid=257,
-                   minimumHeightMetres=38,albedoInput="paired-257",geometryChanged=False),"paired inlet light")
+        land=dict(transform="original-browser",scope="finite-continuous-paired-land" if continuous
+                  else "finite-elevated-paired-land",sampleGrid=257,albedoInput="paired-257",geometryChanged=False)
+        if not continuous: land["minimumHeightMetres"]=38
+        require(row["terrainLandLighting"]==land,"Unexpected paired inlet light")
     if "terrainAerial" in present:
         pin_fields(row["terrainAerial"],dict(stage="resolved-paired-surface",sampleGrid=257),"aerial treatment")
     require(row.get("daylightSky",{}).get("transform")=="original-browser",

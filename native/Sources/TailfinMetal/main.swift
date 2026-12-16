@@ -2009,6 +2009,7 @@ private enum Scene {
         let photoMipCode=livePhotoMips ? TerrainImageTapsMetal.pairedMipSource : TerrainImageTapsMetal.pairedMipDisabled
         let shaderParts: [String] = [
             prefix,
+            "\n#ifdef TAILFIN_INLET_GRID_VOTE\n",PairedShoreRaster.trustedArithmetic,"\n#endif\n",
             groundCode, "\n",
             photoMipCode, "\n",
             (packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled), "\n",
@@ -2835,16 +2836,39 @@ private enum Scene {
         #endif
         const float solar=horizonSun*CLOUD_DIRECT_SUN(float3(s.world.x,max(groundHeight,0.f),s.world.z));
         const TerrainBiomeUniform pairedPalette={p.waterSun,p.waterSky,p.waterHorizon,float4(0),float4(0)};
+        #if defined(TAILFIN_INLET_CONTINUOUS_LAND) || defined(TAILFIN_INLET_GRID_VOTE)
+        const float2 inletMax=p.grid.xy+p.grid.z*(p.grid.w-1.f);
+        const bool inletInterior=p.surface.x>.5f && p.surface.w>.5f && s.coastal.z<.5f &&
+            all(s.world.xz>=p.grid.xy) && all(s.world.xz<=inletMax);
+        #endif
+        #ifdef TAILFIN_INLET_GRID_VOTE
+        constexpr sampler pairImage(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float noPositiveWater=current.sample(pairImage,photoUV,level(0.f)).a;
+        // Original finite adapter: mapped weight is 1 inside the square,
+        // 0 outside. "Dry" is only this adapter's complement of alpha.
+        const float3 inletSat=clamp(reflectance*float3(1.07f,1.035f,1.02f),0.f,1.f);
+        const float spectralSea=oceanCoast(groundHeight,smoothstep(-1.f,1.f,groundHeight),inletSat,tap.center,0.f).x;
+        const float2 inletVote=pairedShoreSurvey(groundHeight,macro.y,spectralSea,1.f-noPositiveWater);
+        const float4 inletClasses=float4(inletInterior ? inletVote.y:0.f,0.f,0.f,0.f);
+        #endif
         const float3 litLand=biomeLand(s.world,groundHeight,reflectance,macro,p.eye.xyz,p.up.xyz,p.sun.xyz,
+        #ifdef TAILFIN_INLET_GRID_VOTE
+            0.f,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),inletClasses,pairedPalette,normal);
+        #else
             0.f,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),float4(0),pairedPalette,normal);
         constexpr sampler pairImage(coord::normalized,address::clamp_to_edge,filter::linear);
         const float noPositiveWater=current.sample(pairImage,photoUV,level(0.f)).a;
+        #endif
         // SCL-derived alpha only proves positive water; absence alone is
         // not proof of dry land. Exclude ambiguous/low shores from the arm.
         #ifdef TAILFIN_LIVE_PAIRED_LAND_LIGHT
         const bool previousDry=previous.sample(pairImage,photoUV,level(0.f)).a>=.9999f;
         if(p.surface.x>.5f && p.surface.w>.5f && p.ocean.x>.5f && s.coastal.z<.5f)
             land=mix(land,litLand,livePairedLandWeight(groundHeight,previousDry,noPositiveWater>=.9999f,p.surface.y));
+        #elif defined(TAILFIN_INLET_CONTINUOUS_LAND)
+        // Shade the underlying material before compositing water. A DEM
+        // threshold here creates a visible sawtooth above the coast.
+        if(inletInterior) land=litLand;
         #else
         if(p.surface.x>.5f && p.surface.w>.5f && s.coastal.z<.5f && groundHeight>=38.f && noPositiveWater>=.9999f) land=litLand;
         #endif
@@ -2955,6 +2979,32 @@ private enum Scene {
         }
         #endif
         #ifdef TAILFIN_LOCAL_OCEAN
+        #ifdef TAILFIN_INLET_GRID_VOTE
+        // Evaluate screen derivatives before nonuniform land/water selection.
+        const float inletSpan=max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz)));
+        if(inletInterior) {
+            if(mix(p.ocean.x,p.ocean.y,inletVote.x)<.5f) discard_fragment();
+            if(inletVote.x>.001f) {
+                const float3 view=(p.eye.xyz-s.world)/max(distance,.001f);
+                #ifdef TAILFIN_INLET_SOURCE_RECEIVER
+                // wMid is zero: both reference levels use the ring centre.
+                const float3 raw=inletSat,ref=tap.center,nearRef=ref,survey=ref;
+                const float h=groundHeight,directSun=solar;
+                #else
+                // Preserve the previous optics inputs for the vote-only A/B.
+                const float3 raw=clamp(photo*float3(1.07f,1.035f,1.02f),0.f,1.f),ref=raw;
+                const float3 nearRef=coastNeighborhood(s.world.xz,2.f,p,current,previous);
+                const float3 survey=coastNeighborhood(s.world.xz,16.f,p,current,previous);
+                const float h=s.coastal.x,directSun=1.f;
+                #endif
+                const OceanOptics water=oceanColor(s.world.xz,h,view,max(inletSpan,.001f),p.wind.z,p.ocean.z,p.ocean.w,
+                    inletVote.y,raw,ref,nearRef,survey,0.f,p.sun.xyz,p.waterSun.xyz,p.waterHorizon.xyz,
+                    p.waterWarm.xyz,p.waterSky.xyz,0.f,1.f,directSun,true);
+                land=mix(land,oceanComposite(water,water.sky),inletVote.x);
+            }
+            return half4(half3(TERRAIN_AERIAL(land,s)),1);
+        }
+        #endif
         #ifdef TAILFIN_LIVE_PAIRED_WET_TERRAIN_SUN
         const float sunlight=(p.ocean.y>.5f && admittedCoastalWet(s,p,current,previous)>.001f)
             ? livePairedTerrainSun(s.world.xz,p.sun.xyz,p.grid,pairedNormalElevations,previousPairedNormalElevations,p.surface.y):1.f;
@@ -3583,7 +3633,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
                 clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash)
             let fineShader=sceneryFineTerrain == nil ? "":"\n"+SceneryFineTerrainMetal.source
-            let inletPrefix=scenery?.pairedWaterOptics==true ? "#define TAILFIN_INLET_MAPPED_WATER 1\n":""
+            let inletPrefix=scenery?.pairedWaterOptics==true ?
+                "#define TAILFIN_INLET_MAPPED_WATER 1\n"+(scenery?.inletTransition?.prefix ?? ""):""
             let scene=try gpu.makeLibrary(source:inletPrefix+source+(sceneryOuter == nil ? "":"\n"+SceneryOuterMetal.source(photo:scenery?.outerPhoto != nil,seam:scenery?.outerSeam==true))+fineShader,options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
                 ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows,photoFacades:photoFacades):nil
@@ -5555,12 +5606,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
                           surface.color.pixelFormat == .rgba8Unorm_srgb else {
                         encoder.endEncoding();throw CloudRenderGraph.Issue.layout
                     }
-                    waterOpticsProof = .init()
+                    if scenery?.inletTransition != nil {
+                        guard scenery?.landLighting==true,sourceTerrainAerial,sceneryShore==nil,
+                              pairedPhoto==nil,sceneryFineTerrain==nil,sceneryOuter==nil else {
+                            encoder.endEncoding();throw CloudRenderGraph.Issue.layout
+                        }
+                    }
+                    waterOpticsProof = .init(classificationChanged:scenery?.inletTransition?.mapped==true)
                 }
                 photoRasterProof=pairedPhoto?.evidence
                 shoreRasterProof=sceneryShore?.evidence
                 if shoreRasterProof != nil,scenery?.shoreSurvey==true {shoreSurveyProof = .init()}
-                if scenery?.landLighting==true {landLightProof=PairedLandLightingMetal.Evidence()}
+                if scenery?.landLighting==true {landLightProof=PairedLandLightingMetal.Evidence(continuous:scenery?.inletTransition?.continuous==true)}
                 if scenery?.normals==true {
                     normalProof=PairedTerrainNormalMetal.Evidence(sampleGrid:257,heightSHA256:FramedMotion.heightDigest)
                 }
@@ -6040,7 +6097,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                 up:[up.x,up.y,up.z],right:[right.x,right.y,right.z],sun:rowSun,
                                 cloudPhase:scenery.cloudPhase,cloudDensityMultiplier:optics.densityMultiplier,cirrusStrength:optics.cirrusStrength,
                                 zeroDeltaWarmupDraws:completeWarmups,raster:raster,surface:pair,bloomMipSizes:bloom,
-                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainOuterPhoto:outerPhoto,terrainOuterSeam:outerSeam,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,fineTerrain:fineEvidence,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,skyEnvelope:scenery.skyEnvelope,shoreRaster:shoreEvidence,shoreSurvey:shoreSurvey,pairedWaterOptics:waterOptics,cloudTemporal:temporal)
+                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainOuterPhoto:outerPhoto,terrainOuterSeam:outerSeam,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,fineTerrain:fineEvidence,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,skyEnvelope:scenery.skyEnvelope,shoreRaster:shoreEvidence,shoreSurvey:shoreSurvey,pairedWaterOptics:waterOptics,inletTransition:scenery.inletTransition?.evidence,cloudTemporal:temporal)
                             try scenery.save(png:png,record:proof)
                             Task { @MainActor in print(scenery.output.path);exit(0) }
                         } catch {
