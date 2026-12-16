@@ -1,7 +1,7 @@
 #if os(macOS)
 enum VectorFacadeMetal {
-    // Source-derived local facade and window terms. Terrain photo sampling,
-    // shadow/reflection probes and original aerial perspective are not in this path.
+    // Original local facade/window terms. The optional HDR path reads a bounded
+    // admitted photo and source-form lighting; late aerial perspective remains shared.
     static let code="""
     float city_hash(float2 p) {
         float2 wrapped=p-floor(p/512.f)*512.f;
@@ -21,7 +21,11 @@ enum VectorFacadeMetal {
     float3 city_srgb(float3 rgb) {
         return select(pow((rgb+.055f)/1.055f,float3(2.4f)),rgb/12.92f,rgb<=.04045f);
     }
-    float3 city_facade(float3 local, float3 normal, float4 m, float2 center, float3 sunDir,float shadow) {
+    float3 city_facade(float3 local, float3 normal, float4 m, float2 center, float3 sunDir,float shadow
+    #ifdef TAILFIN_CITY_FACADES
+        ,float3 world,float3 eye,constant CityFacadeLighting &lightState,texture2d<float> photo
+    #endif
+    ) {
         bool tagged=m.x<0.f, equipment=m.z==3.f;
         float seed=tagged ? city_hash(floor(center)):fract(m.x);
         float3 paint=city_paint(tagged ? -m.x-1.f:0.f);
@@ -50,9 +54,23 @@ enum VectorFacadeMetal {
         float3 albedo=mix(stone,glass,glazing)*light*(facade*.31f+.845f)*(1.f-.52f*transfer)+coping*.098f;
         float3 membrane=mix(city_srgb(city_paint(float(0x686663))),city_srgb(city_paint(float(0xc1bfb5))),fract(seed*54.9f));
         float3 top=mix(stone,membrane,.75f)*(city_noise(local.xz*.11f+seed*34.f)*.68f+.66f);
+        #ifdef TAILFIN_CITY_FACADES
+        if(!equipment && roof>0.f) top=cityFacadeRoof(top,glazing,world.xz,lightState.bounds,photo);
+        #endif
         float3 face=equipment ? patina*.79f:mix(albedo,top,roof);
         float bounce=mix(.21f,.96f,relative),direct=max(dot(normal,sunDir),0.f)*shadow;
+        #ifdef TAILFIN_CITY_FACADES
+        float3 sky=cityFacadeSky(lightState.horizon.xyz,lightState.sky.xyz,bounce,roof);
+        float3 lit=face*(sky+lightState.sun.xyz*direct);
+        float3 delta=eye-world;
+        float distanceSquared=dot(delta,delta);
+        if(distanceSquared>0.f) lit+=cityFacadeReflection(world,local.y,delta*rsqrt(distanceSquared),normal,sunDir,
+            lightState.sun.xyz,lightState.sky.xyz,lightState.horizon.xyz,sky,stone,glass,shadow,
+            bounce,roof,glazing,facade,frame,visibility,equipment,lightState.bounds,photo);
+        lit+=face*lightState.sun.w*.34f;
+        #else
         float3 lit=face*(float3(.56f,.65f,.77f)*bounce*(roof*.36f+.50f)+float3(1.f,.92f,.79f)*direct);
+        #endif
         if (!equipment) {
             float dusk=1.f-smoothstep(-.126f,.03f,sunDir.y);
             float brightness=mix(facade*.19f,smoothstep(.63f,.99f,lampGrid)*.54f+.016f,visibility);

@@ -90,7 +90,7 @@ def portable():
         **{name: ["node", f"native/scripts/{name}.mjs"] for name in (
             "airframe-controls", "airframe-optics", "livery-glb",
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff",
-            "flyby-local", "offline-library", "surface-stream", "global-scenery", "polar-surface",
+            "flyby-local", "offline-library", "surface-stream", "global-scenery", "polar-surface", "city-facade-reflections",
             "lightning-shutter", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
             "cirrus-map-route", "cirrus-radar", "cirrus-vision", "cirrus-overlay", "cirrus-com-position",
             "airbus-panes", "airbus-readout",

@@ -68,3 +68,17 @@ An in-flight Flyby can now change model only with the configured compatible loca
 The Flight Hub can explicitly share the current original framed payload via the OS picker, or copy the identical caption; unsupported service falls back to clipboard with a selectable manual alternative. No automatic send, browser open, photo attachment or clipboard write on opening/cancel. Default native builds use the same original local code plus newline/#Tailfin; explicit --flyby-share-base HTTP(S) enables the original URL/caption form after scrubbing credentials, prior query and fragment. Eleven executed pinned source payloads including local IPv6 and explicit deployment plus invalid input controls, 1,144 source locale strings, Swift build and macOS target syntax passed. AppKit OS share/pasteboard behavior remains unrun.
 
 Atlas route and coordinate-code integration fixtures now use the same neutral synthetic offshore location and synthetic local terrain. No fixture performance or app behavior changes.
+
+
+### Local city facade photos
+
+The opt-in HDR local vector draw now shades glass with the pinned reflected ray,
+3–380 m street projection, .72/.98 photo feather, 1.6 mip street tap, solar glint
+(power 156), grazing fringe, and 0/.4 mip roof taps. It uses the existing
+city/cloud shadow factor for direct light and glint. The committed paired mesh
+and raster share one origin; an async per-texture mip build cannot leak an older
+window. Normal city, harbor, legacy, and directed-capture paths are unchanged.
+Portable Clang / browser expression comparisons matched 1,024 cases and 1,658
+effective photo taps, including 44 bright pane cases. This is not source imagery
+parity (one caller-supplied paired raster, not two browser atlases), the original
+aerial perspective, or native runtime evidence.

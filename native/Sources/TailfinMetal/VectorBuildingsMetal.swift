@@ -2,9 +2,10 @@
 import Metal
 
 enum VectorBuildingsMetal {
-    static func pipelines(_ device:MTLDevice,cityShadows:Bool=false,cloudShadows:Bool=false)throws->(MTLRenderPipelineState,MTLRenderPipelineState) {
+    typealias Pipelines=(standard:MTLRenderPipelineState,hdr:MTLRenderPipelineState,facade:MTLRenderPipelineState?)
+    static func pipelines(_ device:MTLDevice,cityShadows:Bool=false,cloudShadows:Bool=false,photoFacades:Bool=false)throws->Pipelines {
         let lib=try device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows),options:nil)
-        func make(_ format:MTLPixelFormat)throws->MTLRenderPipelineState {
+        func make(_ format:MTLPixelFormat,_ lib:MTLLibrary)throws->MTLRenderPipelineState {
             let desc=MTLRenderPipelineDescriptor()
             desc.vertexFunction=lib.makeFunction(name:"vectorBuilding")
             desc.fragmentFunction=lib.makeFunction(name:"vectorBuildingColor")
@@ -12,14 +13,17 @@ enum VectorBuildingsMetal {
             desc.colorAttachments[0].pixelFormat=format
             return try device.makeRenderPipelineState(descriptor:desc)
         }
-        return (try make(.bgra8Unorm),try make(.rgba16Float))
+        let facade=photoFacades ? try make(.rgba16Float,
+            device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows,photoFacades:true),options:nil)):nil
+        return (try make(.bgra8Unorm,lib),try make(.rgba16Float,lib),facade)
     }
-    static func code(_ shadows:Bool,cloudShadows:Bool=false)->String {
+    static func code(_ shadows:Bool,cloudShadows:Bool=false,photoFacades:Bool=false)->String {
+        let facadeCode=photoFacades ? "\n#define TAILFIN_CITY_FACADES 1\n"+CityFacadeReflectionMetal.source+"\n":""
         let shadowCode=shadows ? "\n#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver:""
         return """
     #include <metal_stdlib>
     using namespace metal;
-    """+shadowCode+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+VectorFacadeMetal.code+"""
+    """+shadowCode+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+facadeCode+VectorFacadeMetal.code+"""
     struct Camera {float4 eye, fwd, right, up, lens, grid, sun;};
     struct Building {float4 point, normal, material, site;};
     struct Pixel {float4 clip [[position]];float3 normal; float distance;float4 material [[flat]];float3 local;float2 site [[flat]];float3 world;};
@@ -36,6 +40,9 @@ enum VectorBuildingsMetal {
       ,constant CityShadowParams &shadow [[buffer(10)]],texture2d<float> atlas [[texture(15)]]
     #endif
       CLOUD_SURFACE_SHADOW_ARGS
+    #ifdef TAILFIN_CITY_FACADES
+      ,constant CityFacadeLighting &facadeLight [[buffer(12)]],texture2d<float> photo [[texture(23)]]
+    #endif
     ) {
         float shade=1.f;
         #ifdef TAILFIN_CITY_SHADOWS
@@ -50,7 +57,11 @@ enum VectorBuildingsMetal {
             rgb=pow(tagged,float3(2.2f))*(.42f+.58f*sun+.14f*max(0.f,p.normal.y));
             if(p.material.y < -1.5f) rgb+=pow(tagged,float3(2.2f))*3.2f*(1.f-smoothstep(-.126f,.03f,camera.sun.y));
         }
-        if (p.material.z>=2.f) rgb=city_facade(p.local,normalize(p.normal),p.material,p.site,camera.sun.xyz,shade);
+        if (p.material.z>=2.f) rgb=city_facade(p.local,normalize(p.normal),p.material,p.site,camera.sun.xyz,shade
+        #ifdef TAILFIN_CITY_FACADES
+            ,p.world,camera.eye.xyz,facadeLight,photo
+        #endif
+        );
         float fade=min(.86f,1.f-exp(-max(.00001f,camera.lens.z)*p.distance));
         return half4(half3(mix(rgb,float3(.55f,.65f,.72f),fade)),1);
     }

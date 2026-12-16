@@ -670,7 +670,27 @@ Eligible local mapped roofs can draw the original seeded rooftop equipment shape
 
 The local vector scene can now stage the elevated Brooklyn Bridge procedural mesh. All 50,544 expanded vertices match the pinned original geometry maker; live Apple draw is not yet verified.
 
-Local buildings carry original paint tags, footprint seeds, height and site through the native facade shader. The shader implements source window and dusk terms; original shadow/reflection sampling and Apple GPU proof remain open.
+Local buildings carry original paint tags, footprint seeds, height and site through the native facade shader. The default material retains its existing window and dusk treatment. To try the source-form HDR pane and roof treatment on your own admitted paired raster and vectors:
+
+```sh
+TailfinMetal --world-surface /local/world --renderer experimental-hdr \
+  --city-facades experimental --city-shadows experimental
+```
+
+Facade glints, reflected sky and projected street colors use the original geometry,
+glazing, visibility, mip and solar formulas. The HDR path can also use
+`--cloud-surface-shadows experimental` with the original cloud field. The city
+height atlas and cloud sun attenuation continue to feed the same direct light
+and window glint. Pending/failed mip uploads use the existing facade material
+and never use a stale raster; no new tiles are fetched.
+
+This path deliberately uses the current single paired local sRGB texture after
+any local color overlays, not the browser's two independently streamed regional
+and detail imagery atlases. Source aerial perspective, curved-ocean and indexed
+showcase variants, Apple compilation, runtime visuals and frame time remain
+unverified. The portable gate executes the original facade expressions and the
+actual Metal helper with 1,024 matched synthetic inputs; it does not test
+Apple mip generation or pixels.
 
 The optional local vector terrain now stages the source-authored Tower Bridge and Sydney Harbour Bridge meshes. Each geometry and its own coverage/placement passes independently against the pinned source and a synthetic terrain window.
 
