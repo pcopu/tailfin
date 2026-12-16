@@ -344,3 +344,34 @@ annotations, and may not be assigned land/water labels. The new
 high-photo/outer/geometry/SCL treatments require a new same-data protocol for
 both renderers rather than being silently mixed with the original fixed pair.
 No aggregate parity verdict, simulated GPU proof, or original coverage claim.
+
+### Opt-in sky radiance during ordinary flight
+
+The same source daylight radiance can be selected in ordinary native flight
+with an explicit original cloud field and experimental HDR:
+
+```sh
+"$APP" --renderer experimental-hdr --cloud-field original --sky-radiance original-browser --world-surface "$WORLD"
+```
+
+The live-only source branch adds the original fixed moon direction, lunar
+disc and halo, and star hashing with original sun-elevation, cloud-cover
+and storm attenuation. Daytime uses the same tested cirrus and sun glow
+and stays coupled to the current camera and active weather inputs. Ordinary
+launch and prior frozen daylight captures remain off by default and cannot
+accidentally inherit the night opt-in. On a legacy HDR fallback the separate
+sky is bypassed and the HUD explicitly says it is inactive. The selected raw
+radiance is intentionally independent from exposure, cloud transfer/temporal
+cadence, source display transform and geographic terrain data; do not infer
+live appearance parity from the frozen graph.
+
+```sh
+node native/scripts/check-visible-sky.mjs
+node native/scripts/check-live-sky-celestial.mjs
+```
+
+The tests run the exact original TSL and emitted MSL arithmetic off-Apple:
+full daylight regression plus positive night/star/lunar cases, terrain limb
+and disabled regions, full cloud and storm extinction and the original
+twilight cutoffs. Live motion, weather change, and cross-renderer Apple
+pixels still require separate tests.

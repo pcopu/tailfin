@@ -1,6 +1,7 @@
 // Visible daytime sky from Felix Yang's MIT Tailfin sky-shader.ts.
 // This changes only the background draw; it does not shade surfaces or the PMREM.
 enum FlightDaylightSkyMetal {
+    static func admitsLive(hdr:Bool,originalClouds:Bool)->Bool {hdr && originalClouds}
     struct Evidence:Encodable,Sendable {
         let transform="original-browser"
         let scope="daylight-background-before-clouds"
@@ -49,10 +50,31 @@ float3 flightSkyDaylight(float3 dir,constant FlightSky &u,
     return sky+u.solar.xyz*(outer*mix(.62f,1.f,inner)*32.f*u.solar.w*smoothstep(-.015f,.015f,limb));
 }
 """
-    static let source = """
+    static let night = """
+float3 flightSkyNight(float3 dir,constant FlightSky &u) {
+    if(u.sun.y>=-.05f || dir.y<=0.f) return float3(0.f);
+    const float night=(1.f-smoothstep(-.19f,-.05f,u.sun.y))*(1.f-u.sun.w)*(1.f-u.wind.w);
+    const float3 moon=normalize(float3(-.53f,.29f,-.795f));
+    const float align=dot(dir,moon);
+    const float disc=smoothstep(.999983f,.999995f,align)*3.8f;
+    const float halo=pow(max(align,0.f),200.f)*.065f;
+    const float2 cell=float2(dir.x,dir.z)/(dir.y+1.f)*106.f;
+    const float2 id=floor(cell);
+    float3 seed=fract(float3(id.x,id.y,id.x)*float3(.1031f,.103f,.0973f));
+    seed+=float3(dot(seed,float3(seed.y,seed.z,seed.x)+float3(33.33f)));
+    const float3 scatter=fract((float3(seed.x,seed.x,seed.y)+float3(seed.y,seed.z,seed.z))*float3(seed.z,seed.y,seed.x));
+    const float2 offset=fract(cell)-(float2(scatter.x,scatter.y)*.64f+.18f);
+    const float star=exp(dot(offset,offset)*(-154.f))*smoothstep(.984f,1.f,scatter.z)*smoothstep(.02f,.24f,dir.y);
+    return float3(.75f,.85f,1.f)*night*(disc+halo+star*.35f);
+}
+"""
+    static func source(celestial:Bool) -> String {
+        let additional=celestial ? "#define TAILFIN_SOURCE_SKY_NIGHT 1\n"+night:""
+        return """
 #include <metal_stdlib>
 using namespace metal;
 \(radiance)
+\(additional)
 struct FlightSkyRay {float4 position [[position]]; float2 ndc;};
 struct FlightSkyPose {float4 forward,right,up,lens;};
 vertex FlightSkyRay flightSkyVertex(uint i [[vertex_id]]) {
@@ -63,9 +85,14 @@ fragment half4 flightSkyFragment(FlightSkyRay s [[stage_in]],constant FlightSkyP
                                  constant FlightSky &u [[buffer(1)]],
                                  texture2d<float> weather [[texture(0)]],texture3d<float> ice [[texture(1)]]) {
     const float3 dir=normalize(p.forward.xyz+p.right.xyz*s.ndc.x/p.lens.x+p.up.xyz*s.ndc.y/p.lens.y);
-    return half4(half3(flightSkyDaylight(dir,u,weather,ice)),1.f);
+    float3 sky=flightSkyDaylight(dir,u,weather,ice);
+    #ifdef TAILFIN_SOURCE_SKY_NIGHT
+    sky+=flightSkyNight(dir,u);
+    #endif
+    return half4(half3(sky),1.f);
 }
 """
+    }
 }
 
 #if os(macOS)
@@ -77,8 +104,10 @@ import TailfinCore
 @MainActor final class FlightDaylightSkyEncoder {
     enum Issue:Error {case pipeline,inputs}
     private let state:MTLRenderPipelineState
-    init(device:MTLDevice)throws {
-        let lib=try device.makeLibrary(source:FlightDaylightSkyMetal.source,options:nil)
+    private let celestial:Bool
+    init(device:MTLDevice,celestial:Bool=false)throws {
+        self.celestial=celestial
+        let lib=try device.makeLibrary(source:FlightDaylightSkyMetal.source(celestial:celestial),options:nil)
         let d=MTLRenderPipelineDescriptor()
         guard let vs=lib.makeFunction(name:"flightSkyVertex"),
               let fs=lib.makeFunction(name:"flightSkyFragment") else {throw Issue.pipeline}
@@ -92,7 +121,7 @@ import TailfinCore
     /// this draw in the same HDR command as terrain/clouds/ACES.
     func encode(_ encoder:MTLRenderCommandEncoder,camera:NativeCloudCamera,sky:SkyRadiance.Input,
                 weather:MTLTexture,detail:MTLTexture)throws {
-        guard camera.eye==sky.camera,camera.lens.x>0,camera.lens.y>0,sky.sun.y>=(-0.05),
+        guard camera.eye==sky.camera,camera.lens.x>0,camera.lens.y>0,(celestial || sky.sun.y>=(-0.05)),
               weather.textureType == .type2D,weather.pixelFormat == .rgba8Unorm,weather.width==256,weather.height==256,
               detail.textureType == .type3D,detail.pixelFormat == .rgba8Unorm,
               detail.width==64,detail.height==64,detail.depth==64 else {throw Issue.inputs}
@@ -101,7 +130,7 @@ import TailfinCore
                   SIMD4(Float(camera.lens.x),Float(camera.lens.y),0,0)]
         let uniforms=[v(sky.camera,sky.elapsed),v(sky.sun,sky.cover),v(sky.sunColor,sky.visibility),
                       v(sky.zenith),v(sky.mid),v(sky.horizon,sky.dip),v(sky.warm),v(sky.cloudTop),v(sky.cloudBase),
-                      SIMD4(Float(sky.wind.x),Float(sky.wind.y),Float(sky.cirrus),0)]
+                      SIMD4(Float(sky.wind.x),Float(sky.wind.y),Float(sky.cirrus),celestial ? Float(sky.storm):0)]
         guard (pose+uniforms).allSatisfy({$0.x.isFinite && $0.y.isFinite && $0.z.isFinite && $0.w.isFinite})
         else {throw Issue.inputs}
         encoder.setRenderPipelineState(state)
