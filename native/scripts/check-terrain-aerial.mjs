@@ -33,14 +33,20 @@ const radiance=read('native/Sources/TailfinMetal/TerrainAerialMetal.swift').matc
   .replace(/\bconstant\b/g,'const');
 let inspected=read('native/Sources/TailfinMetal/main.swift');
 inspected=inspected.slice(inspected.indexOf('fragment half4 hdrHarborLandscape'),inspected.indexOf('fragment half4 landscape'));
-// Independent fragment options can follow aerial's uniform binding.
-for(const name of ['hdrHarborLandscape','hdrReflectiveLandscape','hdrLandscape']) {
-  const part=inspected.slice(inspected.indexOf('fragment half4 '+name+'('));
-  assert(part.startsWith('fragment half4 '+name+'('));
+// Check every actual color return instead of counting the old eight total.
+// The optional live reflection/flash branch added a dry and a wet return.
+const fragments=[['hdrHarborLandscape',2],['hdrReflectiveLandscape',2],['hdrLandscape',6]];
+for(const [name,expected] of fragments) {
+  const start=inspected.indexOf('fragment half4 '+name+'(');
+  assert(start>=0,name);
+  const next=inspected.indexOf('fragment half4 ',start+1);
+  const part=inspected.slice(start,next<0?undefined:next);
   assert.match(part.slice(0,part.indexOf('{')),/TERRAIN_AERIAL_ARGS(?: [A-Z][A-Z_]+)*\)\s*$/);
+  const returns=[...part.matchAll(/\breturn\s+half4\([^;]*;/g)];
+  assert.equal(returns.length,expected,name+' color exits');
+  for(const [line] of returns)assert.match(line,/^return half4\(half3\(TERRAIN_AERIAL\(/,name);
 }
 assert.equal((inspected.match(/TERRAIN_AERIAL_ARGS(?: [A-Z][A-Z_]+)*\)/g)||[]).length,3);
-assert.equal((inspected.match(/return half4\(half3\(TERRAIN_AERIAL\(/g)||[]).length,8);
 assert(!inspected.includes('skyFragment'));
 
 const work=mkdtempSync(join(tmpdir(),'tailfin-terrain-aerial-'));

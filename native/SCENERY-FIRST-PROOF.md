@@ -124,6 +124,31 @@ coverage of this bounded pilot from CPU source availability. A
 non-Lofoten terrain case and holdout sky/weather case are needed before
 claiming broad scenery parity.
 
+## Measured controlled inlet baseline
+
+On Apple M2, Metal `ef4bbd9` and the independently built WebGPU adapter
+`242b4a4d` completed their actual locked 2000 × 1300 inlet shots with the
+same 257² inputs, 38° lens, clear weather, 24°/254° sun, eight warmups, zero
+time, exposure 1, original output transform and bloom. Only the native
+`daylightSky` factor was active. Both renderer receipts and output transfers
+were admitted, including all 3,072 untagged browser swatch codes. This is
+not a comparison against the original global provider.
+
+Shared eroded local geometry covers **2,007,452 of 2,600,000 pixels**. Two
+separately blinded annotators identified high-confidence interior regions.
+The following errors apply only to the intersection, not the whole render:
+
+| Interior sample | Known in both | Mean linear RGB absolute error | p95 absolute | Mean linear luminance (Metal / WebGPU) |
+|---|---:|---:|---:|---:|
+| Land | 114,189 | 0.03257 | 0.07435 | 0.02598 / 0.06159 |
+| Water | 244,604 | 0.02391 | 0.04462 | 0.01792 / 0.04041 |
+
+Unlabeled pixels remain unknown. The comparator distinguishes one-sided
+annotation from opposite known classes. This still is **not visually matched**:
+native hills are too dark and faceted, with a smoother, darker inlet. Both
+views show the finite data boundary. Sky is not certified at this camera.
+Keep original provider coverage, cloud shots, gameplay and performance open.
+
 ## Native camera entry
 
 The private native diagnostic now accepts these exact poses without a GLB.

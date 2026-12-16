@@ -355,7 +355,9 @@ def visible_classes(a,b,left,right,known,upward):
         m=(left==j)&(right==j)&policy
         x=np.abs(S["LINEAR"][a[m]]-S["LINEAR"][b[m]])
         profile[name]=dict(commonObserved=int(m.sum()),nativeExcluded=int(((left==j)&~policy).sum()),
-                 originalExcluded=int(((right==j)&~policy).sum()),visibleClassDisagreement=int(((left==j)^(right==j)).sum()),
+                 originalExcluded=int(((right==j)&~policy).sum()),visibleClassDisagreement=int((policy & (left!=0) & (right!=0) & ((left==j)^(right==j))).sum()),
+                 nativeOnlyLabeled=int((policy & (left==j) & (right==0)).sum()),
+                 originalOnlyLabeled=int((policy & (right==j) & (left==0)).sum()),
                  meanLinearAbs=float(np.mean(x)) if x.size else None,
                  p95LinearAbs=float(np.percentile(x,95)) if x.size else None)
     return profile
