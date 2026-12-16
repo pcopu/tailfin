@@ -22,7 +22,14 @@ for hdr in states {
 }
 precondition(LivePairedTerrainNormalMetal.shader.contains("[[buffer(19)]]") &&
     LivePairedTerrainNormalMetal.shader.contains("[[buffer(20)]]"))
-print("\(launches) launch, \(frames) runtime binding/refusal cases; no GPU claim.")
+var lighting=0
+for pair in states { for classified in states { for ocean in states {
+    precondition(LivePairedLandLightingMetal.admitsLaunch(pairedNormals:pair,
+        classifiedPair:classified,originalOcean:ocean)==(pair && classified && ocean))
+    lighting+=1
+}}}
+print("\(launches) normals launch, \(frames) runtime binding/refusal, \(lighting) elevated light launch cases; no GPU claim.")
 SWIFT
-swiftc "$root/native/Sources/TailfinMetal/LivePairedTerrainNormalMetal.swift" "$tmp/main.swift" -o "$tmp/check"
+swiftc "$root/native/Sources/TailfinMetal/LivePairedTerrainNormalMetal.swift" \
+       "$root/native/Sources/TailfinMetal/LivePairedLandLightingMetal.swift" "$tmp/main.swift" -o "$tmp/check"
 "$tmp/check"

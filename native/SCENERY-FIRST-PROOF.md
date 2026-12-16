@@ -560,3 +560,25 @@ filtering or shade/texture pixels across GPU backends.
 runs the exact portable chain/profile admission. The already proved
 native-only ridge composite is not the paired proof. No data transfer is
 implied; keep the Copernicus-derived files private and outside Git.
+
+### Opt-in live elevated terrain lighting
+
+Ordinary paired flight can select `--terrain-land-light original-browser`
+with original-cloud HDR, `--ocean-surface experimental`, and a supplied
+classified local `--world-surface`. It applies the original land
+illumination transport beyond the ambiguous shore, keeping all water
+classification, coastline optics and base geometry intact. The same
+admitted pair drives color taps and both earlier/current DEMs. The sun
+horizon traces the blended finite geometry at the same eight source
+probe distances before the existing cloud shadow and land material.
+When the live pair moves, the same native transition fraction fades
+the candidate's elevated terrain contribution; do not claim the unknown
+outside is dry land. Below 38 m and wherever neither image supplies a
+dry-eligible land pixel, the former shading is unchanged. Default
+rendering, stock global cascades and the frozen test remain distinct.
+
+`python native/scripts/check-live-paired-land.py "$TFPAIR1"` compares
+the actual live arithmetic with the source previously verified on the
+fixed grid and independently evaluates its elevated transition weight.
+`node native/scripts/check-paired-land-light.mjs` still checks the original
+direct/ambient/material transport. Moving pixels need physical validation.
