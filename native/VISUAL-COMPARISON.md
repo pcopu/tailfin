@@ -119,3 +119,24 @@ A350 material candidate. The frozen gate requires encoded exterior
 parts and the actual prepared environment; the photo reports the
 number of shaded and clearcoated draws. Neither factor corrects absent
 provider terrain or substitutes for a real browser/WebGPU baseline.
+
+### Physical raster and renderer quality
+
+On the Metal host select `--capture-drawable 2000x1300` for a registered
+comparison, including any selected cloud/color/airframe factors. This
+forces the actual MTK drawable; it is not a PNG resize or the AppKit
+window's point dimensions. It also locks rendering to High and refuses
+a scene whose actual HDR color or depth target is not 2000×1300. The
+same receipt records the three target sizes, quality and Metal device.
+Prior Metal photos remain valid visual diagnostics without this receipt,
+but are not full-resolution pair evidence: the previous Balanced HDR
+budget reduced the internal scene to fit 2.3328 million pixels before
+display, even when the resulting PNG was 2.6 million pixels. The native
+opt-in does not change the normal interactive quality.
+
+The comparator now requires that physical raster receipt, along with
+the prior exact model, phase and scene inputs. This proves no enlarged
+full-scene target, not that all cloud intermediate samples or visual
+effects have the same result. A failed locked drawable, shader compile,
+encoder or command buffer stops the capture and retains the concrete
+reason; it does not report a fallback as a successful photo.

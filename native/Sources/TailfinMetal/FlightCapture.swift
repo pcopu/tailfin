@@ -15,6 +15,7 @@ struct FlightCapture: Sendable {
     let cloudPhase:CloudLaunchPhase?
     let outputTransfer:Output?
     let airbusExterior:Exterior?
+    let raster:Raster?
     let eye, forward, up: SIMD3<Float>
     let fov: Double
 
@@ -27,6 +28,12 @@ struct FlightCapture: Sendable {
     struct Exterior:Encodable,Sendable {
         let shadedDraws,clearcoatedDraws:Int
         let environmentReady:Bool
+    }
+
+    /// Only attached by the same submitted HDR scene whose drawable becomes the PNG.
+    struct Raster:Encodable,Sendable {
+        let drawableWidth,drawableHeight,sceneWidth,sceneHeight,depthWidth,depthHeight:Int
+        let quality,metalDevice:String
     }
 
     struct Surface: Encodable, Sendable {
@@ -70,6 +77,7 @@ struct FlightCapture: Sendable {
             let cloudPhase:CloudLaunchPhase?
             let outputTransfer:Output?
             let airbusExterior:Exterior?
+            let raster:Raster?
             let surface: Surface?
             let eye, forward, up: SIMD3<Float>
             let fov: Double
@@ -86,7 +94,7 @@ struct FlightCapture: Sendable {
             paint: model == nil || cockpit ? nil : paint,
             rig: model != nil && rig, optics: model != nil && optics,
             pairedSurface: snapshot != nil, blending: blending, cockpit: cockpit,
-            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,outputTransfer:outputTransfer,airbusExterior:airbusExterior,surface: snapshot.map(Surface.init),
+            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,outputTransfer:outputTransfer,airbusExterior:airbusExterior,raster:raster,surface: snapshot.map(Surface.init),
             eye: eye, forward: forward, up: up, fov: fov, frame: photo.frame)
         return try JSONEncoder().encode(record)
     }

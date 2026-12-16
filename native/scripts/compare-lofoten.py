@@ -101,6 +101,9 @@ def native_gate(p, r, e, log):
         "heightSHA256": HEIGHT, "rgbaSHA256": COLOR, "grid": 257, "demZoom": 11, "colorZoom": 11,
         "spacing": 85.9375, "originX": -11000, "originZ": -11000,
     }.items()), "Native paired surface does not match overlay")
+    A["verify_locked_raster"](r, True)
+    require(r["raster"]["metalDevice"].lower() in e["hardware"].lower(),
+            "Metal hardware description did not match this drawable's device")
     A["same_cloud_phase"](r, True)
     A["verify_frame"](r["frame"], 5.614099382032785)
     require(abs(r["fov"] - 32) < 1e-6, "Native lens mismatch")

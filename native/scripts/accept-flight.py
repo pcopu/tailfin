@@ -216,7 +216,7 @@ def paint_spec(folder):
     return spec
 
 
-def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False):
+def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False):
     # No provider, online tiles, generic flag passthrough or automatic export.
     args = ["--framed-flyby", flight_code(proof), "--world-surface", world, "--airframe", model,
             "--airframe-rig", "enabled", "--airframe-optics", "experimental",
@@ -233,6 +233,8 @@ def capture_args(model, world, album, paint=None, ocean=False, proof=None, horiz
         args.extend(["--output-transform", "original-browser"])
     if exterior:
         args.extend(["--airbus-exterior-optics", "experimental"])
+    if drawable:
+        args.extend(["--capture-drawable", "2000x1300"])
     return args
 
 
@@ -267,7 +269,7 @@ def same_grid(actual, expected):
         require(actual[field] == expected[field], f"Wrong local grid: {field}")
 
 
-def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False):
+def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False):
     expected_paint = paint_spec(paint)
     # The local pilot can be regenerated independently. Require the exact
     # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
@@ -315,7 +317,7 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
     report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
     with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
         album = Path(directory) / "unwritten-album"
-        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior))
+        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable))
         require(dry["rendered"] is False and not album.exists() and dry["flyby"] == flyby
                 and dry["airframeSHA256"] == model_sha and dry["bindings"] == 13,
                 "Frozen launch did not match independent input checks")
@@ -326,6 +328,8 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
                 "Framed launch selected the wrong display transform")
         require(dry.get("airbusExteriorOptics") is (True if exterior else None),
                 "Framed launch selected the wrong original A350 material option")
+        require(dry.get("requestedDrawable") == (dict(width=2000, height=1300, quality="high") if drawable else None),
+                "The selected scene would not lock the comparison drawable at high quality")
         if phase:
             report("original-cloud-phase", rendered=False, settleSeconds=.6, wind=dry["cloudPhase"]["wind"])
         segments = dry.get("proceduralOceanSegments")
@@ -416,7 +420,21 @@ def composition(receipt, width, height, subject_height):
     return round(error, 4)
 
 
-def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments, phase=False, output=False, exterior=False):
+def verify_locked_raster(receipt, selected):
+    proof = receipt.get("raster")
+    if not selected:
+        require(proof is None, "Unrequested frozen comparison raster proof")
+        return
+    require(isinstance(proof, dict) and receipt["width"] == 2000 and receipt["height"] == 1300,
+            "Expected the exact matched drawable and same-frame raster receipt")
+    dimensions = ((2000, 1300),) * 3
+    got = tuple((proof[prefix + "Width"], proof[prefix + "Height"]) for prefix in ("drawable", "scene", "depth"))
+    require(got == dimensions and proof["quality"] == "high" and
+            isinstance(proof["metalDevice"], str) and proof["metalDevice"].strip(),
+            "Expected full-size high-quality HDR color/depth without enlargement")
+
+
+def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments, phase=False, output=False, exterior=False, drawable=False):
     photo = json.loads((folder / "photo.json").read_text())
     receipt = json.loads((folder / "receipt.json").read_text())
     image = folder / "original.png"
@@ -426,6 +444,7 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
     width, height = struct.unpack(">II", header[16:])
     require(0 < width <= 4096 and 0 < height <= 4096 and photo["width"] == receipt["width"] == width
             and photo["height"] == receipt["height"] == height, "PNG size mismatch")
+    verify_locked_raster(receipt, drawable)
     require(photo["hasReceipt"] is True and receipt["version"] == photo["version"] == 1
             and photo["id"] == receipt["photoID"]
             and uuid.UUID(photo["id"]) == uuid.UUID(folder.name)
@@ -475,10 +494,10 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
     report("browser-visual-parity", "not-run")
 
 
-def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False, phase=False, output=False, exterior=False):
+def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False):
     require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
     album.mkdir(mode=0o700)
-    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior), timeout=240)
+    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable), timeout=240)
     photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
     require(len(photos) == 1, "Expected exactly one new saved photo")
     return photos[0]
@@ -512,6 +531,8 @@ def main():
                                 help="Verify opt-in browser ACES/sRGB at the settled original Flyby phase")
             parser.add_argument("--airbus-exterior-optics", choices=("experimental",),
                                 help="Require and verify independently enabled A350 exterior materials")
+            parser.add_argument("--capture-drawable", choices=("2000x1300",),
+                                help="Require actual full-sized Metal drawable and HDR color/depth at High")
             parser.add_argument("--airliner-paint", type=Path, metavar="DIR",
                                 help="Match a locally supplied A350 finish and any visible mark artwork")
         if name == "launch":
@@ -547,13 +568,14 @@ def main():
     phase = args.cloud_phase == "original-flyby"
     output = args.output_transform == "original-browser"
     exterior = args.airbus_exterior_optics == "experimental"
+    drawable = args.capture_drawable == "2000x1300"
     require(not output or phase, "Original-browser output requires the original Flyby cloud phase")
-    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon, phase, output, exterior)
+    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon, phase, output, exterior, drawable)
     if args.lane == "launch":
-        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon, phase, output, exterior)
-        verify_photo(photo, model_sha, sample, height, spec, ocean, segments, phase, output, exterior)
+        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon, phase, output, exterior, drawable)
+        verify_photo(photo, model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable)
     if args.lane == "verify":
-        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments, phase, output, exterior)
+        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,23 @@ struct FramedCapture {
     let cloudPhase:CloudLaunchPhase?
     let outputTransform:FlightDisplayTransform
     let airbusExterior:Bool
+    let drawable:Drawable?
+
+    /// The comparison is defined only at the previously pinned 2,000 × 1,300 viewport.
+    /// This is an actual drawable and scene requirement, never a resizing instruction.
+    struct Drawable:Encodable,Sendable {
+        let width=2000,height=1300
+        let quality=FlightQuality.high.rawValue
+        static func parse(_ value:String?)throws -> Self? {
+            guard let value else {return nil}
+            guard value=="2000x1300" else {throw Issue("The matched drawable must be exactly 2000x1300.")}
+            return Self()
+        }
+        func matches(width:Int,height:Int)->Bool {width==self.width && height==self.height}
+        var usesFullScene:Bool {
+            FlightQuality.high.sceneSize(drawableWidth:width,drawableHeight:height)==SIMD2(width,height)
+        }
+    }
 
     private static let expected: Set<String> = [
         "--capture-framed-once", "--framed-flyby", "--world-surface", "--airframe",
@@ -27,7 +44,7 @@ struct FramedCapture {
 
     static func prepare(_ args: [String]) async throws -> Self {
         let error = Issue("Framed capture requires local surface, Flyby, model with rig and optics, experimental HDR and a new or empty album.")
-        guard (16...28).contains(args.count),args.count.isMultiple(of:2) else { throw error }
+        guard (16...30).contains(args.count),args.count.isMultiple(of:2) else { throw error }
         var fields: [String:String] = [:]
         for i in stride(from: 0, to: args.count, by: 2) {
             guard fields[args[i]] == nil, !args[i+1].isEmpty else { throw error }
@@ -35,7 +52,7 @@ struct FramedCapture {
         }
         let extra = Set(fields.keys).subtracting(expected)
         guard expected.isSubset(of: fields.keys),
-              extra.isSubset(of: ["--ocean-surface","--airliner-paint","--ocean-horizon","--cloud-phase","--output-transform","--airbus-exterior-optics"]),
+              extra.isSubset(of: ["--ocean-surface","--airliner-paint","--ocean-horizon","--cloud-phase","--output-transform","--airbus-exterior-optics","--capture-drawable"]),
               fields["--airbus-exterior-optics"] == nil || fields["--airbus-exterior-optics"] == "experimental",
               fields["--output-transform"] == nil || (fields["--output-transform"] == "original-browser" && fields["--cloud-phase"] != nil),
               fields["--cloud-phase"] == nil || fields["--cloud-phase"] == "original-flyby",
@@ -46,6 +63,8 @@ struct FramedCapture {
               let code = fields["--framed-flyby"], let frame = FlightPlaceCode.decodeFrame(code),
               let world = fields["--world-surface"], let modelFile = fields["--airframe"],
               let album = fields["--album"] else { throw error }
+        let drawable=try Drawable.parse(fields["--capture-drawable"])
+        guard drawable?.usesFullScene ?? true else {throw Issue("The matched HDR scene budget cannot preserve the exact drawable.")}
         let folder = URL(fileURLWithPath: album, isDirectory: true).standardizedFileURL
         if FileManager.default.fileExists(atPath: folder.path) {
             let meta = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -104,7 +123,7 @@ struct FramedCapture {
         }
         return FramedCapture(frame: frame, view: flight, model: mesh, paint: paint, pair: detailed.surface,
                              albumFolder: folder, ocean: fields["--ocean-surface"] != nil, classifiedWater: input.hasWaterCoverage,
-                             horizonSegments:horizon,cloudPhase:phase,outputTransform:output,airbusExterior:airbusExterior)
+                             horizonSegments:horizon,cloudPhase:phase,outputTransform:output,airbusExterior:airbusExterior,drawable:drawable)
     }
 
     struct Report: Encodable {
@@ -114,6 +133,7 @@ struct FramedCapture {
         let cloudPhase:CloudLaunchPhase?
         let outputTransform:FlightDisplayTransform?
         let airbusExteriorOptics:Bool?
+        let requestedDrawable:Drawable?
         let airframeSHA256: String
         let bindings: Int
         let paint: LocalAirlinerPaint.Evidence?
@@ -123,7 +143,7 @@ struct FramedCapture {
 
     var report: Report {
         Report(ocean: ocean, classifiedWater: ocean && classifiedWater,
-               proceduralOceanSegments:horizonSegments>0 ? horizonSegments:nil,cloudPhase:cloudPhase,outputTransform:outputTransform == .originalBrowser ? outputTransform:nil,airbusExteriorOptics:airbusExterior ? true:nil,airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
+               proceduralOceanSegments:horizonSegments>0 ? horizonSegments:nil,cloudPhase:cloudPhase,outputTransform:outputTransform == .originalBrowser ? outputTransform:nil,airbusExteriorOptics:airbusExterior ? true:nil,requestedDrawable:drawable,airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
                paint: paint?.evidence, surface: .init(pair), flyby: view.report(frame))
     }
 }

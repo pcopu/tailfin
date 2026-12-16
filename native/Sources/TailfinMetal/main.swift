@@ -2846,7 +2846,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdrPolicy=LiveHDRPolicy()
     private let hdrRequested:Bool
     fileprivate var renderQuality=FlightQuality.Preference.controller(nil)
-    private var hdrStatus=""
+    private var hdrStatus="",hdrInitFailure:String?
     private var pipeline: MTLRenderPipelineState?
     private var aircraftPipeline: MTLRenderPipelineState?
     private var decalPipeline,hdrDecalPipeline:MTLRenderPipelineState?
@@ -3027,16 +3027,26 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var framedWaterCoverage=false
     private var framedHorizonSegments=0
     private var framedCloudPhase:CloudLaunchPhase?
+    private var framedDrawable:FramedCapture.Drawable?
+    private var framedProgress="waiting for a drawable"
     private let outputTransform:FlightDisplayTransform
     private var paintedAirliner:LocalAirlinerPaint.Evidence?
-    fileprivate func beginFramedCapture(classifiedWater:Bool,horizonSegments:Int=0,phase:CloudLaunchPhase?=nil) throws {
+    fileprivate func beginFramedCapture(classifiedWater:Bool,horizonSegments:Int=0,phase:CloudLaunchPhase?=nil,
+                                        drawable:FramedCapture.Drawable?=nil) throws {
+        if let hdrInitFailure {throw FramedCapture.Issue("Frozen HDR pipeline creation failed: "+hdrInitFailure)}
         guard hdrPolicy.enabled,openingFlyby != nil,album != nil,surface != nil,
               controlRigEnabled,materialOptics,animatedAircraft != nil else {
             throw FramedCapture.Issue("Cannot arm a complete HDR flight capture.")
         }
         flightPaused=true;framedWarmup=8;framedWaterCoverage=classifiedWater;framedHorizonSegments=horizonSegments;framedCloudPhase=phase
+        framedDrawable=drawable
+        if let drawable {
+            framebufferOnly=false
+            autoResizeDrawable=false
+            drawableSize=CGSize(width:CGFloat(drawable.width),height:CGFloat(drawable.height))
+        }
         DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self] in
-            if self?.framedWarmup != nil { self?.abortCapture("Timed out waiting for the HDR flight photo.") }
+            if let self, self.framedWarmup != nil {self.abortCapture("Timed out on frozen HDR capture while "+self.framedProgress+".")}
         }
     }
     private func abortCapture(_ message:String) -> Never {
@@ -3306,7 +3316,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                            outputTransform:outputTransform)
                 hdrPolicy=LiveHDRPolicy(requested:true,available:true)
                 hdrStatus="\nExperimental HDR"
-            } catch {hdrStatus="\nExperimental HDR unavailable · using legacy renderer"}
+            } catch {
+                hdrInitFailure=error.localizedDescription
+                hdrStatus="\nExperimental HDR unavailable · using legacy renderer"
+            }
         }
         if let openingFlyby {applyFlyby(openingFlyby)}
         let ds = MTLDepthStencilDescriptor()
@@ -4313,6 +4326,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if invalidateLayerHistory {hdr?.resetHistory();invalidateLayerHistory=false}
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
+        if let locked=framedDrawable {
+            let texture=drawable.texture
+            guard locked.matches(width:texture.width,height:texture.height),
+                  drawableSize==CGSize(width:CGFloat(locked.width),height:CGFloat(locked.height)),
+                  texture.pixelFormat == .bgra8Unorm,pass.colorAttachments[0].texture === texture else {
+                abortCapture("Frozen HDR requested \(locked.width)×\(locked.height), acquired \(texture.width)×\(texture.height) or an unmatched render target.")
+            }
+        }
+        if framedWarmup != nil {
+            framedProgress="encoding the matching HDR frame"
+            command.label="Tailfin frozen HDR frame"
+        }
         let now = ProcessInfo.processInfo.systemUptime
         let dt:Double
         if let take=showcase,let index=plannedFrame {
@@ -5022,6 +5047,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var useLegacy=true
         var renderedClouds=false
         var outputTransfer:FlightCapture.Output?
+        var rasterProof:FlightCapture.Raster?
         if let hdr,let hdrScenePSO,let hdrSkyPSO,case .experimental(let ticket)=hdrPolicy.begin() {
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
@@ -5068,10 +5094,21 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         fov:Double(fov),aspect:Double(aspect),visible:layers.terrain && layers.ocean && (!cityReflections || blend==nil),
                         surface:cityReflections ? surface:nil,sun:SIMD3(sun.x,sun.y,sun.z))
                 }
+                let quality:FlightQuality=framedDrawable != nil ? .high:(showcase == nil ? renderQuality.level : .balanced)
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
-                                     hero:weatherHero,quality:showcase == nil ? renderQuality.level : .balanced,flash:transient,
+                                     hero:weatherHero,quality:quality,flash:transient,
                                      waterReflection:(waterReflections || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,
                                      displayLocalCloud:displayLocalCloud,renderScene:{ target,palette,cloudSurface in
+                    if let locked=framedDrawable {
+                        guard let color=target.colorAttachments[0].texture,let depth=target.depthAttachment.texture,
+                              locked.matches(width:color.width,height:color.height),
+                              locked.matches(width:depth.width,height:depth.height) else {
+                            throw FramedCapture.Issue("Frozen HDR color/depth was not rendered at the full matched drawable size.")
+                        }
+                        rasterProof=FlightCapture.Raster(drawableWidth:drawable.texture.width,drawableHeight:drawable.texture.height,
+                            sceneWidth:color.width,sceneHeight:color.height,depthWidth:depth.width,depthHeight:depth.height,
+                            quality:quality.rawValue,metalDevice:drawable.texture.device.name)
+                    }
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,harborView)
                 }) else {throw CloudRenderGraph.Issue.encoder}
                 if let exposure=work.displayExposure,let displayLocalCloud {
@@ -5081,18 +5118,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 presentedLight=work.presentedLight;useLegacy=false
                 command.addCompletedHandler { [weak self] result in
                     let ok=result.status == .completed
+                    let failure=result.error?.localizedDescription ?? "status \(result.status.rawValue)"
                     Task { @MainActor in
                         guard let self else {return}
                         self.hdrPolicy.finish(ticket,succeeded:ok)
                         if let remaining=self.framedWarmup {
-                            guard ok else {self.abortCapture("HDR command buffer failed.")}
-                            if remaining>0 {self.framedWarmup=remaining-1}
+                            guard ok else {self.abortCapture("Frozen HDR command buffer failed: "+failure)}
+                            if remaining>0 {
+                                self.framedWarmup=remaining-1
+                                self.framedProgress="warming frame \(9-remaining) of 8"
+                            }
                         }
                         if !ok {self.hdrStatus="\nExperimental HDR failed · using legacy renderer"}
                     }
                 }
             } catch {
                 // Never submit a command buffer that may contain a partial HDR frame.
+                if framedWarmup != nil {abortCapture("Frozen HDR frame encoding failed: "+error.localizedDescription)}
                 hdrPolicy.finish(ticket,succeeded:false)
                 harborRenderer?.invalidate()
                 hdrStatus="\nExperimental HDR failed · using legacy renderer"
@@ -5120,11 +5162,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
             guard encodedDraws>0,encodedSurface != nil,blend==nil,animated != nil,
                   encodedOceanSegments==framedHorizonSegments,
                   (outputTransform != .originalBrowser || outputTransfer != nil),
+                  (framedDrawable == nil || rasterProof != nil),
                   (!airbusExteriorOptics || (encodedAirbus>0 && committedAircraftCube != nil)),
                   framedCloudPhase.map({$0.wind==weatherTravel && $0.hero==weatherHero && !useLegacy && renderedClouds}) ?? true else {
                 abortCapture("Incomplete aircraft, rig or surface on shutter frame.")
             }
             photographRequested=true
+            framedProgress="saving the completed same-drawable original"
         }
         if photographRequested,let album {
             photographRequested=false
@@ -5149,7 +5193,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     outputTransfer:useLegacy ? nil:outputTransfer,
                     airbusExterior:!useLegacy && encodedAirbus>0 ?
                         .init(shadedDraws:encodedAirbus,clearcoatedDraws:encodedAirbusCoats,environmentReady:committedAircraftCube != nil):nil,
-                    eye:eye,forward:forward,up:up,fov:Double(fov))
+                    raster:useLegacy ? nil:rasterProof,eye:eye,forward:forward,up:up,fov:Double(fov))
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
@@ -5773,11 +5817,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             useOriginalClouds:true,album:album,openingFlyby:start,experimentalHDR:true,controlRig:true,
             worldInitial:input.pair,localOcean:input.ocean,distantOcean:input.horizonSegments>0,materialOptics:true,
             outputTransform:input.outputTransform,airlinerPaint:input.paint,airbusExteriorOptics:input.airbusExterior)
-        try view.beginFramedCapture(classifiedWater:input.classifiedWater,horizonSegments:input.horizonSegments,phase:input.cloudPhase)
         let win=NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),styleMask:[.titled],backing:.buffered,defer:false)
         win.title="Tailfin Metal · Framed flight"
         win.ignoresMouseEvents=true
-        win.contentView=view;win.center();win.makeKeyAndOrderFront(nil);window=win
+        win.contentView=view
+        try view.beginFramedCapture(classifiedWater:input.classifiedWater,horizonSegments:input.horizonSegments,
+                                    phase:input.cloudPhase,drawable:input.drawable)
+        win.center();win.makeKeyAndOrderFront(nil);window=win
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
