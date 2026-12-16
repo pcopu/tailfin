@@ -301,3 +301,46 @@ same-binary A/B with the separate authorized input already in hand; do not
 grade unknown/transition cells, replace the broader coastline, or call the
 held finite-boundary result exact original scenery. Keep attribution
 “Contains modified Copernicus Sentinel data 2024” with any authorized output.
+
+### Independent two-renderer scenery admission
+
+Use `compare-scenery.py` with the exact two real renderer captures, not the
+old aircraft-specific still/motion grader. Prepare a local JSON object
+`{"version":1,"scope":"paired-no-aircraft-scenery-v1", ...}` with:
+
+- `shot`, `plan` and `tfpair` (relative files below the manifest). The three
+  original poses require the exact first plan; the separate upward shot uses
+  the exact committed upward plan.
+- `native` and `browser` entries, each with `png`, `receipt`, `logs`,
+  `logsSHA256`, exact `revision`, and actual physical `hardware`. The
+  native hardware log must contain actual `apple-build` and
+  `same-drawable-evidence` success records naming this revision and capture
+  SHA. It also needs an explicit `shaderFactors` list naming the exact
+  original-form native treatment keys in the receipt (for the upward shot
+  this is only `["daylightSky"]`). The browser includes `completion` and
+  `completionSHA256` from the isolated runner's successful raw artifacts.
+  An untagged original WebGPU PNG additionally uses the runner's actual
+  `srgbEvidence` (same-page swatch filename and SHA256).
+- Optionally, independent masks `labels.native`, `labels.browser` with the
+  exact PNG and mask hashes, a `method` of `renderer-components` or
+  `separate-blinded-annotation`, and `evidence` plus `evidenceSHA256`.
+  Mask values are 0 unknown, 2 clear sky, 3 cloud, 4 paired land,
+  5 paired water; label 1 (aircraft) has no place in these captures.
+
+```sh
+python3 native/scripts/compare-scenery.py "$EVIDENCE"
+python3 native/scripts/compare-scenery.py "$EVIDENCE" --measure-independent-labels
+```
+
+Both commands refuse absent/stale nonphysical renderer logs, a second use of
+the same image, wrong camera/clock/settle/exposure/raster, mapped-data
+substitution, or an unresolved display encoding. They independently project
+and intersect the finite local pair in the two observed camera bases and erode
+two pixels. The three lower cameras certify no unsupported pixels as sky;
+clouds in those frames are scored only inside conservative known projected
+geometry with both visible labels agreed. The independent higher upward camera
+certifies an atmosphere-only geometry envelope but still needs cloud/clear sky
+annotations, and may not be assigned land/water labels. The new
+high-photo/outer/geometry/SCL treatments require a new same-data protocol for
+both renderers rather than being silently mixed with the original fixed pair.
+No aggregate parity verdict, simulated GPU proof, or original coverage claim.
