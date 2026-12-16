@@ -88,3 +88,35 @@ TerrainStreamInput path with gradient Terrarium PNGs over localhost, including
 both longitude wrapping directions and chained rebases. This is not a live
 GPU run or a benchmark, and does not adopt the original browser's adaptive
 global tile atlas, polar handoff or regional source zoom/layout recomputation.
+
+## Experimental paired local flight rebase
+
+```sh
+TailfinMetal --world-surface /path/to/paired-tiles --world-rebase experimental
+```
+
+This is opt-in for caller-supplied local paired elevation and imagery only.
+The tile and mask readers stay in the launch chart. Once the aircraft is more
+than 30 km from the view origin, the render frame re-expresses the whole admitted
+pair and keeps the same raster and height-buffer handles. Alpha classification
+bytes are retained alongside RGB, and any local building geometry is moved to
+the new chart before the surface, aircraft and view origin are committed.
+The current scene is retained if relocation or upload fails.
+
+Later rolling requests are mapped back into the fixed provider chart. A complete
+candidate must overlap the aircraft's current position before the usual paired
+fade is staged; the old raster supplies the overlapping pixels (including
+classification) at the beginning of the fade. The render chart does not move
+in the middle of an active fade. Failed, stale and cancelled requests retain
+the previous admitted scene. The option does not combine with Atlas, album,
+framed capture, night imagery, custom harbor or live licensed imagery. The
+existing provider-cache opt-in and locally generated water/vector surfaces remain
+available independently.
+
+`node native/scripts/paired-world-rebase.mjs` runs the same coordinator and
+paired file reader with synthetic gradient DEM, imagery and R8 parcels, over an
+out-and-back high-latitude date-line route. It checks paired fade endpoints,
+preservation of alpha and height bytes through two rebases, vector reprojection,
+and deliberate corrupted-mask retention and recovery. No external data or imagery
+rights are granted by this mode. Actual Apple rendering, GPU resource reuse
+and visual continuity remain to be checked on hardware.

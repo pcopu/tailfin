@@ -9,7 +9,6 @@ struct SurfaceMetal {
     let buildingVertices:MTLBuffer?
     let admitsOcean:Bool
     init(_ snapshot:SurfaceStream.Snapshot,gpu:MTLDevice)throws {
-        self.snapshot=snapshot
         let size=snapshot.mesh.count
         let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm_srgb,width:size,height:size,mipmapped:false)
         d.storageMode = .shared;d.usage = .shaderRead
@@ -21,15 +20,29 @@ struct SurfaceMetal {
         snapshot.rgba.withUnsafeBytes { p in
             t.replace(region:MTLRegionMake2D(0,0,size,size),mipmapLevel:0,withBytes:p.baseAddress!,bytesPerRow:size*4)
         }
+        self=Self(snapshot:snapshot,heights:buffer,color:t,vertices:try Self.uploadBuildings(snapshot,gpu:gpu))
+    }
+
+    /// Moving the footprint does not resample or reupload the raster/DEM; the
+    /// GPU handles are retained as one pair. Only changed vector placements upload.
+    func relocated(_ next:SurfaceStream.Snapshot,gpu:MTLDevice)throws->Self {
+        guard next.generation==snapshot.generation,next.mesh.count==snapshot.mesh.count,
+              next.mesh.heights==snapshot.mesh.heights,next.rgba==snapshot.rgba else {throw SurfaceStream.Issue.invalid}
+        return Self(snapshot:next,heights:heights,color:color,vertices:try Self.uploadBuildings(next,gpu:gpu))
+    }
+
+    private init(snapshot:SurfaceStream.Snapshot,heights:MTLBuffer,color:MTLTexture,vertices:MTLBuffer?) {
+        self.snapshot=snapshot;self.heights=heights;self.color=color;buildingVertices=vertices
+        admitsOcean=OceanHorizon.admits(snapshot.mesh)
+    }
+
+    private static func uploadBuildings(_ snapshot:SurfaceStream.Snapshot,gpu:MTLDevice)throws->MTLBuffer? {
         let vertices=snapshot.buildings
-        if vertices.isEmpty {buildingVertices=nil}
-        else {
-            guard let b=vertices.withUnsafeBytes({
-                gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
-            }) else {throw SurfaceStream.Issue.invalid}
-            buildingVertices=b
-        }
-        heights=buffer;color=t;admitsOcean=OceanHorizon.admits(snapshot.mesh)
+        if vertices.isEmpty {return nil}
+        guard let b=vertices.withUnsafeBytes({
+            gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+        }) else {throw SurfaceStream.Issue.invalid}
+        return b
     }
 }
 #endif

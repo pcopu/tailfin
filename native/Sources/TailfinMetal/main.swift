@@ -2791,6 +2791,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
     private var surfaceInput:LocalSurfaceInput?
+    private var pairedRolling:PairedRollingFlight?
+    private var surfaceViewAnchor:GeoAnchor? {pairedRolling?.anchor ?? surfaceInput?.anchor ?? geoAnchor}
     private var initialSurface:SurfaceMetal?
     private var terrainCascade:TerrainCascadeMetal?
     private var initialTerrainCascade:TerrainCascadeMetal?
@@ -2869,6 +2871,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
     fileprivate var flightAtlas:LocalAtlas?,flightAtlasState:URL?
+    fileprivate func enablePairedRebase()throws {
+        guard surfaceInput != nil,let geoAnchor,let surface else {throw PairedRollingFlight.Issue.configuration}
+        pairedRolling=PairedRollingFlight(anchor:geoAnchor,initial:surface.snapshot)
+    }
     fileprivate var mapzenDiskCache:LocalTileDiskCache?
     fileprivate func enableMapzenRebase()throws {
         guard terrainStream != nil,let geoAnchor,let mesh else {throw MapzenRollingFlight.Issue.configuration}
@@ -3840,6 +3846,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if mapzenRolling != nil,let startingAnchor,let initialMesh {
             streamTask?.cancel();mapzenRolling?.reset(anchor:startingAnchor,mesh:initialMesh)
         }
+        if let startingAnchor,let initialSurface {pairedRolling?.reset(anchor:startingAnchor,initial:initialSurface.snapshot)}
         renderBasis=TerrainRenderBasis();geoAnchor=startingAnchor;cloudOrigin = .zero
         invalidateLayerHistory=true
         if let initialTerrainCascade,let rollingCascade {
@@ -3890,6 +3897,22 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     /// A frame boundary is the only place where a new world basis becomes visible.
     private func shiftRollingOrigin() {
+        if let pairedRolling {
+            guard showcase==nil,worldTask==nil,surfaceBlend==nil,!photographInFlight,let gpu=device,let surface else {return}
+            do {
+                guard let staged=try pairedRolling.rebase(flight) else {return}
+                let next=try surface.relocated(staged.rolling.snapshot,gpu:gpu),shift=staged.shift
+                // No suspension or fallible operation between these visible changes.
+                self.pairedRolling=staged.rolling;geoAnchor=staged.rolling.anchor
+                self.surface=next;mesh=next.snapshot.mesh;samples=next.heights;flight=staged.flight
+                surveySubject=surveySubject.map {.init(point:shift.point($0.point),elevation:$0.elevation,fov:$0.fov)}
+                cloudOrigin+=shift.origin;thunder.shiftOrigin(shift)
+                if let center=lightningCell?.center {lightningCell?.center=shift.translated(center)}
+                invalidateLayerHistory=true
+                worldStatus="\nWorld: paired terrain origin rebased"
+            } catch {worldStatus="\nWorld: paired origin held · retaining current terrain"}
+            return
+        }
         if let mapzenRolling {
             guard showcase==nil,worldTask==nil,streamTask==nil,!photographInFlight,samples != nil else {return}
             do {
@@ -4004,24 +4027,34 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let input=surfaceInput,let surface,worldTask==nil,surfaceBlend==nil,now>=nextStreamRequest else {return}
         nextStreamRequest=now+1.5
         let token=resetGeneration,gpu=device,detail=flight.position.y<=6500 ? input.detail : nil
+        let request=pairedRolling?.begin(at:point)
         worldTask=Task { [weak self] in
             defer {self?.worldTask=nil}
             do {
-                let result=try await input.stream.request(at:point,base:input.base,detail:detail)
-                guard let self,gpu != nil,self.resetGeneration==token,!Task.isCancelled else {return}
+                let result=try await input.stream.request(at:request?.point ?? point,base:input.base,detail:detail)
+                guard let self,let gpu,self.resetGeneration==token,!Task.isCancelled else {return}
                 if result.status == .retained {
                     self.worldStatus="\nWorld: retained loaded terrain · replacement unavailable"
                     return
                 }
                 self.worldStatus="\nWorld: "+result.status.rawValue+" tiles · local"
-                guard surface.snapshot.generation != result.surface.generation,let gpu else {return}
-                guard let transition=SurfaceTransition.reproject(from:surface.snapshot,to:result.surface) else {
-                    self.worldStatus="\nWorld: next coverage does not overlap · keeping last surface"
-                    return
+                let transition:SurfaceTransition,paired:PairedRollingFlight?
+                if let request {
+                    let here=SIMD2(self.flight.position.x,self.flight.position.z)
+                    guard let stage=try self.pairedRolling?.stage(result,for:request,at:here) else {return}
+                    transition=stage.transition;paired=stage.rolling
+                } else {
+                    guard surface.snapshot.generation != result.surface.generation else {return}
+                    guard let aligned=SurfaceTransition.reproject(from:surface.snapshot,to:result.surface) else {
+                        self.worldStatus="\nWorld: next coverage does not overlap · keeping last surface"
+                        return
+                    }
+                    transition=aligned;paired=nil
                 }
                 let previous=try SurfaceMetal(transition.from,gpu:gpu),next=try SurfaceMetal(transition.to,gpu:gpu)
                 self.surfaceBlend=transition;self.surfaceStart=ProcessInfo.processInfo.systemUptime
                 self.oldSurface=previous;self.surface=next;self.mesh=next.snapshot.mesh;self.samples=next.heights
+                if let paired {self.pairedRolling=paired}
             } catch {
                 if let self,self.resetGeneration==token,!Task.isCancelled {
                     self.worldStatus="\nWorld: local data missing · keeping last surface"
@@ -4359,7 +4392,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 knownGround:terrainKey != nil,onGround:false,reducedFlashes:reducedFlashes,autopilot:flight.autopilot,
                 selection:flight.selectedAltitude,target:max(flight.selectedAltitude,flight.msaFloor),
                 altMode:Altitude.mode(current:flight.position.y,target:flight.effectiveAltitude,verticalSpeed:flight.velocity.y))
-            let coords=terrainKey != nil ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:p) : nil
+            let coords=terrainKey != nil ? surfaceViewAnchor?.coordinates(at:p) : nil
             displays=pfdDisplay.update(gpu:gpu,dt:dt,cockpit:cockpit,instruments:instrument,
                 position:p,station:flightSound?.radioStation ?? .off,radioPhase:flightSound?.radioPhase ?? .off,
                 overlay:overlay,route:flight.route,coordinates:coords,altitude:flight.position.y,terrainRevision:terrainKey,elapsed:elapsed,weather:weather,location:String(resetGeneration),
@@ -4378,7 +4411,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if materialOptics,profile == .heavy,cockpit,visible.aircraft,
            aircraftDraws.contains(where:{$0.optics.airbusPanes}),let gpu=device {
             let position=SIMD2(flight.position.x,flight.position.z)
-            let coords=mesh?.height(at:position) != nil ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:position) : nil
+            let coords=mesh?.height(at:position) != nil ? surfaceViewAnchor?.coordinates(at:position) : nil
             panesTexture=airbusPanes.update(gpu:gpu,elapsed:elapsed,frame:.init(flight:flight.instruments,
                 selectedMeters:flight.selectedAltitude,autopilot:flight.autopilot,location:navigationStatus.location,
                 waypoint:flight.route?.current.name,coordinates:coords,altMode:Altitude.mode(current:flight.position.y,target:flight.effectiveAltitude,verticalSpeed:flight.velocity.y).rawValue))
@@ -4386,7 +4419,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let oceanPalette=(localOcean || directedAncillary != nil) ? FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,
             weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),
             sunElevation:oceanElevation).palette : nil
-        let latitude=localOcean ? (surfaceInput?.anchor ?? geoAnchor)?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
+        let latitude=localOcean ? surfaceViewAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
         let nightFrame:(texture:MTLTexture,view:NightEmissionMetal.View)?
         if let capture=directedAncillary {
             nightFrame=(capture.night,.init(transform:capture.nightTransform))
@@ -4960,7 +4993,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
-            var mapzenRebase=false
+            var mapzenRebase=false,pairedRebase=false
             var packedDEM=false
             var baseAtlasFile:URL?,outerDEMFile:URL?,midAtlasFile:URL?,detailAtlasFile:URL?,rollingAtlasFolder:URL?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
@@ -5095,6 +5128,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     baseAtlasFile=url
                 case "--polar-surface" where i==0 && polar != nil:
                     break
+                case "--world-rebase" where !pairedRebase && args[i+1]=="experimental":
+                    pairedRebase=true
                 case "--world-surface" where worldDirectory == nil:
                     worldDirectory=url
                 case "--terrain-stream" where terrain == nil && streamDirectory == nil:
@@ -5217,6 +5252,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             try MapzenRollingFlight.validate(enabled:mapzenRebase,mapzen:mapzenOrigin != nil,
                 sceneryOnly:atlasFile==nil && album==nil && photoID==nil && framed==nil && !nasaNight &&
                     esriOrigin==nil && worldDirectory==nil && cascadeDirectory==nil && !localOcean)
+            try PairedRollingFlight.validate(enabled:pairedRebase,local:worldDirectory != nil,
+                pairedOnly:atlasFile==nil && album==nil && photoID==nil && framed==nil && !nasaNight &&
+                    esriOrigin==nil && mapzenOrigin==nil && cascadeDirectory==nil && harborFile==nil)
             if tileCacheParent != nil && worldDirectory==nil && mapzenOrigin==nil {throw LocalTileDiskCache.Issue.path}
             if let worldDirectory {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
@@ -5396,6 +5434,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             view.proceduralPole=polar
             view.mapzenDiskCache=streamInput?.diskCache
             if mapzenRebase {try view.enableMapzenRebase()}
+            if pairedRebase {try view.enablePairedRebase()}
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let initialAtlasLabel {view.setInitialLocation(initialAtlasLabel,destinationID:initialAtlasID)}
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}

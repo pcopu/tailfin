@@ -21,22 +21,28 @@ public struct TerrainOriginRebase:Sendable {
         try Self.convert(previous,origin:origin,scale:scale)
     }
 
+    /// Move the lattice and vector geometry; pixel bytes (including the
+    /// auxiliary alpha classification) and sampled elevations never change.
+    public static func convert(_ old:SurfaceStream.Snapshot,origin:SIMD2<Double>,scale:Double)throws->SurfaceStream.Snapshot {
+        guard origin.x.isFinite,origin.y.isFinite,scale.isFinite,scale>0 else {throw TerrainCascade.Issue.invalid}
+        let buildings=old.buildings.map { item in
+            var item=item
+            item.position.x=Float((Double(item.position.x)-origin.x)*scale)
+            item.position.z=Float((Double(item.position.z)-origin.y)*scale)
+            item.site.x *= Float(scale);item.site.y *= Float(scale)
+            return item
+        }
+        guard buildings.allSatisfy({$0.position.x.isFinite && $0.position.z.isFinite && $0.site.x.isFinite && $0.site.y.isFinite}),
+              let mesh=old.mesh.rebased(origin:(old.mesh.origin-origin)*scale,scale:scale)
+        else {throw TerrainCascade.Issue.invalid}
+        return .init(mesh:mesh,rgba:old.rgba,buildings:buildings,level:old.level,generation:old.generation,mixedLevels:old.mixedLevels)
+    }
+
     /// Stable provider coordinates are never mutated by a live-origin change.
     public static func convert(_ previous:TerrainCascade,origin:SIMD2<Double>,scale:Double)throws->TerrainCascade {
-        guard origin.x.isFinite,origin.y.isFinite,scale.isFinite,scale>0 else {throw TerrainCascade.Issue.invalid}
         func move(_ old:TerrainCascade.Ring)throws->TerrainCascade.Ring {
-            let buildings=old.surface.buildings.map { item in
-                var item=item
-                item.position.x=Float((Double(item.position.x)-origin.x)*scale)
-                item.position.z=Float((Double(item.position.z)-origin.y)*scale)
-                item.site.x *= Float(scale);item.site.y *= Float(scale)
-                return item
-            }
-            guard buildings.allSatisfy({$0.position.x.isFinite && $0.position.z.isFinite}),
-                  let mesh=old.mesh.rebased(origin:(old.mesh.origin-origin)*scale,scale:scale),
-                  let ring=TerrainCascade.Ring(SurfaceStream.Snapshot(mesh:mesh,rgba:old.surface.rgba,
-                     buildings:buildings,level:old.surface.level,generation:old.surface.generation,mixedLevels:old.surface.mixedLevels),opacity:old.opacity)
-            else {throw TerrainCascade.Issue.invalid}
+            let surface=try convert(old.surface,origin:origin,scale:scale)
+            guard let ring=TerrainCascade.Ring(surface,opacity:old.opacity) else {throw TerrainCascade.Issue.invalid}
             return ring
         }
         return try TerrainCascade(far:move(previous.far),mid:previous.mid.map(move),detail:previous.detail.map(move))
@@ -54,6 +60,10 @@ public struct TerrainRenderBasis: Sendable {
     }
     public mutating func shift(_ next:TerrainOriginRebase) {
         origin=source(next.origin);scale *= next.scale
+    }
+    public func convert(_ snapshot:SurfaceStream.Snapshot)throws->SurfaceStream.Snapshot {
+        if origin == .zero && scale == 1 {return snapshot}
+        return try TerrainOriginRebase.convert(snapshot,origin:origin,scale:scale)
     }
     public func convert(_ rings:TerrainCascade)throws->TerrainCascade {
         if origin == .zero && scale == 1 {return rings}
