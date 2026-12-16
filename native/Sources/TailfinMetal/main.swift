@@ -1981,8 +1981,8 @@ private enum Scene {
         if biome {
             groundCode="#define TAILFIN_TERRAIN_BIOME 1\n"+biomeSource+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:"")
         } else if sourcePairedLand {
-            groundCode="#define TAILFIN_PAIRED_LAND_LIGHT 1\n"+biomeSource+"\n#undef TERRAIN_BIOME_ARGS\n"
-                +TerrainBiomeMetal.disabled+"\n"+PairedLandLightingMetal.source
+            groundCode=["#define TAILFIN_PAIRED_LAND_LIGHT 1",biomeSource,"#undef TERRAIN_BIOME_ARGS",
+                        TerrainBiomeMetal.disabled,PairedLandLightingMetal.source].joined(separator:"\n")
         } else {groundCode=TerrainBiomeMetal.disabled}
         return prefix+groundCode+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+(aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled)+"\n"+AirbusCabinCoatMetal.source+"\n"+(airbusExterior ? "#define TAILFIN_AIRBUS_EXTERIOR 1\n"+AirbusExteriorMetal.source+"\n":"")+(airbusSelfShadow ? AirbusSelfShadowMetal.source+"\n":"")+renderBody
     }
