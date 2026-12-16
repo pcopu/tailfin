@@ -375,3 +375,30 @@ full daylight regression plus positive night/star/lunar cases, terrain limb
 and disabled regions, full cloud and storm extinction and the original
 twilight cutoffs. Live motion, weather change, and cross-renderer Apple
 pixels still require separate tests.
+
+### Opt-in live original terrain aerial perspective
+
+During ordinary flight over an admitted caller-supplied local pair, opt in
+to the original altitude-integrated atmospheric extinction and in-scatter:
+
+```sh
+"$APP" --renderer experimental-hdr --cloud-field original --world-surface "$WORLD" --terrain-aerial original-browser
+```
+
+The existing finite terrain treatment is applied to the **actual** moving
+scene position/camera/solar palette. It remains bound during existing local
+paired crossfades because the scatter is a post-material path integral; it
+does not consume series of terrain/imagery samples or alter relative LOD
+weights. The water-only view of the same admitted pair still carries valid
+atmospheric scatter. Unsupported world/legacy launch combinations and
+synthetic horizon continuations are excluded. On live fallback the HUD
+discloses that original aerial perspective is inactive. Frozen source tests
+still require an unchanged, non-blended, visible paired terrain draw, and
+use an explicit encode witness. Default live rendering still does not
+select this option.
+
+Off-Apple checks: `bash native/scripts/check-live-terrain-aerial.sh`
+verifies the actual launch/frame admission policy; `node native/scripts/check-terrain-aerial.mjs`
+checks the matching original shader equations. Genuine moving Apple frames
+and comparison to the original are separate validation, not implied by these
+controls.

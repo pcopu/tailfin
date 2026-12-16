@@ -33,7 +33,13 @@ const radiance=read('native/Sources/TailfinMetal/TerrainAerialMetal.swift').matc
   .replace(/\bconstant\b/g,'const');
 let inspected=read('native/Sources/TailfinMetal/main.swift');
 inspected=inspected.slice(inspected.indexOf('fragment half4 hdrHarborLandscape'),inspected.indexOf('fragment half4 landscape'));
-assert.equal((inspected.match(/TERRAIN_AERIAL_ARGS\)/g)||[]).length,3);
+// Independent fragment options can follow aerial's uniform binding.
+for(const name of ['hdrHarborLandscape','hdrReflectiveLandscape','hdrLandscape']) {
+  const part=inspected.slice(inspected.indexOf('fragment half4 '+name+'('));
+  assert(part.startsWith('fragment half4 '+name+'('));
+  assert.match(part.slice(0,part.indexOf('{')),/TERRAIN_AERIAL_ARGS(?: [A-Z][A-Z_]+)*\)\s*$/);
+}
+assert.equal((inspected.match(/TERRAIN_AERIAL_ARGS(?: [A-Z][A-Z_]+)*\)/g)||[]).length,3);
 assert.equal((inspected.match(/return half4\(half3\(TERRAIN_AERIAL\(/g)||[]).length,8);
 assert(!inspected.includes('skyFragment'));
 

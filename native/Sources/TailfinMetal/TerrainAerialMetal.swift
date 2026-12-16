@@ -1,6 +1,20 @@
 // Visible terrain aerial-perspective math from Felix Yang's MIT Tailfin.
 // Equivalent to createAerialPerspectiveFn with the no-disc/no-cirrus sky lookup.
 enum TerrainAerialMetal {
+    enum Admission:Equatable {case inactive,bind,refuse}
+    static func admitsLive(hdr:Bool,originalClouds:Bool,localPair:Bool,proceduralHorizon:Bool)->Bool {
+        hdr && originalClouds && localPair && !proceduralHorizon
+    }
+
+    /// Aerial extinction integrates the actual current fragment/eye path.
+    /// It does not read either terrain texture or absolute geographic origin,
+    /// so the aperture is valid during an existing finite paired crossfade.
+    /// Frozen evidence retains the tighter unchanged/no-blend contract.
+    static func admission(live:Bool,hdr:Bool,paired:Bool,visibleLand:Bool,blending:Bool)->Admission {
+        if live && !hdr {return .inactive}
+        guard hdr,paired,live || (visibleLand && !blending) else {return .refuse}
+        return .bind
+    }
     static let math = """
 struct TerrainAerial {float4 camera,sun,solar,zenith,mid,horizon,warm,base;};
 float3 terrainAerialLimb(float3 ray,constant TerrainAerial &u) {
