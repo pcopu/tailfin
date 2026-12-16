@@ -106,20 +106,39 @@ public struct EarthElevation: Sendable {
     }
 
     public func height(world: SIMD2<Double>, anchor: GeoAnchor) -> Double? {
-        guard let t = anchor.tileFraction(world:world,zoom:zoom) else { return nil }
-        let pixels = (1 << zoom) * TerrariumTile.width
-        guard t.x.isFinite, t.y.isFinite else { return nil }
-        let wrappedX = t.x.truncatingRemainder(dividingBy: Double(1 << zoom))
-        let rawX = wrappedX * Double(TerrariumTile.width) - 0.5
-        let rawY = t.y * Double(TerrariumTile.width) - 0.5
-        guard rawY.isFinite, rawY >= 0, rawY <= Double(pixels - 1) else { return nil }
-        let ix = Int(floor(rawX)), iy = Int(floor(rawY))
-        let fx = rawX - Double(ix), fy = rawY - Double(iy)
-        func sample(_ x: Int,_ y: Int) -> Double? {
-            guard (0..<pixels).contains(y) else { return nil }
-            let wrapped = (x % pixels + pixels) % pixels
-            let w = TerrariumTile.width
-            return tiles[Key(x:wrapped/w,y:y/w)].map { Double($0[wrapped%w,y%w]) }
+        guard let t=anchor.tileFraction(world:world,zoom:zoom) else { return nil }
+        return height(fraction:t,clampPolarAperture:false)
+    }
+
+    /// Inside the domain, the original bilinear sampler clamps only the
+    /// half-texel apron lacking a row. Beyond the outer tile edge it uses
+    /// a different analytic source, selected by the streaming coordinator.
+    func height(fraction t:SIMD2<Double>,clampPolarAperture:Bool)->Double? {
+        let n=1<<zoom,pixels=n*TerrariumTile.width
+        guard t.x.isFinite,t.y.isFinite else { return nil }
+        let wrappedX=t.x.truncatingRemainder(dividingBy:Double(n))
+        let rawX=wrappedX*Double(TerrariumTile.width)-0.5
+        let w=TerrariumTile.width,rawY=t.y*Double(w)-0.5
+        if clampPolarAperture {
+            guard t.y>=0,t.y<Double(n) else { return nil }
+        } else {
+            guard rawY>=0,rawY<=Double(pixels-1) else { return nil }
+        }
+        let ix=Int(floor(rawX)),iy=Int(floor(rawY))
+        let fx=rawX-Double(ix),fy=rawY-Double(iy)
+        func sample(_ x:Int,_ y:Int)->Double? {
+            if !(0..<pixels).contains(y) {
+                guard clampPolarAperture else {return nil}
+                // samplePixel falls back to its center tile when the row
+                // does not exist. At a dateline corner this clamps X too,
+                // not the corresponding column of a different tile.
+                let centerX=Int(floor(wrappedX)),centerY=Int(floor(t.y))
+                let key=Key(x:(centerX%n+n)%n,y:centerY)
+                let localX=min(w-1,max(0,x-centerX*w)),localY=min(w-1,max(0,y-centerY*w))
+                return tiles[key].map {Double($0[localX,localY])}
+            }
+            let wrapped=(x%pixels+pixels)%pixels
+            return tiles[Key(x:wrapped/w,y:y/w)].map {Double($0[wrapped%w,y%w])}
         }
         guard let a=sample(ix,iy), let b=sample(fx == 0 ? ix : ix+1,iy),
               let c=sample(ix,fy == 0 ? iy : iy+1),

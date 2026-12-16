@@ -6,7 +6,7 @@ Scope: pinned browser upstream `522c6550e0181cd64bef41434d4a724f6037a105` and th
 | --- | --- | --- |
 | Mapzen elevation: AWS primary miss | Terrarium from AWS path-style S3, then the same bucket's virtual-host endpoint only if 200 ms of the original deadline remain (`tile-streamer.ts`). | Same provider order and remaining-budget rule. Admission decodes and bounds the PNG before returning; tests inject both hosts. Live elevation-only requests stay opt-in, bounded and serial. The optional disk cache stores admitted DEM payloads only, not HTTP responses. The original load scheduler and wider adaptive coverage are not matched on this path. |
 | Pan or short route across ±180° | Unwrapped columns for placement, wrapped X for requests, no Y wrap (`geo-math.ts`, `tile-scheduler.ts`). | Tested inverse geographic coordinates, a 36-tile default z10 window at 84.7°N, 180°, and four waypoints crossing the seam. Genuine neighbors blend in both elevation and the strict paired imagery sampler. The opt-in elevation-only path rebases its render and flight coordinates at the original 30 km gate. Provider sampling stays in its starting chart, and the separate three-ring local path is not a live global data provider. |
-| Mercator poles and high southern latitude | Procedural Arctic sea ice and Antarctic plateau beyond ±85.05°; edge fills on raster overrun; original satellite z13 cap south of 60°S. | Strict Mapzen and paired local paths reject unfillable polar windows rather than wrap Y or fabricate land. A start still needs its full window inside Mercator, not merely a valid center; both pole-side overruns refuse before fetching. The separate opt-in procedural poles below implement the original height and scratch-color functions. Automatic Mercator-to-polar transition and continuous positioning across that boundary remain missing. The authorized fixed native surface is not the original full adaptive southern imagery ladder. |
+| Mercator poles and high southern latitude | Procedural Arctic sea ice and Antarctic plateau beyond ±85.05°; edge fills on raster overrun; original satellite z13 cap south of 60°S. | By default Mapzen and paired local paths reject unfillable polar windows rather than wrap Y or fabricate land. The explicit elevation-only Mapzen boundary arm accepts partly covered windows, adds only the pinned original analytic heights outside the real tile edge, and keeps those sites out of the real tile cache. Fully outside windows still refuse before fetching. The separate opt-in procedural poles below implement the original height and scratch-color functions. Automatic Mercator-to-polar transition and continuous positioning across that boundary remain missing. The authorized fixed native surface is not the original full adaptive southern imagery ladder. |
 | Primary imagery missing | Original legacy Esri World Imagery; on fetch failure, EOX Sentinel-2 cloudless at z≤14; coarser real parents can fill absent fine imagery (`tile-streamer.ts`, `atlas-compositor.ts`). | Authorized Esri live mode uses the documented authenticated service, not the original legacy public endpoint, and has no EOX runtime rail or automatic fallback to a different data provider. Fine-to-base and optional supplied local alternatives are independently tested; a real coarser pair can replace a missing fine pair where configured. A wholly missing imagery layer is not labeled satellite scenery. See [Scenery sources](SCENERY-SOURCES.md#authorized-daytime-imagery-macos-opt-in) for attribution, authorization and capture/storage exclusions. |
 | Offline and incomplete coverage | Retains cached real tiles, with source-specific procedural z≤10 fallback when enabled; procedural and real imagery are tracked separately. | The in-process reader retains a complete Mapzen mesh on loss, never admits a partial mesh and recovers when data returns. A cold offline launch needs a previously cached complete Mapzen window or a complete supplied local package; the Lofoten pilot only covers its named local extent. Original cold-start terrain synthesis and online paired imagery caching are not matched. |
 
@@ -50,6 +50,35 @@ repository root for eight full patches compared with the pinned browser
 elevation and actual scratch painter, including shifts in both directions.
 The comparison ends at the RGBA input to upscaling, not the browser's
 Canvas resampling or Metal filtering.
+
+## Opt-in Mapzen raster edge at the poles
+
+Use `--terrain-mapzen LAT,LON --mapzen-polar-edge original-browser` for
+a bounded elevation-only launch on the last Mercator tiles. This does not
+start a new provider, change the default, or select satellite imagery.
+The streamer clamps the sampling apron to the real outermost row just
+inside Mercator, as the original does. A mesh point beyond the tile edge
+uses the pinned original Arctic or Antarctic elevation function. The
+title/status distinguishes a mixed mesh; only genuine tile responses
+enter the existing provider cache. Missing real data retains the last
+complete mesh, never becoming procedural inside the tile domain.
+
+The opt-in starts on the original non-polar side of the 85.05° launch
+gate and needs at least some real tile domain in each admitted window.
+It is not a global transition into the separate procedural polar chart,
+a polar geolocation feature, a cross-origin rebase, or a claim that a
+procedural site is measured elevation. It cannot be combined with the
+map, capture, authored imagery or rebasing paths.
+
+`node native/scripts/check-mapzen-polar-edge.mjs` compares the actual
+loader with injected Terrarium data to the original source's bilinear
+and polar sampling at both hemispheres, crossing the longitude seam.
+Six windows match 99,846 pinned original Float32 results exactly, including
+58,308 analytic sites and 774 real half-texel apron sites. The cache-only
+CLI reopens the genuine tile-shaped fixture with no transport; fully outside
+windows and missing real cells are refused without changing the last mesh.
+No provider is contacted. Actual Apple rendering of the mixed surface
+remains open.
 
 ## Optional Mapzen elevation cache
 

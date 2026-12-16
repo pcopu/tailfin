@@ -12,20 +12,24 @@ public actor TerrainStream {
         public let mesh:GroundMesh
         public let addresses:[Address]
         public let generation:UInt64
+        /// Analytic boundary samples, never cached or counted as provider tiles.
+        public let proceduralPolarSamples:Int
     }
+    public enum PolarBoundary:Equatable,Sendable {case refuse,originalBrowser}
     public enum Issue: Error, Equatable { case configuration, coverage, superseded, missing(Address) }
     private let anchor:GeoAnchor, zoom:Int, count:Int, capacity:Int
     private let spacing:Double, shift:Double
     private let provider:Provider
+    private let polarBoundary:PolarBoundary
     private var generation:UInt64=0, tileOrder:[Address]=[], cache:[Address:TerrariumTile]=[:]
     public private(set) var current:Window?
 
     public init(anchor:GeoAnchor,zoom:Int,count:Int=129,spacing:Double=125,capacity:Int=32,
-                provider:@escaping Provider) throws {
+                polarBoundary:PolarBoundary = .refuse,provider:@escaping Provider) throws {
         guard (0...22).contains(zoom), (3...257).contains(count), count%2==1,
               (20...1000).contains(spacing), (1...128).contains(capacity) else { throw Issue.configuration }
         self.anchor=anchor;self.zoom=zoom;self.count=count;self.spacing=spacing;self.capacity=capacity
-        self.provider=provider
+        self.provider=provider;self.polarBoundary=polarBoundary
         shift=Double(max(1,count/4))*spacing
     }
 
@@ -33,7 +37,8 @@ public actor TerrainStream {
         guard center.x.isFinite,center.y.isFinite else { throw Issue.configuration }
         let c=SIMD2(floor(center.x/shift+0.5),floor(center.y/shift+0.5))*shift
         let radius=Double(count/2)*spacing, origin=c-SIMD2(repeating:radius)
-        return (origin,try Self.addresses(anchor:anchor,zoom:zoom,min:origin,max:c+SIMD2(repeating:radius),limit:capacity))
+        return (origin,try Self.addresses(anchor:anchor,zoom:zoom,min:origin,max:c+SIMD2(repeating:radius),
+                                          limit:capacity,polarBoundary:polarBoundary))
     }
 
     /// Predict the exact bilinear tile reads without opening a tile or modifying the cache.
@@ -61,10 +66,21 @@ public actor TerrainStream {
             touch(address,tile)
             tiles[.init(x:address.x,y:address.y)]=tile
         }
+        var synthetic=0
+        let isBoundary=polarBoundary == .originalBrowser,n=Double(1<<zoom)
         guard let earth=EarthElevation(zoom:zoom,tiles:tiles),
-              let mesh=GroundMesh(count:count,spacing:spacing,origin:origin,sample:{earth.height(world:$0,anchor:anchor)})
+              let mesh=GroundMesh(count:count,spacing:spacing,origin:origin,sample:{ point in
+                  guard let fraction=anchor.tileFraction(world:point,zoom:zoom) else {return nil}
+                  if isBoundary && (fraction.y<0 || fraction.y>=n) {
+                      synthetic+=1
+                      return PolarTerrain.height(north:fraction.y<0,world:point)
+                  }
+                  return earth.height(fraction:fraction,clampPolarAperture:isBoundary).map {
+                      isBoundary ? min(9_200,max(-450,$0)):$0
+                  }
+              })
         else { throw Issue.coverage }
-        let window=Window(mesh:mesh,addresses:addresses,generation:request)
+        let window=Window(mesh:mesh,addresses:addresses,generation:request,proceduralPolarSamples:synthetic)
         current=window
         return window
     }
@@ -79,19 +95,29 @@ public actor TerrainStream {
     /// Enumerate every tile potentially sampled by bilinear filtering, including
     /// both sides of the longitude seam. Never wrap latitude through a pole.
     public static func addresses(anchor:GeoAnchor,zoom:Int,min lower:SIMD2<Double>,max upper:SIMD2<Double>,
-                                 limit:Int) throws -> [Address] {
+                                 limit:Int,polarBoundary:PolarBoundary = .refuse) throws -> [Address] {
         guard lower.x<=upper.x,lower.y<=upper.y,(1...128).contains(limit),
               let a=anchor.tileFraction(world:lower,zoom:zoom),let b=anchor.tileFraction(world:upper,zoom:zoom)
         else { throw Issue.configuration }
         let n=1<<zoom,w=Double(TerrariumTile.width), width=Double(n)*w
         let rawMin=(a*w)-SIMD2(repeating:0.5),rawMax=(b*w)-SIMD2(repeating:0.5)
-        guard rawMin.y>=0,rawMax.y<=width-1 else { throw Issue.coverage }
+        let southMin,southMax:Double
+        if polarBoundary == .originalBrowser {
+            // Only merge a window still containing real Mercator territory.
+            // In neither mode is the tile row wrapped through a pole.
+            guard a.y<Double(n),b.y>=0 else {throw Issue.coverage}
+            southMin=min(width-1,max(0,rawMin.y));southMax=min(width-1,max(0,rawMax.y))
+            guard southMin<=southMax else {throw Issue.coverage}
+        } else {
+            guard rawMin.y>=0,rawMax.y<=width-1 else {throw Issue.coverage}
+            southMin=rawMin.y;southMax=rawMax.y
+        }
         let dx=rawMax.x-rawMin.x
         guard dx.isFinite,dx>=0,dx<=Double(limit)*w else { throw Issue.configuration }
         let x=rawMin.x.truncatingRemainder(dividingBy:width)
         guard x.isFinite else { throw Issue.coverage }
         let minX=Int(floor(floor(x)/w)),maxX=Int(floor(ceil(x+dx)/w))
-        let minY=Int(floor(floor(rawMin.y)/w)),maxY=Int(floor(ceil(rawMax.y)/w))
+        let minY=Int(floor(floor(southMin)/w)),maxY=Int(floor(ceil(southMax)/w))
         var seen=Set<Address>(),result=[Address]()
         for y in minY...maxY {
             for x in minX...maxX {

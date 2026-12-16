@@ -17,9 +17,11 @@ struct TerrainStreamInput: Sendable {
     let diskCache:LocalTileDiskCache?
 
     static func mapzen(center:SIMD2<Double>,start geographicStart:SIMD2<Double>?=nil,zoom:Int=10,
-                       cache parent:URL?=nil,cacheOnly:Bool=false,
+                       cache parent:URL?=nil,cacheOnly:Bool=false,polarEdge:Bool=false,
                        transport:@escaping MapzenTerrain.Transport=MapzenTerrain.download)throws->Self {
-        guard !cacheOnly || parent != nil, MapzenTerrain.zoomRange.contains(zoom),let anchor=GeoAnchor(latitude:center.x,longitude:center.y),
+        guard !cacheOnly || parent != nil,
+              !polarEdge || (abs(center.x)<=85.05 && abs((geographicStart ?? center).x)<=85.05),
+              MapzenTerrain.zoomRange.contains(zoom),let anchor=GeoAnchor(latitude:center.x,longitude:center.y),
               let start=anchor.world(latitude:(geographicStart ?? center).x,longitude:(geographicStart ?? center).y)
         else {throw TerrainStream.Issue.configuration}
         let disk:LocalTileDiskCache?
@@ -29,7 +31,8 @@ struct TerrainStreamInput: Sendable {
         } else {disk=nil}
         // At z10 a 16 km window can straddle six tile rows and columns at
         // valid high latitudes. Budget both sides of those bilinear seams.
-        let stream=try TerrainStream(anchor:anchor,zoom:zoom,spacing:125,capacity:36,provider:{ address in
+        let stream=try TerrainStream(anchor:anchor,zoom:zoom,spacing:125,capacity:36,
+            polarBoundary:polarEdge ? .originalBrowser:.refuse,provider:{ address in
             if let disk,let key=LocalTileDiskCache.Key(layer:.dem,z:address.zoom,x:address.x,y:address.y) {
                 if let data=await disk.get(key),let tile=TerrariumTile(rgb:Array(data),stride:3) {return tile}
                 guard !cacheOnly else {return nil}

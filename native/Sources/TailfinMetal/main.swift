@@ -1083,17 +1083,24 @@ if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-mapzen-tile
 }
 
 if CommandLine.arguments.dropFirst().first=="--check-mapzen-terrain" {
-    struct Report:Encodable {let height:Double,tiles:Int;let source,attribution:String}
+    struct Report:Encodable {let height:Double,tiles:Int;let source,attribution:String;let proceduralPolarSamples:Int?}
     do {
         let a=CommandLine.arguments
-        guard a.count==3 || (a.count==5 && a[3]=="--from-cache"),
-              let point=TerrainStart.parse(a[2]) else {throw TerrainStream.Issue.configuration}
-        let cache=a.count==5 ? URL(fileURLWithPath:a[4],isDirectory:true) : nil
-        let input=try TerrainStreamInput.mapzen(center:point,cache:cache,cacheOnly:cache != nil)
+        guard [3,5,7].contains(a.count),let point=TerrainStart.parse(a[2]) else {throw TerrainStream.Issue.configuration}
+        var cache:URL?,polarEdge=false
+        for i in stride(from:3,to:a.count,by:2) {
+            switch a[i] {
+            case "--from-cache" where cache==nil: cache=URL(fileURLWithPath:a[i+1],isDirectory:true)
+            case "--mapzen-polar-edge" where !polarEdge && a[i+1]=="original-browser": polarEdge=true
+            default:throw TerrainStream.Issue.configuration
+            }
+        }
+        let input=try TerrainStreamInput.mapzen(center:point,cache:cache,cacheOnly:cache != nil,polarEdge:polarEdge)
         let backed=try await input.stream.update(around:input.start)
         guard let height=backed.mesh.height(at:input.start) else {throw TerrainStream.Issue.coverage}
         FileHandle.standardOutput.write(try JSONEncoder().encode(Report(height:height,tiles:backed.addresses.count,
-            source:MapzenTerrain.source.absoluteString,attribution:MapzenTerrain.attribution)));exit(0)
+            source:MapzenTerrain.source.absoluteString,attribution:MapzenTerrain.attribution,
+            proceduralPolarSamples:polarEdge ? backed.proceduralPolarSamples:nil)));exit(0)
     } catch {FileHandle.standardError.write(Data(("Mapzen elevation unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
@@ -3251,6 +3258,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let terrainStream:TerrainStream?
     private var streamTask:Task<Void,Never>?
     private var mapzenRolling:MapzenRollingFlight?
+    private var mapzenPolarEdgeEnabled=false
+
+    fileprivate func enableMapzenPolarEdge(samples:Int) {
+        mapzenPolarEdgeEnabled=true
+        showMapzenPolarEdge(samples:samples)
+    }
+
+    private func showMapzenPolarEdge(samples:Int) {
+        guard mapzenPolarEdgeEnabled else {return}
+        worldStatus=samples>0 ? "\nWorld: Mapzen elevation with an analytic polar edge" :
+                               "\nWorld: Mapzen elevation only"
+    }
     private var terrainIssue=false
     private var nextStreamRequest=0.0
     private var keys = FlightKeyLatch()
@@ -4880,6 +4899,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let buffer {
                     self.mesh=next;self.samples=buffer
                     if let admitted {self.mapzenRolling=admitted}
+                    self.showMapzenPolarEdge(samples:window.proceduralPolarSamples)
                     self.terrainIssue=false
                 } else {self.terrainIssue=true}
             } catch {
@@ -6353,7 +6373,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
-            var mapzenRebase=false,pairedRebase=false
+            var mapzenRebase=false,pairedRebase=false,mapzenPolarEdge=false
+            var initialPolarSamples=0
             var packedDEM=false
             var baseAtlasFile:URL?,outerDEMFile:URL?,midAtlasFile:URL?,detailAtlasFile:URL?,rollingAtlasFolder:URL?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
@@ -6508,6 +6529,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     esriImagery=try EsriImagery(authorization:ProcessInfo.processInfo.environment)
                 case "--mapzen-rebase" where !mapzenRebase && args[i+1]=="experimental":
                     mapzenRebase=true
+                case "--mapzen-polar-edge" where !mapzenPolarEdge && args[i+1]=="original-browser":
+                    mapzenPolarEdge=true
                 case "--terrain-mapzen" where mapzenOrigin==nil:
                     guard let point=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     mapzenOrigin=point
@@ -6654,6 +6677,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 worldInitial=stage.rings.far.surface;cascades=stage.rings;cascadeRevision=stage.revision
                 if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage,adaptive:adaptiveCascades,cohesive:cascadeCohesion,progressive:cascadeProgressive)}
             }
+            guard !mapzenPolarEdge || (mapzenOrigin != nil && !mapzenRebase && atlasFile==nil && album==nil &&
+                photoID==nil && framed==nil && esriOrigin==nil && worldDirectory==nil && cascadeDirectory==nil &&
+                !nasaNight && !localOcean) else {throw TerrainStream.Issue.configuration}
             try MapzenRollingFlight.validate(enabled:mapzenRebase,mapzen:mapzenOrigin != nil,
                 sceneryOnly:atlasFile==nil && album==nil && photoID==nil && framed==nil && !nasaNight &&
                     esriOrigin==nil && worldDirectory==nil && cascadeDirectory==nil && !localOcean)
@@ -6691,7 +6717,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 guard terrain==nil,streamDirectory==nil,worldDirectory==nil,cascadeDirectory==nil,
                       destinationRoot==nil,destinationID==nil,hubRoot==nil,!localOcean
                 else {throw TerrainStream.Issue.configuration}
-                streamInput=try TerrainStreamInput.mapzen(center:mapzenOrigin,start:geographicStart,cache:tileCacheParent)
+                streamInput=try TerrainStreamInput.mapzen(center:mapzenOrigin,start:geographicStart,
+                    cache:tileCacheParent,polarEdge:mapzenPolarEdge)
             }
             if let directory=streamDirectory {
                 streamInput=try TerrainStreamInput.open(directory:directory,geographicStart:geographicStart)
@@ -6708,6 +6735,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 do {first=try await input.stream.update(around:input.start)}
                 catch {if atlasFile != nil {throw LocalAtlas.Issue.terrain};throw error}
                 terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:first.mesh,spawn:input.start,yaw:input.yaw,route:input.route,region:input.region)
+                initialPolarSamples=first.proceduralPolarSamples
                 stream=input.stream
             }
             let flyby:PreparedFlyby?
@@ -6915,6 +6943,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             view.proceduralPole=polar
             view.mapzenDiskCache=streamInput?.diskCache
             if mapzenRebase {try view.enableMapzenRebase()}
+            if mapzenPolarEdge {view.enableMapzenPolarEdge(samples:initialPolarSamples)}
             if pairedRebase {try view.enablePairedRebase()}
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let initialAtlasLabel {view.setInitialLocation(initialAtlasLabel,destinationID:initialAtlasID)}
