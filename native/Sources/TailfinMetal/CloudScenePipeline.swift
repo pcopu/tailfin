@@ -85,7 +85,7 @@ import TailfinCore
     /// No partial command may be committed if encoding throws.
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
-                displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
+                displayLocalCloud:Double?=nil,observeTemporal:Bool=false,pairedVolumeWater:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
@@ -95,7 +95,10 @@ import TailfinCore
         let c=conditions,s=c.style
         let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let sun=Daylight.direction(for:solar)
-        guard !c.sourceVolumeKey || (!waterReflection && !cloudSurfaceShadow &&
+        guard !pairedVolumeWater || (c.sourceVolumeKey && waterReflection && !cloudSurfaceShadow) else {
+            throw CloudRenderGraph.Issue.layout
+        }
+        guard !c.sourceVolumeKey || ((!waterReflection || pairedVolumeWater) && !cloudSurfaceShadow &&
               solar.x.isFinite && (-90...90).contains(solar.x)) else {throw CloudRenderGraph.Issue.layout}
         let sourceKey=c.sourceVolumeKey ? CloudVolumeKey.originalNight(elevation:solar.x):nil
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
@@ -160,7 +163,7 @@ import TailfinCore
         let focus=SIMD2(camera.eye.x,camera.eye.z)+c.wind
         try note(.bake)
         guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:sourceKey?.direction ?? sun,
-                                          sigma:env.density*env.sigma,noise:base,weather:weather)
+                                          sigma:env.density*env.sigma,noise:base,weather:weather,volumeKey:sourceKey)
         else {return nil}
         var graphTicket:UInt64?
         do {
@@ -174,7 +177,7 @@ import TailfinCore
             history.advect(x:wind.x,z:wind.y)
             let snapshot=history.begin(position:camera.eye,rotation:camera.rotation,viewProjection:camera.viewProjection)
             previousWind=c.wind
-            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:c,caches:baked,volumeKey:sourceKey)
+            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:c,caches:baked,volumeKey:baked.volumeKey)
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base)
             guard let encoded=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,

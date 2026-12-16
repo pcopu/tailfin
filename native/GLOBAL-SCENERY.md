@@ -303,16 +303,23 @@ has been verified at this checkpoint.
 In ordinary original-cloud HDR flight, add `--cloud-volume-key original-browser`.
 The camera-facing cloud raymarch and both cached cloud-light volumes switch
 from the sun to the pinned original moon direction below −4°, following the
-source's −11° through −4° fade and blue radiance. Lake/water actors, sky,
-solar shaft color and phase, exposure, and terrain still keep their own
-solar input. Within the shaft sampling, cloud visibility follows the same
-volume key as the cached light, not a second sun-directed cache. Daytime
-and all old defaults continue using the original solar fields of the
-native path.
+source's −11° through −4° fade and blue radiance. The sky, direct water
+lighting/glint, solar shaft color/phase, exposure, and terrain keep their
+solar input. Within the shaft sampling, cloud visibility follows the
+same volume key as the cached light, not a second sun-directed cache.
+Daytime and all old defaults keep the existing native solar fields.
 
-The opt-in refuses frozen captures, shared surface-shadow and water
-reflection caches, or an unavailable original-cloud HDR path; it is
-deliberately not in the locked Golden/Ridge runs. This does not make
+With `--ocean-reflections original-browser` on an already admitted local
+classified pair, the original three-band water receiver binds that same
+actual cloud cache key and color rather than reusing the geometric sun.
+It changes only reflected cloud radiance in admitted wet areas, not the
+water classification, direct glint, coastline, land, or fallback sky.
+`node native/scripts/check-cloud-water-key.mjs` checks both source keys,
+the literal original band composition, and the no-intersection control.
+
+The opt-in still refuses frozen captures, solar-only surface/cloud-shadow
+receivers, the alternate reflective terrain material, or unavailable
+original-cloud HDR. It is not in the locked Golden/Ridge runs. This does not make
 moonlit photos, surfaces, cloud history, diurnal motion or the full
 original light graph verified. Compare separately on real Apple hardware
 before enabling it for anyone by default.

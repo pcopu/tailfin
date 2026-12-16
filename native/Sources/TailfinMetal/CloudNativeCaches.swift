@@ -9,6 +9,9 @@ import TailfinCore
         let nearField,nearLight,farField,farLight:MTLTexture
         let nearPlacement,farPlacement:SIMD4<Float>
         let ticket:UInt64?
+        /// The chosen source key on this staged or reused physical pair.
+        /// Nil retains the solar-only cache contract.
+        let volumeKey:CloudVolumeKey?
     }
     private let near,far:CloudCacheBakeMetal
     private var history=CloudCacheSchedule(),awaiting:UInt64?
@@ -21,8 +24,10 @@ import TailfinCore
     }
 
     func encode(command:MTLCommandBuffer,focus:SIMD2<Double>,shape:CloudCacheSchedule.Shape,
-                sun:SIMD3<Double>,sigma:Double,noise:MTLTexture,weather:MTLTexture)throws -> View? {
+                sun:SIMD3<Double>,sigma:Double,noise:MTLTexture,weather:MTLTexture,
+                volumeKey:CloudVolumeKey?=nil)throws -> View? {
         guard awaiting==nil else {return nil}
+        guard volumeKey.map({$0.direction==sun}) ?? true else {throw CloudRenderGraph.Issue.layout}
         let work=history.begin(focus:focus,shape:shape,light:sun,sigma:sigma)
         let nearLayout=work?.near.cascade ?? CloudCascade(layout:.near,focus:focus,cloudBase:shape.base,cloudTop:shape.top)
         let farLayout=work?.far.cascade ?? CloudCascade(layout:.far,focus:focus,cloudBase:shape.base,cloudTop:shape.top)
@@ -55,7 +60,7 @@ import TailfinCore
             }
         }
         return View(nearField:near.field,nearLight:near.light,farField:far.field,farLight:far.light,
-                    nearPlacement:n,farPlacement:f,ticket:work?.serial)
+                    nearPlacement:n,farPlacement:f,ticket:work?.serial,volumeKey:volumeKey)
     }
 
     /// The caller must discard a command that failed before commit.

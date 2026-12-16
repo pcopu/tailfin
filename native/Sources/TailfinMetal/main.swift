@@ -3526,8 +3526,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.liveCloudCamera=liveCloudCamera
         guard !sourceCloudVolumeKey || CloudVolumeKey.admits(hdr:experimentalHDR,originalClouds:useOriginalClouds,
             frozen:scenery != nil || openingFlyby != nil,
-            sharedPreviewCache:cloudSurfaceShadows || waterReflections || livePairedWaterReflection ||
-                livePairedWaterSun || startingAncillary != nil) else {throw CloudRenderGraph.Issue.layout}
+            sharedPreviewCache:cloudSurfaceShadows || waterReflections || livePairedWaterSun ||
+                startingAncillary != nil) else {throw CloudRenderGraph.Issue.layout}
         self.sourceCloudVolumeKey=sourceCloudVolumeKey
         self.liveCockpitWisps=liveCockpitWisps
         guard !liveCockpitWisps || liveCloudCamera else {throw CloudRenderGraph.Issue.layout}
@@ -5554,12 +5554,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let paired=livePairedWaterReflection || goldenReflection
                 let admitted=layers.ocean && palette != nil && (!paired || pairAligned) ? cloudSurface:nil
                 admittedLiveWaterReflection=livePairedWaterReflection && admitted != nil
+                // Source ocean cloud reflection shares the actual volume key.
+                // Preserve the geometric solar direction and radiance in the
+                // rest of the water shader (including direct sun/glint).
+                let reflectedVolumeKey=admittedLiveWaterReflection ? admitted?.volumeKey:nil
                 func v(_ rgb:SIMD3<Double>)->SIMD4<Float> {SIMD4(SIMD3<Float>(rgb),0)}
                 var reflected=WaterCloudUniform(camera:SIMD4(eye,admitted == nil ? 0:1),
                     layer:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.densityMultiplier),Float(style.extinctionSigma)),
                     wind:SIMD4(Float(weatherTravel.x),Float(weatherTravel.y),0,0),
                     nearPlacement:admitted?.nearPlacement ?? .zero,farPlacement:admitted?.farPlacement ?? .zero,
-                    tint:v((palette?.cloudBase ?? .zero)*0.55+(palette?.ground ?? .zero)*0.11),lightColor:v(palette?.sun ?? .zero),lightDir:v(light))
+                    tint:v((palette?.cloudBase ?? .zero)*0.55+(palette?.ground ?? .zero)*0.11),
+                    lightColor:v(reflectedVolumeKey?.color ?? palette?.sun ?? .zero),
+                    lightDir:v(reflectedVolumeKey?.direction ?? light))
                 encoder.setFragmentBytes(&reflected,length:MemoryLayout<WaterCloudUniform>.stride,index:3)
                 encoder.setFragmentTexture(admitted?.nearField ?? cloudTexture,index:7)
                 encoder.setFragmentTexture(admitted?.farField ?? cloudTexture,index:8)
@@ -6034,7 +6040,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      waterReflection:(waterReflections || livePairedWaterReflection || goldenReflection || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:LivePairedWaterSunMetal.needsCloudCache(receiver:cloudSurfaceShadows,
                                         terrainVisible:visible.terrain,waterVisible:localOcean && layers.ocean,
                                         waterSun:livePairedWaterSun),glass:glass,elapsed:elapsed,
-                                     displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil,sourceConditions:sourceConditions,renderScene:{ target,palette,cloudSurface in
+                                     displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil,
+                                     pairedVolumeWater:sourceCloudVolumeKey && livePairedWaterReflection && layers.ocean,
+                                     sourceConditions:sourceConditions,renderScene:{ target,palette,cloudSurface in
                     if let locked=framedDrawable {
                         guard let color=target.colorAttachments[0].texture,let depth=target.depthAttachment.texture,
                               locked.matches(width:color.width,height:color.height),
@@ -6922,8 +6930,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 throw NSError(domain:"Original photography filter requires --terrain-land-light original-browser on a regular classified local pair.",code:3)
             }
             if sourceCloudVolumeKey && !CloudVolumeKey.admits(hdr:renderingRequested==true,originalClouds:originalClouds==true,
-                frozen:flyby != nil,sharedPreviewCache:cloudSurfaceShadows || waterReflections ||
-                    livePairedWaterReflection || livePairedWaterSun) {
+                frozen:flyby != nil,sharedPreviewCache:cloudSurfaceShadows || waterReflections || livePairedWaterSun) {
                 throw NSError(domain:"Original cloud moon key requires live original-cloud HDR without the solar-only surface cache receivers.",code:3)
             }
             if sourceCloudHistory && !LiveCloudHistoryConditions.admits(hdr:renderingRequested==true,

@@ -34,7 +34,8 @@ assert.match(nativeRaw,/const float3 amber=u\.solarColor.xyz/);
 assert.match(nativeRaw,/const float cosine=dot\(dir,u\.sun.xyz\)/);
 assert.match(nativeRaw,/const float3 entry=p\+float3\(key.x\*tLight,lift,key.z\*tLight\)/);
 assert.match(read('CloudScenePipeline'),/sun:sourceKey\?\.direction \?\? sun/);
-assert.match(read('CloudScenePipeline'),/caches:baked,volumeKey:sourceKey/);
+assert.match(read('CloudScenePipeline'),/weather:weather,volumeKey:sourceKey/);
+assert.match(read('CloudScenePipeline'),/caches:baked,volumeKey:baked\.volumeKey/);
 assert.match(read('CloudGraphInputs'),/volumeLightDirection:volumeKey\.map \{vec\(\$0\.direction,1\)\} \?\? \.zero/);
 const cpp=[
  '#include <iostream>','#include <iomanip>','#include <algorithm>',
