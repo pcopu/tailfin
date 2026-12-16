@@ -95,7 +95,8 @@ enum OceanMetal {
                                 oceanGust(lanes*float2(.065f,.104f)+71.f))-.5f;
         slope+=chop*(1-smoothstep(3.f,15.f,footprint))*.16f;
         const float3 n=normalize(float3(slope.x*state,1.f,slope.y*state));
-        const float3 sun=(mapped ? sunColor*sunlight:sunColor)*smoothstep(-.005f,.07f,sunDir.y);
+        const bool modulateSun=mapped || sunlight<1.f;
+        const float3 sun=(modulateSun ? sunColor*sunlight:sunColor)*smoothstep(-.005f,.07f,sunDir.y);
         const float3 upLight=sun*max(sunDir.y,0.f)+skyColor*.76f;
         const float depth=mapped ? mix(max(-h,10.f),bank*.13f+.85f,trust):max(-h,10.f);
         const float bed=depth*(patch*.56f+.72f)+(1.f-tropical)*3.5f;
@@ -133,7 +134,7 @@ enum OceanMetal {
                           *((ripples*.16f+.92f)*(patch*.29f+.85f));
         const float3 reflected=reflect(-view,n);
         const float alignment=max(dot(reflected,sunDir),0.f);
-        const float3 sky=mix(mix(horizon,warm,pow(alignment,2.8f)),skyColor,smoothstep(0.f,.6f,reflected.y))*(mapped ? mix(.61f,.92f,sunlight):.92f);
+        const float3 sky=mix(mix(horizon,warm,pow(alignment,2.8f)),skyColor,smoothstep(0.f,.6f,reflected.y))*(modulateSun ? mix(.61f,.92f,sunlight):.92f);
         const float ndv=clamp(dot(n,view),.025f,1.f);
         const float fresnel=pow(1.f-ndv,5.f)*.96f+.0204f;
         const float moon=1-smoothstep(-.19f,-.07f,sunDir.y);
@@ -155,7 +156,7 @@ enum OceanMetal {
             *trust*(1.f-lake):0.f;
         const float foam=(breaker*(tropical*.22f+.13f)+caps+crest)*(1-smoothstep(14.f,68.f,footprint));
         const float3 envRay=normalize(mix(float3(-view.x,view.y,-view.z),reflected,.49f));
-        return {body,sky,envRay,n,(sun+float3(.029f,.052f,.092f)*moon*(mapped ? sunlight:1.f))*(glint*1.26f/(glint*.34f+1.f)),upLight*.78f,fresnel,foam};
+        return {body,sky,envRay,n,(sun+float3(.029f,.052f,.092f)*moon*(modulateSun ? sunlight:1.f))*(glint*1.26f/(glint*.34f+1.f)),upLight*.78f,fresnel,foam};
     }
     float3 oceanComposite(OceanOptics water,float3 environment) {
         return mix(mix(water.body,environment,water.fresnel)+water.glint,water.foamLight,water.foam);

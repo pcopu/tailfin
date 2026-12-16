@@ -19,6 +19,7 @@ struct FlightCapture: Sendable {
     let bloomMipSizes:[[Int]]?
     let airbusSelfShadow:Shadow?
     let terrainAerial:TerrainAerial?
+    let wetTerrainSun:WetTerrainSun?
     let eye, forward, up: SIMD3<Float>
     let fov: Double
     var motion:FramedMotion.Proof?=nil
@@ -38,6 +39,14 @@ struct FlightCapture: Sendable {
     struct Raster:Encodable,Sendable {
         let drawableWidth,drawableHeight,sceneWidth,sceneHeight,depthWidth,depthHeight:Int
         let quality,metalDevice:String
+    }
+
+    struct WetTerrainSun:Encodable,Sendable {
+        let transform="original-browser"
+        let scope="finite-paired-wet"
+        let taps=8
+        let sampleGrid:Int
+        let auxiliaryReflectionPath=false
     }
 
     struct TerrainAerial:Encodable,Sendable {
@@ -96,6 +105,7 @@ struct FlightCapture: Sendable {
             let bloomMipSizes:[[Int]]?
             let airbusSelfShadow:Shadow?
             let terrainAerial:TerrainAerial?
+            let wetTerrainSun:WetTerrainSun?
             let surface: Surface?
             let eye, forward, up: SIMD3<Float>
             let fov: Double
@@ -113,7 +123,7 @@ struct FlightCapture: Sendable {
             paint: model == nil || cockpit ? nil : paint,
             rig: model != nil && rig, optics: model != nil && optics,
             pairedSurface: snapshot != nil, blending: blending, cockpit: cockpit,
-            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,outputTransfer:outputTransfer,airbusExterior:airbusExterior,raster:raster,bloomMipSizes:bloomMipSizes,airbusSelfShadow:airbusSelfShadow,terrainAerial:terrainAerial,surface: snapshot.map(Surface.init),
+            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,outputTransfer:outputTransfer,airbusExterior:airbusExterior,raster:raster,bloomMipSizes:bloomMipSizes,airbusSelfShadow:airbusSelfShadow,terrainAerial:terrainAerial,wetTerrainSun:wetTerrainSun,surface: snapshot.map(Surface.init),
             eye: eye, forward: forward, up: up, fov: fov, frame: photo.frame,motion:motion)
         return try JSONEncoder().encode(record)
     }

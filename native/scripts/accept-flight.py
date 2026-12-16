@@ -216,7 +216,7 @@ def paint_spec(folder):
     return spec
 
 
-def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False):
+def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False, wet_sun=False):
     # No provider, online tiles, generic flag passthrough or automatic export.
     args = ["--framed-flyby", flight_code(proof), "--world-surface", world, "--airframe", model,
             "--airframe-rig", "enabled", "--airframe-optics", "experimental",
@@ -241,6 +241,8 @@ def capture_args(model, world, album, paint=None, ocean=False, proof=None, horiz
         args.extend(["--airbus-self-shadow", "experimental"])
     if aerial:
         args.extend(["--terrain-aerial", "original-browser"])
+    if wet_sun:
+        args.extend(["--wet-terrain-sun", "original-browser"])
     return args
 
 
@@ -275,7 +277,7 @@ def same_grid(actual, expected):
         require(actual[field] == expected[field], f"Wrong local grid: {field}")
 
 
-def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False):
+def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False, wet_sun=False):
     expected_paint = paint_spec(paint)
     # The local pilot can be regenerated independently. Require the exact
     # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
@@ -323,7 +325,7 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
     report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
     with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
         album = Path(directory) / "unwritten-album"
-        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial))
+        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial, wet_sun))
         require(dry["rendered"] is False and not album.exists() and dry["flyby"] == flyby
                 and dry["airframeSHA256"] == model_sha and dry["bindings"] == 13,
                 "Frozen launch did not match independent input checks")
@@ -343,6 +345,10 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
                 "Framed launch selected the wrong paired terrain aerial perspective")
         if aerial:
             report("source-terrain-aerial-inputs", rendered=False, grid=grid)
+        require(dry.get("sourceOceanTerrainSun") is (True if wet_sun else None),
+                "Framed launch selected the wrong classified wet terrain shadow")
+        if wet_sun:
+            report("wet-terrain-sun-inputs", rendered=False, grid=grid)
         if phase:
             report("original-cloud-phase", rendered=False, settleSeconds=.6, wind=dry["cloudPhase"]["wind"])
         segments = dry.get("proceduralOceanSegments")
@@ -447,7 +453,7 @@ def verify_locked_raster(receipt, selected):
             "Expected full-size high-quality HDR color/depth without enlargement")
 
 
-def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False):
+def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False, wet_sun=False):
     photo = json.loads((folder / "photo.json").read_text())
     receipt = json.loads((folder / "receipt.json").read_text())
     image = folder / "original.png"
@@ -473,6 +479,10 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
                            sampleGrid=sample["grid"]) if aerial else None
     require(receipt.get("terrainAerial") == expected_aerial,
             "The completed draw did not use the requested original paired-terrain aerial perspective")
+    expected_wet_sun = dict(transform="original-browser",scope="finite-paired-wet",taps=8,
+                            sampleGrid=257,auxiliaryReflectionPath=False) if wet_sun else None
+    require(receipt.get("wetTerrainSun") == expected_wet_sun,
+            "The completed draw did not use the requested classified wet terrain sunlight")
     require(photo["hasReceipt"] is True and receipt["version"] == photo["version"] == 1
             and photo["id"] == receipt["photoID"]
             and uuid.UUID(photo["id"]) == uuid.UUID(folder.name)
@@ -521,13 +531,15 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
            projectionErrorPx=composition(receipt, width, height, subject_height))
     if aerial:
         report("original-terrain-aerial", **expected_aerial)
+    if wet_sun:
+        report("original-wet-terrain-sun", **expected_wet_sun)
     report("browser-visual-parity", "not-run")
 
 
-def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False):
+def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False, phase=False, output=False, exterior=False, drawable=False, bloom=False, shadow=False, aerial=False, wet_sun=False):
     require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
     album.mkdir(mode=0o700)
-    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial), timeout=240)
+    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial, wet_sun), timeout=240)
     photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
     require(len(photos) == 1, "Expected exactly one new saved photo")
     return photos[0]
@@ -569,6 +581,8 @@ def main():
                                 help="Require exact A350 exterior self-shadow casters on the matched drawable")
             parser.add_argument("--terrain-aerial", choices=("original-browser",),
                                 help="Require original paired terrain aerial perspective on the locked drawable")
+            parser.add_argument("--wet-terrain-sun", choices=("original-browser",),
+                                help="Require finite original terrain-sun taps on verified wet Lofoten receivers")
             parser.add_argument("--airliner-paint", type=Path, metavar="DIR",
                                 help="Match a locally supplied A350 finish and any visible mark artwork")
         if name == "launch":
@@ -579,6 +593,10 @@ def main():
     aerial = getattr(args, "terrain_aerial", None) == "original-browser"
     require(not aerial or (args.capture_drawable == "2000x1300" and args.ocean_horizon is None),
             "Source terrain aerial perspective requires the locked drawable and no procedural ocean continuation")
+    wet_sun = getattr(args, "wet_terrain_sun", None) == "original-browser"
+    require(not wet_sun or (args.capture_drawable == "2000x1300" and
+                           args.ocean_horizon is None and args.ocean_surface == "experimental"),
+            "Wet terrain sun needs the full matched drawable, classified local ocean and no procedural continuation")
     if args.lane == "portable":
         return portable()
     if args.lane == "proof":
@@ -613,12 +631,12 @@ def main():
     require(not shadow or (drawable and exterior), "The A350 self-shadow requires exterior optics and the locked drawable")
     require(not bloom or (drawable and output), "Source bloom requires the locked drawable and original-browser output")
     require(not output or phase, "Original-browser output requires the original Flyby cloud phase")
-    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial)
+    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial, wet_sun)
     if args.lane == "launch":
-        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial)
-        verify_photo(photo, model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable, bloom, shadow, aerial)
+        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon, phase, output, exterior, drawable, bloom, shadow, aerial, wet_sun)
+        verify_photo(photo, model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable, bloom, shadow, aerial, wet_sun)
     if args.lane == "verify":
-        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable, bloom, shadow, aerial)
+        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments, phase, output, exterior, drawable, bloom, shadow, aerial, wet_sun)
 
 
 if __name__ == "__main__":

@@ -270,6 +270,7 @@ def native_anchor(r, row, trace):
         and r["fallback"] is False and r["cloudField"]=="original" and r["airframe"]=="heavy"
         and r["airframeDraws"]==81 and r["airframeSHA256"]==trace["rawModelSHA256"]
         and r.get("paint") is None and r.get("proceduralOceanSegments") in (0,None)
+        and r.get("wetTerrainSun") is None
         and all(r[k] is True for k in ("loadedAirframe","rig","optics","pairedSurface","ocean","classifiedWater"))
         and r["blending"] is False and r["cockpit"] is False
         and (r["width"],r["height"])==(W,H)
