@@ -153,8 +153,10 @@ def draw_triangle(mask, pixels):
     mask[t:b+1,l:r+1] |= sign | inv
 
 
-def projected_support(pair, pose, near=.08, far=160_000):
+def projected_support(pair, pose, near=.08, far=160_000, include_cells=None):
     """Triangle coverage at exact pixel centers, not contents of a color buffer."""
+    if include_cells is not None:
+        require(include_cells.shape==(256,256) and include_cells.dtype==bool,"Expected an exact terrain-cell selection")
     x, z = XY
     y = np.maximum(pair.height, 0)-((x-pose.eye[0])**2+(z-pose.eye[2])**2)/12742000
     q = pose.project_components(np.stack((x,y,z), axis=-1))
@@ -171,7 +173,10 @@ def projected_support(pair, pose, near=.08, far=160_000):
         pixels = (p[:,:2] / p[:,2:]*[W/2,-H/2])+[W/2,H/2]
         for i in range(1,len(p)-1):
             draw_triangle(mask,pixels[[0,i,i+1]])
-    for j,i in np.argwhere(~np.any(outside,axis=-1)):
+    active=~np.any(outside,axis=-1)
+    if include_cells is not None:
+        active &= include_cells
+    for j,i in np.argwhere(active):
         a,b,c,e = grid[j,i],grid[j,i+1],grid[j+1,i],grid[j+1,i+1]
         for inds in ((a,b,e),(a,e,c)):
             values = planes[list(inds)]

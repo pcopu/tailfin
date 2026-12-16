@@ -466,7 +466,7 @@ photos.
 
 The separate, opt-in `--shore-survey-trust original-browser` arm requires
 `--terrain-shore-mask "$PRIVATE_SHORE"` and the fixed `inlet-shore` shot,
-with no other scenery treatment. For a complete four-tap measured survey
+in the isolated A/B. For a complete four-tap measured survey
 footprint, its wet/dry coverage replaces rather than adds to the old
 spectral estimate. The original marine/inland weighting and inland slope
 suppression still apply: for a complete dry survey, neither water branch
@@ -477,8 +477,8 @@ This uses the already held Sentinel-2 classification, not the stock
 browser’s vector labels, bridges or data sources. Neither the terrain
 extent nor the wave/light code changes. The completed proof reports this
 transform and the exact mask separately from the mask-only control;
-while the original does not ingest this same mask, the paired image
-grader refuses to score the treatment as parity.
+the paired grader admits it only on the newly guarded, same-input browser
+route below. An ordinary original capture is not that reference.
 
 `node native/scripts/check-shore-survey.mjs "$APP" "$PLAN" "$WORLD" "$PRIVATE_SHORE"`
 compares the source rule with the independently executed shader arithmetic,
@@ -509,3 +509,24 @@ runtime admission and `python native/scripts/check-paired-terrain-normal.py --li
 runs the actual shader arithmetic under an independent barycentric
 reference across both aligned DEMs and seven fractions. Native moving
 images and original browser comparison are still required.
+
+For the controlled original comparison, select the same native trust and
+mask plus `--source-daylight-sky original-browser`. The private original
+diagnostic route `?tailfin-compare=inlet-shore&shore=measured-scl` uses
+the exact same measured bytes with the existing original terrain
+shader. It must be a distinct, authorized physical WebGPU run, with both
+independent same-drawable receipts and original completion witness.
+
+Supply the same SHA-pinned binary through `"measuredShore"` in the private
+comparison manifest, mutually exclusive with `"fineGeometry"`.
+`compare-scenery.py` checks measurement policy and input witness in
+both runtimes. A terrain cell participates only when every source tap
+within the entire cell is known. The grader removes every projected
+unknown cell in either registered camera, even if it might lie behind
+known terrain, before the existing two-pixel erosion and independent
+visibility labels. It reports how many previously supported pixels were
+excluded; that does not expand capture coverage or classify missing sky.
+
+`python native/scripts/check-measured-shore-support.py "$MASK_RG8" "$TFPAIR1" "$PLAN"`
+reproduces the exact held-input support and refusal gates without images.
+No complete paired WebGPU/Metal result or stock vector claim is implied.

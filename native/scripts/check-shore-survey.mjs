@@ -91,8 +91,14 @@ int main(){
    flight('without-mask',trust,false);
    flight('other-location',[...mask,...trust],false,'ridge-light');
    flight('other-mode',[...mask,'--shore-survey-trust','inferred'],false);
-   flight('additional-factor',[...mask,...trust,'--source-daylight-sky','original-browser'],false);
-   console.log('Actual frozen inlet preflight: exact old/new mask and untouched other settings; four refusals.');
+   const reference=flight('same-input-original-reference',[...mask,...trust,'--source-daylight-sky','original-browser']);
+   assert.equal(reference.sourceDaylightSky,true);
+   assert.deepEqual(reference.shoreSurvey,close);
+   delete reference.shoreSurvey;reference.sourceDaylightSky=false;
+   assert.deepEqual(reference,baseline);
+   flight('daylight-without-trust',[...mask,'--source-daylight-sky','original-browser'],false);
+   flight('additional-factor',[...mask,...trust,'--terrain-aerial','original-browser'],false);
+   console.log('Actual inlet preflight: mask-only, known-vote, and exact matched daylight recipe; five refusals.');
  }
  console.log(`${cases.length} executed paired source vote cases, ${dry} complete dry votes suppress both false-water branches, max ${max}. Unknown falls back, no GPU render.`);
 } finally {rmSync(tmp,{recursive:true,force:true});}

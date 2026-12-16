@@ -19,7 +19,11 @@ PLAN = "34883b2b72a88b543cc1bb01433457cafe4e67c5dcf19ff827df56b7b0a73f1f"
 UPWARD = "9149fed3e5cb5b24e9385a644838ef6e09de52e6d4e0a32d118f6aca024527f5"
 HERO,WIND=N["HERO"],N["WIND"]
 GEOMETRY=("ridge-light","inlet-shore","golden-sky")
-NO_SPATIAL_FACTORS=("terrainOuter","terrainOuterPhoto","terrainPhotoRaster","shoreRaster","shoreSurvey")
+NO_SPATIAL_FACTORS=("terrainOuter","terrainOuterPhoto","terrainPhotoRaster")
+SHORE_SHA="b3e055442457b1bfc7bf4fdda25380562b80344ea82c1e835c27f1e1b2f56a9c"
+SHORE_SOURCE="42d9ffc16cc738b5215b41dd64af9ce8ba16b631dc58acdfe43c77395a73e48c"
+SHORE_SIDE,SHORE_BYTES=1024,2_097_152
+SHORE_SCOPE="finite-known-dry-wet-shore-vote"
 FINE_SHA="46364c32245bd0ec406055d8b679a44473c4751ec23c466e34f64668ad530a21"
 FINE_SIDE,FINE_TRIANGLES=769,355_716
 FINE_VERTICES=FINE_SIDE**2
@@ -146,7 +150,59 @@ def browser_refined_witness(row,fine):
                    "original exact refined geometry")
 
 
-def native_scene_receipt(meta,row,image,case,digest,fine=False):
+def shore_cells(path):
+    path=N["standalone_file"](path,SHORE_BYTES)
+    pin(path,SHORE_SHA)
+    data=path.read_bytes()
+    require(len(data)==SHORE_BYTES,"Wrong measured shore length")
+    texels=np.frombuffer(data,"u1").reshape(SHORE_SIDE,SHORE_SIDE,2)
+    dry_or_wet=texels[...,1]==255
+    require(int(dry_or_wet.sum())==968367 and np.all(texels[~dry_or_wet]==0) and
+            int((texels[...,0]>0).sum())==736237,"Wrong measured shore census")
+    # Each 85.9375 m geometry cell spans exactly four source intervals.
+    # Include both outer bilinear taps and all positions between them.
+    integral=np.pad((~dry_or_wet).astype("i4"),((1,0),(1,0))).cumsum(0).cumsum(1)
+    lo=np.maximum(0,4*np.arange(256)-1)
+    hi=np.minimum(SHORE_SIDE,4*np.arange(256)+5)
+    missing=integral[hi[:,None],hi[None,:]]-integral[hi[:,None],lo[None,:]] \
+            -integral[lo[:,None],hi[None,:]]+integral[lo[:,None],lo[None,:]]
+    return missing==0
+
+
+def shore_support(pair,pose,certified):
+    project=N["projected_support"]
+    known=project(pair,pose,include_cells=certified)
+    unknown=project(pair,pose,include_cells=~certified)
+    # This deliberately drops even possibly occluded unknown triangles.
+    # It never treats an unmeasured front surface as measured background.
+    return known & ~unknown, known | unknown
+
+
+def native_shore_witness(row,name,shore):
+    require(shore==("shoreSurvey" in row) and shore==("shoreRaster" in row),
+            "Need both actual measured native outputs, or neither")
+    if shore:
+        require(name=="inlet-shore","Measured shoreline may only qualify the held inlet")
+        raster=row["shoreRaster"]
+        pin_fields(raster,dict(known=968367,unknown=80209,positiveWater=736237,geometryChanged=False,imageryChanged=False),
+                   "measured native shore")
+        pin_fields(raster["descriptor"],dict(maskSHA256=SHORE_SHA,sourceSHA256=SHORE_SOURCE,
+                   heightSHA256=HEIGHT,rgbaSHA256=RGBA,width=SHORE_SIDE,height=SHORE_SIDE,
+                   scope="positive-known-local-scl-456"),"measured native shore manifest")
+        pin_fields(row["shoreSurvey"],dict(maskSHA256=SHORE_SHA,scope=SHORE_SCOPE,transform="original-browser",
+                   unknownPolicy="keep-original-local-response"),"measured native wet/dry vote")
+
+
+def browser_shore_witness(row,name,shore):
+    require(shore==("shoreSurvey" in row),"Need actual matching original shore input")
+    if shore:
+        require(name=="inlet-shore","Unexpected original shore view")
+        pin_fields(row["shoreSurvey"],dict(sha256=SHORE_SHA,width=SHORE_SIDE,height=SHORE_SIDE,
+                   scope=SHORE_SCOPE,unknownPolicy="retain-previous-controlled-response",
+                   known=968367,unknown=80209,positiveWater=736237),"measured original shore")
+
+
+def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False):
     name=case["id"]; golden=case["preset"]=="golden"
     pin(image,row["sha256"])
     pin_fields(row,dict(scene="fixed-lofoten-scenery",shot=name,renderer="experimental-hdr",gpuCompleted=True,
@@ -162,13 +218,14 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False):
     require(row["raster"]["metalDevice"].lower() in meta["hardware"].lower(),"Uncorroborated physical Metal device")
     require(not any(k in row for k in NO_SPATIAL_FACTORS),"Native changed exact shared terrain or imagery data")
     native_refined_witness(row,name,fine)
+    native_shore_witness(row,name,shore)
     present={k for k in SHADER_FACTORS if k in row}
     selected=meta.get("shaderFactors")
     require(isinstance(selected,list) and all(isinstance(k,str) for k in selected) and
             len(set(selected))==len(selected) and set(selected)==present and
             all(row[k].get("transform")=="original-browser" for k in present),
             "Need actual explicitly declared independent Metal shader choices")
-    if name=="upward-daylight": require(present=={"daylightSky"},"Unexpected upward treatment")
+    if name=="upward-daylight" or shore: require(present=={"daylightSky"},"Unexpected matched-reference treatment")
     require(row.get("terrainLandLighting") is None or name=="ridge-light","Unmatched land treatment")
     require(row.get("daylightSky",{}).get("transform")=="original-browser",
             "The original daylight front end must actually be encoded for comparison")
@@ -193,15 +250,15 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False):
                 sky.get("requiresVisibleCloudLabels") is True,"Actual Mac did not bind the upward terrain exclusion")
 
 
-def native_proof(root,meta,row,image,log,case,digest,fine=False):
-    native_scene_receipt(meta,row,image,case,digest,fine)
+def native_proof(root,meta,row,image,log,case,digest,fine=False,shore=False):
+    native_scene_receipt(meta,row,image,case,digest,fine,shore)
     witness=[json.loads(x) for x in log.read_text().splitlines() if x.startswith("{")]
     require(any(p.get("gate")=="apple-build" and p.get("status")=="pass" and p.get("revision")==meta["revision"] for p in witness) and
             any(p.get("gate")=="same-drawable-evidence" and p.get("status")=="pass" and p.get("sha256")==row["sha256"]
             for p in witness),"Need current exact same-drawable and native build evidence")
 
 
-def browser_proof(root,meta,row,image,log,case,digest,native):
+def browser_proof(root,meta,row,image,log,case,digest,native,shore=False):
     name=case["id"];golden=case["preset"]=="golden"
     pin(image,row["pngSHA256"])
     pin_fields(row,dict(mode="controlled-matched-local-scenery",shot=name,source=ORIGINAL,planSHA256=digest,
@@ -222,6 +279,7 @@ def browser_proof(root,meta,row,image,log,case,digest,native):
     else: require(row["cloudTemporal"] is None and row["cloudOn"] is False,"Clear unexpectedly rendered stock cloud volume")
     fine="fineTerrain" in native
     browser_refined_witness(row,fine)
+    browser_shore_witness(row,name,shore)
     browser=json.loads(log.read_bytes())
     N["original_gpu"](browser)
     complete=read(root,meta["completion"],65536)
@@ -229,6 +287,8 @@ def browser_proof(root,meta,row,image,log,case,digest,native):
     completion=json.loads(complete.read_bytes())
     require((completion.get("fineGeometrySHA256")==FINE_SHA if fine else "fineGeometrySHA256" not in completion),
             "Original completed run did not agree with selected geometry")
+    require((completion.get("measuredShoreSHA256")==SHORE_SHA if shore else "measuredShoreSHA256" not in completion),
+            "Original completed run did not agree with selected shore data")
     pin_fields(completion,dict(status="original-controlled-WebGPU-scenery",shot=name,
                pngSHA256=row["pngSHA256"],revision=ORIGINAL,logsSHA256=meta["logsSHA256"],
                untouchedPixels=True,stockProviderCoverage=False),"completed isolated browser run")
@@ -280,14 +340,20 @@ def main():
     n,o=m["native"],m["browser"]
     nf,nr,ni,ncolor,nlog=S["dimensions"](root,n)
     bf,br,bi,bcolor,blog=S["dimensions"](root,o)
-    fine="fineGeometry" in m
+    fine,shore="fineGeometry" in m,"measuredShore" in m
+    require(not (fine and shore),"Do not mix refined-geometry and measured-shore comparisons")
     refined=refined_input(read(root,m["fineGeometry"],FINE_BYTES)) if fine else None
-    native_proof(root,n,nr,nf,nlog,case,ident,fine)
-    browser_proof(root,o,br,bf,blog,case,ident,nr)
+    certified=shore_cells(read(root,m["measuredShore"],SHORE_BYTES)) if shore else None
+    native_proof(root,n,nr,nf,nlog,case,ident,fine,shore)
+    browser_proof(root,o,br,bf,blog,case,ident,nr,shore)
     require(nr["sha256"]!=br["pngSHA256"],"One file cannot prove two independent renderers")
     p,q=pose(nr,case),pose(br,case)
     pair=N["capsule"](read(root,m["tfpair"],3_129_209))
-    if refined is None:
+    held_pair_pixels=None
+    if certified is not None:
+        gm,allm=shore_support(pair,p,certified);gs,alls=shore_support(pair,q,certified)
+        held_pair_pixels=int(N["erode"](allm&alls).sum())
+    elif refined is None:
         gm=N["projected_support"](pair,p); gs=N["projected_support"](pair,q)
     else:
         gm=refined_support(refined,p);gs=refined_support(refined,q)
@@ -300,6 +366,9 @@ def main():
         actualGpuObservation=True,visualReviewRequired=True,stockProviderCoverage=False,nativeShaderFactors=n['shaderFactors'])
     if fine:
         result.update(fineGeometrySHA256=FINE_SHA,fineTriangles=FINE_TRIANGLES)
+    if shore:
+        result.update(measuredShoreSHA256=SHORE_SHA,completeSurveyCells=int(certified.sum()),
+                      priorPairedPixelCenters=held_pair_pixels,excludedUncertainShoreCenters=held_pair_pixels-int(support.sum()))
     if args.measure_independent_labels:
         labels=m["labels"]
         require(labels["method"] in ("renderer-components","separate-blinded-annotation"),

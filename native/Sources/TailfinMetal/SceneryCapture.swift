@@ -107,9 +107,12 @@ struct SceneryCapture:Sendable {
         let fineGeometry=options["--terrain-fine-geometry"] != nil
         let shoreSurvey=options["--shore-survey-trust"] != nil
         let onlyShore:Set<String>=["--terrain-shore-mask","--shore-survey-trust"]
+        let shoreReference=onlyShore.union(["--source-daylight-sky"])
+        let suppliedShore=Set(options.keys)
         guard (options["--terrain-shore-mask"]==nil && !shoreSurvey) ||
-                (args[1]=="inlet-shore" && options["--terrain-shore-mask"] != nil && Set(options.keys).isSubset(of:onlyShore))
-        else {throw FramedCapture.Issue("Measured shoreline and surveyed voting require the isolated inlet-shore mask.")}
+                (args[1]=="inlet-shore" && options["--terrain-shore-mask"] != nil &&
+                 (suppliedShore.isSubset(of:onlyShore) || suppliedShore==shoreReference))
+        else {throw FramedCapture.Issue("Measured shoreline requires the isolated inlet mask or the exact source-trust and daylight reference recipe.")}
         // Both independent factors retain their original input and receipt.
         // This bounded composition is useful only after their individual A/Bs.
         let fineFactors:Set<String>=["--terrain-fine-geometry","--terrain-photo-raster"]
