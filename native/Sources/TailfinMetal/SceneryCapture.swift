@@ -19,7 +19,7 @@ struct SceneryCapture:Sendable {
     let output:URL
     let photo:PairedPhotoRaster?
     let outer:SceneryOuterRing?
-    let haze,wetSun,normals:Bool
+    let haze,wetSun,normals,landLighting:Bool
 
     struct Camera:Decodable,Encodable,Sendable {
         let eye,forward,up,right:[Double]
@@ -60,17 +60,21 @@ struct SceneryCapture:Sendable {
     }
 
     static func prepare(_ args:[String]) async throws -> Self {
-        let error=FramedCapture.Issue("Scenery needs PLAN_JSON named-shot WORLD new-result-directory, with optional terrain photo, outer ring, aerial, wet sun or normals.")
-        guard (4...14).contains(args.count),args.count.isMultiple(of:2) else {throw error}
+        let error=FramedCapture.Issue("Scenery needs PLAN_JSON named-shot WORLD new-result-directory, with optional terrain photo, outer ring, aerial, wet sun, normals or land light.")
+        guard (4...16).contains(args.count),args.count.isMultiple(of:2) else {throw error}
         var options=[String:String]()
         for i in stride(from:4,to:args.count,by:2) {
             guard options[args[i]]==nil,!args[i+1].isEmpty else {throw error}
             options[args[i]]=args[i+1]
         }
-        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-aerial","--wet-terrain-sun","--terrain-normals"]),
+        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-outer","--terrain-aerial","--wet-terrain-sun","--terrain-normals","--terrain-land-light"]),
               options["--terrain-aerial"].map({$0=="original-browser"}) ?? true,
               options["--wet-terrain-sun"].map({$0=="original-browser"}) ?? true,
-              options["--terrain-normals"].map({$0=="original-browser"}) ?? true else {throw error}
+              options["--terrain-normals"].map({$0=="original-browser"}) ?? true,
+              options["--terrain-land-light"].map({$0=="original-browser"}) ?? true else {throw error}
+        let landLighting=options["--terrain-land-light"] != nil
+        guard !landLighting || !["--terrain-normals","--terrain-photo-raster","--terrain-outer"].contains(where:{options[$0] != nil})
+        else {throw FramedCapture.Issue("Paired land lighting uses only the exact finite 257-square albedo and internal source macro normal.")}
         let source=URL(fileURLWithPath:args[0]).standardizedFileURL
         let info=try source.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard info.isRegularFile==true,info.isSymbolicLink != true,let count=info.fileSize,(1...24_576).contains(count) else {throw error}
@@ -126,7 +130,7 @@ struct SceneryCapture:Sendable {
         guard !normals || PairedTerrainNormalMetal.admits(detailed.surface) else {throw error}
         return Self(shot:shot,planSHA256:LocalDigest.sha256(bytes),pair:detailed.surface,start:start,
                     cloudPhase:phase,output:output,photo:photo,outer:outer,haze:options["--terrain-aerial"] != nil,
-                    wetSun:options["--wet-terrain-sun"] != nil,normals:normals)
+                    wetSun:options["--wet-terrain-sun"] != nil,normals:normals,landLighting:landLighting)
     }
 
     struct Report:Encodable {
@@ -144,13 +148,13 @@ struct SceneryCapture:Sendable {
         let surface:FlightCapture.Surface
         let photo:PairedPhotoRaster.Evidence?
         let terrainOuter:SceneryOuterRing.Evidence?
-        let terrainAerial,wetTerrainSun,terrainNormals:Bool
+        let terrainAerial,wetTerrainSun,terrainNormals,terrainLandLighting:Bool
     }
     var report:Report {
         Report(planSHA256:planSHA256,shot:shot,weather:start.weather.rawValue,
                sun:[start.sun.x,start.sun.y],cloudPhase:cloudPhase,
                cloudDensityMultiplier:start.weather.style.densityMultiplier,cirrusStrength:start.weather.style.cirrusStrength,
-               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals)
+               surface:.init(pair),photo:photo?.evidence,terrainOuter:outer?.evidence,terrainAerial:haze,wetTerrainSun:wetSun,terrainNormals:normals,terrainLandLighting:landLighting)
     }
 
     struct Record:Encodable,Sendable {
@@ -181,6 +185,7 @@ struct SceneryCapture:Sendable {
         let terrainAerial:FlightCapture.TerrainAerial?
         let wetTerrainSun:FlightCapture.WetTerrainSun?
         let terrainNormals:PairedTerrainNormalMetal.Evidence?
+        let terrainLandLighting:PairedLandLightingMetal.Evidence?
         let cloudTemporal:FramedMotion.Temporal?
     }
 

@@ -25,7 +25,11 @@ enum TerrainBiomeMetal {
         return select(pow((s+.055f)/1.055f,float3(2.4f)),s/12.92f,s<=.04045f);
     }
     float3 biomeLand(float3 p,float terrainH,float3 photo,float3 n,float3 eye,float3 up,float3 sun,float tropical,float rain,
+    #ifdef TAILFIN_PAIRED_LAND_LIGHT
+                     float shadow,float2 satGrad,float4 waterClass,TerrainBiomeUniform u,float3 geometricNormal) {
+    #else
                      float shadow,float2 satGrad,float4 waterClass,constant TerrainBiomeUniform &u) {
+    #endif
         const float3 lumaW=float3(.2126f,.7152f,.0722f);
         float3 raw=clamp(photo*float3(1.07f,1.035f,1.02f),0.f,1.f);
         float3 rgb=mix(raw,float3(dot(raw,lumaW)),mix(.26f,.12f,tropical));
@@ -49,11 +53,16 @@ enum TerrainBiomeMetal {
         float relief=mix(mix(mix(a*.42f+b*.34f+c*.24f*near,canopy,forest),reliefRock,rock),crevasse,snow*.75f)+luma*.62f;
         float bump=mix(mix(.11f,.18f,forest),.34f,max(rock,snow*.48f))*mid*(1.f-inland);
         const float3 px=dfdx(p),py=dfdy(p);
-        float3 bx=cross(py,n),by=cross(n,px);
+        #ifdef TAILFIN_PAIRED_LAND_LIGHT
+        const float3 reliefBase=geometricNormal;
+        #else
+        const float3 reliefBase=n;
+        #endif
+        float3 bx=cross(py,reliefBase),by=cross(reliefBase,px);
         float determinant=dot(px,bx);
         float3 d=sign(determinant)*(bx*(dfdx(relief)*bump)+by*(dfdy(relief)*bump))/max(abs(determinant),1.e-7f);
         float len=length(d);d*=min(len,1.1f)/max(len,1.e-6f);
-        float micro=clamp(dot(normalize(n-d),up)*.18f+.91f,.66f,1.16f);
+        float micro=clamp(dot(normalize(reliefBase-d),up)*.18f+.91f,.66f,1.16f);
         float perturbX=(rd-.5f)*.34f+(strata-.5f)*.24f*rock+(canopy-.5f)*.28f*forest+(b-.5f)*.18f-satGrad.x*1.35f;
         float perturbZ=(rm-.5f)*.30f+(rf-.5f)*.2f*near+(ca-.5f)*.26f*forest+(a-.5f)*.18f-satGrad.y*1.35f;
         float3 normal=normalize(n+float3(perturbX,0,perturbZ)*mix(mix(mix(.28f,.38f,forest),.64f,rock),.36f,snow)*mid);
