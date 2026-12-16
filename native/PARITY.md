@@ -82,3 +82,31 @@ Portable Clang / browser expression comparisons matched 1,024 cases and 1,658
 effective photo taps, including 44 bright pane cases. This is not source imagery
 parity (one caller-supplied paired raster, not two browser atlases), the original
 aerial perspective, or native runtime evidence.
+
+### Original A350 FlightDeck finish
+
+The pinned model's single cockpit mesh contains 23 independently drawn
+primitives. Admission now follows the primitive (as the browser's loader does),
+so the real Seat, Leather, Glare, Grip and Panel finally enter their existing
+source procedural material path. When the original-clouds optics shader is
+available their preview can use the procedural color and bump before the sky
+environment becomes ready; it does not use a stale cube.
+
+The four additional opaque FlightDeck materials with a scalar-only
+`KHR_materials_clearcoat` (Lamps, Red, Porcelain and Titanium on the pinned
+asset) use their local GLB factors, not a hard-coded safety preset. Two
+aircraft-fixed point lights feed the dielectric GGX layer with their original
+positions, colors, inverse-square attenuation, cutoff and day/night gains.
+The clear layer respects source Fresnel energy and adds emissive content after
+reflection. With an admitted sky cube, it also uses the existing r187 DFG
+lookup and roughness-indexed reflection. The two display surfaces, exterior,
+Cirrus, unsupported texture-mapped coat, and default non-optics paths are not
+changed. This is the isolated clear layer, not full physical base-material or
+Apple visual parity.
+
+The portable comparison evaluates the actual MSL helpers against independent
+r187 source equations across 768 light cases. To also verify real model
+admission and ensure the Cirrus is unaffected, run
+`node native/scripts/airbus-cabin-coat.mjs /local/decoded-A350.glb /local/decoded-SR22T.glb`
+after building the native package. The tool only reads supplied models and
+makes disposable local negative fixtures; no model is distributed.

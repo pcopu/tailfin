@@ -51,6 +51,9 @@ public enum AirframeOptics {
         }
     }
 
+    public static let airbusLampPositions=(cool:SIMD4<Float>(-0.47,1.13,-31.42,2.3),
+                                           warm:SIMD4<Float>(-0.26,1.547,-31.148,2.6))
+
     public static func airbusCabin(sun:Double)->SIMD2<Float> {
         let t=min(1,max(0,(sun+5)/24))
         let d=t*t*(3-2*t)

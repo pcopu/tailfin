@@ -38,6 +38,7 @@ public struct AirframeMesh: Sendable {
         public let airbusSpecial:AirframeOptics.AirbusSpecial
         public let airbusBlend,airbusCarrier:Bool
         public let airbusRoughness,airbusMetalness:Float
+        public let airbusClearcoat:SIMD2<Float>?
         public let cirrusLayer:Int
         let node:Int
         let material:Int?
@@ -130,7 +131,14 @@ public struct AirframeMesh: Sendable {
                 let scale,strength:Float?
             }
             struct Emission:Decodable {let emissiveStrength:Float?}
-            struct Extensions:Decodable {let KHR_materials_emissive_strength:Emission?}
+            struct Clearcoat:Decodable {
+                let clearcoatFactor,clearcoatRoughnessFactor:Float?
+                let clearcoatTexture,clearcoatRoughnessTexture,clearcoatNormalTexture:Ignored?
+            }
+            struct Extensions:Decodable {
+                let KHR_materials_emissive_strength:Emission?
+                let KHR_materials_clearcoat:Clearcoat?
+            }
             let name:String?
             let pbrMetallicRoughness:PBR?
             let emissiveFactor:[Float]?,emissiveTexture:PBR.TextureInfo?,extensions:Extensions?
@@ -487,17 +495,31 @@ public struct AirframeMesh: Sendable {
                                                vertexAO:part.attributes["COLOR_0"] != nil)
                     } else {cockpit=nil}
                     guard surfaces.count<4096 else {throw Issue.limits}
-                    let airbusCoating=airbusGroup==2 && m.primitives.count==1 ? AirframeOptics.airbusCoating(material?.name):0
+                    // GLTFLoader creates separate render meshes for each glTF primitive.
+                    // This importer also emits a separate draw, regardless of the parent mesh's size.
+                    let airbusCoating=airbusGroup==2 ? AirframeOptics.airbusCoating(material?.name):0
                     let airbusRoughness=material?.pbrMetallicRoughness?.roughnessFactor ?? 1
                     let airbusMetalness=material?.pbrMetallicRoughness?.metallicFactor ?? 1
                     guard airbusCoating==0 || (0...1).contains(airbusRoughness),
                           airbusSpecial.wetRoughness(0)==nil || (0...1).contains(airbusMetalness) else {throw Issue.geometry}
+                    var airbusClearcoat:SIMD2<Float>?
+                    // Browser replaces the five textured procedural deck-coating
+                    // roles outright. Keep this separate, scalar-only and opaque.
+                    if optics,airbusGroup==2,airbusCoating==0,!decal,alpha=="OPAQUE",!readout,!panes,maps==nil,
+                       let coat=material?.extensions?.KHR_materials_clearcoat,
+                       coat.clearcoatTexture==nil,coat.clearcoatRoughnessTexture==nil,coat.clearcoatNormalTexture==nil {
+                        let strength=coat.clearcoatFactor ?? 0,roughness=coat.clearcoatRoughnessFactor ?? 0
+                        guard (0...1).contains(strength),(0...1).contains(roughness),
+                              (0...1).contains(airbusRoughness),(0...1).contains(airbusMetalness)
+                        else {throw Issue.geometry}
+                        if strength>0 {airbusClearcoat=SIMD2(strength,roughness)}
+                    }
                     if cirrusPaint {
                         guard alpha=="OPAQUE",uv != nil,count>0 else {throw AirframeLiveFinish.Issue.material}
                         cirrusSurfaces.insert(surfaces.count)
                     }
                     surfaces.append(Surface(start:out.count,count:count,paint:imageIndex,cutoff:cutoff,decal:decal,
-                                            optics:binding,maps:maps,cockpit:cockpit,airbusGroup:airbusGroup,airbusCoating:airbusCoating,airbusSpecial:airbusSpecial,airbusBlend:airbusBlend,airbusCarrier:airbusSpecial == .plate && imageIndex==nil && uv != nil,airbusRoughness:airbusRoughness,airbusMetalness:airbusMetalness,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
+                                            optics:binding,maps:maps,cockpit:cockpit,airbusGroup:airbusGroup,airbusCoating:airbusCoating,airbusSpecial:airbusSpecial,airbusBlend:airbusBlend,airbusCarrier:airbusSpecial == .plate && imageIndex==nil && uv != nil,airbusRoughness:airbusRoughness,airbusMetalness:airbusMetalness,airbusClearcoat:airbusClearcoat,cirrusLayer:optics ? CirrusDrawOrder.layer(node:node.name):0,node:i,material:part.material,materialName:material?.name))
                     let authoredTangent:Slice?
                     if cockpit?.role == .metal,let id=part.attributes["TANGENT"] {
                         let accessor=try access(id,type:"VEC4",dimensions:4,kinds:[5126])
