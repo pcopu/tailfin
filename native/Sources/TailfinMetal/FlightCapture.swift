@@ -21,6 +21,7 @@ struct FlightCapture: Sendable {
     let terrainAerial:TerrainAerial?
     let eye, forward, up: SIMD3<Float>
     let fov: Double
+    var motion:FramedMotion.Proof?=nil
 
     struct Output:Encodable,Sendable {
         let transform=FlightDisplayTransform.originalBrowser
@@ -99,6 +100,7 @@ struct FlightCapture: Sendable {
             let eye, forward, up: SIMD3<Float>
             let fov: Double
             let frame: FlightAlbum.Frame
+            let motion:FramedMotion.Proof?
         }
         let model = draws > 0 ? modelDigest : nil
         let record = Record(
@@ -112,7 +114,7 @@ struct FlightCapture: Sendable {
             rig: model != nil && rig, optics: model != nil && optics,
             pairedSurface: snapshot != nil, blending: blending, cockpit: cockpit,
             ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,outputTransfer:outputTransfer,airbusExterior:airbusExterior,raster:raster,bloomMipSizes:bloomMipSizes,airbusSelfShadow:airbusSelfShadow,terrainAerial:terrainAerial,surface: snapshot.map(Surface.init),
-            eye: eye, forward: forward, up: up, fov: fov, frame: photo.frame)
+            eye: eye, forward: forward, up: up, fov: fov, frame: photo.frame,motion:motion)
         return try JSONEncoder().encode(record)
     }
 }

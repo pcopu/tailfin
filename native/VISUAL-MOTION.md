@@ -59,22 +59,55 @@ Missing source or local data causes failure, not a substitute fixture.
 
 ## Future private capture, authorized hardware only
 
-The native one-shot and paired original overlay **do not yet expose
-this timed, camera-only loop**. Add bounded wrappers reusing the
-actual renderers/inputs and record at their completed drawable; never
-animate an existing PNG to fill this gap. The stock browser recorder
-moves the body before starting the cut and needs a full map/archive,
-so do not substitute its warmup/provider flow. The smallest missing
-renderer API is a **held-body, clocked capture step**: update camera
-and atmosphere once at a supplied index while keeping the current
-airframe rig and terrain, await that exact drawable and atomically emit
-its timestamp, phase, pose and PNG. Native's one-shot stays at dt = 0 and
-exits after one save; the browser overlay rejects any nonzero elapsed
-time or moved eye. Four separate frozen launches cannot serve as
-three-second anchors; they reset weather and render history each time. Its original source,
-rights, hardware WebGPU, provenance and private loopback controls
-still apply. Do not contact a provider, publish the inputs or use
-another computer without the needed authorization.
+Use the native motion entry on a separately authorized Apple Silicon
+Mac from an exact release build. It reuses the locked HDR renderer
+and the loaded local pair, not the showroom, desktop, video encoder
+or simulated pixels. Launching the normal application or the
+standalone one-shot is unchanged. Use the same already-admitted
+local Flyby, exact preferred unpainted A350 decode and Alpha-classified
+world, with all original-color and material factors locked. This is a different command from the
+zero-time still; it does not overwrite an album.
+
+```sh
+FLYBY=$(git show 522c6550e0181cd64bef41434d4a724f6037a105:docs/sharing.md |
+  grep '^tf:version=1;lat=67.98178;')
+# Native portable read-only check. PLAN is the stock examples/lofoten.json.
+"$TAILFIN_METAL" --check-framed-motion "$PLAN" anchors --framed-flyby "$FLYBY" \
+  --world-surface "$WORLD_WATER" --airframe "$DECODED_A350" \
+  --airframe-rig enabled --airframe-optics experimental --renderer experimental-hdr \
+  --album "$NEW_PRIVATE_ALBUM" --ocean-surface experimental --cloud-phase original-flyby \
+  --output-transform original-browser --capture-drawable 2000x1300 \
+  --airbus-exterior-optics experimental --airbus-self-shadow experimental \
+  --source-bloom original-browser --terrain-aerial original-browser
+```
+
+Only on the admitted GPU host, replace the first flag with
+`--capture-framed-motion`; keep the rest identical. Use `anchors`
+first (all 180 GPU ticks, exactly four PNGs); `all` requests and
+requires 180 lossless originals. The app validates physical scene
+buffers, bounds the one-at-a-time PNG readback/write and refuses
+fallback. It checks that the destination can preserve a 6 GiB free-space
+floor plus a 1 MiB ledger allowance and its output budget (48 MB for
+anchors or 2 GiB for all); measured photo bytes are admitted before each
+private save. Nothing is cleaned or overwritten. Framed motion uses 8 completed warmup draws
+and 180 completed timed draws. The same-drawable anchor receipts
+include the actual HDR/cloud graph dimensions, sample, history
+validity, packed wind and readback SHA, never an expected sample
+substituted for GPU completion. A successful loop writes an ordered
+`motion-frames.json` atomically; individual partial photos without
+it do not establish a completed loop. The anchor-only result
+explicitly says `completePNGSequence:false`. Neither mode establishes
+real-time device FPS. Dot can check inputs and plan, but can neither
+produce nor certify Metal pixels.
+
+Use the distinct held-body original browser adapter (not the
+one-shot capture or stock recorder) with the same tick order.
+Stock browser recording advances physics before the cut, can issue
+a second draw after advancing and needs a full map/archive. Four
+separate frozen launches cannot serve as three-second anchors:
+they reset the camera, weather and temporal history each time.
+Do not contact a provider, publish the inputs or use another
+computer without authorization.
 
 Log the actual pose, render, time, phase and input on each tick.
 Project the finite paired mesh independently against **that frame's**
@@ -90,7 +123,12 @@ occlusion or silhouette alignment.
 node native/scripts/compare-lofoten-motion.mjs admit "$PRIVATE_TRACE_MANIFEST"
 ```
 
-The manifest lives in a private folder. Enter relative local filenames,
+This paired admission contract still requires the independent
+common-mask witness and both timed renderer captures. Native
+`motion-frames.json` is raw same-drawable evidence, **not** itself
+a ready V2 paired manifest, and omits mask digests rather than
+guessing them. Keep the standalone native result and receipts
+unchanged. Enter relative local filenames,
 not symbolic links. Preserve all 180 original PNGs per renderer (prepare
 local storage for 360 large images) rather than a GIF, an interpolated
 clip or four unrelated files. The trace's times are post-step output

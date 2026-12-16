@@ -42,7 +42,7 @@ enum FlightPhotoMetal {
     }
 
     static func enqueue(command:MTLCommandBuffer,texture:MTLTexture,album:FlightAlbum,
-                        frame:FlightAlbum.Frame,capture:FlightCapture,
+                        frame:FlightAlbum.Frame,capture:FlightCapture,motionBudget:FramedMotion.WriteBudget?=nil,
                         finished:@escaping @Sendable (Result<FlightAlbum.Photo,Error>)->Void)throws {
         let width=texture.width,height=texture.height
         guard (1...4096).contains(width),(1...4096).contains(height),
@@ -65,6 +65,7 @@ enum FlightPhotoMetal {
                     let original=try png(image)
                     do {
                         let thumb=try thumbnail(image)
+                        try motionBudget?.check(original:original.count,thumbnail:thumb.count,at:album.directory)
                         let photo=try album.save(original:original,thumbnail:thumb,frame:frame,captured:captured) {
                             try capture.receipt(for:$0,png:original)
                         }

@@ -11,6 +11,23 @@ import TailfinCore
     typealias Raw = CloudPipelineSmoke.RawUniforms
     typealias Resolve = CloudPipelineSmoke.ResolveUniforms
     enum Issue:Error {case pipeline,texture,layout,encoder}
+    /// Actual values bound by this encode, not a reconstructed frame budget.
+    /// The caller may use them as evidence only after the owning command completes.
+    struct TemporalState:Encodable,Sendable {
+        let sample:Int
+        let subpixel:[Float]
+        let historyValid:Bool
+        let motionFactor:Float
+        let windStepMetres:[Float]
+        let windOffsetMetres:[Float]
+        let localInCloud:Float
+        let rawSize:[Int]
+        let resolveSize:[Int]
+    }
+    struct Encoded {
+        let serial:UInt64
+        let temporal:TemporalState?
+    }
     struct Inputs {
         let scene,distance,ranks,nearField,farField,nearLight,farLight,detail,weather,noise:MTLTexture
     }
@@ -56,13 +73,14 @@ import TailfinCore
     /// already has cleared history. The caller retains fallback presentation.
     /// A successful encoding must be committed or explicitly abandoned.
     func encode(_ command:MTLCommandBuffer,inputs:Inputs,target:MTLTexture,quality:FlightQuality,
-                history:CloudHistory.Step,enabled:Bool,rawUniform:Raw,resolveUniform:Resolve,
-                notify:(LiveHDRPolicy.Stage)throws->Void = {_ in}) throws -> UInt64? {
+                history:CloudHistory.Step,enabled:Bool,rawUniform:Raw,resolveUniform:Resolve,observeTemporal:Bool=false,
+                notify:(LiveHDRPolicy.Stage)throws->Void = {_ in}) throws -> Encoded? {
         guard target.width==inputs.scene.width,target.height==inputs.scene.height,
               target.width==inputs.distance.width,target.height==inputs.distance.height,
               target !== inputs.scene,target !== inputs.distance else {throw Issue.layout}
         guard let work=schedule.begin(width:target.width,height:target.height,quality:quality,
                                       enabled:enabled,history:history) else { return nil }
+        let temporal:TemporalState?
         do {
             let textures:Targets
             if !work.allocate,let targets {textures=targets}
@@ -71,6 +89,7 @@ import TailfinCore
                 targets=textures
             }
             if work.kind == .clear {
+                temporal=nil
                 for texture in [textures.raw,textures.metadata]+textures.accum {
                     try stage(command,clearState,[texture],width:texture.width,height:texture.height){_ in}
                 }
@@ -98,6 +117,14 @@ import TailfinCore
                     width:resolved.width,height:resolved.height) {
                         $0.setBytes(&resolve,length:MemoryLayout<Resolve>.stride,index:0)
                 }
+                if observeTemporal {
+                    temporal=TemporalState(sample:Int(raw.history.x),
+                        subpixel:[resolve.subpixelHistory.x,resolve.subpixelHistory.y],
+                        historyValid:resolve.subpixelHistory.z>0.5,motionFactor:resolve.subpixelHistory.w,
+                        windStepMetres:[resolve.windAndEffects.x,resolve.windAndEffects.y],
+                        windOffsetMetres:[raw.weather.z,raw.weather.w],localInCloud:resolve.atmosphere.x,
+                        rawSize:[textures.raw.width,textures.raw.height],resolveSize:[resolved.width,resolved.height])
+                } else {temporal=nil}
             }
             pendingResolved=textures.accum[work.writeSlot]
             try notify(.composite)
@@ -122,7 +149,7 @@ import TailfinCore
                 if self.schedule.finish(serial:work.serial,succeeded:success) { self.completedOutput=target }
             }
         }
-        return work.serial
+        return Encoded(serial:work.serial,temporal:temporal)
     }
 
     func abandon(serial:UInt64) {

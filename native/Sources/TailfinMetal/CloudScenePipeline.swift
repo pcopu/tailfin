@@ -19,6 +19,8 @@ import TailfinCore
         let presentedLight:Double
         let displayExposure:Double?
         let bloomMipSizes:[SIMD2<Int>]?
+        /// Observe only from the completed command that rendered this work.
+        let cloudTemporal:CloudRenderGraph.TemporalState?
         var renderedClouds:Bool {rawSerial != nil}
         fileprivate let rawSerial:UInt64?
         fileprivate let cacheSerial:UInt64?
@@ -71,7 +73,7 @@ import TailfinCore
     /// No partial command may be committed if encoding throws.
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
-                displayLocalCloud:Double?=nil,
+                displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -129,7 +131,7 @@ import TailfinCore
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
             let bloomMips=try present(image)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,rawSerial:nil,cacheSerial:nil)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,cloudTemporal:nil,rawSerial:nil,cacheSerial:nil)
         }
         let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
@@ -153,26 +155,26 @@ import TailfinCore
             let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:c,caches:baked)
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base)
-            graphTicket=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,
-                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve,notify:note)
-            guard let resolvedTicket=graphTicket else {
+            guard let encoded=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,
+                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve,observeTemporal:observeTemporal,notify:note) else {
                 if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
                 resetHistory()
                 return nil
             }
+            graphTicket=encoded.serial
             var image=buffer.composed
             if flashActive,let discharge,let flash {
                 try note(.lightning)
                 image=try discharge.encode(command,image:image,distance:buffer.distance,view:camera,frame:flash)
             }
             if let wet,let windshield {
-                guard let resolved=clouds.resolvedTexture(serial:resolvedTicket) else {throw CloudRenderGraph.Issue.layout}
+                guard let resolved=clouds.resolvedTexture(serial:encoded.serial) else {throw CloudRenderGraph.Issue.layout}
                 try note(.windshield)
                 image=try windshield.encode(command,image:image,scene:buffer.scene,distance:buffer.distance,resolved:resolved,
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
             let bloomMips=try present(image)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,rawSerial:graphTicket,cacheSerial:baked.ticket)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,cloudTemporal:encoded.temporal,rawSerial:graphTicket,cacheSerial:baked.ticket)
         } catch {
             if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
             if let graphTicket {clouds.abandon(serial:graphTicket)}
