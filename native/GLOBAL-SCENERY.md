@@ -4,11 +4,11 @@ Scope: pinned browser upstream `522c6550e0181cd64bef41434d4a724f6037a105` and th
 
 | Scenario | Browser upstream | Native and remaining gap |
 | --- | --- | --- |
-| Mapzen elevation: AWS primary miss | Terrarium from AWS path-style S3, then the same bucket's virtual-host endpoint only if 200 ms of the original deadline remain (`tile-streamer.ts`). | Same provider order and remaining-budget rule. Admission decodes and bounds the PNG before returning; tests inject both hosts. Live elevation-only requests stay opt-in, bounded and serial, with no persistent HTTP cache; the original load scheduler, wider adaptive coverage and Web Cache Storage are not matched on this path. |
+| Mapzen elevation: AWS primary miss | Terrarium from AWS path-style S3, then the same bucket's virtual-host endpoint only if 200 ms of the original deadline remain (`tile-streamer.ts`). | Same provider order and remaining-budget rule. Admission decodes and bounds the PNG before returning; tests inject both hosts. Live elevation-only requests stay opt-in, bounded and serial. The optional disk cache stores admitted DEM payloads only, not HTTP responses. The original load scheduler and wider adaptive coverage are not matched on this path. |
 | Pan or short route across ±180° | Unwrapped columns for placement, wrapped X for requests, no Y wrap (`geo-math.ts`, `tile-scheduler.ts`). | Tested inverse geographic coordinates, a 36-tile default z10 window at 84.7°N, 180°, and four waypoints crossing the seam. Genuine neighbors blend in both elevation and the strict paired imagery sampler. This does not verify long-haul live rebasing or complete imagery/LOD coverage; the separate three-ring local path is not a live global data provider. |
 | Mercator poles and high southern latitude | Procedural Arctic sea ice and Antarctic plateau beyond ±85.05°; edge fills on raster overrun; original satellite z13 cap south of 60°S. | Strict Mapzen and paired local paths reject unfillable polar windows rather than wrap Y or fabricate land. A start still needs its full window inside Mercator, not merely a valid center; both pole-side overruns refuse before fetching. The separate opt-in procedural poles below implement the original height and scratch-color functions. Automatic Mercator-to-polar transition and continuous positioning across that boundary remain missing. The authorized fixed native surface is not the original full adaptive southern imagery ladder. |
 | Primary imagery missing | Original legacy Esri World Imagery; on fetch failure, EOX Sentinel-2 cloudless at z≤14; coarser real parents can fill absent fine imagery (`tile-streamer.ts`, `atlas-compositor.ts`). | Authorized Esri live mode uses the documented authenticated service, not the original legacy public endpoint, and has no EOX runtime rail or automatic fallback to a different data provider. Fine-to-base and optional supplied local alternatives are independently tested; a real coarser pair can replace a missing fine pair where configured. A wholly missing imagery layer is not labeled satellite scenery. See [Scenery sources](SCENERY-SOURCES.md#authorized-daytime-imagery-macos-opt-in) for attribution, authorization and capture/storage exclusions. |
-| Offline and incomplete coverage | Retains cached real tiles, with source-specific procedural z≤10 fallback when enabled; procedural and real imagery are tracked separately. | The in-process reader retains a complete Mapzen mesh on loss, never admits a partial mesh and recovers when data returns. A cold offline launch needs a complete supplied local package; the Lofoten pilot only covers its named local extent. Original cold-start terrain synthesis and provider cache continuity are not matched. |
+| Offline and incomplete coverage | Retains cached real tiles, with source-specific procedural z≤10 fallback when enabled; procedural and real imagery are tracked separately. | The in-process reader retains a complete Mapzen mesh on loss, never admits a partial mesh and recovers when data returns. A cold offline launch needs a previously cached complete Mapzen window or a complete supplied local package; the Lofoten pilot only covers its named local extent. Original cold-start terrain synthesis and online paired imagery caching are not matched. |
 
 ## Reproduce without network
 
@@ -19,7 +19,7 @@ node native/scripts/global-scenery.mjs
 node native/scripts/terrain-source-cascade.mjs
 ```
 
-The first command exercises the same `TerrainStreamInput.mapzen` constructor as the app. It compiles a temporary external runner against the built `TailfinCore` objects and injects synthetic Terrarium PNGs, using no provider client, tokens, paid calls, or terrain assets. Pass the Swift debug build directory as its optional argument to reuse an existing equivalent build. The second executes 240 comparisons against the pinned browser source and also checks the local alternate provider and its explicit opt-in. Both require Node 22.2+; the second needs the original pin present locally and built native replay executables.
+The first command exercises the same `TerrainStreamInput.mapzen` constructor as the app. It compiles a temporary external runner against the built `TailfinCore` objects and injects synthetic Terrarium PNGs. The persistent cache portion uses a temporary loopback HTTP fixture, then runs the native CLI to reconstruct its coverage without network. It does not contact Earth-data providers or use tokens, paid calls, or real terrain assets. Pass the Swift debug build directory as its optional argument to reuse an existing equivalent build. The second executes 240 comparisons against the pinned browser source and also checks the local alternate provider and its explicit opt-in. Both require Node 22.2+; the second needs the original pin present locally and built native replay executables.
 
 At 84.7°N a valid 16 km default-zoom footprint straddles six rows and six columns, including both sides of the longitude seam. The earlier budget of 32 rejected this location before reaching the provider. The budget of 36 does not extend the raster, alter the resolution, add a new provider or permit a new imagery use.
 
@@ -50,3 +50,18 @@ repository root for eight full patches compared with the pinned browser
 elevation and actual scratch painter, including shifts in both directions.
 The comparison ends at the RGBA input to upscaling, not the browser's
 Canvas resampling or Metal filtering.
+
+## Optional Mapzen elevation cache
+
+Give the application an existing dedicated directory:
+
+```sh
+TailfinMetal --terrain-mapzen 46.58,7.98 --world-tile-cache /path/to/tailfin-cache
+TailfinMetal --check-mapzen-terrain 46.58,7.98 --from-cache /path/to/tailfin-cache
+TailfinMetal --tile-cache-usage --mapzen /path/to/tailfin-cache
+TailfinMetal --tile-cache-clear --mapzen /path/to/tailfin-cache --confirm
+```
+
+The live path first reuses valid cached elevation tiles, then requests only missing tiles. Successful decoded Mapzen tiles are shared across geographic starts within this cache, under a provider-specific namespace. The same original 2,400-entry eviction policy as the local paired cache checks every 64 writes and prunes to 2,040 (about 450 MiB of payload at 2,400 decoded tiles). This is an opt-in durable working cache, not an offline world downloader. No expiry is imposed; clear it if you want fresh provider data. Another process holding the lease disables disk use in the live path, while the offline checker explicitly refuses a busy cache. A complete in-memory mesh can survive loss of connectivity, but an uncovered window pauses flight rather than fabricating terrain. Missing or malformed transfers never enter the persistent cache.
+
+The headless `--from-cache` checker never makes a network request; it fails cleanly when the start lacks complete disk coverage. **Map cache** in the flight menu can show or clear the active cache. Clearing does not evict the already rendered mesh or remove unrelated files. Cache paths stay local and can reveal which terrain regions were fetched, so keep the directory private. Cache support here covers only anonymous Mapzen elevation and never enables Esri, EOX, satellite imagery or exported media rights. AppKit and Apple GPU behavior have not yet been exercised.

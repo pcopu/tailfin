@@ -386,8 +386,9 @@ if ["--tile-cache-usage","--tile-cache-clear"].contains(CommandLine.arguments.dr
         let a=CommandLine.arguments,clearing=a[1]=="--tile-cache-clear"
         guard a.count==(clearing ? 5 : 4),!clearing || a[4]=="--confirm" else {throw LocalTileDiskCache.Issue.path}
         do {
-            let cache=try LocalSurfaceInput.existingCache(URL(fileURLWithPath:a[2],isDirectory:true),
-                parent:URL(fileURLWithPath:a[3],isDirectory:true))
+            let parent=URL(fileURLWithPath:a[3],isDirectory:true)
+            let cache=a[2]=="--mapzen" ? try TerrainStreamInput.mapzenCache(parent:parent) :
+                try LocalSurfaceInput.existingCache(URL(fileURLWithPath:a[2],isDirectory:true),parent:parent)
             if clearing {guard await cache.clear() else {throw LocalTileDiskCache.Issue.path}}
             guard let usage=await cache.usage() else {throw LocalTileDiskCache.Issue.path}
             FileHandle.standardOutput.write(try JSONEncoder().encode(usage))
@@ -968,11 +969,14 @@ if CommandLine.arguments.count==5,CommandLine.arguments[1]=="--check-mapzen-tile
     } catch {FileHandle.standardError.write(Data((String(describing:error)+"\n").utf8));exit(1)}
 }
 
-if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-mapzen-terrain" {
+if CommandLine.arguments.dropFirst().first=="--check-mapzen-terrain" {
     struct Report:Encodable {let height:Double,tiles:Int;let source,attribution:String}
     do {
-        guard let point=TerrainStart.parse(CommandLine.arguments[2]) else {throw TerrainStream.Issue.configuration}
-        let input=try TerrainStreamInput.mapzen(center:point)
+        let a=CommandLine.arguments
+        guard a.count==3 || (a.count==5 && a[3]=="--from-cache"),
+              let point=TerrainStart.parse(a[2]) else {throw TerrainStream.Issue.configuration}
+        let cache=a.count==5 ? URL(fileURLWithPath:a[4],isDirectory:true) : nil
+        let input=try TerrainStreamInput.mapzen(center:point,cache:cache,cacheOnly:cache != nil)
         let backed=try await input.stream.update(around:input.start)
         guard let height=backed.mesh.height(at:input.start) else {throw TerrainStream.Issue.coverage}
         FileHandle.standardOutput.write(try JSONEncoder().encode(Report(height:height,tiles:backed.addresses.count,
@@ -2794,6 +2798,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
     fileprivate var flightAtlas:LocalAtlas?,flightAtlasState:URL?
+    fileprivate var mapzenDiskCache:LocalTileDiskCache?
     fileprivate func enableMapzenCredits() {
         let button=NSButton(title:MapzenTerrain.attribution,target:self,action:#selector(showMapzenCredits))
         button.bezelStyle = .rounded;button.toolTip="Open official elevation source credits"
@@ -3240,7 +3245,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             terrainFloor:flight.msaFloor,selectedAltitude:flight.selectedAltitude,autopilot:flight.autopilot)
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
         let menu=NativeFlightHub(draft,library:library,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
-                                 rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache,
+                                 rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
                                  quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
         do {
             let result=menu.run();hubPage=menu.chosenPage
@@ -5098,7 +5103,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 worldInitial=stage.rings.far.surface;cascades=stage.rings
                 if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage,adaptive:adaptiveCascades)}
             }
-            if tileCacheParent != nil && worldDirectory==nil {throw LocalTileDiskCache.Issue.path}
+            if tileCacheParent != nil && worldDirectory==nil && mapzenOrigin==nil {throw LocalTileDiskCache.Issue.path}
             if let worldDirectory {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       photoID==nil else {throw SurfaceStream.Issue.invalid}
@@ -5129,7 +5134,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 guard terrain==nil,streamDirectory==nil,worldDirectory==nil,cascadeDirectory==nil,
                       destinationRoot==nil,destinationID==nil,hubRoot==nil,!localOcean
                 else {throw TerrainStream.Issue.configuration}
-                streamInput=try TerrainStreamInput.mapzen(center:mapzenOrigin,start:geographicStart)
+                streamInput=try TerrainStreamInput.mapzen(center:mapzenOrigin,start:geographicStart,cache:tileCacheParent)
             }
             if let directory=streamDirectory {
                 streamInput=try TerrainStreamInput.open(directory:directory,geographicStart:geographicStart)
@@ -5268,6 +5273,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint)
             view.proceduralPole=polar
+            view.mapzenDiskCache=streamInput?.diskCache
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let initialAtlasLabel {view.setInitialLocation(initialAtlasLabel,destinationID:initialAtlasID)}
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}

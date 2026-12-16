@@ -1,7 +1,10 @@
 // A transport-free command-level check of the production native scenery path.
 import {deflateSync,crc32} from 'node:zlib';
-import {execFileSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,readdirSync} from 'node:fs';
+import {execFileSync,execFile,spawnSync} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createServer} from 'node:http';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,writeFileSync,readdirSync,mkdirSync,readFileSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -10,7 +13,7 @@ const native=fileURLToPath(new URL('../',import.meta.url));
 const built=resolve(process.argv[2] ?? join(native,'.build','debug'));
 const objectDir=join(built,'TailfinCore.build');
 const compiler=process.env.SWIFTC || 'swiftc';
-const scratch=mkdtempSync(join(tmpdir(),'tailfin-global-scenery-'));
+const scratch=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-global-scenery-')));
 
 function chunk(name,data) {
  const payload=Buffer.concat([Buffer.from(name),data]);
@@ -39,6 +42,54 @@ try {
    '-o',exe,join(native,'Sources','TailfinMetal','TerrainStreamInput.swift'),
    join(native,'scripts','global-scenery-fixture.swift'),...objects],{stdio:'inherit'});
  execFileSync(exe,[west,east],{stdio:'inherit'});
+
+ const parent=join(scratch,'cache'),sentinel=join(parent,'unrelated.txt');
+ mkdirSync(parent);writeFileSync(sentinel,'untouched');
+ const metal=join(built,'TailfinMetal'),run=promisify(execFile);
+ const cli=(...args)=>JSON.parse(execFileSync(metal,args,{encoding:'utf8'}));
+ const usage=()=>cli('--tile-cache-usage','--mapzen',parent);
+ assert.deepEqual(usage(),{count:0,bytes:0});
+ const calls=[],valid=new Set();
+ const images=[readFileSync(west),readFileSync(east)];
+ const server=createServer((req,res)=>{
+  const match=req.url?.match(/^\/(primary|alternate)\/terrarium\/(10)\/(\d+)\/(\d+)\.png$/);
+  if(!match){res.writeHead(400).end();return;}
+  const [,rail,z,x,y]=match,tx=Number(x),key=[z,x,y].join('/');
+  if(rail==='primary'||(tx>=14&&tx<=60)){
+   calls.push([rail,key,503]);res.writeHead(503).end('fixture unavailable');return;
+  }
+  if(tx>=965&&tx<=1005){
+   calls.push([rail,key,422]);res.writeHead(200,{'Content-Type':'image/png'}).end('corrupt PNG body');return;
+  }
+  calls.push([rail,key,200]);valid.add(key);
+  res.writeHead(200,{'Content-Type':'image/png'}).end(images[tx>=512?0:1]);
+ });
+ try {
+  await new Promise((ok,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',ok);});
+  const host='http://127.0.0.1:'+server.address().port;
+  const online=JSON.parse((await run(exe,[west,east,parent,'prime',host])).stdout);
+  assert.equal(online.length,4);
+  assert(calls.some(([rail,,status])=>rail==='alternate'&&status===503));
+  assert(calls.some(([rail,,status])=>rail==='alternate'&&status===422));
+  for(let i=0;i<calls.length;i+=2){
+   assert.deepEqual(calls[i],['primary',calls[i+1][1],503]);
+   assert.equal(calls[i+1][0],'alternate');
+  }
+  assert.deepEqual(usage(),{count:valid.size,bytes:valid.size*256*256*3});
+  const seen=calls.length;
+  const offline=JSON.parse((await run(exe,[west,east,parent,'reopen',host])).stdout);
+  assert.deepEqual(offline,online);
+  const receipt=cli('--check-mapzen-terrain','84.7,180','--from-cache',parent);
+  assert.equal(receipt.height,1500);assert.equal(receipt.tiles,36);
+  assert.equal(calls.length,seen);
+  assert.notEqual(spawnSync(metal,['--tile-cache-clear','--mapzen',parent]).status,0);
+  assert.equal(usage().count,valid.size);
+  assert.deepEqual(cli('--tile-cache-clear','--mapzen',parent,'--confirm'),{count:0,bytes:0});
+  assert.equal(readFileSync(sentinel,'utf8'),'untouched');
+  assert.notEqual(spawnSync(metal,['--check-mapzen-terrain','84.7,180','--from-cache',parent]).status,0);
+  assert.equal(calls.length,seen);
+  console.log('Mapzen disk cache: '+valid.size+' valid tiles from '+seen+' loopback requests; four rolling meshes byte-identical in a new offline process; native cache-only check, inspection, and scoped clear passed.');
+ }finally{await new Promise(ok=>{server.closeAllConnections();server.close(ok);});}
 } finally {
  rmSync(scratch,{recursive:true,force:true});
 }

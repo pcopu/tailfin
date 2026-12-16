@@ -14,18 +14,43 @@ struct TerrainStreamInput: Sendable {
     let start:SIMD2<Double>
     let yaw:Double
     let route:[ScenicRoute.Waypoint]
+    let diskCache:LocalTileDiskCache?
 
     static func mapzen(center:SIMD2<Double>,start geographicStart:SIMD2<Double>?=nil,zoom:Int=10,
+                       cache parent:URL?=nil,cacheOnly:Bool=false,
                        transport:@escaping MapzenTerrain.Transport=MapzenTerrain.download)throws->Self {
-        guard MapzenTerrain.zoomRange.contains(zoom),let anchor=GeoAnchor(latitude:center.x,longitude:center.y),
+        guard !cacheOnly || parent != nil, MapzenTerrain.zoomRange.contains(zoom),let anchor=GeoAnchor(latitude:center.x,longitude:center.y),
               let start=anchor.world(latitude:(geographicStart ?? center).x,longitude:(geographicStart ?? center).y)
         else {throw TerrainStream.Issue.configuration}
+        let disk:LocalTileDiskCache?
+        if let parent {
+            do {disk=try mapzenCache(parent:parent,create:!cacheOnly)}
+            catch LocalTileDiskCache.Issue.busy where !cacheOnly {disk=nil}
+        } else {disk=nil}
         // At z10 a 16 km window can straddle six tile rows and columns at
         // valid high latitudes. Budget both sides of those bilinear seams.
         let stream=try TerrainStream(anchor:anchor,zoom:zoom,spacing:125,capacity:36,provider:{ address in
-            try await MapzenTerrain.read(address,transport:transport)
+            if let disk,let key=LocalTileDiskCache.Key(layer:.dem,z:address.zoom,x:address.x,y:address.y) {
+                if let data=await disk.get(key),let tile=TerrariumTile(rgb:Array(data),stride:3) {return tile}
+                guard !cacheOnly else {return nil}
+                guard let data=try await MapzenTerrain.readRGB(address,transport:transport),
+                      let tile=TerrariumTile(rgb:Array(data),stride:3) else {return nil}
+                try Task.checkCancellation()
+                await disk.put(key,data:data)
+                return tile
+            }
+            guard !cacheOnly else {return nil}
+            return try await MapzenTerrain.read(address,transport:transport)
         })
-        return Self(anchor:anchor,region:nil,stream:stream,start:start,yaw:0,route:[])
+        return Self(anchor:anchor,region:nil,stream:stream,start:start,yaw:0,route:[],diskCache:disk)
+    }
+
+    /// Explicit opt-in only; share valid wrapped DEM tiles across launch
+    /// origins. The paired local and authorized imagery paths never use it.
+    static func mapzenCache(parent:URL,create:Bool=false)throws->LocalTileDiskCache {
+        let identity="mapzen-aws-elevation-tiles-prod/terrarium/decoded-rgb-v1"
+        let namespace=LocalDigest.sha256(Data(identity.utf8))
+        return try LocalTileDiskCache(parent:parent,namespace:namespace,create:create)
     }
 
     static func open(directory:URL, geographicStart:SIMD2<Double>? = nil) throws -> TerrainStreamInput {
@@ -57,7 +82,7 @@ struct TerrainStreamInput: Sendable {
         let provider=try LocalTerrainTiles(directory:directory)
         let stream=try TerrainStream(anchor:anchor,zoom:c.zoom,spacing:c.spacing ?? 125,capacity:96,
                                      provider:{ address in try provider.read(address) })
-        return TerrainStreamInput(anchor:anchor,region:region,stream:stream,start:start,yaw:region?.yaw ?? 0,route:geographicStart == nil ? (region?.route ?? []) : [])
+        return TerrainStreamInput(anchor:anchor,region:region,stream:stream,start:start,yaw:region?.yaw ?? 0,route:geographicStart == nil ? (region?.route ?? []) : [],diskCache:nil)
     }
 }
 

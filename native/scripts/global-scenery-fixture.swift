@@ -1,5 +1,8 @@
 import Foundation
 import TailfinCore
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Runs the app's real launch planner and loader with in-memory responses. No networking.
 @main struct GlobalSceneryFixture {
@@ -23,6 +26,12 @@ import TailfinCore
     }
 
     static func main() async throws {
+        if CommandLine.arguments.count==6 {
+            let a=CommandLine.arguments
+            try await cacheFlight(directory:URL(fileURLWithPath:a[3],isDirectory:true),
+                                  offline:a[4]=="reopen",host:a[5])
+            return
+        }
         let west=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]))
         let east=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2]))
         let src=RouteSource(west:west,east:east)
@@ -103,4 +112,40 @@ import TailfinCore
         print("Original raster bounds: both poles and two edge-crossing windows issue zero downloads. Offline failure preserves the old window and recovers when tiles return.")
         print("Paired imagery: linear-light seam 32 → \(seam) → 224, missing detail retains real base, missing base color fails instead of inventing coverage.")
     }
+
+    private static func cacheFlight(directory:URL,offline:Bool,host:String)async throws {
+        let route=try TerrainStreamInput.mapzen(center:SIMD2(84.7,-180),cache:directory,cacheOnly:offline,
+            transport:{ url,budget in
+                precondition(!offline,"a cache-only check tried to contact AWS")
+                let rail=url.host=="s3.amazonaws.com" ? "primary":"alternate"
+                let tile=url.pathComponents.suffix(3).joined(separator:"/")
+                let fixture=URL(string:host+"/"+rail+"/terrarium/"+tile)!
+                var request=URLRequest(url:fixture,timeoutInterval:budget/1000)
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                let (bytes,response)=try await URLSession.shared.data(for:request)
+                guard (response as? HTTPURLResponse)?.statusCode==200 else {throw Offline.missing}
+                return bytes
+            })
+        var windows=[String]()
+        var last=try await route.stream.update(around:.zero)
+        precondition(last.addresses.count==36 && last.mesh.height(at:.zero)==1500)
+        for longitude in [179.5,179.9,-179.9,-179.5] {
+            let point=route.anchor.world(latitude:84.7,longitude:longitude)!
+            last=try await route.stream.update(around:point)
+            precondition(last.mesh.height(at:point)==(longitude>0 ? 1000:2000))
+            windows.append(last.mesh.heights.withUnsafeBytes {LocalDigest.sha256(Data($0))})
+        }
+        let active=last.generation
+        // Missing or malformed new tiles must never destroy the admitted flight window.
+        do {_=try await route.stream.update(around:SIMD2(120_000,0));preconditionFailure("filled missing coverage")}
+        catch TerrainStream.Issue.missing {}
+        if !offline {
+            do {_=try await route.stream.update(around:SIMD2(-120_000,0));preconditionFailure("accepted malformed PNG")}
+            catch TerrainSourceCascade.Issue.malformed {}
+        }
+        let still=await route.stream.current
+        precondition(still?.generation==active && still?.mesh.heights==last.mesh.heights)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(windows))
+    }
+
 }
