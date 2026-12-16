@@ -5,7 +5,7 @@ Scope: pinned browser upstream `522c6550e0181cd64bef41434d4a724f6037a105` and th
 | Scenario | Browser upstream | Native and remaining gap |
 | --- | --- | --- |
 | Mapzen elevation: AWS primary miss | Terrarium from AWS path-style S3, then the same bucket's virtual-host endpoint only if 200 ms of the original deadline remain (`tile-streamer.ts`). | Same provider order and remaining-budget rule. Admission decodes and bounds the PNG before returning; tests inject both hosts. Live elevation-only requests stay opt-in, bounded and serial. The optional disk cache stores admitted DEM payloads only, not HTTP responses. The original load scheduler and wider adaptive coverage are not matched on this path. |
-| Pan or short route across ±180° | Unwrapped columns for placement, wrapped X for requests, no Y wrap (`geo-math.ts`, `tile-scheduler.ts`). | Tested inverse geographic coordinates, a 36-tile default z10 window at 84.7°N, 180°, and four waypoints crossing the seam. Genuine neighbors blend in both elevation and the strict paired imagery sampler. This does not verify long-haul live rebasing or complete imagery/LOD coverage; the separate three-ring local path is not a live global data provider. |
+| Pan or short route across ±180° | Unwrapped columns for placement, wrapped X for requests, no Y wrap (`geo-math.ts`, `tile-scheduler.ts`). | Tested inverse geographic coordinates, a 36-tile default z10 window at 84.7°N, 180°, and four waypoints crossing the seam. Genuine neighbors blend in both elevation and the strict paired imagery sampler. The opt-in elevation-only path rebases its render and flight coordinates at the original 30 km gate. Provider sampling stays in its starting chart, and the separate three-ring local path is not a live global data provider. |
 | Mercator poles and high southern latitude | Procedural Arctic sea ice and Antarctic plateau beyond ±85.05°; edge fills on raster overrun; original satellite z13 cap south of 60°S. | Strict Mapzen and paired local paths reject unfillable polar windows rather than wrap Y or fabricate land. A start still needs its full window inside Mercator, not merely a valid center; both pole-side overruns refuse before fetching. The separate opt-in procedural poles below implement the original height and scratch-color functions. Automatic Mercator-to-polar transition and continuous positioning across that boundary remain missing. The authorized fixed native surface is not the original full adaptive southern imagery ladder. |
 | Primary imagery missing | Original legacy Esri World Imagery; on fetch failure, EOX Sentinel-2 cloudless at z≤14; coarser real parents can fill absent fine imagery (`tile-streamer.ts`, `atlas-compositor.ts`). | Authorized Esri live mode uses the documented authenticated service, not the original legacy public endpoint, and has no EOX runtime rail or automatic fallback to a different data provider. Fine-to-base and optional supplied local alternatives are independently tested; a real coarser pair can replace a missing fine pair where configured. A wholly missing imagery layer is not labeled satellite scenery. See [Scenery sources](SCENERY-SOURCES.md#authorized-daytime-imagery-macos-opt-in) for attribution, authorization and capture/storage exclusions. |
 | Offline and incomplete coverage | Retains cached real tiles, with source-specific procedural z≤10 fallback when enabled; procedural and real imagery are tracked separately. | The in-process reader retains a complete Mapzen mesh on loss, never admits a partial mesh and recovers when data returns. A cold offline launch needs a previously cached complete Mapzen window or a complete supplied local package; the Lofoten pilot only covers its named local extent. Original cold-start terrain synthesis and online paired imagery caching are not matched. |
@@ -65,3 +65,26 @@ TailfinMetal --tile-cache-clear --mapzen /path/to/tailfin-cache --confirm
 The live path first reuses valid cached elevation tiles, then requests only missing tiles. Successful decoded Mapzen tiles are shared across geographic starts within this cache, under a provider-specific namespace. The same original 2,400-entry eviction policy as the local paired cache checks every 64 writes and prunes to 2,040 (about 450 MiB of payload at 2,400 decoded tiles). This is an opt-in durable working cache, not an offline world downloader. No expiry is imposed; clear it if you want fresh provider data. Another process holding the lease disables disk use in the live path, while the offline checker explicitly refuses a busy cache. A complete in-memory mesh can survive loss of connectivity, but an uncovered window pauses flight rather than fabricating terrain. Missing or malformed transfers never enter the persistent cache.
 
 The headless `--from-cache` checker never makes a network request; it fails cleanly when the start lacks complete disk coverage. **Map cache** in the flight menu can show or clear the active cache. Clearing does not evict the already rendered mesh or remove unrelated files. Cache paths stay local and can reveal which terrain regions were fetched, so keep the directory private. Cache support here covers only anonymous Mapzen elevation and never enables Esri, EOX, satellite imagery or exported media rights. AppKit and Apple GPU behavior have not yet been exercised.
+
+## Experimental live Mapzen elevation rebase
+
+```sh
+TailfinMetal --terrain-mapzen 84.7,179.9 --mapzen-rebase experimental
+```
+
+The flag is off by default. It works with the optional Mapzen elevation cache.
+Atlas, album, framed capture, night overlay and paired imagery are excluded:
+they have separate scene/admission state that this elevation-only path does
+not change. The world coordinate origin moves to the aircraft only after
+crossing the browser's 30 km threshold. The current mesh is re-expressed in the
+new chart without resampling or rewriting its GPU heights; the aircraft pose,
+geo HUD and layer origin change together on the rendering thread. Subsequent
+tile requests use the persistent provider chart and reproject their meshes
+before admitting them at the aircraft's **current** position. An incompatible,
+missing, cancelled or pre-reset result cannot replace the visible window.
+
+`node native/scripts/global-scenery.mjs` verifies this coordinator and the same
+TerrainStreamInput path with gradient Terrarium PNGs over localhost, including
+both longitude wrapping directions and chained rebases. This is not a live
+GPU run or a benchmark, and does not adopt the original browser's adaptive
+global tile atlas, polar handoff or regional source zoom/layout recomputation.

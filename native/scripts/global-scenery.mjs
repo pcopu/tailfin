@@ -23,12 +23,11 @@ function chunk(name,data) {
  bytes.writeUInt32BE(crc32(payload),4+payload.length);
  return bytes;
 }
-function png(metres) {
+function png(metres,gradient=false) {
  const head=Buffer.alloc(13),raw=Buffer.alloc(256*(256*3+1));
  head.writeUInt32BE(256);head.writeUInt32BE(256,4);head[8]=8;head[9]=2;
- const value=metres+32768;
  for(let y=0;y<256;y++)for(let x=0;x<256;x++){
-  const i=y*769+x*3+1;
+  const i=y*769+x*3+1,value=metres+32768+(gradient?(x+2*y)%157:0);
   raw[i]=value>>8;raw[i+1]=value&255;
  }
  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',head),
@@ -40,6 +39,7 @@ try {
  const objects=readdirSync(objectDir).filter(name=>name.endsWith('.swift.o')).map(name=>join(objectDir,name));
  execFileSync(compiler,['-parse-as-library','-I',join(built,'Modules'),'-I',join(native,'Sources','CZlib'),
    '-o',exe,join(native,'Sources','TailfinMetal','TerrainStreamInput.swift'),
+   join(native,'Sources','TailfinMetal','MapzenRollingFlight.swift'),
    join(native,'scripts','global-scenery-fixture.swift'),...objects],{stdio:'inherit'});
  execFileSync(exe,[west,east],{stdio:'inherit'});
 
@@ -50,7 +50,7 @@ try {
  const usage=()=>cli('--tile-cache-usage','--mapzen',parent);
  assert.deepEqual(usage(),{count:0,bytes:0});
  const calls=[],valid=new Set();
- const images=[readFileSync(west),readFileSync(east)];
+ let images=[readFileSync(west),readFileSync(east)];
  const server=createServer((req,res)=>{
   const match=req.url?.match(/^\/(primary|alternate)\/terrarium\/(10)\/(\d+)\/(\d+)\.png$/);
   if(!match){res.writeHead(400).end();return;}
@@ -89,6 +89,15 @@ try {
   assert.notEqual(spawnSync(metal,['--check-mapzen-terrain','84.7,180','--from-cache',parent]).status,0);
   assert.equal(calls.length,seen);
   console.log('Mapzen disk cache: '+valid.size+' valid tiles from '+seen+' loopback requests; four rolling meshes byte-identical in a new offline process; native cache-only check, inspection, and scoped clear passed.');
+  images=[png(1000,true),png(2000,true)];calls.length=0;
+  const rebased=await run(exe,[west,east,parent,'rebase',host]);
+  // At most 36 planned addresses per admitted window, two rails per address,
+  // and one attempted address for the deliberate failed 22nd window.
+  assert(calls.length>30&&calls.length<=(21*36+1)*2,String(calls.length)+' route requests');
+  assert(calls.some(([rail,,status])=>rail==='alternate'&&status===503));
+  assert(rebased.stdout.includes('21 loopback windows, 2 atomic origin shifts and 2 longitude-seam crossings'));
+  process.stdout.write(rebased.stdout);
+  console.log(calls.length+' localhost calls (including the deliberate failed fetch).');
  }finally{await new Promise(ok=>{server.closeAllConnections();server.close(ok);});}
 } finally {
  rmSync(scratch,{recursive:true,force:true});

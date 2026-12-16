@@ -28,8 +28,9 @@ import FoundationNetworking
     static func main() async throws {
         if CommandLine.arguments.count==6 {
             let a=CommandLine.arguments
-            try await cacheFlight(directory:URL(fileURLWithPath:a[3],isDirectory:true),
-                                  offline:a[4]=="reopen",host:a[5])
+            if a[4]=="rebase" {try await rebasingFlight(host:a[5])}
+            else {try await cacheFlight(directory:URL(fileURLWithPath:a[3],isDirectory:true),
+                                         offline:a[4]=="reopen",host:a[5])}
             return
         }
         let west=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]))
@@ -117,14 +118,7 @@ import FoundationNetworking
         let route=try TerrainStreamInput.mapzen(center:SIMD2(84.7,-180),cache:directory,cacheOnly:offline,
             transport:{ url,budget in
                 precondition(!offline,"a cache-only check tried to contact AWS")
-                let rail=url.host=="s3.amazonaws.com" ? "primary":"alternate"
-                let tile=url.pathComponents.suffix(3).joined(separator:"/")
-                let fixture=URL(string:host+"/"+rail+"/terrarium/"+tile)!
-                var request=URLRequest(url:fixture,timeoutInterval:budget/1000)
-                request.cachePolicy = .reloadIgnoringLocalCacheData
-                let (bytes,response)=try await URLSession.shared.data(for:request)
-                guard (response as? HTTPURLResponse)?.statusCode==200 else {throw Offline.missing}
-                return bytes
+                return try await fetch(url,budget:budget,host:host)
             })
         var windows=[String]()
         var last=try await route.stream.update(around:.zero)
@@ -146,6 +140,91 @@ import FoundationNetworking
         let still=await route.stream.current
         precondition(still?.generation==active && still?.mesh.heights==last.mesh.heights)
         FileHandle.standardOutput.write(try JSONEncoder().encode(windows))
+    }
+
+
+    private static func fetch(_ url:URL,budget:Double,host:String)async throws->Data {
+        let rail=url.host=="s3.amazonaws.com" ? "primary":"alternate"
+        let tile=url.pathComponents.suffix(3).joined(separator:"/")
+        let fixture=URL(string:host+"/"+rail+"/terrarium/"+tile)!
+        var request=URLRequest(url:fixture,timeoutInterval:budget/1000)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (bytes,response)=try await URLSession.shared.data(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode==200 else {throw Offline.missing}
+        return bytes
+    }
+
+    private static func rebasingFlight(host:String)async throws {
+        try MapzenRollingFlight.validate(enabled:false,mapzen:false,sceneryOnly:false)
+        try MapzenRollingFlight.validate(enabled:true,mapzen:true,sceneryOnly:true)
+        for valid in [(false,true),(true,false)] {
+            do {try MapzenRollingFlight.validate(enabled:true,mapzen:valid.0,sceneryOnly:valid.1)
+                preconditionFailure("accepted an unsupported launch")}
+            catch MapzenRollingFlight.Issue.configuration {}
+        }
+        let input=try TerrainStreamInput.mapzen(center:SIMD2(84.7,179.9),transport:{url,budget in
+            try await fetch(url,budget:budget,host:host)
+        })
+        let first=try await input.stream.update(around:.zero)
+        var state=MapzenRollingFlight(anchor:input.anchor,mesh:first.mesh)
+        var shifts=0,seams=0,completed=0,projected=SIMD2<Double>.zero,active=first
+        let trace=Array(stride(from:0,through:36_000,by:4_000))+Array(stride(from:32_000,through:-8_000,by:-4_000))
+        var previousLongitude=179.9
+        for metres in trace {
+            let source=SIMD2(Double(metres),Double(metres)*0.04), here=state.basis.view(source)
+            let original=input.anchor.coordinates(at:source)!
+            let request=state.begin(at:here)
+            precondition(hypot(request.point.x-source.x,request.point.y-source.y)<1e-7)
+            let candidate=try await input.stream.update(around:request.point)
+            state=try state.admit(candidate,for:request,at:here)
+            projected=here;active=candidate;completed+=1
+            var aircraft=FixedWing(tuning:FlightAirframe.light.tuning,position:SIMD3(here.x,6200,here.y),
+                                   yaw:1,altitude:6200)
+            aircraft.setAutopilot(true)
+            let shift=try state.rebase(aircraft)
+            precondition((shift != nil)==(hypot(here.x,here.y)>30_000))
+            if let shift {
+                precondition(shift.rolling.mesh.heights==state.mesh.heights && shift.shift.scale != 1)
+                precondition(shift.flight.position==SIMD3(0,aircraft.position.y,0))
+                precondition(shift.flight.velocity==aircraft.velocity && shift.flight.autopilot==aircraft.autopilot)
+                let sample=here+SIMD2(312.5,-164.75),after=shift.shift.point(sample)
+                precondition(abs(state.mesh.height(at:sample)!-shift.rolling.mesh.height(at:after)!)<1e-7)
+                do {_=try shift.rolling.admit(candidate,for:request,at:.zero)
+                    preconditionFailure("published a result from the previous basis")}
+                catch MapzenRollingFlight.Issue.stale {}
+                state=shift.rolling;projected = .zero;shifts+=1
+            }
+            let current=state.anchor.coordinates(at:projected)!
+            precondition(abs(original.x-current.x)<1e-10 &&
+                         abs(sin((original.y-current.y)*Double.pi/360))<1e-10)
+            if abs(current.y-previousLongitude)>180 {seams+=1}
+            previousLongitude=current.y
+        }
+        precondition(shifts==2 && seams==2)
+        let retained=state.mesh
+        let missing=state.begin(at:state.basis.view(SIMD2(120_000,0)))
+        do {_=try await input.stream.update(around:missing.point);preconditionFailure("filled missing coverage")}
+        catch TerrainStream.Issue.missing {}
+        precondition(state.mesh.heights==retained.heights && state.mesh.origin==retained.origin)
+        do {_=try state.admit(active,for:missing,at:projected)
+            preconditionFailure("wrong window was admitted")}
+        catch MapzenRollingFlight.Issue.overlap {}
+
+        let pending=state.begin(at:projected),snapshot=state,window=active,point=projected
+        let cancelled=Task {
+            do {try await Task.sleep(for:.seconds(2))} catch {}
+            return try snapshot.admit(window,for:pending,at:point)
+        }
+        cancelled.cancel()
+        do {_=try await cancelled.value;preconditionFailure("published a cancelled window")}
+        catch is CancellationError {}
+
+        state.reset(anchor:input.anchor,mesh:first.mesh)
+        do {_=try state.admit(active,for:pending,at:.zero);preconditionFailure("published after reset")}
+        catch MapzenRollingFlight.Issue.stale {}
+        precondition(state.basis.origin == .zero && state.basis.scale == 1 &&
+                     state.mesh.heights==first.mesh.heights)
+        print("Mapzen rebase: \(completed) loopback windows, \(shifts) atomic origin shifts and \(seams) longitude-seam crossings. Exact height bytes and kinematics preserved; missing, wrong, stale, cancelled and pre-reset candidates refused.")
     }
 
 }

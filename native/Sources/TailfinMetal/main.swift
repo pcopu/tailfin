@@ -2765,6 +2765,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var resetGeneration=0
     private let terrainStream:TerrainStream?
     private var streamTask:Task<Void,Never>?
+    private var mapzenRolling:MapzenRollingFlight?
     private var terrainIssue=false
     private var nextStreamRequest=0.0
     private var keys = FlightKeyLatch()
@@ -2823,6 +2824,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
     fileprivate var flightAtlas:LocalAtlas?,flightAtlasState:URL?
     fileprivate var mapzenDiskCache:LocalTileDiskCache?
+    fileprivate func enableMapzenRebase()throws {
+        guard terrainStream != nil,let geoAnchor,let mesh else {throw MapzenRollingFlight.Issue.configuration}
+        mapzenRolling=MapzenRollingFlight(anchor:geoAnchor,mesh:mesh)
+    }
     fileprivate func enableMapzenCredits() {
         let button=NSButton(title:MapzenTerrain.attribution,target:self,action:#selector(showMapzenCredits))
         button.bezelStyle = .rounded;button.toolTip="Open official elevation source credits"
@@ -3785,6 +3790,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         weather=startingWeather;daylight = .midday
         resetGeneration+=1;atlasTask?.cancel();navigationStatus.cancel();airframeTask?.cancel();mesh=initialMesh;samples=initialSamples
         worldTask?.cancel()
+        if mapzenRolling != nil,let startingAnchor,let initialMesh {
+            streamTask?.cancel();mapzenRolling?.reset(anchor:startingAnchor,mesh:initialMesh)
+        }
         renderBasis=TerrainRenderBasis();geoAnchor=startingAnchor;cloudOrigin = .zero
         invalidateLayerHistory=true
         if let initialTerrainCascade,let rollingCascade {
@@ -3835,6 +3843,22 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     /// A frame boundary is the only place where a new world basis becomes visible.
     private func shiftRollingOrigin() {
+        if let mapzenRolling {
+            guard showcase==nil,worldTask==nil,streamTask==nil,!photographInFlight,samples != nil else {return}
+            do {
+                guard let staged=try mapzenRolling.rebase(flight) else {return}
+                let shift=staged.shift
+                // No throwing operation or await after staging. Raw GPU height bytes are unchanged.
+                self.mapzenRolling=staged.rolling;geoAnchor=staged.rolling.anchor
+                mesh=staged.rolling.mesh;flight=staged.flight
+                surveySubject=surveySubject.map {.init(point:shift.point($0.point),elevation:$0.elevation,fov:$0.fov)}
+                cloudOrigin+=shift.origin;thunder.shiftOrigin(shift)
+                if let center=lightningCell?.center {lightningCell?.center=shift.translated(center)}
+                invalidateLayerHistory=true
+                worldStatus="\nWorld: Mapzen flight origin rebased"
+            } catch {worldStatus="\nWorld: Mapzen origin held · retaining current terrain"}
+            return
+        }
         guard rollingCascade != nil,showcase==nil,worldTask==nil,!photographInFlight,
               let gpu=device,let current=terrainCascade?.rings,
               let shift=geoAnchor?.rebase(at:SIMD2(flight.position.x,flight.position.z))
@@ -3965,27 +3989,37 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let d=p-center
         guard max(abs(d.x),abs(d.y))>=span*0.23 else { return }
         nextStreamRequest=now+1.5
-        let generation=resetGeneration
+        let generation=resetGeneration,request=mapzenRolling?.begin(at:p)
         streamTask=Task { [weak self] in
             defer { self?.streamTask=nil }
             do {
-                let window=try await terrainStream.update(around:p)
-                guard let self,self.resetGeneration==generation,let gpu=self.device else { return }
+                let window=try await terrainStream.update(around:request?.point ?? p)
+                guard let self,self.resetGeneration==generation,!Task.isCancelled,let gpu=self.device else {return}
                 let here=SIMD2(self.flight.position.x,self.flight.position.z)
-                guard let height=window.mesh.height(at:here),
-                      let previous=self.mesh?.height(at:here),abs(height-previous)<1e-6 else {
-                    self.terrainIssue=true
-                    return
+                let next:GroundMesh,admitted:MapzenRollingFlight?
+                if let request {
+                    guard let active=self.mapzenRolling else {return}
+                    let stage=try active.admit(window,for:request,at:here)
+                    next=stage.mesh;admitted=stage
+                } else {
+                    guard let height=window.mesh.height(at:here),
+                          let previous=self.mesh?.height(at:here),abs(height-previous)<1e-6 else {
+                        self.terrainIssue=true
+                        return
+                    }
+                    next=window.mesh;admitted=nil
                 }
-                let buffer=window.mesh.heights.withUnsafeBytes {
+                let buffer=next.heights.withUnsafeBytes {
                     gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
                 }
                 if let buffer {
-                    self.mesh=window.mesh
-                    self.samples=buffer
+                    self.mesh=next;self.samples=buffer
+                    if let admitted {self.mapzenRolling=admitted}
                     self.terrainIssue=false
-                } else { self.terrainIssue=true }
-            } catch { if let self,self.resetGeneration==generation { self.terrainIssue=true } }
+                } else {self.terrainIssue=true}
+            } catch {
+                if let self,self.resetGeneration==generation,!Task.isCancelled {self.terrainIssue=true}
+            }
         }
     }
 
@@ -4879,6 +4913,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
+            var mapzenRebase=false
             var packedDEM=false
             var baseAtlasFile:URL?,outerDEMFile:URL?,midAtlasFile:URL?,detailAtlasFile:URL?,rollingAtlasFolder:URL?
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
@@ -4990,6 +5025,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     guard let point=TerrainStart.parse(args[i+1]) else {throw EsriImagery.Issue.configuration}
                     esriOrigin=point
                     esriImagery=try EsriImagery(authorization:ProcessInfo.processInfo.environment)
+                case "--mapzen-rebase" where !mapzenRebase && args[i+1]=="experimental":
+                    mapzenRebase=true
                 case "--terrain-mapzen" where mapzenOrigin==nil:
                     guard let point=TerrainStart.parse(args[i+1]) else {throw TerrainStream.Issue.configuration}
                     mapzenOrigin=point
@@ -5127,6 +5164,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 worldInitial=stage.rings.far.surface;cascades=stage.rings
                 if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage,adaptive:adaptiveCascades)}
             }
+            try MapzenRollingFlight.validate(enabled:mapzenRebase,mapzen:mapzenOrigin != nil,
+                sceneryOnly:atlasFile==nil && album==nil && photoID==nil && framed==nil && !nasaNight &&
+                    esriOrigin==nil && worldDirectory==nil && cascadeDirectory==nil && !localOcean)
             if tileCacheParent != nil && worldDirectory==nil && mapzenOrigin==nil {throw LocalTileDiskCache.Issue.path}
             if let worldDirectory {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
@@ -5298,6 +5338,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint)
             view.proceduralPole=polar
             view.mapzenDiskCache=streamInput?.diskCache
+            if mapzenRebase {try view.enableMapzenRebase()}
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
             if let initialAtlasLabel {view.setInitialLocation(initialAtlasLabel,destinationID:initialAtlasID)}
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}

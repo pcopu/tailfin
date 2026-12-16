@@ -13,6 +13,10 @@ public struct TerrainOriginRebase:Sendable {
         position-SIMD3(origin.x,0,origin.y)
     }
 
+    public func stage(_ mesh:GroundMesh)->GroundMesh? {
+        mesh.rebased(origin:point(mesh.origin),scale:scale)
+    }
+
     public func stage(_ previous:TerrainCascade)throws->TerrainCascade {
         try Self.convert(previous,origin:origin,scale:scale)
     }
@@ -44,6 +48,10 @@ public struct TerrainRenderBasis: Sendable {
     public private(set) var origin=SIMD2<Double>.zero,scale=1.0
     public init() {}
     public func source(_ point:SIMD2<Double>)->SIMD2<Double> {point/scale+origin}
+    public func view(_ point:SIMD2<Double>)->SIMD2<Double> {(point-origin)*scale}
+    public func convert(_ mesh:GroundMesh)->GroundMesh? {
+        mesh.rebased(origin:view(mesh.origin),scale:scale)
+    }
     public mutating func shift(_ next:TerrainOriginRebase) {
         origin=source(next.origin);scale *= next.scale
     }
