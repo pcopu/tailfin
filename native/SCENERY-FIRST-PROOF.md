@@ -444,3 +444,20 @@ horizontal linear edge gradient for 81,798 known exterior land comparisons.
 The measure excludes the fine square, existing water and unclassified
 texels. It is a projected input test, not detail observed in a GPU image;
 the mesh boundary and unknown area do not improve by sharpening.
+
+For the separate inlet photo-only treatment, add the generated directory as
+`--terrain-outer-photo "$PRIVATE_OUTER_PHOTO"` **alongside** the exact existing
+`--terrain-outer "$OUTER"`. The renderer uses these new 11 mip levels only
+on positively classified dry outer land. Wet or partly wet fragments and
+unclassified land/water keep exactly the base outer color as before, as
+does the entire original 257² fine interior. This arm doesn't combine with
+other shader or scenery treatments. The completed capture receipt names
+`terrainOuterPhoto` separately from its unchanged `terrainOuter` shape
+and mask witness.
+
+`native/scripts/check-outer-color.py "$APP" "$PLAN" "$WORLD" "$OUTER" "$PRIVATE_OUTER_PHOTO"`
+checks that actual portable native preflight accepts only that new witness,
+keeps all other selections and files intact, and refuses misplaced, combined,
+linked and modified inputs. Real same-binary M2 images with this attachment
+are still needed. The old outer geometry proof does not prove these sharper
+photos.

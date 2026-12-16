@@ -158,11 +158,13 @@ import Metal
 struct SceneryOuterMetal {
     let vertices:MTLBuffer
     let color,water,unknown:MTLTexture
+    let photo:MTLTexture?
+    let photoEvidence:SceneryOuterPhoto.Evidence?
     let count:Int
     let origin:SIMD4<Float>
     let evidence:SceneryOuterRing.Evidence
 
-    init(_ ring:SceneryOuterRing,gpu:MTLDevice)throws {
+    init(_ ring:SceneryOuterRing,photo detail:SceneryOuterPhoto?=nil,gpu:MTLDevice)throws {
         let failure=CloudRenderGraph.Issue.layout
         guard let v=ring.triangles.withUnsafeBytes({ raw in
             gpu.makeBuffer(bytes:raw.baseAddress!,length:raw.count,options:.storageModeShared)
@@ -182,6 +184,8 @@ struct SceneryOuterMetal {
         color=try plane(ring.color,.rgba8Unorm_srgb,4)
         water=try plane(ring.water,.r8Unorm,1)
         unknown=try plane(ring.unknown,.r8Unorm,1)
+        photo=try detail.map {try $0.upload(gpu)}
+        photoEvidence=detail?.evidence
     }
 
     func encode(_ enc:MTLRenderCommandEncoder,_ pipe:MTLRenderPipelineState) {
@@ -192,11 +196,15 @@ struct SceneryOuterMetal {
         enc.setFragmentTexture(color,index:28)
         enc.setFragmentTexture(water,index:29)
         enc.setFragmentTexture(unknown,index:30)
+        if let photo {enc.setFragmentTexture(photo,index:31)}
         enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
     }
 
     /// Appended to the admitted local-ocean HDR library, after shared Pose and optics.
-    static let source="""
+    static func source(photo:Bool)->String {
+        (photo ? "#define TAILFIN_OUTER_HIGH_PHOTO 1\n":"")+shader
+    }
+    private static let shader="""
     struct OuterSceneVertex {
         float4 position [[position]];
         float3 world,coastal;
@@ -223,11 +231,18 @@ struct SceneryOuterMetal {
     fragment half4 sceneryOuterFragment(OuterSceneVertex s [[stage_in]],constant Pose &p [[buffer(0)]],
         constant float4 &footprint [[buffer(20)]],texture2d<float> photo [[texture(28)]],
         texture2d<float> waterMap [[texture(29)]],texture2d<float,access::read> flags [[texture(30)]]
+        #ifdef TAILFIN_OUTER_HIGH_PHOTO
+        ,texture2d<float> detailedPhoto [[texture(31)]]
+        #endif
         TERRAIN_AERIAL_ARGS) {
         if(dot(s.world-p.eye.xyz,p.forward.xyz)>TAILFIN_SCENERY_FAR) discard_fragment();
         constexpr sampler local(coord::normalized,address::clamp_to_edge,filter::linear);
         const float2 uv=(s.world.xz-footprint.xy)*footprint.zw;
         const float3 rgb=photo.sample(local,uv).rgb;
+        #ifdef TAILFIN_OUTER_HIGH_PHOTO
+        constexpr sampler detail(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(16));
+        const float3 detailRGB=detailedPhoto.sample(detail,uv,gradient2d(dfdx(uv),dfdy(uv))).rgb;
+        #endif
         float3 normal=normalize(cross(dfdx(s.world),dfdy(s.world)));
         normal*=normal.y<0.f ? -1.f:1.f;
         const float rayFootprint=max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz)));
@@ -235,8 +250,15 @@ struct SceneryOuterMetal {
         // or dry material, invented sea or invented tile coverage.
         float3 resolved=rgb;
         if (sceneryOuterKnown(uv,flags,s.cellTag)) {
-            const float wet=waterMap.sample(local,uv).r*(1.f-smoothstep(9.f,38.f,s.coastal.x));
-            resolved=rgb*(.38f+.62f*max(0.f,dot(normal,p.sun.xyz)*p.sun.w));
+            const float observedWater=waterMap.sample(local,uv).r;
+            const float wet=observedWater*(1.f-smoothstep(9.f,38.f,s.coastal.x));
+            float3 land=rgb;
+            #ifdef TAILFIN_OUTER_HIGH_PHOTO
+            // Keep the exact older optical inputs wherever any positively
+            // classified water is present, including partially wet banks.
+            if(observedWater==0.f) land=detailRGB;
+            #endif
+            resolved=land*(.38f+.62f*max(0.f,dot(normal,p.sun.xyz)*p.sun.w));
             if (wet>.001f) {
                 const float3 view=normalize(p.eye.xyz-s.world);
                 const float3 im=clamp(rgb*float3(1.07f,1.035f,1.02f),0.f,1.f);
