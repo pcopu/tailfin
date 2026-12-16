@@ -26,7 +26,14 @@ extension LiveAtlasPreflight {
         guard frame.airframe==profile else {throw LocalAtlas.Issue.invalid}
         try Task.checkCancellation()
         let staged=try await input.stagingFork()
-        let terrain=try await staged.initial(SIMD2(frame.lat,frame.lon),checkDetail:true)
+        let location=SIMD2(frame.lat,frame.lon)
+        let terrain:SurfaceStream.Result
+        if staged.acceptsFramingWindow,let target=try PreparedFlyby.subjectPoint(frame,anchor:staged.anchor) {
+            let start=try staged.origin(location)
+            guard let paired=try await staged.framingWindow(around:start,subject:target,detail:staged.detail)
+            else {throw LocalAtlas.Issue.terrain}
+            terrain=paired
+        } else {terrain=try await staged.initial(location,checkDetail:true)}
         try Task.checkCancellation()
         guard terrain.status != .retained else {throw LocalAtlas.Issue.terrain}
         let destination=try prepare(frame,profile:profile,anchor:staged.anchor,mesh:terrain.surface.mesh)

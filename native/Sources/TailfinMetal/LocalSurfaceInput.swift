@@ -22,6 +22,7 @@ struct LocalSurfaceInput:Sendable {
     var hasLocalVectors=false
     var waterCoverageZoom:Int?=nil
     var hasWaterCoverage:Bool {waterCoverageZoom != nil}
+    var acceptsFramingWindow=false // Only authorized files, never display-only remote imagery.
 
     static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false)throws -> Self {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
@@ -71,7 +72,7 @@ struct LocalSurfaceInput:Sendable {
             return resolved.data
         })
         return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache,
-                    hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom)
+                    hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom,acceptsFramingWindow:true)
     }
 
     static func existingCache(_ folder:URL,parent:URL)throws ->LocalTileDiskCache {
@@ -99,11 +100,34 @@ struct LocalSurfaceInput:Sendable {
     func stagingFork()async throws->Self {
         let independent=try await stream.stagingFork()
         return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache,
-                    hasLocalVectors:hasLocalVectors,waterCoverageZoom:waterCoverageZoom)
+                    hasLocalVectors:hasLocalVectors,waterCoverageZoom:waterCoverageZoom,acceptsFramingWindow:acceptsFramingWindow)
     }
 
     func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {
         try await stream.request(at:origin(position),base:base,detail:checkDetail ? detail : nil)
+    }
+
+    /// Nil means the fixed lattice cannot cover all required points. A
+    /// geometrically valid window with missing RGB/DEM fails instead, so a
+    /// live subject view does not silently switch to an unrelated picture.
+    func framingWindow(around start:SIMD2<Double>,subject:SIMD2<Double>,lead:SIMD2<Double>?=nil,
+                       detail:SurfaceStream.Level?)async throws->SurfaceStream.Result? {
+        guard acceptsFramingWindow else {return nil}
+        let centers=await stream.framingCenters(around:start,subject:subject,lead:lead)
+        guard !centers.isEmpty else {return nil}
+        for center in centers {
+            try Task.checkCancellation()
+            do {
+                let stage=try await stream.request(at:center,base:base,detail:detail)
+                try Task.checkCancellation()
+                guard stage.status != .retained,stage.surface.mesh.height(at:start) != nil,
+                      stage.surface.mesh.height(at:subject) != nil,
+                      stage.surface.mesh.height(at:lead ?? start) != nil else {continue}
+                return stage
+            } catch SurfaceStream.Issue.stale {throw SurfaceStream.Issue.stale}
+            catch {try Task.checkCancellation()}
+        }
+        throw SurfaceStream.Issue.uncovered
     }
 
     /// R8 = fraction positively classified as water. Invert into the unused

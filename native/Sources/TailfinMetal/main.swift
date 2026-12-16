@@ -1652,6 +1652,7 @@ if [6,7].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--chec
         let oldRemained:Bool,isolated:Bool,replaced:Bool
         let beforeHeight,afterHeight:Double?
         let destination:PreparedFlyby.Report?
+        let heldWhileMoving,releasedBeyondWindow:Bool?
     }
     do {
         let a=CommandLine.arguments,input=try LocalSurfaceInput.open(URL(fileURLWithPath:a[2],isDirectory:true))
@@ -1669,9 +1670,22 @@ if [6,7].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--chec
         let still=await input.stream.current
         let unchanged=still?.mesh.origin==old.mesh.origin && still?.rgba==old.rgba
         let destinationPoint=try input.origin(SIMD2(frame.lat,frame.lon))
+        var held:Bool?,released:Bool?
+        if a.last=="--framing-check",let staged,let subject=staged.destination.subject {
+            let delta=subject.point-destinationPoint,distance=hypot(delta.x,delta.y)
+            guard distance>0 else {throw LocalAtlas.Issue.terrain}
+            let direction=delta/distance,view=staged.staged
+            let moving=destinationPoint+direction*300
+            let span=Double(staged.terrain.surface.mesh.count-1)*staged.terrain.surface.mesh.spacing
+            let next=try await view.framingWindow(around:moving,subject:subject.point,lead:moving+direction*200,detail:view.detail)
+            held=next?.surface.mesh.height(at:subject.point) != nil && next?.surface.mesh.height(at:moving) != nil
+            let far=try await view.framingWindow(around:destinationPoint,subject:subject.point,
+                lead:destinationPoint-direction*(span+1),detail:view.detail)
+            released=far==nil
+        }
         let report=Report(oldRemained:unchanged,isolated:staged.map {$0.staged.stream !== input.stream} ?? true,
             replaced:staged != nil,beforeHeight:old.mesh.height(at:point),afterHeight:staged?.terrain.surface.mesh.height(at:destinationPoint),
-            destination:staged?.destination.report(frame))
+            destination:staged?.destination.report(frame),heldWhileMoving:held,releasedBeyondWindow:released)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -4113,11 +4127,25 @@ private final class FlightView: MTKView, MTKViewDelegate {
         nextStreamRequest=now+1.5
         let token=resetGeneration,gpu=device,detail=flight.position.y<=6500 ? input.detail : nil
         let request=pairedRolling?.begin(at:point)
+        let view=openingFlyby?.subject?.point
+        let framedSubject=request==nil && input.acceptsFramingWindow && (camera.mode == .survey || camera.mode == .formation) &&
+            view==surveySubject?.point ? view:nil
+        let lead=point+SIMD2(flight.velocity.x,flight.velocity.z)*2
         worldTask=Task { [weak self] in
             defer {self?.worldTask=nil}
             do {
-                let result=try await input.stream.request(at:request?.point ?? point,base:input.base,detail:detail)
+                let framed:SurfaceStream.Result?
+                if let framedSubject {
+                    framed=try await input.framingWindow(around:point,subject:framedSubject,lead:lead,detail:detail)
+                } else {framed=nil}
+                let result:SurfaceStream.Result
+                if let framed {result=framed}
+                else {result=try await input.stream.request(at:request?.point ?? point,base:input.base,detail:detail)}
                 guard let self,let gpu,self.resetGeneration==token,!Task.isCancelled else {return}
+                if framed != nil {
+                    let here=SIMD2(self.flight.position.x,self.flight.position.z)
+                    guard result.surface.mesh.height(at:here) != nil else {return}
+                }
                 if result.status == .retained {
                     self.worldStatus="\nWorld: retained loaded terrain · replacement unavailable"
                     return

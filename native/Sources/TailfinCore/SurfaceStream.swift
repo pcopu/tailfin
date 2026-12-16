@@ -145,6 +145,30 @@ public actor SurfaceStream {
         guard span.isFinite,(4...110_000).contains(span) || window==nil else {throw Issue.invalid}
         return (c-SIMD2(repeating:span),c+SIMD2(repeating:span))
     }
+    /// A local pair has one fixed-size lattice. Keep the normal snapped
+    /// aircraft window if it contains the target; otherwise try a balanced,
+    /// snapped placement that fits both points (and the imminent aircraft).
+    /// The planner never reads a tile or expands the configured window.
+    public func framingCenters(around start:SIMD2<Double>,subject:SIMD2<Double>,lead:SIMD2<Double>?=nil)->[SIMD2<Double>] {
+        let points=[start,subject,lead ?? start]
+        guard points.allSatisfy({$0.x.isFinite && $0.y.isFinite}) else {return []}
+        let radius=Double(count/2)*spacing,step=Double(count/4)*spacing
+        var lo=SIMD2<Double>(),hi=SIMD2<Double>(),mid=SIMD2<Double>()
+        for i in 0..<2 {
+            let lower=points.map {$0[i]}.min()!,upper=points.map {$0[i]}.max()!
+            lo[i]=ceil((upper-radius)/step);hi[i]=floor((lower+radius)/step)
+            guard lo[i].isFinite,hi[i].isFinite,lo[i]<=hi[i] else {return []}
+            let preferred=((lower*0.5+upper*0.5)/step).rounded()
+            mid[i]=min(hi[i],max(lo[i],preferred))
+        }
+        let nominal=SIMD2((start.x/step).rounded(),(start.y/step).rounded())
+        let centered=mid*step
+        guard centered.x.isFinite,centered.y.isFinite else {return []}
+        let inside=(lo.x...hi.x).contains(nominal.x) && (lo.y...hi.y).contains(nominal.y)
+        guard inside else {return [centered]}
+        let natural=nominal*step
+        return natural==centered ? [natural]:[natural,centered]
+    }
     private func keys(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level)throws -> [Key] {
         let dem=try TerrainStream.addresses(anchor:anchor,zoom:level.dem,min:origin,max:end,limit:capacity/2)
         let rgb=try TerrainStream.addresses(anchor:anchor,zoom:level.color,min:origin,max:end,limit:capacity/2)

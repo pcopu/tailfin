@@ -190,3 +190,23 @@ the pinned original TypeScript. It checks the original compositor's page
 placements and runs the same two same-zoom arrivals through the native
 reader and rolling coordinator over synthetic localhost transport. It
 does not compare rendered GPU pixels.
+
+## Offline Atlas and Flyby coverage
+
+The original browser can direct its detail ring at the filmed subject
+instead of the aircraft. A saved survey or formation Flyby can likewise
+stage offline from an existing paired tile pack when the launch and subject
+fit one native lattice. The usual aircraft-centered grid wins when it
+covers both; otherwise try a balanced placement on the same snap lattice.
+No extra geometry, lower resolution requirement, imagery provider, export
+permission, or remote request is added. A missing DEM or image, cancelled
+handoff, or subject too far for one grid leaves the current flight unchanged.
+
+When rolling after an accepted local Flyby, continue to include the target
+while the lattice can also cover the aircraft and its two-second lookahead.
+Once that is geometrically impossible, prioritize forward flight instead of
+locking the aircraft to an old camera target. This is a bounded local
+equivalent, not the browser's full multi-tier survey footprint. The existing
+`node native/scripts/atlas-handoff.mjs` gate verifies covered wide and
+date-line views, the motion/release decision, and failure retention without
+an imagery provider or Metal rendering.

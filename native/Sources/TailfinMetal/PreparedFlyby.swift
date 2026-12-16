@@ -42,15 +42,22 @@ struct PreparedFlyby:Sendable {
                                                   sun:sun,camera:cameraInput,target:target))
     }
 
+    static func subjectPoint(_ frame:FlightPlaceCode.Frame,anchor:GeoAnchor)throws->SIMD2<Double>? {
+        guard let target=frame.view?.target else {return nil}
+        let local=GeoAnchor(latitude:frame.lat,longitude:frame.lon)
+        guard let coordinate=local?.coordinates(at:SIMD2(target.x,target.z)),
+              let world=anchor.world(latitude:coordinate.x,longitude:coordinate.y)
+        else {throw TerrainStream.Issue.coverage}
+        return world
+    }
+
     static func make(_ f:FlightPlaceCode.Frame,anchor:GeoAnchor,mesh:GroundMesh)throws -> Self {
         guard let start=anchor.world(latitude:f.lat,longitude:f.lon),let ground=mesh.height(at:start),
               let weather=Weather(rawValue:f.weather),let camera=FlightCameraMode(rawValue:f.shotId)
         else {throw TerrainStream.Issue.coverage}
         var subject:SurveyCamera.Subject?
         if let target=f.view?.target {
-            let local=GeoAnchor(latitude:f.lat,longitude:f.lon)
-            guard let coordinate=local?.coordinates(at:SIMD2(target.x,target.z)),
-                  let world=anchor.world(latitude:coordinate.x,longitude:coordinate.y),
+            guard let world=try subjectPoint(f,anchor:anchor),
                   let elevation=target.elevation ?? mesh.height(at:world)
             else {throw TerrainStream.Issue.coverage}
             subject=SurveyCamera.Subject(point:world,elevation:elevation,fov:target.fov)
