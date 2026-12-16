@@ -11,6 +11,17 @@ const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
 const original=read('src/aircraft/inspection.ts');
 const input=read('src/ui/hangar/AircraftPreview.tsx');
+const metal=readFileSync('native/Sources/TailfinMetal/HangarPreviewMetal.swift','utf8');
+const picker=readFileSync('native/Sources/TailfinMetal/LocalHangarPicker.swift','utf8');
+assert.match(metal,/AirframePaintMetal\.draws\(gpu:gpu,model:board\.aircraft/);
+assert.match(metal,/render\(plan\.opaque,solid,writeDepth\)[\s\S]*render\(plan\.transparent\(camera:camera\),alpha,readDepth\)/);
+assert.match(metal,/sourceRGBBlendFactor = \.sourceAlpha/);
+assert.match(metal,/if\(flags\.y>=0\.f && material\.a<flags\.y\) discard_fragment/);
+assert.match(metal,/m\.sampler/);
+assert.match(metal,/isPaused=true; enableSetNeedsDisplay=true/);
+assert.match(picker,/source\.switching\(to:plane\.profile,id:selected\.id,optics:true\)/);
+assert.match(picker,/Metal could not finish this local preview\. Your selection has not changed/);
+
 const bare=src=>stripTypeScriptTypes(src,{mode:'strip'}).replace(/^import [^;]+;$/gm,'').replace(/^export /gm,'');
 const wheel=input.match(/preview.current\?\.zoom\((Math.exp\([^;]+)\);/)[1];
 const wheelZoom=new Function('e','return '+wheel);
@@ -159,6 +170,7 @@ for f in fixtures {
   light.shadowNormalBias,light.shadowSize,light.shadowRadius],
   "colors":[light.gradient,light.skyColors,light.glowColors,[light.glowCenter.x,light.glowCenter.y,light.glowRadius]]])
 }
+precondition(HangarDrawPlan.acceptsAirframeBufferLayout)
 var assets=[Any]()
 for (i,path) in CommandLine.arguments.dropFirst(2).enumerated() {
  let mesh=try AirframeMesh.read(file:URL(fileURLWithPath:path),optics:true)
@@ -167,7 +179,46 @@ for (i,path) in CommandLine.arguments.dropFirst(2).enumerated() {
  let stock=mesh.vertices.count
  let visible=body.surfaces.reduce(0) {$0+mesh.surfaces[$1].count}
  let blades=body.opaquePropBlades.reduce(0) {$0+mesh.surfaces[$1].count}
- assets.append([stock,visible,blades,vec(body.bounds.center),vec(body.bounds.size)])
+ let plan=try HangarDrawPlan(model:mesh,profile:i==0 ? .light:.heavy)
+ precondition((try? HangarDrawPlan(model:mesh,profile:i==0 ? .heavy:.light))==nil)
+ let viewport=HangarInspection.Viewport(width:680,height:410)!
+ var inspection=HangarInspection()
+ let span=i==0 ? 11.68 : 64.75
+ var counts=[String:Int](), textured=0
+ for preset in HangarInspection.Preset.allCases {
+    inspection.pose(preset)
+    let camera=inspection.camera(bounds:body.bounds,span:span,viewport:viewport)!
+    let sorted=plan.transparent(camera:camera), forward=camera.target-camera.position
+    func depth(_ d:HangarDrawPlan.Draw)->Double {
+       let xyz=d.center*forward
+       return xyz.x+xyz.y+xyz.z
+    }
+    precondition(zip(sorted,sorted.dropFirst()).allSatisfy{depth($0)>=depth($1)})
+    let combined=plan.opaque+sorted
+    precondition(combined.count==body.surfaces.count && Set(combined.map{$0.surface})==Set(body.surfaces))
+    precondition(combined.allSatisfy{ d in
+        let source=mesh.surfaces[d.surface]
+        return d.start==source.start && d.count==source.count && d.opacity>0 && d.opacity<=1
+    })
+    precondition(plan.opaque.allSatisfy{ !$0.blends } && sorted.allSatisfy{ $0.blends })
+    precondition(plan.opaque.filter{body.opaquePropBlades.contains($0.surface)}.count==body.opaquePropBlades.count)
+    if preset == .overview {
+       for d in combined {
+          counts[d.material.rawValue,default:0]+=d.count
+          textured += d.usesLocalTexture ? d.count : 0
+       }
+    }
+ }
+ if i==1 {
+    let finish=AircraftFinish.factory(.heavy)
+    let dynamic=try AirframeMesh.read(file:URL(fileURLWithPath:path),finish:finish,optics:true,paintAirliner:true)
+    let painted=try HangarDrawPlan(model:dynamic,profile:.heavy)
+    let slots=dynamic.airlinerMaps
+    precondition(slots.values.filter{$0=="Skin"}.count==1 && slots.values.filter{$0=="Wing"}.count==9 && slots.values.filter{$0=="Fin"}.count==2)
+    precondition(painted.exterior.surfaces==body.surfaces && painted.exterior.bounds.center==body.bounds.center && painted.exterior.bounds.size==body.bounds.size)
+    precondition(Set(painted.opaque.filter{$0.usesLocalTexture && slots[$0.surface] != nil}.map{$0.surface})==Set(slots.keys))
+ }
+ assets.append([stock,visible,blades,vec(body.bounds.center),vec(body.bounds.size),counts,textured])
 }
 FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:[rows,assets]))
 `);
@@ -204,7 +255,8 @@ FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:[rows,
  function assetReference(path,light) {
    const b=readFileSync(path),len=b.readUInt32LE(12),doc=JSON.parse(b.subarray(20,20+len));
    const bin=28+len, top=doc.scenes[doc.scene??0].nodes;
-   let total=0,visible=0,blades=0;
+   let total=0,visible=0,blades=0,textured=0;
+   const materials={};
    const lo=[Infinity,Infinity,Infinity],hi=lo.map(v=>-v);
    const all=doc.nodes.findIndex(n=>n.name==='Airframe');
    function add(a,b) {return a.map((x,i)=>x+b[i])}
@@ -222,8 +274,14 @@ FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:[rows,
       const pos=doc.accessors[p.attributes.POSITION],n=doc.accessors[p.indices]?.count??pos.count;
       total+=n;
       if(!light&&!body&&id!==all)continue;
-      const name=doc.materials[p.material]?.name;
-      if(!light||name!=='Mat_PropBlur')visible+=n;
+      const material=doc.materials[p.material]??{},name=material.name;
+      if(!light||name!=='Mat_PropBlur') {
+        visible+=n;
+        const mode=material.alphaMode??'OPAQUE';
+        const style=mode==='MASK'?'cutout':mode==='BLEND'?['GitHub_livery','X_livery'].includes(name)?'decal':'glass':'opaque';
+        materials[style]=(materials[style]??0)+n;
+        if(material.pbrMetallicRoughness?.baseColorTexture)textured+=n;
+      }
       if(light&&name==='Mat_PropBlade')blades+=n;
       assert.equal(pos.componentType,5126);
       const view=doc.bufferViews[pos.bufferView],start=bin+(view.byteOffset??0)+(pos.byteOffset??0);
@@ -240,12 +298,13 @@ FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:[rows,
     for(const child of node.children??[])visit(child,parents,body||id===all);
    }
    for(const id of top)visit(id,[],false);
-   return [total,visible,blades,lo.map((x,i)=>(x+hi[i])/2),lo.map((x,i)=>hi[i]-x)];
+   return [total,visible,blades,lo.map((x,i)=>(x+hi[i])/2),lo.map((x,i)=>hi[i]-x),materials,textured];
  }
  for(const [i,path] of paths.entries()){
    const expected=assetReference(path,i===0);
    assert.deepEqual(assets[i].slice(0,3),expected.slice(0,3));
    for(const j of [3,4])expected[j].forEach((x,k)=>assert.ok(Math.abs(assets[i][j][k]-x)<5e-5,'original mesh bounds differ'));
+   assert.deepEqual(assets[i].slice(5),expected.slice(5));
  }
- console.log(`${count} original preview pose/zoom/key/wheel actions matched, eight viewport/stage combinations and Metal near/far projection checked; ${paths.length} actual local aircraft verified by vertex bounds and surface membership.`);
+ console.log(`${count} original preview pose/zoom/key/wheel actions matched, eight viewport/stage combinations and Metal near/far projection checked; ${paths.length} actual local aircraft verified by vertex bounds, surface/material membership, embedded paint, alpha and depth order.`);
 }finally{rmSync(root,{recursive:true,force:true})}

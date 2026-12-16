@@ -3482,7 +3482,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
             } else {nativeDraft=nil}
         } else {nativeDraft=nil}
-        guard let choice=LocalHangarPicker.select(cards,profile:profile,locale:locale,live:true,liveDraft:nativeDraft) else {return}
+        guard let choice=LocalHangarPicker.select(cards,profile:profile,locale:locale,source:hangar,live:true,liveDraft:nativeDraft) else {return}
         if choice.aircraft != profile {
             try beginAircraftSwitch(hangar:hangar,choice:choice)
             return
@@ -5007,7 +5007,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let locale=FlightLanguage.choose(language,preferred:Locale.preferredLanguages)
                 let inventory=try hangar.inventory(saved)
                 guard inventory.contains(where:{!$0.choices.isEmpty}) else {throw LocalHangar.Issue.unavailable}
-                guard let pick=LocalHangarPicker.select(inventory,profile:profile,locale:locale)
+                guard let pick=LocalHangarPicker.select(inventory,profile:profile,locale:locale,source:hangar)
                 else {NSApp.terminate(nil);return}
                 let local=try fleetLaunch
                     ? hangar.switching(to:pick.aircraft,id:pick.id,optics:materialOptics)

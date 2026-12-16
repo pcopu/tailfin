@@ -34,7 +34,7 @@ never open a network link or read the clipboard.
 These are *not* AppKit clicks, an Apple-SDK typecheck, or a Metal flight.
 The native controls use panels instead of browser overlays. Search and importing use local data, not a live geocoder. The
 Hangar needs prepared aircraft and paint choices. Local diagnostic messages
-are not all translated. Browser-style 3D preview, live camera response,
+are not all translated. The local 3D inspector uses a separate native view. Live camera response,
 layout at small sizes and localized keyboard handling need separate review.
 
 ## Storage and navigation
@@ -80,35 +80,40 @@ and VoiceOver on Mac. The browser's tiled collage choice/swap layout is
 still adapted to native slot popups. This gallery uses saved coordinates,
 not a browser place-name label. Taking a photo from the native gallery
 closes the panel to queue a live frame; open it again to see the result.
-The separate Hangar interactive 3D model preview and online geocoder remain
-outstanding.
+Online geocoding and browser-style share/paint previews remain outstanding.
 
 
-## Hangar 3D inspection seam
+## Hangar 3D inspection
 
-`HangarInspection` now carries the actual geometry framing contract instead
-of inventing a preview: Overview, Profile, Above, Tail, free drag, plus and
-minus, Home, wheel modifiers/limits, editable session zoom and responsive
-drawing size. Drag deselects the preset button without changing its target
-(e.g. orbiting still centers the tail). It supplies the original 22° camera,
-Metal clip rows, and the original gradient, lights and shadow settings to a
-future independent preview viewport. Nothing in this state alters the
-flight camera or paint. The geometry slice admits only a complete actual
-local airframe: Cirrus hides its prop blur and flags its solid blades, and
-A350 uses the exterior tree rather than the FlightDeck. There is no silhouette
-substitute. Admission leaves geometry, texture IDs and paint untouched.
+Choose a prepared aircraft and paint, then **Inspect in 3D**. The view loads
+the exact selection through existing local switch admission, validates the
+original source exterior and reuses the embedded texture and selected
+native A350 finish uploads. It never substitutes the development model or
+changes flight, preference or stored paint on open or close. A missing
+geometry, texture or Metal initialization failure is reported inside the
+picker, and boarding remains a separate action. No provider or asset
+download is involved.
 
-`node native/scripts/hangar-inspection.mjs` compares the authored Swift
-state to the pinned browser camera and UI handlers. Optionally pass the
-two existing local decoded GLBs (Cirrus then Airbus) to compare indexed
-triangles, original source-tree bounds, hidden prop and airframe membership.
-No asset is bundled or exported.
+The independent Metal view draws the admitted triangles with depth,
+embedded or local base paint, cutoff, and a sorted glass/decal pass. It
+uses the original 22° framing, transforms and local studio light directions,
+with simplified shading and a plain backdrop. It is not the original
+studio shadow-map/BRDF, a cockpit gallery, or a live editor for an unprepared
+draft. Overview, Profile, Above, Tail, drag, wheel, zoom keys and Home are
+local to that view. The Cirrus preview hides prop blur and keeps solid
+blades; the A350 shows its exterior group and excludes FlightDeck.
 
-This is not yet a visible 3D preview. The open GPU step is an independent
-AppKit/Metal view using the validated local Hangar model, `sourceToStudio`,
-and `Camera.clipRows`. Give it a separate on-demand draw target, depth and
-light-stage shadow pass, and temporary paint bindings for the chosen finish;
-retain the active flight buffers and saved paint on cancel. Explicitly verify
-original prop/deck visibility and a stock and changed finish from each
-preset on Apple hardware. Geometry framing and controls alone do not prove
-equivalent paint, cover/cockpit photographs, or a matching 3D image.
+`node native/scripts/hangar-inspection.mjs [CIRRUS_GLB A350_GLB]` checks
+pinned camera actions, depth projection and the vertex layout. With the
+two supplied original local models it independently compares bounds,
+exterior/cockpit membership, embedded base textures, alpha modes,
+far-to-near draw order across the four presets, and all twelve A350
+native paint slots. No Mac or Apple Shader Compiler is used by this probe.
+
+On an authorized Mac, open both stock aircraft and one separately admitted
+paint in each preset; verify actual silhouettes, selected finish, depth,
+glass and decals. Teardown should restore the nested picker focus and
+leave the active flight, current camera, selection and preferences unchanged.
+Check hardware drag/scroll/keyboard and the error message on unavailable
+materials. The native view and MSL compile/render are not verified by a
+portable build or Swift's Apple syntax parser.

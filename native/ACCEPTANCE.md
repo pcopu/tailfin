@@ -203,3 +203,11 @@ Use Flight Menu to choose Cockpit, then exercise the following sequence:
    stale geometry, flight context or imagery. Capture paired observations
    and native frame times; the one-shot exterior HDR photo gate cannot
    certify this interactive cockpit sequence.
+
+
+For the standalone Hangar inspector, compare both admitted stock models
+and available prepared finishes before flight and from the in-flight
+Hangar. Check all four presets, focus and cancel, opacity, transparent
+depth order, source shape, paint consistency and no writes to preferences.
+The simplified studio material is not a claim of pixel parity with the
+browser's full shadowed preview. See [the preview audit](FLIGHT-UI-AUDIT.md).

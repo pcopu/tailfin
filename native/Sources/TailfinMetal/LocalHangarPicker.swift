@@ -7,13 +7,14 @@ import TailfinCore
     private let planes:[LocalHangar.Aircraft],locale:String
     private let plane=NSPopUpButton(frame:.zero,pullsDown:false),paint=NSPopUpButton(frame:.zero,pullsDown:false)
     private let detail=NSTextField(wrappingLabelWithString:""),mark=NSTextField(wrappingLabelWithString:"")
-    private let fly:NSButton
+    private let fly:NSButton,source:LocalHangar
+    private let inspect=NSButton(title:"Inspect in 3D…",target:nil,action:nil)
     private let active:FlightAirframe?
     private var pendingPaint:[String:String]=[:]
     private let fmt=NumberFormatter()
-    init(planes:[LocalHangar.Aircraft],profile:FlightAirframe?,button:NSButton,locale:String,live:Bool) {
+    init(planes:[LocalHangar.Aircraft],profile:FlightAirframe?,button:NSButton,locale:String,live:Bool,source:LocalHangar) {
         active=live ? profile:nil
-        self.planes=planes;self.fly=button;self.locale=locale
+        self.planes=planes;self.fly=button;self.locale=locale;self.source=source
         fmt.locale=Locale(identifier:locale);fmt.maximumFractionDigits=2
         super.init()
         plane.setAccessibilityLabel(t("tabs.hangar"))
@@ -29,6 +30,7 @@ import TailfinCore
         if let i=requested ?? planes.firstIndex(where:{!$0.choices.isEmpty}) {plane.selectItem(at:i)}
         plane.target=self;plane.action=#selector(changeAircraft)
         paint.target=self;paint.action=#selector(changePaint)
+        inspect.target=self;inspect.action=#selector(inspectAircraft)
         detail.maximumNumberOfLines=3;mark.maximumNumberOfLines=5
         changeAircraft()
     }
@@ -56,7 +58,7 @@ import TailfinCore
         changePaint()
     }
     @objc private func changePaint(){
-        fly.isEnabled=choice != nil
+        fly.isEnabled=choice != nil;inspect.isEnabled=choice != nil
         guard let current else {detail.stringValue="";mark.stringValue="";return}
         let span=fmt.string(from:NSNumber(value:current.wingspan)) ?? String(current.wingspan)
         let family=t(current.profile == .heavy ? "hangar.widebody":"hangar.piston")
@@ -77,6 +79,33 @@ import TailfinCore
             mark.stringValue=(marks.isEmpty ? t("studio.hide") : marks)+unbound
         }
     }
+    @objc private func inspectAircraft(){
+        guard let plane=current,let selected=choice else {return}
+        let box=NSAlert()
+        box.messageText=plane.name
+        box.addButton(withTitle:t("album.cancel")).keyEquivalent="\u{1b}"
+        do {
+            // Same strict local admission as a switch, but never board or save
+            // anything. A missing/mismatched selection cannot show a proxy.
+            let board=try source.switching(to:plane.profile,id:selected.id,optics:true)
+            let preview=try HangarPreviewMetal.make(board,span:plane.wingspan)
+            let hint=NSTextField(wrappingLabelWithString:"Drag or use the arrow keys to orbit. Scroll or press + / − to zoom. Home resets the view.")
+            preview.onFailure={hint.stringValue="Metal could not finish this local preview. Your selection has not changed."}
+            let stack=NSStackView(views:[preview,preview.controls(),hint])
+            stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=7
+            preview.widthAnchor.constraint(equalToConstant:680).isActive=true
+            preview.heightAnchor.constraint(equalToConstant:410).isActive=true
+            hint.widthAnchor.constraint(equalTo:preview.widthAnchor).isActive=true
+            stack.frame.size=stack.fittingSize
+            box.informativeText=selected.label
+            box.accessoryView=stack
+            box.window.initialFirstResponder=preview
+            _=box.runModal()
+        } catch {
+            box.informativeText="The selected aircraft and paint could not be previewed locally. Your selection has not changed."
+            _=box.runModal()
+        }
+    }
     @objc private func editPaint(){
         guard let current else {return}
         let start=choice?.finish ?? current.savedFinish
@@ -85,7 +114,7 @@ import TailfinCore
         paint.selectItem(at:i)
         changePaint()
     }
-    static func select(_ planes:[LocalHangar.Aircraft],profile:FlightAirframe?,locale:String,live:Bool=false,liveDraft:(()->Void)?=nil)->LocalHangar.Choice? {
+    static func select(_ planes:[LocalHangar.Aircraft],profile:FlightAirframe?,locale:String,source:LocalHangar,live:Bool=false,liveDraft:(()->Void)?=nil)->LocalHangar.Choice? {
         guard planes.contains(where:{!$0.choices.isEmpty}) else {return nil}
         let box=NSAlert()
         box.messageText=FlightLanguage.text("tabs.hangar",locale:locale)
@@ -94,9 +123,9 @@ import TailfinCore
         let go=box.addButton(withTitle:FlightLanguage.text("hangar.switch",locale:locale))
         box.addButton(withTitle:FlightLanguage.text("studio.cancel",locale:locale)).keyEquivalent="\u{1b}"
         if liveDraft != nil {box.addButton(withTitle:profile == .light ? "Paint Current Cirrus…":"Paint Current A350…")}
-        let picker=LocalHangarPicker(planes:planes,profile:profile,button:go,locale:locale,live:live)
+        let picker=LocalHangarPicker(planes:planes,profile:profile,button:go,locale:locale,live:live,source:source)
         let panel=NSStackView(views:[picker.plane,picker.detail,
-            NSTextField(labelWithString:FlightLanguage.text("studio.paint",locale:locale)),picker.paint,picker.mark,
+            NSTextField(labelWithString:FlightLanguage.text("studio.paint",locale:locale)),picker.paint,picker.mark,picker.inspect,
             NSButton(title:FlightLanguage.text("studio.edit",locale:locale),target:picker,action:#selector(editPaint))])
         panel.orientation = .vertical;panel.alignment = .leading;panel.spacing=9
         for field:NSView in [picker.plane,picker.detail,picker.paint,picker.mark] {
