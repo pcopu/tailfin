@@ -36,6 +36,21 @@ if CommandLine.arguments.dropFirst().first=="--capture-framed-motion" {
 }
 #endif
 
+if CommandLine.arguments.dropFirst().first=="--check-scenery-once" {
+    do {
+        let input=try await SceneryCapture.prepare(Array(CommandLine.arguments.dropFirst(2)))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(input.report))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
+#if !os(macOS)
+if CommandLine.arguments.dropFirst().first=="--capture-scenery-once" {
+    FileHandle.standardError.write(Data("Fixed scenery capture requires a physical Apple Metal GPU. No images written.\n".utf8))
+    exit(1)
+}
+#endif
+
 if CommandLine.arguments.dropFirst().first=="--check-framed-capture" {
     do {
         let input=try await FramedCapture.prepare(Array(CommandLine.arguments.dropFirst(2)))
@@ -1949,11 +1964,12 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil)->String {
         let aerial=sourceTerrainAerial ? TerrainAerialMetal.enabled : TerrainAerialMetal.disabled
         let waterSun=sourceOceanTerrainSun ? PairedWaterSunMetal.source : PairedWaterSunMetal.disabled
         let photo=pairedPhotoRaster ? PairedPhotoRaster.shader:PairedPhotoRaster.disabled
-        let prefix="#include <metal_stdlib>\nusing namespace metal;\n"+aerial+"\n"+waterSun+"\n"+photo+"\n"
+        let bound=sceneryFar.map {"#define TAILFIN_SCENERY_FAR "+String($0)+"f\n"} ?? ""
+        let prefix="#include <metal_stdlib>\nusing namespace metal;\n"+aerial+"\n"+waterSun+"\n"+photo+"\n"+bound
         return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+(aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled)+"\n"+AirbusCabinCoatMetal.source+"\n"+(airbusExterior ? "#define TAILFIN_AIRBUS_EXTERIOR 1\n"+AirbusExteriorMetal.source+"\n":"")+(airbusSelfShadow ? AirbusSelfShadowMetal.source+"\n":"")+renderBody
     }
     private static let renderBody = """
@@ -2659,6 +2675,11 @@ private enum Scene {
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
                                 texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY CAPTURE_WATER_REFLECTIONS TERRAIN_AERIAL_ARGS PAIRED_WATER_SUN_ARGS PAIRED_PHOTO_ARGS) {
+        #ifdef TAILFIN_SCENERY_FAR
+        // The existing 0.08 m reversed-Z near depth remains compatible with
+        // cloud depth reconstruction. Only physical ground uses the far clip.
+        if(dot(s.world-p.eye.xyz,p.forward.xyz)>TAILFIN_SCENERY_FAR) discard_fragment();
+        #endif
         #if defined(TAILFIN_TERRAIN_CLIPMAP) && !defined(TAILFIN_OUTER_SKIRT)
         if(outsideClipmapData(s.world.xz,p)) discard_fragment();
         #endif
@@ -3073,6 +3094,24 @@ private final class FlightView: MTKView, MTKViewDelegate {
     // nil for interactive flight. Only completed HDR frames count toward
     // temporal history; the shutter frame itself is proved by FlightPhotoMetal.
     private var framedWarmup:Int?
+    private let scenery:SceneryCapture?
+    private var sceneryCompletedWarmups=0
+
+    fileprivate func beginScenery()throws {
+        if let hdrInitFailure {throw FramedCapture.Issue("Scenery HDR pipeline creation failed: "+hdrInitFailure)}
+        guard let scenery,hdrPolicy.enabled,surface != nil,openingFlyby != nil,album==nil,
+              animatedAircraft==nil,visiblePaintModel==nil else {throw CloudRenderGraph.Issue.layout}
+        flightPaused=true
+        framedWarmup=SceneryCapture.warmups
+        framedWaterCoverage=true;framedCloudPhase=scenery.cloudPhase
+        framedDrawable=FramedCapture.Drawable()
+        framebufferOnly=false
+        autoResizeDrawable=false
+        drawableSize=CGSize(width:CGFloat(SceneryCapture.width),height:CGFloat(SceneryCapture.height))
+        DispatchQueue.main.asyncAfter(deadline:.now()+150) { [weak self] in
+            if let self,self.framedWarmup != nil {self.abortCapture("Scenery capture timed out while "+self.framedProgress+".")}
+        }
+    }
     private var framedMotion:FramedMotion?
     private var motionFrames:[FramedMotion.Tick]=[]
     private var motionWarmupSamples:[Int]=[]
@@ -3173,7 +3212,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil) throws {
+        guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
+              !materialOptics && !controlRig && aircraft==nil && album==nil && worldInitial != nil &&
+              worldInput==nil && terrainStream==nil && terrainCascade==nil && !clipmap &&
+              !terrainBiome && !waterReflections && startingAncillary==nil &&
+              outputTransform == .originalBrowser && sourceBloom) else {throw CloudRenderGraph.Issue.layout}
+        self.scenery=scenery
         guard pairedPhotoRaster == nil || (experimentalHDR && worldInitial != nil && !distantOcean && !waterReflections &&
                harborScene==nil && !cityReflections && startingAncillary==nil && terrainStream==nil && worldInput==nil &&
                terrainCascade==nil && rollingCascade==nil && !clipmap && !terrainBiome && baseAtlas==nil && startingAtlas==nil)
@@ -3272,7 +3317,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let scene=try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil),options:nil)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]}),options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
                 ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows,photoFacades:photoFacades):nil
             return (scene,buildings)
@@ -4437,7 +4482,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
            frames[index].warmup.indices.contains(showcaseWarmupIndex) {warmup=frames[index].warmup[showcaseWarmupIndex]}
         else {warmup=nil}
         let captureIndex=warmup == nil ? plannedFrame:nil
-        if framedMotion == nil {shiftRollingOrigin()}
+        if framedMotion == nil,scenery==nil {shiftRollingOrigin()}
         if invalidateLayerHistory {hdr?.resetHistory();invalidateLayerHistory=false}
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
@@ -4507,7 +4552,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             inCloud=visible.clouds ? cloudVolume.density(at:flight.position+SIMD3(cloudOrigin.x,0,cloudOrigin.y),elapsed:elapsed,weather:weather) : 0
         }
         let point=SIMD2(flight.position.x,flight.position.z)
-        if framedMotion == nil {
+        if framedMotion == nil,scenery==nil {
             prepareRollingTerrain(around:point,now:now)
             prepareWorldSurface(around:point,now:now)
         }
@@ -4552,7 +4597,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let fov: Float
         var terrainLens:(SIMD2<Double>,Double)?
         let aspect=Float(drawableSize.width/max(1,drawableSize.height))
-        if cockpit {
+        if let scenery {
+            let pose=scenery.shot.camera
+            func f(_ a:[Double])->SIMD3<Float> {SIMD3(Float(a[0]),Float(a[1]),Float(a[2]))}
+            eye=f(pose.eye);forward=f(pose.forward);right=f(pose.right);up=f(pose.up);fov=Float(pose.verticalFOVDeg)
+        } else if cockpit {
             let d=flight.instruments
             let pose=cockpitCamera.step(dt:dt,elapsed:elapsed,turbulence:weather.turbulenceScale,
                 inCloud:inCloud,load:d.load,throttle:d.throttle,position:flight.position,yaw:flight.yaw,
@@ -5057,7 +5106,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setVertexBytes(&flags,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
                 encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:directedAncillary?.count ?? surface.snapshot.buildings.count)
             }
-            if visible.aircraft,(!cockpit || materialOptics), let aircraftBuffer, let aircraftPipeline=modelPipeline {
+            if scenery==nil,visible.aircraft,(!cockpit || materialOptics), let aircraftBuffer, let aircraftPipeline=modelPipeline {
                 encoder.setRenderPipelineState(aircraftPipeline)
                 if let airbusSelfShadow {
                     encoder.setFragmentBytes(&aircraftShadow,length:MemoryLayout<AirbusSelfShadowMetal.Inputs>.stride,index:3)
@@ -5287,6 +5336,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     displayLocalCloud=phase.settledCameraDensity(windMetresPerSecond:SIMD2(style.windX,style.windZ),sample:sample)
                     if framedMotion != nil {motionDisplayDensity=displayLocalCloud}
                 }
+            } else if scenery != nil,weather == .skyClear,style.densityMultiplier==0,style.cirrusStrength==0 {
+                displayLocalCloud=0
             } else {displayLocalCloud=nil}
             do {
                 let harborView:HarborReflectionMetal.View?
@@ -5304,7 +5355,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:weatherHero,quality:quality,flash:transient,
                                      waterReflection:(waterReflections || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,
-                                     displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil,renderScene:{ target,palette,cloudSurface in
+                                     displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil,renderScene:{ target,palette,cloudSurface in
                     if let locked=framedDrawable {
                         guard let color=target.colorAttachments[0].texture,let depth=target.depthAttachment.texture,
                               locked.matches(width:color.width,height:color.height),
@@ -5323,7 +5374,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let sizes=work.bloomMipSizes {
                     bloomMipSizes=sizes.map {[$0.x,$0.y]}
                 }
-                if framedMotion != nil {
+                if framedMotion != nil || scenery?.cloudPhase != nil {
                     guard let v=work.cloudTemporal,v.rawSize==[1280,832],v.resolveSize==[2000,1300],
                           v.windOffsetMetres==[Float(weatherTravel.x),Float(weatherTravel.y)],
                           v.sample==(motionStep.map{9+$0.index} ?? (9-(framedWarmup ?? 0))) else {
@@ -5332,6 +5383,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     motionTemporal = .init(sample:v.sample,subpixel:v.subpixel,historyValid:v.historyValid,
                         motionFactor:v.motionFactor,windStepMetres:v.windStepMetres,windOffsetMetres:v.windOffsetMetres,
                         localInCloud:v.localInCloud,rawSize:v.rawSize,resolveSize:v.resolveSize)
+                }
+                if let scenery,work.renderedClouds != (scenery.cloudPhase != nil) {
+                    throw FramedCapture.Issue("Scenery cloud graph disagreed with the pinned Clear or Golden preset.")
                 }
                 let temporalSnapshot=motionTemporal
                 renderedClouds=work.renderedClouds
@@ -5345,7 +5399,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         if let remaining=self.framedWarmup {
                             guard ok else {self.abortCapture("Frozen HDR command buffer failed: "+failure)}
                             if remaining>0 {
-                                if let temporalSnapshot {self.motionWarmupSamples.append(temporalSnapshot.sample)}
+                                if self.framedMotion != nil,let temporalSnapshot {self.motionWarmupSamples.append(temporalSnapshot.sample)}
+                                if self.scenery != nil {self.sceneryCompletedWarmups+=1}
                                 self.framedWarmup=remaining-1
                                 self.framedProgress="warming frame \(9-remaining) of 8"
                             }
@@ -5382,7 +5437,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var motionTick:FramedMotion.Tick?
         if framedWarmup==0 {
             let travelAdjustment=SIMD2(style.windX,style.windZ)*(motionStep?.time ?? 0)
-            guard encodedDraws>0,encodedSurface != nil,blend==nil,animated != nil,
+            let subjectAdmitted=scenery == nil ? (encodedDraws>0 && animated != nil):(encodedDraws==0 && animated==nil)
+            guard subjectAdmitted,encodedSurface != nil,blend==nil,
                   encodedOceanSegments==framedHorizonSegments,
                   (outputTransform != .originalBrowser || outputTransfer != nil),
                   (framedDrawable == nil || rasterProof != nil),
@@ -5429,6 +5485,41 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         }
                     }
                 }
+            } else if let scenery {
+                guard !useLegacy,dt==0,elapsed==0,sceneryCompletedWarmups==SceneryCapture.warmups,!cockpit,
+                      weather==scenery.start.weather,flybySun==scenery.start.sun,localOcean,layers.ocean,uniform.surface.w>0,
+                      let raster=rasterProof,let surface=encodedSurface,let transfer=outputTransfer,
+                      let bloom=bloomMipSizes,bloom.count==5,
+                      let pose=framedDrawable,pose.matches(width:raster.sceneWidth,height:raster.sceneHeight) else {
+                    abortCapture("The same-drawable scenery scene, history, water or output proof was incomplete.")
+                }
+                framedProgress="saving the completed scenery PNG"
+                photographInFlight=true
+                let pair=FlightCapture.Surface(surface)
+                let temporal=motionTemporal,photo=photoRasterProof,aerial=aerialProof,sunlight=wetSunProof
+                let cloud=renderedClouds ? "original":"none"
+                let rowSun=[scenery.start.sun.x,scenery.start.sun.y]
+                let completeWarmups=sceneryCompletedWarmups
+                let optics=scenery.start.weather.style
+                do {
+                    try FlightPhotoMetal.enqueueScenery(command:submitted,texture:drawable.texture) {result in
+                        do {
+                            let png=try result.get()
+                            let proof=SceneryCapture.Record(shot:scenery.shot.id,planSHA256:scenery.planSHA256,
+                                sha256:LocalDigest.sha256(png),weather:scenery.start.weather.rawValue,cloudField:cloud,
+                                fov:Double(fov),eye:[eye.x,eye.y,eye.z],forward:[forward.x,forward.y,forward.z],
+                                up:[up.x,up.y,up.z],right:[right.x,right.y,right.z],sun:rowSun,
+                                cloudPhase:scenery.cloudPhase,cloudDensityMultiplier:optics.densityMultiplier,cirrusStrength:optics.cirrusStrength,
+                                zeroDeltaWarmupDraws:completeWarmups,raster:raster,surface:pair,bloomMipSizes:bloom,
+                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainAerial:aerial,wetTerrainSun:sunlight,cloudTemporal:temporal)
+                            try scenery.save(png:png,record:proof)
+                            Task { @MainActor in print(scenery.output.path);exit(0) }
+                        } catch {
+                            let message=error.localizedDescription
+                            Task { @MainActor [weak self] in self?.abortCapture(message) }
+                        }
+                    }
+                } catch {abortCapture(error.localizedDescription)}
             } else {
                 photographRequested=true
                 framedProgress="saving the completed same-drawable original"
@@ -5550,6 +5641,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw NSError(domain:"TailfinMetal",code:1) }
             let supplied = Array(CommandLine.arguments.dropFirst())
+            if supplied.first=="--capture-scenery-once" {
+                try openSceneryInput(await SceneryCapture.prepare(Array(supplied.dropFirst())),gpu:gpu)
+                return
+            }
             if supplied.first=="--capture-framed-motion" {
                 let motion=try await FramedMotion.prepare(Array(supplied.dropFirst()))
                 try openFramedInput(motion.input,gpu:gpu,motion:motion)
@@ -6081,13 +6176,35 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             NSApp.activate(ignoringOtherApps:true)
         } catch {
             if CommandLine.arguments.contains("--capture-framed-once") ||
-                ["--capture-framed-motion","--record-showcase-experimental","--record-showcase-director-experimental"].contains(CommandLine.arguments.dropFirst().first ?? "") {
+                ["--capture-scenery-once","--capture-framed-motion","--record-showcase-experimental","--record-showcase-director-experimental"].contains(CommandLine.arguments.dropFirst().first ?? "") {
                 FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
             }
             NSAlert(error:error).runModal()
             NSApp.terminate(nil)
         }
     }
+    private func openSceneryInput(_ input:SceneryCapture,gpu:MTLDevice)throws {
+        let folder=input.output.deletingLastPathComponent()
+        guard gpu.supportsFamily(.apple7),gpu.registryID != 0,
+              (try folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0)>=SceneryCapture.minimumFree else {
+            throw FramedCapture.Issue("Scenery still requires physical Apple Silicon Metal and its bounded disk reservation.")
+        }
+        let terrain=OfflineTerrain.SceneData(anchor:input.start.anchor,mesh:input.pair.mesh,
+            spawn:.zero,yaw:0,route:[],region:nil)
+        let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:nil,profile:.light,useOriginalClouds:true,
+            openingFlyby:input.start,experimentalHDR:true,worldInitial:input.pair,localOcean:true,
+            outputTransform:.originalBrowser,sourceBloom:true,sourceTerrainAerial:input.haze,
+            sourceOceanTerrainSun:input.wetSun,pairedPhotoRaster:input.photo,scenery:input)
+        let win=NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),styleMask:[.titled],backing:.buffered,defer:false)
+        win.title="Tailfin Metal · Private scenery still"
+        win.ignoresMouseEvents=true
+        view.isPaused=true;win.contentView=view
+        try view.beginScenery()
+        win.center();win.makeKeyAndOrderFront(nil);window=win
+        view.isPaused=false
+        NSApp.activate(ignoringOtherApps:true)
+    }
+
     private func openFramedCapture(_ args:[String],gpu:MTLDevice) async throws {
         try openFramedInput(await FramedCapture.prepare(args),gpu:gpu)
     }

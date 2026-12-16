@@ -123,3 +123,34 @@ independent geometry mask for each tier. Do not retroactively increase
 coverage of this bounded pilot from CPU source availability. A
 non-Lofoten terrain case and holdout sky/weather case are needed before
 claiming broad scenery parity.
+
+## Native camera entry
+
+The private native diagnostic now accepts these exact poses without a GLB.
+This does not change interactive Flight, Flyby, Album or the original side.
+Use a new result directory per case. The usual physical Apple GPU and
+bounded free-space checks apply; the dry check runs on Dot and writes nothing.
+
+```sh
+"$APP" --check-scenery-once "$PRIVATE_PLAN" inlet-shore "$WORLD" "$NEW_RESULT"
+# Run only in the coordinated Apple test slot:
+"$APP" --capture-scenery-once "$PRIVATE_PLAN" inlet-shore "$WORLD" "$NEW_RESULT"
+```
+
+Substitute `ridge-light` or `golden-sky` explicitly. Both commands require
+the same exact classified Lofoten pair. They refuse a changed preset's
+view, simulation time, near/far, drawable lock, source digests or other
+name. All three use native HDR and the original ACES/sRGB output path
+with bloom; Clear must actually skip clouds, Golden must present the
+settled original field. The virtual weather anchor is not rendered.
+The captured frame must have zero aircraft draws, terrain/depth at
+2000 × 1300, eight completed fixed-time warmups and one evidence draw.
+The output is only `scene.png` and `receipt.json`, published together
+after completion, not a fake aircraft album entry. Normal interactive
+flight state and old frozen-flight commands remain unchanged.
+
+Omit optional factors to keep the default diagnostic control. For
+separate same-build A/Bs, add exactly one of `--terrain-aerial original-browser`,
+`--wet-terrain-sun original-browser` or `--terrain-photo-raster "$PHOTO"`.
+Admission and runtime evidence are different; the dry check does not
+verify an image and does not establish appearance parity or broad coverage.

@@ -1,0 +1,193 @@
+import Foundation
+import TailfinCore
+
+/// The independent ridge/shore/sky diagnostic uses the ordinary HDR graph,
+/// with a fixed direct view and no aircraft, physics, provider or rebase.
+struct SceneryCapture:Sendable {
+    static let width=2000,height=1300
+    static let clip=[0.08,160000.0]
+    static let planMode="paired-fixed-scenery-plan-only"
+    static let reference="522c6550e0181cd64bef41434d4a724f6037a105"
+    static let capsuleDigest="8fe11358605b5c5dcedbbb870274c625d11d1e96af6c0194c47ac21f304f629c"
+    static let minimumFree=6*1024*1024*1024+48*1024*1024
+    static let warmups=8
+    let shot:Shot
+    let planSHA256:String
+    let pair:SurfaceStream.Snapshot
+    let start:PreparedFlyby
+    let cloudPhase:CloudLaunchPhase?
+    let output:URL
+    let photo:PairedPhotoRaster?
+    let haze,wetSun:Bool
+
+    struct Camera:Decodable,Encodable,Sendable {
+        let eye,forward,up,right:[Double]
+        let verticalFOVDeg:Double
+        fileprivate func matching(_ rigid:Self)->Bool {
+            func eq(_ a:[Double],_ b:[Double])->Bool {
+                a.count==3 && zip(a,b).allSatisfy {$0.0.isFinite && abs($0.0-$0.1)<1e-12}
+            }
+            return eq(eye,rigid.eye) && eq(forward,rigid.forward) && eq(up,rigid.up) &&
+                eq(right,rigid.right) && verticalFOVDeg==rigid.verticalFOVDeg
+        }
+    }
+
+    struct Shot:Decodable,Encodable,Sendable {
+        let id:String
+        let camera:Camera
+        let preset:String
+    }
+
+    private struct Plan:Decodable {
+        let mode,originalRevision,nativeHeightSHA256,nativeRGBASHA256,capsuleSHA256,sourceGridSHA256:String
+        let rendered,noExtraCaptureDraw:Bool
+        let drawable:[Int]
+        let nearFarMetres,anchor:[Double]
+        let simulationTimeSeconds:Double
+        let zeroDeltaWarmupDraws:Int
+        let shots:[Shot]
+    }
+
+    private static func rigid(_ id:String,_ p:SIMD3<Double>,_ look:SIMD3<Double>,_ fov:Double,_ preset:String)->Shot {
+        func cross(_ a:SIMD3<Double>,_ b:SIMD3<Double>)->SIMD3<Double> {
+            SIMD3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)
+        }
+        func unit(_ a:SIMD3<Double>)->SIMD3<Double> {a/sqrt(a.x*a.x+a.y*a.y+a.z*a.z)}
+        func xyz(_ a:SIMD3<Double>)->[Double] {[a.x,a.y,a.z]}
+        let forward=unit(look-p),right=unit(cross(forward,SIMD3(0,1,0))),up=unit(cross(right,forward))
+        return .init(id:id,camera:.init(eye:xyz(p),forward:xyz(forward),up:xyz(up),right:xyz(right),verticalFOVDeg:fov),preset:preset)
+    }
+
+    static func prepare(_ args:[String]) async throws -> Self {
+        let error=FramedCapture.Issue("Scenery needs PLAN_JSON named-shot WORLD new-result-directory, with optional terrain photo, aerial or wet sun.")
+        guard (4...10).contains(args.count),args.count.isMultiple(of:2) else {throw error}
+        var options=[String:String]()
+        for i in stride(from:4,to:args.count,by:2) {
+            guard options[args[i]]==nil,!args[i+1].isEmpty else {throw error}
+            options[args[i]]=args[i+1]
+        }
+        guard Set(options.keys).isSubset(of:["--terrain-photo-raster","--terrain-aerial","--wet-terrain-sun"]),
+              options["--terrain-aerial"].map({$0=="original-browser"}) ?? true,
+              options["--wet-terrain-sun"].map({$0=="original-browser"}) ?? true else {throw error}
+        let source=URL(fileURLWithPath:args[0]).standardizedFileURL
+        let info=try source.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile==true,info.isSymbolicLink != true,let count=info.fileSize,(1...24_576).contains(count) else {throw error}
+        let handle=try FileHandle(forReadingFrom:source)
+        defer {try? handle.close()}
+        let bytes=try handle.read(upToCount:count+1) ?? Data()
+        guard bytes.count==count else {throw error}
+        let config=try JSONDecoder().decode(Plan.self,from:bytes)
+        let coordinate=SIMD2(67.98178,12.90236)
+        let expected=[
+            rigid("ridge-light",SIMD3(2100,1550,-1800),SIMD3(6050,400,-5700),34,"clear"),
+            rigid("inlet-shore",SIMD3(5000,1550,5900),SIMD3(7650,75,2500),38,"clear"),
+            rigid("golden-sky",SIMD3(2400,2800,7300),SIMD3(7300,1800,-4000),42,"golden")
+        ]
+        guard config.mode==planMode,!config.rendered,config.originalRevision==reference,config.capsuleSHA256==capsuleDigest,
+              config.nativeHeightSHA256==FramedMotion.heightDigest,config.nativeRGBASHA256==FramedMotion.rgbaDigest,
+              config.sourceGridSHA256==FramedMotion.gridDigest,config.anchor==[coordinate.x,coordinate.y],
+              config.drawable==[width,height],config.nearFarMetres==clip,config.noExtraCaptureDraw,
+              config.simulationTimeSeconds==0,config.zeroDeltaWarmupDraws==warmups,config.shots.count==expected.count,
+              zip(config.shots,expected).allSatisfy({$0.0.id==$0.1.id && $0.0.preset==$0.1.preset && $0.0.camera.matching($0.1.camera)}),
+              let shot=expected.first(where:{$0.id==args[1]}) else {
+            throw FramedCapture.Issue("Scenery plan does not match the three pinned cameras and finite Lofoten inputs.")
+        }
+        let output=URL(fileURLWithPath:args[3],isDirectory:true).standardizedFileURL
+        let parent=output.deletingLastPathComponent()
+        guard output.path != parent.path,output.path==output.resolvingSymlinksInPath().path,
+              parent.path==parent.resolvingSymlinksInPath().path,
+              try parent.resourceValues(forKeys:[.isDirectoryKey]).isDirectory==true,
+              !FileManager.default.fileExists(atPath:output.path) else {throw error}
+        let world=try LocalSurfaceInput.open(URL(fileURLWithPath:args[2],isDirectory:true))
+        let detailed=try await world.initial(coordinate,checkDetail:true)
+        guard world.hasWaterCoverage,detailed.status == .detail,
+              PairedWaterSunMetal.admits(detailed.surface),
+              try world.origin(coordinate)==SIMD2<Double>.zero,
+              let ground=detailed.surface.mesh.height(at:SIMD2(shot.camera.eye[0],shot.camera.eye[2])),
+              shot.camera.eye[1]>ground+65 else {throw error}
+        let weather:Weather=shot.preset=="clear" ? .skyClear:.goldenCumulus
+        let style=weather.style
+        let phase=weather == .skyClear ? nil:CloudLaunchPhase.originalFlyby(latitude:coordinate.x,longitude:coordinate.y,
+            aircraft:.zero,windMetresPerSecond:SIMD2(style.windX,style.windZ))
+        guard weather == .skyClear ? (style.densityMultiplier==0 && style.cirrusStrength==0):phase != nil else {throw error}
+        let sun=weather == .skyClear ? SIMD2(24.0,254):SIMD2(14.0,238)
+        // This is only a virtual atmosphere anchor, never a drawn aircraft.
+        let start=PreparedFlyby(anchor:world.anchor,position:SIMD3(0,6000,0),yaw:0,weather:weather,
+                                sun:sun,coverage:0.51,camera:.chase,orbit:nil,subject:nil)
+        let photo=try options["--terrain-photo-raster"].map {
+            try PairedPhotoRaster.open(URL(fileURLWithPath:$0,isDirectory:true),for:detailed.surface)
+        }
+        return Self(shot:shot,planSHA256:LocalDigest.sha256(bytes),pair:detailed.surface,start:start,
+                    cloudPhase:phase,output:output,photo:photo,haze:options["--terrain-aerial"] != nil,
+                    wetSun:options["--wet-terrain-sun"] != nil)
+    }
+
+    struct Report:Encodable {
+        let scene="fixed-lofoten-scenery"
+        let rendered=false
+        let noAircraft=true
+        let nearFarMetres=SceneryCapture.clip
+        let planSHA256:String
+        let shot:Shot
+        let requestedDrawable=FramedCapture.Drawable()
+        let weather:String
+        let sun:[Double]
+        let cloudPhase:CloudLaunchPhase?
+        let cloudDensityMultiplier,cirrusStrength:Double
+        let surface:FlightCapture.Surface
+        let photo:PairedPhotoRaster.Evidence?
+        let terrainAerial,wetTerrainSun:Bool
+    }
+    var report:Report {
+        Report(planSHA256:planSHA256,shot:shot,weather:start.weather.rawValue,
+               sun:[start.sun.x,start.sun.y],cloudPhase:cloudPhase,
+               cloudDensityMultiplier:start.weather.style.densityMultiplier,cirrusStrength:start.weather.style.cirrusStrength,
+               surface:.init(pair),photo:photo?.evidence,terrainAerial:haze,wetTerrainSun:wetSun)
+    }
+
+    struct Record:Encodable,Sendable {
+        let version=1
+        let scene="fixed-lofoten-scenery"
+        let renderer="experimental-hdr"
+        let gpuCompleted=true
+        let fallback=false
+        let loadedAirframe=false
+        let airframeDraws=0
+        let simulationTimeSeconds=0.0
+        let nearFarMetres=SceneryCapture.clip
+        let width=SceneryCapture.width,height=SceneryCapture.height
+        let ocean=true,classifiedWater=true
+        let shot,planSHA256,sha256,weather,cloudField:String
+        let fov:Double
+        let eye,forward,up,right:[Float]
+        let sun:[Double]
+        let cloudPhase:CloudLaunchPhase?
+        let cloudDensityMultiplier,cirrusStrength:Double
+        let zeroDeltaWarmupDraws:Int
+        let raster:FlightCapture.Raster
+        let surface:FlightCapture.Surface
+        let bloomMipSizes:[[Int]]
+        let outputTransfer:FlightCapture.Output
+        let terrainPhotoRaster:PairedPhotoRaster.Evidence?
+        let terrainAerial:FlightCapture.TerrainAerial?
+        let wetTerrainSun:FlightCapture.WetTerrainSun?
+        let cloudTemporal:FramedMotion.Temporal?
+    }
+
+    func save(png:Data,record:Record)throws {
+        let error=FramedCapture.Issue("Scenery capture may only write a new verified result directory without crossing the disk floor.")
+        let fs=FileManager.default
+        let parent=output.deletingLastPathComponent()
+        let bytes=try JSONEncoder().encode(record)
+        guard (1...24_000_000).contains(png.count),(1...32_768).contains(bytes.count),
+              record.sha256==LocalDigest.sha256(png),!fs.fileExists(atPath:output.path),
+              (try parent.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0)>=Self.minimumFree else {throw error}
+        let pending=parent.appendingPathComponent(".tailfin-scene-"+UUID().uuidString,isDirectory:true)
+        try fs.createDirectory(at:pending,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        defer {try? fs.removeItem(at:pending)}
+        try png.write(to:pending.appendingPathComponent("scene.png"),options:.withoutOverwriting)
+        try bytes.write(to:pending.appendingPathComponent("receipt.json"),options:.withoutOverwriting)
+        try fs.moveItem(at:pending,to:output)
+    }
+
+}
