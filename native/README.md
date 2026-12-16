@@ -62,6 +62,39 @@ Use a canonical path with no symlinks. This shorthand cannot be mixed with
 other launch options; use the individual switches for experimental paths.
 No assets are bundled or fetched and no provider configuration is read.
 
+### Fly both aircraft over one offline region
+
+Keep the same library layout as above. Put the two locally decoded, compatible
+models at `hangar/sr22t/stock.glb` and `hangar/a350-1000/stock.glb`. Add the
+[paired Lofoten surface](LOFOTEN-SURFACE.md) at `world/` and a local
+`atlas.json` for the example below. Use the decoded GLBs directly, not the
+Draco-compressed source files. Nothing is copied into this repository.
+
+```sh
+LIB="/absolute/path/My Flights"
+swift run --package-path native TailfinMetal --check-offline-fleet "$LIB" --atlas-place lofoten-islands
+swift run --package-path native TailfinMetal --offline-fleet "$LIB" --atlas-place lofoten-islands
+```
+
+The first command reads both **stock** aircraft through the strict switch path,
+checks formation placement for each against base and detail coverage, and
+prints local fingerprints. It does not write preferences, create an album,
+contact a provider or render pixels. It does not check every alternative paint.
+Without a place ID it checks coverage at the region center, not the whole Atlas.
+
+The second opens the existing Hangar and starts a controllable flight from the
+chosen destination. Without the place ID, choose a destination in Atlas (or
+start at the region center if there is no catalog). Only locally covered
+destinations can launch. Unlike the basic shorthand this opts into experimental
+HDR, original clouds, rig and optical materials, cloud shadows, coastal water
+and reflections, storm effects, wing lights and synthesized audio. If present,
+the optional `audio/` directory supplies authorized local samples and music.
+No internet radio or map provider is enabled. The regular HDR fallback policy
+still applies. Check a saved photo's receipt for the actual frame path.
+The Atlas formation pose is not the separate golden Flyby from
+[the capture gate](ACCEPTANCE.md), and a decoded bare model does not contain the
+original paint or every external cockpit texture.
+
 ## Verified in the cloud
 
 Run `node native/scripts/replay-parity.mjs` from the repository root to

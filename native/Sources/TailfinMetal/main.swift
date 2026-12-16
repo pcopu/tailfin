@@ -12,6 +12,15 @@ if CommandLine.arguments.dropFirst().first=="--check-framed-capture" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-offline-fleet" {
+    do {
+        let fleet=try OfflineFleet(Array(CommandLine.arguments.dropFirst(2)))
+        let report=try await fleet.check()
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report))
+        print("");exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-offline-library" {
     do {
         let library=try OfflineFlightLibrary(root:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
@@ -4708,7 +4717,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 return
             }
             let args:[String]
-            if supplied.contains("--offline-library") {
+            let fleetLaunch=supplied.first=="--offline-fleet"
+            if fleetLaunch {
+                args=try OfflineFleet(Array(supplied.dropFirst())).arguments
+            } else if supplied.contains("--offline-library") {
                 guard supplied.count==2,supplied.first=="--offline-library" else {throw OfflineFlightLibrary.Issue.directory}
                 args=try OfflineFlightLibrary(root:URL(fileURLWithPath:supplied[1],isDirectory:true)).arguments
             } else {args=supplied}
@@ -4896,10 +4908,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 guard inventory.contains(where:{!$0.choices.isEmpty}) else {throw LocalHangar.Issue.unavailable}
                 guard let pick=LocalHangarPicker.select(inventory,profile:profile,locale:locale)
                 else {NSApp.terminate(nil);return}
-                let local=try hangar.board(profile:pick.aircraft,id:pick.id,optics:materialOptics)
+                let local=try fleetLaunch
+                    ? hangar.switching(to:pick.aircraft,id:pick.id,optics:materialOptics)
+                    : hangar.board(profile:pick.aircraft,id:pick.id,optics:materialOptics)
                 aircraft=local.aircraft;profile=pick.aircraft;hangarChoice=local.choice
             } else if hangarState != nil {throw LocalHangar.Issue.directory}
-            var initialAtlasLabel:String?,initialAtlasID:String?
+            var initialAtlasLabel:String?,initialAtlasID:String?,pendingRecent:String?
             if let atlasFile {
                 guard streamDirectory != nil || worldDirectory != nil || mapzenOrigin != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       geographicStart==nil,photoID==nil else {throw LocalAtlas.Issue.invalid}
@@ -4927,9 +4941,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 let frame:FlightPlaceCode.Frame
                 switch selection {
                 case .destination(let place,let approach):
-                    if let atlasState,landmark==nil,place.id != AtlasCoordinate.previewID {
-                        var updated=try AtlasPreferences.load(atlasState);updated.remember(place.id);try updated.write(atlasState)
-                    }
+                    if place.id != AtlasCoordinate.previewID {pendingRecent=place.id}
                     frame=try landmark?.frame ?? place.frame(profile ?? .light,mode:approach)
                     initialAtlasLabel=place.label
                     initialAtlasID=place.id==AtlasCoordinate.previewID ? nil:place.id
@@ -5029,9 +5041,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 prompt.addButton(withTitle:"Fly formation")
                 prompt.addButton(withTitle:"Cancel")
                 guard prompt.runModal() == .alertFirstButtonReturn else {NSApp.terminate(nil);return}
-                if let atlasState {
-                    var updated=try AtlasPreferences.load(atlasState);updated.remember(landmark.id);try updated.write(atlasState)
-                }
+
             }
             let chosenPhoto:FlightAlbum.Photo?
             if let id=photoID {
@@ -5152,6 +5162,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 var saved=try HangarFinishes.load(hangarState)
                 try saved.saveFinish(hangarChoice.finish,for:hangarChoice.aircraft)
                 try saved.save(hangarState)
+            }
+            // An uncovered or canceled choice must not appear as a visit.
+            if let pendingRecent,let atlasState {
+                var updated=try AtlasPreferences.load(atlasState)
+                updated.remember(pendingRecent)
+                try updated.write(atlasState)
             }
             let win = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],
