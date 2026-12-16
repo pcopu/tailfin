@@ -82,3 +82,33 @@ not a browser place-name label. Taking a photo from the native gallery
 closes the panel to queue a live frame; open it again to see the result.
 The separate Hangar interactive 3D model preview and online geocoder remain
 outstanding.
+
+
+## Hangar 3D inspection seam
+
+`HangarInspection` now carries the actual geometry framing contract instead
+of inventing a preview: Overview, Profile, Above, Tail, free drag, plus and
+minus, Home, wheel modifiers/limits, editable session zoom and responsive
+drawing size. Drag deselects the preset button without changing its target
+(e.g. orbiting still centers the tail). It supplies the original 22° camera,
+Metal clip rows, and the original gradient, lights and shadow settings to a
+future independent preview viewport. Nothing in this state alters the
+flight camera or paint. The geometry slice admits only a complete actual
+local airframe: Cirrus hides its prop blur and flags its solid blades, and
+A350 uses the exterior tree rather than the FlightDeck. There is no silhouette
+substitute. Admission leaves geometry, texture IDs and paint untouched.
+
+`node native/scripts/hangar-inspection.mjs` compares the authored Swift
+state to the pinned browser camera and UI handlers. Optionally pass the
+two existing local decoded GLBs (Cirrus then Airbus) to compare indexed
+triangles, original source-tree bounds, hidden prop and airframe membership.
+No asset is bundled or exported.
+
+This is not yet a visible 3D preview. The open GPU step is an independent
+AppKit/Metal view using the validated local Hangar model, `sourceToStudio`,
+and `Camera.clipRows`. Give it a separate on-demand draw target, depth and
+light-stage shadow pass, and temporary paint bindings for the chosen finish;
+retain the active flight buffers and saved paint on cancel. Explicitly verify
+original prop/deck visibility and a stock and changed finish from each
+preset on Apple hardware. Geometry framing and controls alone do not prove
+equivalent paint, cover/cockpit photographs, or a matching 3D image.

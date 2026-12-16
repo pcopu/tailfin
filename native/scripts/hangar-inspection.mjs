@@ -1,0 +1,251 @@
+// Replay the pinned upstream inspector through a numeric CanvasTarget rather than a GPU.
+// Optional local original GLBs are read only; no model or artwork is written.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {stripTypeScriptTypes} from 'node:module';
+
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const read=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
+const original=read('src/aircraft/inspection.ts');
+const input=read('src/ui/hangar/AircraftPreview.tsx');
+const bare=src=>stripTypeScriptTypes(src,{mode:'strip'}).replace(/^import [^;]+;$/gm,'').replace(/^export /gm,'');
+const wheel=input.match(/preview.current\?\.zoom\((Math.exp\([^;]+)\);/)[1];
+const wheelZoom=new Function('e','return '+wheel);
+assert.match(input,/if \(e.ctrlKey \|\| e.metaKey\) return;/);
+assert.match(input,/if \(e.metaKey \|\| e.ctrlKey \|\| e.altKey\) return;/);
+const keyMap=Object.create(null);
+for(const [_,key,effect] of input.matchAll(/case '([^']+)':\s*((?:orbit|preview.current\?\.(?:zoom|pose))\([^)]*\));/g)) keyMap[key]=effect;
+keyMap['+']=keyMap['='];
+const keyEffect=new Function('orbit','preview','effect','return eval(effect)');
+const buttonZoom=[...input.matchAll(/onClick=\{\(\) => preview.current\?\.zoom\(([^)]*)\)\}/g)]
+ .map(m=>new Function('return '+m[1])());
+
+class V {
+ constructor(x=0,y=0,z=0){this.set(x,y,z)}
+ set(x,y,z){this.x=x;this.y=y;this.z=z;return this}
+ a(){return [this.x,this.y,this.z]}
+ copy(v){return this.set(...v.a())}
+ add(v){return this.set(this.x+v.x,this.y+v.y,this.z+v.z)}
+ multiplyScalar(s){return this.set(this.x*s,this.y*s,this.z*s)}
+}
+for(const [file,re] of [
+ ['src/aircraft/models/a350/assemble.ts',/exterior: body/],
+ ['src/aircraft/models/sr22t/assemble.ts',/material.name === 'Mat_PropBlur'\) obj.visible = false/]
+]) assert.match(read(file),re);
+assert.match(read('src/aircraft/models/sr22t/assemble.ts'),/blade\.opacity = 1;[\s\S]*?blade\.depthWrite = true;[\s\S]*?blade\.transparent = false;/);
+
+function reference(test) {
+ const gradients=[], stages=[], views=[];
+ let scheduled, camera, buffer, dataset='overview';
+ class DirectionalLight {
+  constructor(color,intensity){this.color=color;this.intensity=intensity;this.position=new V();this.shadow={
+   camera:{updateProjectionMatrix(){}},mapSize:{set:(...xy)=>{this.shadow.size=xy}},dispose(){}}}
+ }
+ function createPaint(w,h){
+  function gradient(...from){const stops=[]; gradients.push([from,stops]);return {addColorStop:(...stop)=>stops.push(stop)}}
+  return {texture:{},ctx:{createLinearGradient:gradient,createRadialGradient:gradient,fillRect(){}}}
+ }
+ const THREE={
+  Vector3:V,
+  MathUtils:{clamp:(v,lo,hi)=>Math.max(lo,Math.min(hi,v))},
+  CanvasTarget:class {setDrawingBufferSize(w,h,r){canvas.width=Math.floor(w*r);canvas.height=Math.floor(h*r);buffer=[canvas.width,canvas.height,r]}},
+  Scene:class {add(...items){if(items.length===4)stages.push(...items)}},
+  Box3:class {setFromObject(){return this} getSize(out){return out.set(...test.max.map((x,i)=>x-test.min[i]))}
+   getCenter(out){return out.set(...test.max.map((x,i)=>(x+test.min[i])*0.5))}},
+  PerspectiveCamera:class {constructor(fov,aspect,near,far){Object.assign(this,{fov,aspect,near,far,position:new V()});camera=this}
+   lookAt(target){this.target=target.a()} updateProjectionMatrix(){}},
+  DirectionalLight,
+  HemisphereLight:class {constructor(...args){this.args=args}},
+ };
+ const src=new Function('THREE','DisposableBag','createPaint','bindPaint','FLEET','requestAnimationFrame','ResizeObserver',
+  bare(original)+';return createInspection;');
+ const renderer={getCanvasTarget(){},setCanvasTarget(){},render(){
+  views.push([camera.position.a(),camera.target,camera.fov,camera.near,camera.far,camera.aspect,buffer]);
+ }};
+ const canvas={isConnected:!test.still,clientWidth:test.width,clientHeight:test.height};
+ const preview=src(THREE,class {track(x){return x} add(){}},createPaint,()=>()=>{}, {plane:{span:test.span}},
+  fn=>{scheduled=fn;return 1},class {observe(){}})(renderer,canvas,{exterior:{clone:()=>({position:new V(),quaternion:{identity(){}}})}},'plane',{});
+ for(const {type,v=0,w=0,key='',modifier=0} of test.ops){
+  let handled=true;
+  switch(type){
+   case 0:preview.pose(['overview','profile','above','tail'][v]);dataset=['overview','profile','above','tail'][v];break;
+   case 1:preview.orbit(v,w);dataset=null;break;
+   case 2:
+    handled=!(modifier&3);
+    if(handled)preview.zoom(wheelZoom({deltaY:v}));
+    break;
+   case 3:
+    handled=!(modifier&7) && Object.hasOwn(keyMap,key);
+    if(handled) {
+     keyEffect((x,y)=>{preview.orbit(x,y);dataset=null},{current:preview},keyMap[key]);
+     if(key==='Home')dataset='overview';
+    }
+    break;
+   case 4:preview.zoom(buttonZoom[v]);break;
+  }
+  if(scheduled){
+   const f=scheduled;scheduled=null;f();
+   views[views.length-1].push(handled,dataset);
+  }
+ }
+ const [hemi,k,e,r]=stages;
+ return {
+  views, gradients,
+  lighting:[hemi.args,k.color,k.intensity,k.position.a(),e.color,e.intensity,e.position.a(),r.color,r.intensity,r.position.a(),
+     k.shadow.camera.right,k.shadow.camera.near,k.shadow.camera.far,k.shadow.bias,k.shadow.normalBias,k.shadow.size[0],k.shadow.radius],
+ };
+}
+
+const ops=[{type:0,v:0},{type:0,v:1},{type:0,v:2},{type:0,v:3},{type:1,v:9,w:-36},{type:1,v:17,w:700},
+ {type:2,v:345},{type:2,v:-500},{type:2,v:-24,modifier:1},{type:2,v:200,modifier:2},
+ {type:2,v:3,modifier:4}, ...[0,1].map(v=>({type:4,v}))];
+for(const key of ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','=','-','Home','Tab'])
+ for(let modifier=0;modifier<8;modifier++) ops.push({type:3,key,modifier});
+ops.push(...Array.from({length:12},()=>({type:4,v:1})),...Array.from({length:20},()=>({type:4,v:0})));
+const fixtures=[
+ {min:[-6,-0.8,-4],max:[6,2,5],span:11.67},
+ {min:[-31,-4,-36],max:[33,10,37],span:64.75},
+].flatMap(f=>[[640,360,false],[340,620,false],[1900,750,false],[640,360,true]].map(([width,height,still])=>({...f,width,height,still,ops})));
+
+const root=mkdtempSync(join(tmpdir(),'tailfin-inspection-'));
+try{
+ const build=execFileSync('swift',['build','--package-path','native','--show-bin-path'],{encoding:'utf8'}).trim();
+ const objects=readdirSync(join(build,'TailfinCore.build')).filter(f=>f.endsWith('.swift.o')).map(f=>join(build,'TailfinCore.build',f));
+ const swift=join(root,'main.swift'), data=join(root,'input.json'), exe=join(root,'inspect');
+ writeFileSync(data,JSON.stringify(fixtures));
+ writeFileSync(swift,`import Foundation
+import TailfinCore
+struct Op:Decodable {let type:Int,v:Double?,w:Double?,key:String?,modifier:Int?}
+struct Fixture:Decodable {let min,max:SIMD3<Double>;let span,width,height:Double;let still:Bool;let ops:[Op]}
+let fixtures=try JSONDecoder().decode([Fixture].self,from:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1])))
+func vec(_ v:SIMD3<Double>)->[Double] {[v.x,v.y,v.z]}
+var rows=[Any]()
+for f in fixtures {
+ let bounds=HangarInspection.Bounds(min:f.min,max:f.max)!
+ let view=HangarInspection.Viewport(width:f.width,height:f.height)!
+ let light=HangarInspection.lighting(bounds:bounds,span:f.span)!
+ var session=HangarInspection(still:f.still)
+ func snapshot(_ handled:Bool)->[Any] {
+    let camera=session.camera(bounds:bounds,span:f.span,viewport:view)!
+    let projection=camera.project(camera.target)!
+    precondition(abs(projection.x/projection.w)<1e-12 && abs(projection.y/projection.w)<1e-12)
+    let delta=camera.target-camera.position
+    let distance=sqrt(delta.x*delta.x+delta.y*delta.y+delta.z*delta.z)
+    let atNear=camera.project(camera.position+delta*(camera.near/distance))!
+    let atFar=camera.project(camera.position+delta*(camera.far/distance))!
+    precondition(abs(atNear.z/atNear.w)<1e-10 && abs(atFar.z/atFar.w-1)<1e-12)
+    return [vec(camera.position),vec(camera.target),camera.verticalFOV,camera.near,camera.far,camera.aspect,
+            [Double(view.width),Double(view.height),view.ratio],handled,session.selectedPreset?.rawValue as Any? ?? NSNull()]
+ }
+ var views=[snapshot(true)]
+ for op in f.ops {
+   let v=op.v ?? 0,m=op.modifier ?? 0
+   var handled=true
+   switch op.type {
+    case 0:session.pose(HangarInspection.Preset.allCases[Int(v)])
+    case 1:session.orbit(dx:v,dy:op.w ?? 0)
+    case 2:handled=session.wheel(deltaY:v,control:m&2 != 0,command:m&1 != 0)
+    case 3:handled=session.key(op.key!,command:m&1 != 0,control:m&2 != 0,option:m&4 != 0)
+    default:session.buttonZoom(inward:v==1)
+   }
+   views.append(snapshot(handled))
+ }
+ let hemi:[Double]=[Double(light.hemisphereSky),Double(light.hemisphereGround),light.hemisphereStrength]
+ rows.append(["views":views,"lighting":[hemi,light.keyColor,light.keyStrength,vec(light.key),light.edgeColor,light.edgeStrength,vec(light.edge),
+  light.rimColor,light.rimStrength,vec(light.rim),light.shadowHalfExtent,light.shadowNear,light.shadowFar,light.shadowBias,
+  light.shadowNormalBias,light.shadowSize,light.shadowRadius],
+  "colors":[light.gradient,light.skyColors,light.glowColors,[light.glowCenter.x,light.glowCenter.y,light.glowRadius]]])
+}
+var assets=[Any]()
+for (i,path) in CommandLine.arguments.dropFirst(2).enumerated() {
+ let mesh=try AirframeMesh.read(file:URL(fileURLWithPath:path),optics:true)
+ precondition((try? mesh.hangarExterior(i==0 ? .heavy:.light))==nil)
+ let body=try mesh.hangarExterior(i==0 ? .light:.heavy)
+ let stock=mesh.vertices.count
+ let visible=body.surfaces.reduce(0) {$0+mesh.surfaces[$1].count}
+ let blades=body.opaquePropBlades.reduce(0) {$0+mesh.surfaces[$1].count}
+ assets.append([stock,visible,blades,vec(body.bounds.center),vec(body.bounds.size)])
+}
+FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:[rows,assets]))
+`);
+ execFileSync('swiftc',[...(process.platform==='linux'?['-I','native/Sources/CZlib','-lz']:[]),
+  '-I',join(build,'Modules'),swift,...objects,'-o',exe]);
+ const paths=process.argv.slice(2);
+ assert.ok(paths.length===0 || paths.length===2,'Supply both original local decoded GLBs, Cirrus then A350, or none.');
+ const [actual,assets]=JSON.parse(execFileSync(exe,[data,...paths]));
+ const close=(a,b)=>{
+   if(Array.isArray(b)){assert.ok(Array.isArray(a));assert.equal(a.length,b.length);a.forEach((x,i)=>close(x,b[i]))}
+   else if(typeof b==='number')assert.ok(Math.abs(a-b)<1e-9*Math.max(1,Math.abs(b)),a+' != '+b);
+   else assert.equal(a,b);
+ };
+ let count=0;
+ for(let i=0;i<actual.length;i++){
+   const expected=reference(fixtures[i]),rows=actual[i];
+   // render() is only called on a redraw; the last rendered pose must persist for rejected keys/wheels.
+   const views=expected.views.slice();
+   let j=0, last=views[j].slice(0,7);
+   close(rows.views[0].slice(0,7),last);
+   for(const [k,op] of ops.entries()){
+      const known=op.type===3 && Object.hasOwn(keyMap,op.key);
+      const handled=op.type===3 ? known && !op.modifier:op.type===2 ? !(op.modifier&3):true;
+      if(handled) {last=views[++j].slice(0,7); close(rows.views[k+1],views[j]);}
+      else {close(rows.views[k+1].slice(0,7),last);assert.equal(rows.views[k+1][7],false);assert.equal(rows.views[k+1][8],rows.views[k][8]);}
+      count++;
+   }
+   assert.equal(j,views.length-1);
+   close(rows.lighting,expected.lighting);
+   const [sky,glow]=expected.gradients;
+   close(rows.colors,[sky[1].map(x=>x[0]),sky[1].map(x=>parseInt(x[1].slice(1),16)),
+    glow[1].map(x=>parseInt(x[1].slice(1),16)),glow[0].slice(3)]);
+ }
+ function assetReference(path,light) {
+   const b=readFileSync(path),len=b.readUInt32LE(12),doc=JSON.parse(b.subarray(20,20+len));
+   const bin=28+len, top=doc.scenes[doc.scene??0].nodes;
+   let total=0,visible=0,blades=0;
+   const lo=[Infinity,Infinity,Infinity],hi=lo.map(v=>-v);
+   const all=doc.nodes.findIndex(n=>n.name==='Airframe');
+   function add(a,b) {return a.map((x,i)=>x+b[i])}
+   function cross([x,y,z],[u,v,w]) {return [y*w-z*v,z*u-x*w,x*v-y*u]}
+   function transform(n,point,reset) {
+    if(n.matrix&&!reset) return [0,1,2].map(i=>n.matrix[i]*point[0]+n.matrix[i+4]*point[1]+n.matrix[i+8]*point[2]+n.matrix[i+12]);
+    const p=point.map((x,i)=>x*(n.scale?.[i]??1));
+    if(reset)return p;
+    const q=n.rotation??[0,0,0,1],c=cross(q,p).map(x=>x*2);
+    return add(add(add(p,c.map(x=>x*q[3])),cross(q,c)),n.translation??[0,0,0]);
+   }
+   function visit(id,chain,body) {
+    const node=doc.nodes[id],parents=[...chain,id];
+    for(const p of doc.meshes[node.mesh]?.primitives??[]) {
+      const pos=doc.accessors[p.attributes.POSITION],n=doc.accessors[p.indices]?.count??pos.count;
+      total+=n;
+      if(!light&&!body&&id!==all)continue;
+      const name=doc.materials[p.material]?.name;
+      if(!light||name!=='Mat_PropBlur')visible+=n;
+      if(light&&name==='Mat_PropBlade')blades+=n;
+      assert.equal(pos.componentType,5126);
+      const view=doc.bufferViews[pos.bufferView],start=bin+(view.byteOffset??0)+(pos.byteOffset??0);
+      for(let i=0;i<pos.count;i++){
+        const q=start+i*(view.byteStride??12);
+        let xyz=[b.readFloatLE(q),b.readFloatLE(q+4),b.readFloatLE(q+8)];
+        for(const id of parents.slice().reverse()){
+          xyz=transform(doc.nodes[id],xyz,!light&&id===all);
+          if(!light&&id===all)break;
+        }
+        xyz.forEach((x,i)=>{lo[i]=Math.min(lo[i],x);hi[i]=Math.max(hi[i],x)});
+      }
+    }
+    for(const child of node.children??[])visit(child,parents,body||id===all);
+   }
+   for(const id of top)visit(id,[],false);
+   return [total,visible,blades,lo.map((x,i)=>(x+hi[i])/2),lo.map((x,i)=>hi[i]-x)];
+ }
+ for(const [i,path] of paths.entries()){
+   const expected=assetReference(path,i===0);
+   assert.deepEqual(assets[i].slice(0,3),expected.slice(0,3));
+   for(const j of [3,4])expected[j].forEach((x,k)=>assert.ok(Math.abs(assets[i][j][k]-x)<5e-5,'original mesh bounds differ'));
+ }
+ console.log(`${count} original preview pose/zoom/key/wheel actions matched, eight viewport/stage combinations and Metal near/far projection checked; ${paths.length} actual local aircraft verified by vertex bounds and surface membership.`);
+}finally{rmSync(root,{recursive:true,force:true})}
