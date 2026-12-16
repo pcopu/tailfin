@@ -16,6 +16,7 @@ import TailfinCore
 
     struct Work {
         let presentedLight:Double
+        let displayExposure:Double?
         var renderedClouds:Bool {rawSerial != nil}
         fileprivate let rawSerial:UInt64?
         fileprivate let cacheSerial:UInt64?
@@ -23,8 +24,9 @@ import TailfinCore
 
     var canEncode:Bool { !clouds.isEncoding && !caches.isEncoding }
 
-    init(gpu:MTLDevice,drawableFormat:MTLPixelFormat,lightning:Bool=false,glass:Bool=false)throws {
-        targets=try CloudSceneTargets(gpu:gpu,drawableFormat:drawableFormat)
+    init(gpu:MTLDevice,drawableFormat:MTLPixelFormat,lightning:Bool=false,glass:Bool=false,
+         outputTransform:FlightDisplayTransform = .nativeLinear)throws {
+        targets=try CloudSceneTargets(gpu:gpu,drawableFormat:drawableFormat,transform:outputTransform)
         caches=try CloudNativeCaches(gpu:gpu)
         depth=try SceneDistanceEncoder(gpu:gpu)
         clouds=try CloudRenderGraph(gpu:gpu)
@@ -65,6 +67,7 @@ import TailfinCore
     /// No partial command may be committed if encoding throws.
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
+                displayLocalCloud:Double?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -74,6 +77,10 @@ import TailfinCore
         let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x)
+        let displayExposure=displayLocalCloud.flatMap {
+            targets.transform.exposure(sunElevation:solar.x,cameraInCloud:$0,skyCover:env.skyCover,cockpit:c.cockpit)
+        }
+        if targets.transform == .originalBrowser && displayExposure == nil {throw CloudRenderGraph.Issue.layout}
         let flashActive=discharge != nil && (flash?.intensity ?? 0)>0.0005
         let wet=glass.flatMap {$0.strength>0.01 && $0.wetness>0.005 && windshield != nil ? $0 : nil}
         let wantsSurfaceShadow=cloudSurfaceShadow && Daylight.direction(for:solar).y>0
@@ -108,8 +115,8 @@ import TailfinCore
             }
             try note(.display)
             guard order.complete else {throw CloudRenderGraph.Issue.layout}
-            try targets.encodeDisplay(command:command,image:image,drawable:drawable)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,rawSerial:nil,cacheSerial:nil)
+            try targets.encodeDisplay(command:command,image:image,drawable:drawable,sourceExposure:displayExposure)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,rawSerial:nil,cacheSerial:nil)
         }
         let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
@@ -153,8 +160,8 @@ import TailfinCore
             }
             try note(.display)
             guard order.complete else {throw CloudRenderGraph.Issue.layout}
-            try targets.encodeDisplay(command:command,image:image,drawable:drawable)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,rawSerial:graphTicket,cacheSerial:baked.ticket)
+            try targets.encodeDisplay(command:command,image:image,drawable:drawable,sourceExposure:displayExposure)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,rawSerial:graphTicket,cacheSerial:baked.ticket)
         } catch {
             if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
             if let graphTicket {clouds.abandon(serial:graphTicket)}

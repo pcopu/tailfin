@@ -1934,9 +1934,9 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false)->String {
         let prefix="#include <metal_stdlib>\nusing namespace metal;\n"
-        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+(aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled)+"\n"+AirbusCabinCoatMetal.source+"\n"+renderBody
+        return prefix+(biome ? "#define TAILFIN_TERRAIN_BIOME 1\n"+TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source+(outerSkirt ? "\n"+TerrainOuterSkirtMetal.source:""):TerrainBiomeMetal.disabled)+"\n"+(packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled)+"\n"+(terrainShadows ? TerrainHorizonShadowMetal.source:TerrainHorizonShadowMetal.disabled)+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+(cityShadows ? "#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver : "")+(nasaNight ? "#define TAILFIN_NASA_NIGHT 1\n"+NightEmissionMetal.source+"\n" : "")+(captureAncillary ? CaptureAncillaryShader.source:CaptureAncillaryShader.disabled)+"\n"+(clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : "")+(cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : "")+(useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : "")+(localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : captureAncillary ? OceanMetal.source+"\n" : "")+(reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : "")+((reflections || captureAncillary) ? CloudWaterReflectionMetal.source+"\n" : "")+(harbor ? "#define TAILFIN_LOCAL_HARBOR 1\n" : "")+(aircraftEnvironment ? AircraftIBLMetal.enabled:AircraftIBLMetal.disabled)+"\n"+AirbusCabinCoatMetal.source+"\n"+(airbusExterior ? "#define TAILFIN_AIRBUS_EXTERIOR 1\n"+AirbusExteriorMetal.source+"\n":"")+renderBody
     }
     private static let renderBody = """
     #ifdef TAILFIN_ORIGINAL_CLOUD_FIELD
@@ -2198,7 +2198,38 @@ private enum Scene {
         const float3 arm=optics.slots.y>.5f ? armMap.sample(armSampler,s.uv).rgb:float3(1.f);
         const float ao=optics.slots.z>.5f ? mix(1.f,aoMap.sample(aoSampler,s.uv).r,optics.pbr.y):1.f;
         const float rough=clamp(optics.pbr.z*arm.g,.045f,1.f),metal=clamp(optics.pbr.w*arm.b,0.f,1.f);
-        // Keep the local light budget. This is not Three's full physical material/IBL.
+        #ifdef TAILFIN_AIRBUS_EXTERIOR
+        if(optics.slots.w>1.5f) {
+            const float3 n=normal,v=normalize(-s.viewRay),l=optics.coatLightDirection.xyz;
+            const float3 viewNormal=float3(dot(geometric,p.right.xyz),dot(geometric,p.up.xyz),-dot(geometric,p.forward.xyz));
+            const float3 dx=dfdx(viewNormal),dy=dfdy(viewNormal);
+            const float baseRough=airbusCoatRoughness(rough,dx,dy);
+            float2 fab=float2(1.f,0.f);
+            #ifdef TAILFIN_AIRCRAFT_IBL
+            constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+            fab=aircraftDFG.sample(linear,float2(baseRough,clamp(dot(n,v),0.f,1.f)),level(0.f)).rg;
+            #endif
+            float3 outgoing=airbusExtDirect(n,v,l,optics.coatLight.xyz,color.rgb,baseRough,metal,fab.x+fab.y)
+                           +airbusExtHemi(n,optics.deckCool.xyz,optics.deckWarm.xyz,color.rgb,metal,ao,fab);
+            #ifdef TAILFIN_AIRCRAFT_IBL
+            if(optics.env.x>.5f) {
+                outgoing+=aircraftIbl(n,v,color.rgb,baseRough,metal,ao,.04f,optics.env.y,aircraftEnv,aircraftDFG);
+            }
+            #endif
+            if(optics.coat.x>0.f) {
+                const float coatRough=airbusCoatRoughness(optics.coat.y,dx,dy);
+                float3 coat=airbusExtGGX(geometric,v,l,coatRough,float3(.04f))*optics.coatLight.xyz;
+                #ifdef TAILFIN_AIRCRAFT_IBL
+                if(optics.env.x>.5f) {
+                    coat+=airbusCoatSky(geometric,v,coatRough,optics.env.y,aircraftEnv,aircraftDFG)*ao;
+                }
+                #endif
+                outgoing=airbusCoatFinish(outgoing,coat,optics.coat.x,clamp(dot(geometric,v),0.f,1.f));
+            }
+            return half4(half3(outgoing+emissive),half(alpha));
+        }
+        #endif
+        // Keep the existing material light budget outside the opt-in exterior pass.
         const float sun=clamp(p.sun.w,0.f,1.f),nl=max(dot(normal,p.sun.xyz),0.f);
         const float3 v=normalize(-s.viewRay),h=normalize(v+p.sun.xyz+float3(0.f,.00001f,0.f));
         const float shine=pow(max(dot(normal,h),0.f),mix(100.f,3.f,rough));
@@ -2838,7 +2869,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var paintRevision=0
     private var photoDraftID:UUID?
     private var airframeTask:Task<Void,Never>?
-    private let controlRigEnabled,materialOptics:Bool
+    private let controlRigEnabled,materialOptics,airbusExteriorOptics:Bool
     private struct OpticalMaterial {var emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection,trim,deckCoat,deckCool,deckWarm:SIMD4<Float>}
     private var aircraftEnvironment:AircraftEnvironmentMetal.Live?
     private var aircraftMoisture:CloudMoisture?,aircraftLocalCloud=AircraftEnvironment.LocalCloud()
@@ -2996,6 +3027,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var framedWaterCoverage=false
     private var framedHorizonSegments=0
     private var framedCloudPhase:CloudLaunchPhase?
+    private let outputTransform:FlightDisplayTransform
     private var paintedAirliner:LocalAirlinerPaint.Evidence?
     fileprivate func beginFramedCapture(classifiedWater:Bool,horizonSegments:Int=0,phase:CloudLaunchPhase?=nil) throws {
         guard hdrPolicy.enabled,openingFlyby != nil,album != nil,surface != nil,
@@ -3033,7 +3065,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false) throws {
+         outputTransform:FlightDisplayTransform = .nativeLinear,
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false) throws {
+        self.outputTransform=outputTransform
         paintedAirliner=airlinerPaint?.evidence
         self.rollingAtlasSource=rollingAtlasSource;self.rollingPackedDEM=rollingPackedDEM
         directedAncillary=startingAncillary
@@ -3070,7 +3104,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.airframeClip=airframeClip
         animatedAircraft=(airframeClip != nil || controlRig) ? aircraft : nil
         visiblePaintModel=aircraft
-        controlRigEnabled=controlRig;self.materialOptics=materialOptics
+        controlRigEnabled=controlRig;self.materialOptics=materialOptics;self.airbusExteriorOptics=airbusExteriorOptics
         pilotEye=aircraft?.pilotEye ?? SIMD3(0,1.12,0)
         geoAnchor=terrain?.anchor;startingAnchor=terrain?.anchor
         self.album=album
@@ -3117,7 +3151,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let scene=try gpu.makeLibrary(source:Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil),options:nil)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics),options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
                 ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows,photoFacades:photoFacades):nil
             return (scene,buildings)
@@ -3235,7 +3269,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             d.width=64; d.height=64; d.depth=64
             guard let detail=gpu.makeTexture(descriptor:d) else { throw NSError(domain:"TailfinMetal",code:8) }
             let detailBytes=CloudTextures.detailRGBA()
-            if aircraftEnvironment != nil {aircraftMoisture=CloudMoisture(detail:detailBytes)}
+            if aircraftEnvironment != nil || outputTransform == .originalBrowser {aircraftMoisture=CloudMoisture(detail:detailBytes)}
             detailBytes.withUnsafeBytes {
                 detail.replace(region:MTLRegionMake3D(0,0,0,64,64,64),mipmapLevel:0,slice:0,
                     withBytes:$0.baseAddress!,bytesPerRow:64*4,bytesPerImage:64*64*4)
@@ -3268,7 +3302,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 hdrSkyPSO=try pso("skyVertex","hdrSky")
                 hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
                 if decalPipeline != nil {hdrDecalPipeline=try makeDecalPipeline(.rgba16Float)}
-                hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat,lightning:stormVisual,glass:exteriorRain)
+                hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat,lightning:stormVisual,glass:exteriorRain,
+                                           outputTransform:outputTransform)
                 hdrPolicy=LiveHDRPolicy(requested:true,available:true)
                 hdrStatus="\nExperimental HDR"
             } catch {hdrStatus="\nExperimental HDR unavailable · using legacy renderer"}
@@ -4473,6 +4508,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let committedAircraftCube:MTLTexture?
         var environmentStrength:Float=1
         var coatKey=SIMD4<Float>(SIMD3<Float>(light),0),coatRadiance=SIMD4<Float>.zero
+        let exteriorAirbus=airbusExteriorOptics && materialOptics && profile == .heavy && !cockpit && visible.aircraft && visiblePaintModel != nil
+        var exteriorLighting:AirbusExteriorLighting?
         if let aircraftEnvironment,visible.aircraft,visiblePaintModel != nil,
            let weatherTexture,let detailTexture,let field=originalCloudField,let moisture=aircraftMoisture {
             let eyes=SIMD3<Double>(eye)
@@ -4493,6 +4530,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let rgb=moon>0 ? SIMD3(0.52,0.68,1.0)*(0.41*moon*style.sunVisibility*direct)
                 : env.palette.sun*(env.palette.sunIntensity*direct)
             coatRadiance=SIMD4(SIMD3<Float>(rgb),0)
+            if exteriorAirbus {
+                exteriorLighting=AirbusExteriorLighting(env.palette,elevation:solarAngles.x,sun:light,
+                    sunVisibility:style.sunVisibility,transmission:transmission,localCloud:local)
+            }
             let r=AircraftEnvironment.Radiance(weather:weather,enabled:env.enabled,effects:layers.weatherEffects,
                 cockpit:cockpit,coverage:rawCoverage,camera:eyes,elevation:solarAngles.x,
                 azimuth:solarAngles.y,elapsed:elapsed,wind:weatherTravel)
@@ -4502,6 +4543,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             aircraftEnvironment?.suspend()
             aircraftLocalCloud=AircraftEnvironment.LocalCloud()
             committedAircraftCube=nil
+            if exteriorAirbus {
+                let env=FlightAtmosphere(weather:weather,cloudsVisible:visible.clouds,weatherEffects:layers.weatherEffects,
+                    cockpit:false,rawCoverage:rawCoverage,altitude:Double(eye.y),sunElevation:solarAngles.x)
+                exteriorLighting=AirbusExteriorLighting(env.palette,elevation:solarAngles.x,sun:light,
+                    sunVisibility:style.sunVisibility,transmission:1,localCloud:0)
+            }
         }
         let displays:(pfd:MTLTexture?,mfd:MTLTexture?)
         if materialOptics,profile == .light,visible.aircraft,let gpu=device {
@@ -4586,14 +4633,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             materialEffects=controlsRig.step(u,allowFlashes:!reducedFlashes)
             animated=animatedAircraft.controlledPose(profile:profile,input:u,state:controlsRig)
         } else {animated=airframeClip.flatMap {animatedAircraft?.pose(clip:$0,seconds:elapsed)}}
-        var encodedDraws=0,encodedOceanSegments=0
+        var encodedDraws=0,encodedOceanSegments=0,encodedAirbus=0,encodedAirbusCoats=0
         var encodedSurface:SurfaceStream.Snapshot?
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil) throws {
             // Reset on every invocation: an abandoned HDR encoder may already
             // have emitted geometry before the legacy retry uses a new buffer.
-            encodedDraws=0;encodedOceanSegments=0
+            encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
             encodedSurface=nil
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterCount:Int
@@ -4873,9 +4920,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let glow=special.glow(sun:oceanElevation,inside:cockpit,base:defaultGlow,elapsed:elapsed,allowFlashes:!reducedFlashes)
                     let data=surface.data
                     let maps=data?.inputs
+                    let stage=originalAirbus && surface.airbusGroup==1 && !surface.decal && prop == .none ? exteriorLighting:nil
                     let wetRough=originalAirbus && !cockpit ? special.wetRoughness(style.rainWetness):nil
-                    let circuit=materialOptics && !surface.decal && prop == .none && (maps != nil || wetRough != nil)
+                    let circuit=materialOptics && !surface.decal && prop == .none && (maps != nil || stage != nil || wetRough != nil)
                     var pbr=maps?.factors(cirrus:cirrusRoot,wet:Float(style.rainWetness)) ?? .zero
+                    if stage != nil && maps==nil {
+                        pbr.z=surface.airbusRoughness
+                        pbr.w=surface.airbusMetalness
+                    }
                     if let wetRough {
                         pbr.z=wetRough
                         if maps==nil {pbr.w=surface.airbusMetalness}
@@ -4895,24 +4947,29 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let pointLights=deckLamp ? AirframeOptics.airbusCabin(sun:oceanElevation):
                         SIMD2(Float(panelLight.panelBounce),Float(panelLight.mapLight))
                     let scalarCoat=deckLamp ? surface.airbusClearcoat:nil
+                    let exteriorCoat=stage != nil ? surface.airbusClearcoat:nil
+                    func rgb(_ value:SIMD3<Double>)->SIMD4<Float> {SIMD4(SIMD3<Float>(value),0)}
                     let modelEnv:Float=originalAirbus && deckCoating==0 ? (cockpit ? 0.24:0.86):1
                     let admitted=committedAircraftCube != nil && (circuit || glass || carbon || cabinRole>0 || deckCoating>0)
                     let coatIBL=committedAircraftCube != nil && scalarCoat != nil
                     let acrylicF0=Float(pow((1.49-1)/(1.49+1),2))
+                    let materialEnvironment=(glass ? Float(canopy.environment):modelEnv)*(stage.map {Float($0.environment)} ?? environmentStrength)
+                    let coatAmount=exteriorCoat?.x ?? (cirrusRoot && circuit && maps?.cirrusFuselage==true ? Float(0.8):0)
+                    let coatRoughness=exteriorCoat?.y ?? Float(AircraftIBL.cirrusCoatRoughness(wet:style.rainWetness))
                     var layout=OpticalMaterial(emission:SIMD4(special.emission ?? surface.optics.emission,glow),
                         controls:SIMD4(alpha,Float(surface.optics.prop.rawValue),surface.optics.emissionMap == nil ? 0 : 1,display != nil ? ((surface.optics.airbusReadout || surface.optics.airbusPanes) ? 3 : 2) : surface.optics.canopy ? 1 : 0),
                         cabin:SIMD4(pointLights.x,pointLights.y,
                                     deckLamp ? 2:cirrusRoot && !surface.decal && prop == .none ? 1:0,Float(deckCoating)),
                         pbr:pbr,
-                        slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,circuit ? 1:0),
-                        env:SIMD4(admitted || coatIBL ? 1:0,(glass ? Float(canopy.environment):modelEnv)*environmentStrength,Float(canopy.roughness),glass ? acrylicF0:0.04),
-                        coat:SIMD4(cirrusRoot && circuit && maps?.cirrusFuselage==true ? 0.8:0,
-                                  Float(AircraftIBL.cirrusCoatRoughness(wet:style.rainWetness)),surface.airbusRoughness,special.doubleSided ? 1:0),
-                        coatLight:coatRadiance,coatLightDirection:coatKey,
+                        slots:SIMD4(maps?.normal == nil ? 0:1,maps?.arm == nil ? 0:1,maps?.ao == nil ? 0:1,stage != nil ? 2:circuit ? 1:0),
+                        env:SIMD4(admitted || coatIBL ? 1:0,materialEnvironment,Float(canopy.roughness),glass ? acrylicF0:0.04),
+                        coat:SIMD4(coatAmount,coatRoughness,surface.airbusRoughness,special.doubleSided ? 1:0),
+                        coatLight:stage.map {rgb($0.key)} ?? coatRadiance,
+                        coatLightDirection:stage.map {rgb($0.keyDirection)} ?? coatKey,
                         trim:SIMD4(cirrusRoot && circuit && surface.cockpit?.atlas==true ? 1:0,
                                    surface.cockpit?.vertexAO==true ? 1:0,carbon ? 1:0,cabinRole),
                         deckCoat:SIMD4(scalarCoat?.x ?? 0,scalarCoat?.y ?? 0,surface.airbusRoughness,surface.airbusMetalness),
-                        deckCool:cool,deckWarm:warm)
+                        deckCool:stage.map {rgb($0.sky)} ?? cool,deckWarm:stage.map {rgb($0.ground)} ?? warm)
                     encoder.setFragmentBytes(&layout,length:MemoryLayout<OpticalMaterial>.stride,index:2)
                     encoder.setFragmentTexture(display ?? surface.emissionMap,index:1)
                     encoder.setFragmentSamplerState(surface.emissionSampler,index:1)
@@ -4924,6 +4981,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     encoder.setFragmentSamplerState(data?.aoSampler ?? surface.emissionSampler,index:4)
                     encoder.drawPrimitives(type:.triangle,vertexStart:surface.start,vertexCount:surface.count)
                     encodedDraws+=1
+                    if stage != nil {
+                        encodedAirbus+=1
+                        if (exteriorCoat?.x ?? 0)>0 {encodedAirbusCoats+=1}
+                    }
                 }
                 encoder.setDepthBias(0,slopeScale:0,clamp:0)
                 encoder.setCullMode(.none)
@@ -4960,6 +5021,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var presentedLight=0.0
         var useLegacy=true
         var renderedClouds=false
+        var outputTransfer:FlightCapture.Output?
         if let hdr,let hdrScenePSO,let hdrSkyPSO,case .experimental(let ticket)=hdrPolicy.begin() {
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
@@ -4984,6 +5046,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     strength:Float(frame.windshield),speed:Float(frame.velocityScale),localCloud:Float(rainLocalCloud),strobe:Float(effectivePulse),
                     right:SIMD4(r*cos(bank)-up*sin(bank),0),up:SIMD4(up*cos(bank)+r*sin(bank),0),forward:SIMD4(f,0))
             }
+            let displayLocalCloud:Double?
+            if outputTransform == .originalBrowser,let phase=framedCloudPhase,let detailField,let moisture=aircraftMoisture {
+                let solar=flybySun ?? daylight.anglesDegrees
+                let env=FlightAtmosphere(weather:weather,cloudsVisible:settings.visible,weatherEffects:settings.weatherEffects,
+                                         cockpit:cockpit,rawCoverage:rawCoverage,altitude:bridge.eye.y,sunElevation:solar.x)
+                displayLocalCloud=phase.settledCameraDensity(windMetresPerSecond:SIMD2(style.windX,style.windZ)) { offset in
+                    detailField.flightDensity(at:bridge.eye+SIMD3(offset.x,0,offset.y),enabled:env.enabled,style:style,
+                                              coverage:env.coverage,hero:phase.hero,heroStrength:env.heroClearance,moisture:moisture)
+                }
+            } else {displayLocalCloud=nil}
             do {
                 let harborView:HarborReflectionMetal.View?
                 if let capture=directedAncillary {
@@ -4998,9 +5070,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:weatherHero,quality:showcase == nil ? renderQuality.level : .balanced,flash:transient,
-                                     waterReflection:(waterReflections || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,renderScene:{ target,palette,cloudSurface in
+                                     waterReflection:(waterReflections || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:cloudSurfaceShadows && visible.terrain,glass:glass,elapsed:elapsed,
+                                     displayLocalCloud:displayLocalCloud,renderScene:{ target,palette,cloudSurface in
                     try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,harborView)
                 }) else {throw CloudRenderGraph.Issue.encoder}
+                if let exposure=work.displayExposure,let displayLocalCloud {
+                    outputTransfer=FlightCapture.Output(exposure:exposure,settledCameraDensity:displayLocalCloud)
+                }
                 renderedClouds=work.renderedClouds
                 presentedLight=work.presentedLight;useLegacy=false
                 command.addCompletedHandler { [weak self] result in
@@ -5043,6 +5119,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if framedWarmup==0 {
             guard encodedDraws>0,encodedSurface != nil,blend==nil,animated != nil,
                   encodedOceanSegments==framedHorizonSegments,
+                  (outputTransform != .originalBrowser || outputTransfer != nil),
+                  (!airbusExteriorOptics || (encodedAirbus>0 && committedAircraftCube != nil)),
                   framedCloudPhase.map({$0.wind==weatherTravel && $0.hero==weatherHero && !useLegacy && renderedClouds}) ?? true else {
                 abortCapture("Incomplete aircraft, rig or surface on shutter frame.")
             }
@@ -5067,7 +5145,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     optics:materialOptics,snapshot:encodedSurface,blending:blend != nil,cockpit:cockpit,
                     ocean:encodedOcean,classifiedWater:encodedOcean && uniform.surface.w>0,
                     proceduralOceanSegments:encodedOceanSegments>0 ? encodedOceanSegments:nil,
-                    cloudPhase:!useLegacy && renderedClouds ? framedCloudPhase:nil,eye:eye,forward:forward,up:up,fov:Double(fov))
+                    cloudPhase:!useLegacy && renderedClouds ? framedCloudPhase:nil,
+                    outputTransfer:useLegacy ? nil:outputTransfer,
+                    airbusExterior:!useLegacy && encodedAirbus>0 ?
+                        .init(shadedDraws:encodedAirbus,clearcoatedDraws:encodedAirbusCoats,environmentReady:committedAircraftCube != nil):nil,
+                    eye:eye,forward:forward,up:up,fov:Double(fov))
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
@@ -5188,7 +5270,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var profile: FlightAirframe?
             var originalClouds: Bool?,framed:FlightPlaceCode.Frame?
             var landmarkInput:String?,landmark:LocalLandmarkFlyby?
-            var renderingRequested:Bool?,controlRig=false,materialOptics=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,exteriorRain=false,wingSpill=false,reducedFlashes:Bool?
+            var renderingRequested:Bool?,controlRig=false,materialOptics=false,airbusExteriorOptics=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,exteriorRain=false,wingSpill=false,reducedFlashes:Bool?
             var tropicalOverride:Double?,harborFile:URL?
             var courseConfiguration:TimedCourse.Configuration?,handlingURL:URL?
             var enableAudio=false,internetRadio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
@@ -5330,6 +5412,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     geographicStart=coordinates
                 case "--airframe-optics" where !materialOptics && args[i+1]=="experimental":
                     materialOptics=true
+                case "--airbus-exterior-optics" where !airbusExteriorOptics && args[i+1]=="experimental":
+                    airbusExteriorOptics=true
                 case "--airframe-rig" where !controlRig && args[i+1]=="enabled":
                     controlRig=true
                 case "--airframe-clip" where airframeClip == nil:
@@ -5556,6 +5640,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if airbusPlate != nil && (!materialOptics || profile != .heavy || aircraft==nil || hangarURL != nil) {
                 throw NSError(domain:"--a350-plate requires an experimental A350 with an explicit local airframe and no Hangar switching.",code:3)
             }
+            if airbusExteriorOptics {
+                guard materialOptics,controlRig,let aircraft,
+                      (profile == .heavy ? aircraft.admitsSwitch(to:.heavy,optics:true):hangarURL != nil) else {
+                    throw NSError(domain:"Experimental exterior optics require the actual A350, or an admitted local fleet, with rig and material optics enabled.",code:3)
+                }
+            }
             if materialOptics && (aircraft==nil || !controlRig) {
                 throw NSError(domain:"Experimental material optics require a local aircraft and --airframe-rig enabled.",code:3)
             }
@@ -5616,7 +5706,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics)
             view.proceduralPole=polar
             view.mapzenDiskCache=streamInput?.diskCache
             if mapzenRebase {try view.enableMapzenRebase()}
@@ -5681,7 +5771,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         // checked pair or shift the base-resolved landmark during warmup.
         let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:input.model,profile:input.frame.airframe,
             useOriginalClouds:true,album:album,openingFlyby:start,experimentalHDR:true,controlRig:true,
-            worldInitial:input.pair,localOcean:input.ocean,distantOcean:input.horizonSegments>0,materialOptics:true,airlinerPaint:input.paint)
+            worldInitial:input.pair,localOcean:input.ocean,distantOcean:input.horizonSegments>0,materialOptics:true,
+            outputTransform:input.outputTransform,airlinerPaint:input.paint,airbusExteriorOptics:input.airbusExterior)
         try view.beginFramedCapture(classifiedWater:input.classifiedWater,horizonSegments:input.horizonSegments,phase:input.cloudPhase)
         let win=NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),styleMask:[.titled],backing:.buffered,defer:false)
         win.title="Tailfin Metal · Framed flight"

@@ -500,12 +500,15 @@ public struct AirframeMesh: Sendable {
                     let airbusCoating=airbusGroup==2 ? AirframeOptics.airbusCoating(material?.name):0
                     let airbusRoughness=material?.pbrMetallicRoughness?.roughnessFactor ?? 1
                     let airbusMetalness=material?.pbrMetallicRoughness?.metallicFactor ?? 1
-                    guard airbusCoating==0 || (0...1).contains(airbusRoughness),
-                          airbusSpecial.wetRoughness(0)==nil || (0...1).contains(airbusMetalness) else {throw Issue.geometry}
+                    guard airbusGroup != 1 || ((0...1).contains(airbusRoughness) && (0...1).contains(airbusMetalness)),
+                          airbusCoating==0 || (0...1).contains(airbusRoughness) else {throw Issue.geometry}
                     var airbusClearcoat:SIMD2<Float>?
-                    // Browser replaces the five textured procedural deck-coating
-                    // roles outright. Keep this separate, scalar-only and opaque.
-                    if optics,airbusGroup==2,airbusCoating==0,!decal,alpha=="OPAQUE",!readout,!panes,maps==nil,
+                    // The exterior original uses scalar KHR coat, including the
+                    // windows, titanium, tail and livery. Browser replaces five
+                    // deck roles outright; keep their existing exclusions.
+                    let scalarAirbus = airbusGroup == 1 ||
+                        (airbusGroup == 2 && airbusCoating == 0 && !readout && !panes && maps == nil)
+                    if optics,scalarAirbus,!decal,alpha=="OPAQUE",
                        let coat=material?.extensions?.KHR_materials_clearcoat,
                        coat.clearcoatTexture==nil,coat.clearcoatRoughnessTexture==nil,coat.clearcoatNormalTexture==nil {
                         let strength=coat.clearcoatFactor ?? 0,roughness=coat.clearcoatRoughnessFactor ?? 0

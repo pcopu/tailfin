@@ -122,9 +122,9 @@ def portable():
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff", "atlas-coordinate-bookmarks",
             "live-hangar-switch",
             "flyby-local", "offline-library", "surface-stream", "ocean-surface", "global-scenery", "progressive-terrain", "polar-surface", "city-facade-reflections",
-            "lightning-shutter", "cloud-launch-phase", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
+            "lightning-shutter", "cloud-launch-phase", "check-display-transfer", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
             "cirrus-map-route", "cirrus-radar", "cirrus-vision", "cirrus-overlay", "cirrus-com-position",
-            "airbus-panes", "airbus-readout",
+            "airbus-panes", "airbus-readout", "airbus-cabin-coat", "airbus-exterior",
             "audio-controls", "flight-soundscape", "showcase-plan", "showcase-preflight", "showcase-director")},
     }
     failures = []
@@ -216,7 +216,7 @@ def paint_spec(folder):
     return spec
 
 
-def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False, phase=False):
+def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False):
     # No provider, online tiles, generic flag passthrough or automatic export.
     args = ["--framed-flyby", flight_code(proof), "--world-surface", world, "--airframe", model,
             "--airframe-rig", "enabled", "--airframe-optics", "experimental",
@@ -229,6 +229,10 @@ def capture_args(model, world, album, paint=None, ocean=False, proof=None, horiz
         args.extend(["--ocean-horizon", "experimental"])
     if phase:
         args.extend(["--cloud-phase", "original-flyby"])
+    if output:
+        args.extend(["--output-transform", "original-browser"])
+    if exterior:
+        args.extend(["--airbus-exterior-optics", "experimental"])
     return args
 
 
@@ -263,7 +267,7 @@ def same_grid(actual, expected):
         require(actual[field] == expected[field], f"Wrong local grid: {field}")
 
 
-def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False, phase=False):
+def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False, phase=False, output=False, exterior=False):
     expected_paint = paint_spec(paint)
     # The local pilot can be regenerated independently. Require the exact
     # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
@@ -311,13 +315,17 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
     report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
     with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
         album = Path(directory) / "unwritten-album"
-        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon, phase))
+        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior))
         require(dry["rendered"] is False and not album.exists() and dry["flyby"] == flyby
                 and dry["airframeSHA256"] == model_sha and dry["bindings"] == 13,
                 "Frozen launch did not match independent input checks")
         same_grid(dry["surface"], result["surface"])
         same_ocean(dry, ocean)
         same_cloud_phase(dry, phase)
+        require(dry.get("outputTransform") == ("original-browser" if output else None),
+                "Framed launch selected the wrong display transform")
+        require(dry.get("airbusExteriorOptics") is (True if exterior else None),
+                "Framed launch selected the wrong original A350 material option")
         if phase:
             report("original-cloud-phase", rendered=False, settleSeconds=.6, wind=dry["cloudPhase"]["wind"])
         segments = dry.get("proceduralOceanSegments")
@@ -408,7 +416,7 @@ def composition(receipt, width, height, subject_height):
     return round(error, 4)
 
 
-def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments, phase=False):
+def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments, phase=False, output=False, exterior=False):
     photo = json.loads((folder / "photo.json").read_text())
     receipt = json.loads((folder / "receipt.json").read_text())
     image = folder / "original.png"
@@ -437,6 +445,24 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
         abs(math.hypot(*receipt[k]) - 1) < 1e-4 for k in ("forward", "up")), "Unexpected camera")
     same_ocean(receipt, ocean)
     same_cloud_phase(receipt, phase)
+    display = receipt.get("outputTransfer")
+    if output:
+        require(isinstance(display, dict) and display["transform"] == "original-browser"
+                and abs(display["settledCameraDensity"]) < 1e-7
+                and abs(display["exposure"] - 1.0054) < 1e-7,
+                "The GPU receipt did not encode the pinned Golden Cumulus source exposure")
+        report("original-display-transfer", exposure=display["exposure"],
+               settledCameraDensity=display["settledCameraDensity"])
+    else:
+        require(display is None, "Unrequested original-browser display transform")
+    material = receipt.get("airbusExterior")
+    if exterior:
+        require(isinstance(material, dict) and material["environmentReady"] is True
+                and 26 <= material["shadedDraws"] <= 81 and material["clearcoatedDraws"] == 26,
+                "The GPU receipt did not encode the original A350 exterior and 26 clearcoat draws")
+        report("a350-exterior-materials", **material)
+    else:
+        require(material is None, "Unrequested original A350 exterior material optics")
     require(receipt.get("proceduralOceanSegments") == segments,
             "Capture did not encode the admitted procedural ocean continuation")
     require(receipt.get("paint") == expected_paint, "Capture did not use the admitted finish")
@@ -449,10 +475,10 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
     report("browser-visual-parity", "not-run")
 
 
-def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False, phase=False):
+def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False, phase=False, output=False, exterior=False):
     require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
     album.mkdir(mode=0o700)
-    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon, phase), timeout=240)
+    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon, phase, output, exterior), timeout=240)
     photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
     require(len(photos) == 1, "Expected exactly one new saved photo")
     return photos[0]
@@ -482,6 +508,10 @@ def main():
                                 help="Require and verify a procedural sea horizon outside positively classified coverage")
             parser.add_argument("--cloud-phase", choices=("original-flyby",),
                                 help="Require the original Flyby geographic cloud origin and clamped weather settle")
+            parser.add_argument("--output-transform", choices=("original-browser",),
+                                help="Verify opt-in browser ACES/sRGB at the settled original Flyby phase")
+            parser.add_argument("--airbus-exterior-optics", choices=("experimental",),
+                                help="Require and verify independently enabled A350 exterior materials")
             parser.add_argument("--airliner-paint", type=Path, metavar="DIR",
                                 help="Match a locally supplied A350 finish and any visible mark artwork")
         if name == "launch":
@@ -515,12 +545,15 @@ def main():
     horizon = args.ocean_horizon == "experimental"
     require(not horizon or ocean, "The horizon option requires the masked ocean option")
     phase = args.cloud_phase == "original-flyby"
-    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon, phase)
+    output = args.output_transform == "original-browser"
+    exterior = args.airbus_exterior_optics == "experimental"
+    require(not output or phase, "Original-browser output requires the original Flyby cloud phase")
+    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon, phase, output, exterior)
     if args.lane == "launch":
-        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon, phase)
-        verify_photo(photo, model_sha, sample, height, spec, ocean, segments, phase)
+        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon, phase, output, exterior)
+        verify_photo(photo, model_sha, sample, height, spec, ocean, segments, phase, output, exterior)
     if args.lane == "verify":
-        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments, phase)
+        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments, phase, output, exterior)
 
 
 if __name__ == "__main__":

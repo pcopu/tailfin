@@ -13,8 +13,21 @@ struct FlightCapture: Sendable {
     let blending, cockpit, ocean, classifiedWater: Bool
     let proceduralOceanSegments:Int?
     let cloudPhase:CloudLaunchPhase?
+    let outputTransfer:Output?
+    let airbusExterior:Exterior?
     let eye, forward, up: SIMD3<Float>
     let fov: Double
+
+    struct Output:Encodable,Sendable {
+        let transform=FlightDisplayTransform.originalBrowser
+        let exposure:Double
+        let settledCameraDensity:Double
+    }
+
+    struct Exterior:Encodable,Sendable {
+        let shadedDraws,clearcoatedDraws:Int
+        let environmentReady:Bool
+    }
 
     struct Surface: Encodable, Sendable {
         let generation: UInt64
@@ -55,6 +68,8 @@ struct FlightCapture: Sendable {
             let rig, optics, pairedSurface, blending, cockpit, ocean, classifiedWater: Bool
             let proceduralOceanSegments:Int?
             let cloudPhase:CloudLaunchPhase?
+            let outputTransfer:Output?
+            let airbusExterior:Exterior?
             let surface: Surface?
             let eye, forward, up: SIMD3<Float>
             let fov: Double
@@ -71,7 +86,7 @@ struct FlightCapture: Sendable {
             paint: model == nil || cockpit ? nil : paint,
             rig: model != nil && rig, optics: model != nil && optics,
             pairedSurface: snapshot != nil, blending: blending, cockpit: cockpit,
-            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,surface: snapshot.map(Surface.init),
+            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments,cloudPhase:cloudPhase,outputTransfer:outputTransfer,airbusExterior:airbusExterior,surface: snapshot.map(Surface.init),
             eye: eye, forward: forward, up: up, fov: fov, frame: photo.frame)
         return try JSONEncoder().encode(record)
     }

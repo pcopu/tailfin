@@ -7,6 +7,29 @@ public struct CloudLaunchPhase:Codable,Sendable,Equatable {
     public let settleSteps:Int
     public let requestedStep,timePerStep,weatherTextureSpan:Double
 
+    /// Evaluate exactly the post-restore source camera probe sequence. The
+    /// caller supplies the pinned density model at those six wind offsets,
+    /// not aircraft density or rendered alpha from a different GPU frame.
+    public func settledCameraDensity(windMetresPerSecond:SIMD2<Double>,
+                                     sample:(SIMD2<Double>)->Double)->Double? {
+        guard settleSteps==6,timePerStep==0.1,weatherTextureSpan==64_000,
+              windMetresPerSecond.x.isFinite,windMetresPerSecond.y.isFinite else {return nil}
+        let scale=1/weatherTextureSpan
+        let step=windMetresPerSecond*timePerStep*scale
+        let blend=1-exp(-timePerStep*5.8)
+        var offset=geographic*scale
+        var local=0.0
+        for _ in 0..<settleSteps {
+            offset+=step
+            let measured=sample(offset*weatherTextureSpan)
+            guard (0...1).contains(measured) else {return nil}
+            local+=(measured-local)*blend
+        }
+        let end=offset*weatherTextureSpan
+        guard abs(end.x-wind.x)<1e-7,abs(end.y-wind.y)<1e-7 else {return nil}
+        return local
+    }
+
     public static func originalFlyby(latitude:Double,longitude:Double,aircraft:SIMD2<Double>,
                                     windMetresPerSecond:SIMD2<Double>)->Self? {
         guard (-90...90).contains(latitude),(-180...180).contains(longitude),

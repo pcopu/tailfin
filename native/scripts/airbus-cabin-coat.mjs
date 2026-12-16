@@ -122,7 +122,7 @@ try {
     const expect=['Lamps','Red','Porcelain','Titanium'];
     const check=(all,coats)=>{
       assert.equal(all.length,104);
-      assert(all.filter(s=>s.airbusGroup!==2).every(s=>!s.airbusClearcoat&&s.airbusCoating===0));
+      assert(all.filter(s=>s.airbusGroup!==2).every(s=>s.airbusCoating===0));
       const deck=all.filter(s=>s.airbusGroup===2);
       assert.deepEqual(materials.filter((_,i)=>!!deck[i].airbusClearcoat).map(m=>m.name),coats);
       assert.deepEqual(materials.filter((_,i)=>deck[i].airbusCoating>0).map(m=>m.name).sort(),[...roles].sort());

@@ -38,3 +38,84 @@ anchor. Use separate same-drawable receipts for baseline, one-factor
 comparisons and an optional combined frame. Do not count the changed cloud
 pattern as improved original pixel fidelity without a real matched browser
 render.
+
+### Post-capture comparison and unscored diagnostics
+
+Use the Python 3 pipeline with NumPy and Pillow. It is local-only: keep the
+folder, actual PNGs, masks, receipts, logs and generated crops private.
+Do not put them into Git. The tool never alters either input, launches a
+renderer, transfers assets, or promotes one still into a full parity pass.
+
+```sh
+tool=native/scripts/compare-lofoten.py
+# Genuine native image only, no browser claim; requires a tagged sRGB PNG.
+python3 "$tool" diagnose "$ORIGINAL_NATIVE_PNG" "$SUPPORT" --private-output "$NEW_DIR"
+# After both independently captured renderers are available, admit the pair.
+python3 "$tool" inspect "$MANIFEST" --private-output "$NEW_INSPECT_DIR"
+# After labeling each original separately, compute supported component errors.
+python3 "$tool" measure "$MANIFEST" --private-output "$NEW_REPORT_DIR"
+```
+
+`SUPPORT` is the raw 2,600,000-byte `supported.u8` from the pinned local
+paired capsule, not the colorized visualization. Its SHA-256 is
+`4e1389f7b6db101a5027881131084a6778d420c186d3e5d1efffc0ffd4f1f283`.
+`diagnose` measures the first supported row in each usable column,
+including obscured stretches, and compares it with small local controls
+on both sides. On the actual earlier native baseline PNG (SHA-256
+`564ecd8a584e595614e80493eca91310210457d6c3ebbabd87289ccc9bc2afde`)
+it measured 2,000 usable columns: crossing RGB8 vector distance median
+44.05, p90 136.80, versus nearby inside median 1.73 and outside median
+1.00. This diagnoses a frequent visible boundary but is neither a
+browser comparison nor a land/sea classification.
+
+#### Private manifest contract
+
+One JSON object under a folder holding all evidence files. Use relative paths
+without symlinks. SHA-256 fields hash exact file bytes. Required capture keys:
+
+| Key | Value |
+| --- | --- |
+| `version` | `1` |
+| `native`, `browser` | Each has `png`, `receipt`, `revision` (40-hex), `logs`, `logsSHA256`, `hardware`, and `srgbEvidence`. Chrome logs must include hardware WebGPU/backend evidence, dependency/source provenance, stock-provider refusal and no fallback or foreign requests. The native log must include the `apple-build` and `same-drawable-evidence` JSON lines from one exact `accept-flight.py launch` run. |
+| `hardware` inside each capture | Operator-checked hardware/GPU/backend identification, backed by the actual private logs. Never identify a software renderer as hardware. |
+| `srgbEvidence` inside each capture | Empty string is sufficient only with a PNG sRGB chunk. Otherwise state how the actual original capture/export pipeline was independently confirmed display-referred sRGB. Reject ICC/gamma/primaries ambiguity before measuring. Decoding sRGB codes for statistics does not undo tonemapping. |
+| `support` | Path to pinned raw `supported.u8`, whose hash and population are verified. |
+| `labels` (measure only) | `method` is `renderer-components` or `separate-blinded-annotation`; `evidence` is a note on label provenance and ambiguity, pinned by `evidenceSHA256`. `native` and `browser` here each have `mask`, `maskSHA256`, and source `pngSHA256`. |
+
+Use two independent 2000×1300 8-bit grayscale class maps. Pixel **values**
+are IDs, not intensities to interpolate. 0 unknown/ambiguous/background
+gap, 1 visible A350, 2 visible clear sky, 3 visible cloud, 4 visible
+direct paired land, 5 visible direct paired water. Use 0 for mixed edges
+and unclear or occluded areas. Label the original separately, not by
+copying the other renderer's masks, the geometric support map, or a color
+difference. Record who/what produced each map and how unknown pixels were
+handled before viewing any metrics. These notes are an operator
+attestation; file hashes prevent accidental swapping, not fabrication.
+
+Report each common class separately. Paired land and water additionally
+require geometric support. There are **1,937,442** supported geometric
+pixels and **662,558** unsupported; projection alone cannot identify the
+visible surface. The report preserves the number dropped, common versus
+union area, conflicting labels and unknown labels, so masking the
+silhouette or coastline cannot make an apparent alignment good. It
+withholds RGB distances for intersections smaller than 128 pixels and
+never supplies an aggregate similarity number. A low error in a small
+common subset isn't parity. Review the original PNGs and corresponding
+unresized geometry/airframe, coastline, cloud and boundary crops. Record
+remaining mismatches and concessions for that exact run even if the
+metrics are low. This still has no rights or evidence to certify
+worldwide coverage or speed. Measure performance separately on the same
+hardware and viewport with comparable render settings and a declared
+warmup/time window.
+
+### Independent color and exterior material gates
+
+On one already-locked source phase, a new Metal still with
+`--output-transform original-browser` restores the browser's r187 ACES
+and display exposure, checked as a separate same-drawable factor. The
+Metal default clamp+display/shading remains available as the control.
+`--airbus-exterior-optics experimental` separately stages the physical
+A350 material candidate. The frozen gate requires encoded exterior
+parts and the actual prepared environment; the photo reports the
+number of shaded and clearcoated draws. Neither factor corrects absent
+provider terrain or substitutes for a real browser/WebGPU baseline.

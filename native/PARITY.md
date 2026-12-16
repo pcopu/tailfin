@@ -110,3 +110,32 @@ admission and ensure the Cirrus is unaffected, run
 `node native/scripts/airbus-cabin-coat.mjs /local/decoded-A350.glb /local/decoded-SR22T.glb`
 after building the native package. The tool only reads supplied models and
 makes disposable local negative fixtures; no model is distributed.
+
+### Experimental A350 exterior materials
+
+The actual A350 exterior has 19 materials across 81 draws and 158,116
+triangles. Its stock GLB has no normal, roughness, or occlusion maps, so
+the former map-gated physical path only handled Skin and Wing; it rendered
+the engine fan vanes, titanium, alloy, and most glazing and trim as diffuse
+colors. The original also specifies scalar clearcoat on 26 of those draws
+(90,688 triangles), independently of any data map.
+
+Opt in with `--airbus-exterior-optics experimental` on a local flight using
+the actual A350, `--airframe-rig enabled` and `--airframe-optics experimental`.
+The A350 gets its independent scalar roughness/metalness and coat, original
+Skin/Wing wetness, roughness derivatives, GGX, sky/ground hemisphere fill,
+and source sun or moon direction with cloud attenuation. Its optional
+indirect term reuses the admitted filtered sky cube, not a fake placeholder
+sample. The flag does not affect Cirrus or the A350 FlightDeck; the stable
+unflagged render and its original Skin/Wing response remain selected
+normally. The standalone frozen proof does not select this flag yet.
+
+`swift build --package-path native --target TailfinCore -j 1`, then
+`node native/scripts/airbus-exterior.mjs [local-decoded-A350.glb]` runs
+2,048 shipped shader-math samples and 144 lighting states against the
+original equations. The optional asset argument separately verifies the 81
+actual draws and original scalar values; no model, picture, or new asset
+is provided here. The real Metal compiler/target still needs verification
+in exterior day/rain/dusk and paired original screenshots. The pilot's
+view, original aircraft shadow map and point-source lightning reflection,
+and image-level rendering parity are not validated by the probe.

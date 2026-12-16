@@ -17,6 +17,8 @@ struct FramedCapture {
     let ocean, classifiedWater: Bool
     let horizonSegments:Int
     let cloudPhase:CloudLaunchPhase?
+    let outputTransform:FlightDisplayTransform
+    let airbusExterior:Bool
 
     private static let expected: Set<String> = [
         "--capture-framed-once", "--framed-flyby", "--world-surface", "--airframe",
@@ -25,7 +27,7 @@ struct FramedCapture {
 
     static func prepare(_ args: [String]) async throws -> Self {
         let error = Issue("Framed capture requires local surface, Flyby, model with rig and optics, experimental HDR and a new or empty album.")
-        guard [16,18,20,22,24].contains(args.count) else { throw error }
+        guard (16...28).contains(args.count),args.count.isMultiple(of:2) else { throw error }
         var fields: [String:String] = [:]
         for i in stride(from: 0, to: args.count, by: 2) {
             guard fields[args[i]] == nil, !args[i+1].isEmpty else { throw error }
@@ -33,7 +35,9 @@ struct FramedCapture {
         }
         let extra = Set(fields.keys).subtracting(expected)
         guard expected.isSubset(of: fields.keys),
-              extra.isSubset(of: ["--ocean-surface","--airliner-paint","--ocean-horizon","--cloud-phase"]),
+              extra.isSubset(of: ["--ocean-surface","--airliner-paint","--ocean-horizon","--cloud-phase","--output-transform","--airbus-exterior-optics"]),
+              fields["--airbus-exterior-optics"] == nil || fields["--airbus-exterior-optics"] == "experimental",
+              fields["--output-transform"] == nil || (fields["--output-transform"] == "original-browser" && fields["--cloud-phase"] != nil),
               fields["--cloud-phase"] == nil || fields["--cloud-phase"] == "original-flyby",
               fields["--ocean-horizon"] == nil || (fields["--ocean-horizon"] == "experimental" && fields["--ocean-surface"] == "experimental"),
               fields["--ocean-surface"] == nil || fields["--ocean-surface"] == "experimental",
@@ -90,9 +94,17 @@ struct FramedCapture {
             else {throw Issue("Original Flyby phase needs an exactly anchored, cloudy local launch.")}
             phase=verified
         }
+        let airbusExterior = fields["--airbus-exterior-optics"] != nil
+        guard !airbusExterior || frame.airframe == .heavy else {
+            throw Issue("The exterior material diagnostic requires the actual A350.")
+        }
+        let output:FlightDisplayTransform=fields["--output-transform"] == nil ? .nativeLinear:.originalBrowser
+        guard output != .originalBrowser || flight.weather == .goldenCumulus else {
+            throw Issue("The original-browser output diagnostic requires frozen Golden Cumulus and its source settle.")
+        }
         return FramedCapture(frame: frame, view: flight, model: mesh, paint: paint, pair: detailed.surface,
                              albumFolder: folder, ocean: fields["--ocean-surface"] != nil, classifiedWater: input.hasWaterCoverage,
-                             horizonSegments:horizon,cloudPhase:phase)
+                             horizonSegments:horizon,cloudPhase:phase,outputTransform:output,airbusExterior:airbusExterior)
     }
 
     struct Report: Encodable {
@@ -100,6 +112,8 @@ struct FramedCapture {
         let ocean, classifiedWater: Bool
         let proceduralOceanSegments:Int?
         let cloudPhase:CloudLaunchPhase?
+        let outputTransform:FlightDisplayTransform?
+        let airbusExteriorOptics:Bool?
         let airframeSHA256: String
         let bindings: Int
         let paint: LocalAirlinerPaint.Evidence?
@@ -109,7 +123,7 @@ struct FramedCapture {
 
     var report: Report {
         Report(ocean: ocean, classifiedWater: ocean && classifiedWater,
-               proceduralOceanSegments:horizonSegments>0 ? horizonSegments:nil,cloudPhase:cloudPhase,airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
+               proceduralOceanSegments:horizonSegments>0 ? horizonSegments:nil,cloudPhase:cloudPhase,outputTransform:outputTransform == .originalBrowser ? outputTransform:nil,airbusExteriorOptics:airbusExterior ? true:nil,airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
                paint: paint?.evidence, surface: .init(pair), flyby: view.report(frame))
     }
 }
