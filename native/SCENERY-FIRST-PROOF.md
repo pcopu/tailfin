@@ -149,6 +149,33 @@ native hills are too dark and faceted, with a smoother, darker inlet. Both
 views show the finite data boundary. Sky is not certified at this camera.
 Keep original provider coverage, cloud shots, gameplay and performance open.
 
+## Isolated inlet optics series
+
+The frozen comparison adapter supplies bank distance zero and unit trust
+inside its 22 km square. This is **not** a surveyed coastline or a global
+provider property. Keep the same approved camera, pair, fresh process, eight
+zero-time warmups and same-drawable shutter for each row. Use
+`--source-daylight-sky original-browser` for every row. Each extra switch
+below takes `original-browser` as its value.
+
+| Shutter | Extra switches | Expected scope |
+|---|---|---|
+| Control | none | Replicate the recorded M2 baseline first. |
+| Atmosphere | `--terrain-aerial` | Source extinction and inscatter on land and water. |
+| Water | `--paired-water-optics` | Mapped depth, shallow scatter and breakers. No change to the water vote. |
+| Land | `--terrain-land-light` | Macro normal and source illumination on eligible dry land at least 38 m high. |
+| Combined | All three | Check actual composition only after the isolated exposures. |
+
+Give each independent shutter a fresh folder and retain the evidence even
+if the series stops early. The comparator requires the verified browser
+release for the new water and inlet light arms. Declare each actual factor
+in `shaderFactors` (`daylightSky`, `terrainAerial`, `pairedWaterOptics`,
+`terrainLandLighting`, as applicable). Never combine the optical treatment
+with a different input, cut, shore survey or added terrain. Do not use
+color differences as masks. Revalidate the registered class interiors
+before comparing errors, report regressions as well as gains and keep
+defaults unchanged until the remaining views, weather and motion pass.
+
 ## Native camera entry
 
 The private native diagnostic now accepts these exact poses without a GLB.
