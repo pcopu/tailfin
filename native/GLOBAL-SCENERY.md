@@ -457,3 +457,16 @@ part of this one-world-pair option.
 portable Swift mip bytes against the exact held pilot RGB plus odd
 and even synthetic inputs. Texture filtering/appearance, production
 timing and moving parities still require Apple and original GPU tests.
+
+## Local water's original surface lightning tint
+
+`--ocean-lightning original-browser` extends the regular classified local
+HDR ocean only when `--storm-lightning experimental` is also enabled.
+The original water material adds a distance-shaped, view-Fresnel blue
+surface flash after reflection and foam. The optional native path uses the
+current lightning cell and real pulse at admitted wet receivers. It does
+not change coast, land, or the separately existing atmospheric discharge.
+Reduce Flashes and inactive lightning disable the contribution. Unknown
+water, frozen diagnostics, alternate renderers and the default stay
+unchanged. `check-live-paired-water-flash.mjs` checks source values on CPU;
+actual native and browser storm renders still need to be compared.
