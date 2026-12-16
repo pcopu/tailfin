@@ -115,3 +115,49 @@ Contains modified Copernicus Sentinel data 2024.
 [Mapzen Terrain Tiles via AWS](https://registry.opendata.aws/terrain-tiles/),
 Norway terrain data © Kartverket. See the full
 [terrain-source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+
+## Higher-resolution land imagery experiment
+
+The original local test texture is 257² because it is sampled at elevation
+vertices, only one sample per 85.94 m across the 22 km patch. That filtering is
+visible even in a 2000 × 1300 High Metal screenshot. A separate private
+2048² land-photo raster retains about 10.74 m per texel from the *same* licensed
+Sentinel-2 scene, with area-center mapping and 12 linear-light mip levels.
+It is not higher-resolution elevation, a different provider, wider coverage,
+new terrain, synthetic detail, or Esri/EOX texture parity. Geometry, the older
+RGBA alpha and spectral color used by the water shader, and the patch perimeter
+are unchanged. The rgba8Unorm_srgb land sample uses mip gradients; the existing
+positive-water mask is never sampled from the new image.
+
+Use the existing full-drawable frozen comparison and add `--terrain-photo-raster
+/path/to/private-raster` to its flags. The path should be canonical. Compare
+against a shot from the same build, with the same other flags and this one
+omitted. First run `--check-framed-capture` with the complete list of flags
+including `--capture-framed-once enabled` and `--capture-drawable 2000x1300`.
+The flag rejects a different pair, changed mip bytes/manifest, other raster
+sizes and procedural ocean continuation. Ordinary live views, frozen motion
+and prior stills keep their existing defaults. A dry run reports the admitted
+asset under `terrainPhotoRaster`; only a completed real GPU still can record
+the `terrainPhotoRaster` witness on a PNG receipt. A dry run writes no images.
+
+Prepare it with the Python environment used above (verified with Rasterio
+1.5.2 / GDAL 3.12.2, NumPy 2.5.5):
+
+```sh
+"$work/venv/bin/python" native/scripts/prepare-terrain-photo.py \
+    --tci "$work/cache/TCI.tif" --scl "$work/cache/SCL.tif" \
+    --world "$work/coast" --metal "$app" --output "$work/photo"
+```
+
+The script reads only preexisting local inputs and refuses unknown COG or
+output bytes, mismatched terrain, and invalid Sentinel coverage. Use
+`--check-only` for an existing private raster.
+
+The directory contains only `terrain-photo.json` (version, width, height,
+heightSHA256, rgbaSHA256, sourceSHA256, mipSHA256) and `terrain-photo.rgba8`.
+The latter is 22,369,620 opaque row-major RGBA bytes, north to south; each
+halving level is adjacent with no padding down to 1². The admitted combined
+mip SHA-256 is
+`17c0f4b8a3f64e3b456c6d3897d703ec87258ec1488af1d4caf3489df81c2ed4`.
+Keep the prepared images and COG out of Git. No Apple GPU image from this
+option has yet been verified.

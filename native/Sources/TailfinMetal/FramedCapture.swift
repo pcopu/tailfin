@@ -24,6 +24,7 @@ struct FramedCapture {
     let airbusSelfShadow:Bool
     let sourceTerrainAerial:Bool
     let sourceOceanTerrainSun:Bool
+    let photoRaster:PairedPhotoRaster?
 
     /// The comparison is defined only at the previously pinned 2,000 × 1,300 viewport.
     /// This is an actual drawable and scene requirement, never a resizing instruction.
@@ -48,7 +49,7 @@ struct FramedCapture {
 
     static func prepare(_ args: [String]) async throws -> Self {
         let error = Issue("Framed capture requires local surface, Flyby, model with rig and optics, experimental HDR and a new or empty album.")
-        guard (16...38).contains(args.count),args.count.isMultiple(of:2) else { throw error }
+        guard (16...40).contains(args.count),args.count.isMultiple(of:2) else { throw error }
         var fields: [String:String] = [:]
         for i in stride(from: 0, to: args.count, by: 2) {
             guard fields[args[i]] == nil, !args[i+1].isEmpty else { throw error }
@@ -56,7 +57,7 @@ struct FramedCapture {
         }
         let extra = Set(fields.keys).subtracting(expected)
         guard expected.isSubset(of: fields.keys),
-              extra.isSubset(of: ["--ocean-surface","--airliner-paint","--ocean-horizon","--cloud-phase","--output-transform","--airbus-exterior-optics","--capture-drawable","--source-bloom","--airbus-self-shadow","--terrain-aerial","--wet-terrain-sun"]),
+              extra.isSubset(of: ["--ocean-surface","--airliner-paint","--ocean-horizon","--cloud-phase","--output-transform","--airbus-exterior-optics","--capture-drawable","--source-bloom","--airbus-self-shadow","--terrain-aerial","--wet-terrain-sun","--terrain-photo-raster"]),
               fields["--airbus-exterior-optics"] == nil || fields["--airbus-exterior-optics"] == "experimental",
               fields["--output-transform"] == nil || (fields["--output-transform"] == "original-browser" && fields["--cloud-phase"] != nil),
               fields["--cloud-phase"] == nil || fields["--cloud-phase"] == "original-flyby",
@@ -68,6 +69,11 @@ struct FramedCapture {
               let world = fields["--world-surface"], let modelFile = fields["--airframe"],
               let album = fields["--album"] else { throw error }
         let drawable=try Drawable.parse(fields["--capture-drawable"])
+        if fields["--terrain-photo-raster"] != nil {
+            guard drawable != nil,fields["--ocean-horizon"]==nil else {
+                throw Issue("Detailed photo needs the full matched drawable without procedural continuation.")
+            }
+        }
         let sourceOceanTerrainSun=fields["--wet-terrain-sun"] != nil
         guard !sourceOceanTerrainSun || (fields["--wet-terrain-sun"] == "original-browser" &&
                                          fields["--ocean-surface"] == "experimental" &&
@@ -110,6 +116,9 @@ struct FramedCapture {
         guard !sourceOceanTerrainSun || (input.hasWaterCoverage && PairedWaterSunMetal.admits(detailed.surface)) else {
             throw Issue("Wet terrain sun needs the exact classified 257-square paired Lofoten inputs.")
         }
+        let photoRaster=try fields["--terrain-photo-raster"].map {
+            try PairedPhotoRaster.open(URL(fileURLWithPath:$0,isDirectory:true),for:detailed.surface)
+        }
         let mesh: AirframeMesh, paint: LocalAirlinerPaint?
         let file = URL(fileURLWithPath: modelFile)
         if let folder = fields["--airliner-paint"] {
@@ -151,7 +160,7 @@ struct FramedCapture {
         }
         return FramedCapture(frame: frame, view: flight, model: mesh, paint: paint, pair: detailed.surface,
                              albumFolder: folder, ocean: fields["--ocean-surface"] != nil, classifiedWater: input.hasWaterCoverage,
-                             horizonSegments:horizon,cloudPhase:phase,outputTransform:output,airbusExterior:airbusExterior,drawable:drawable,sourceBloom:sourceBloom,airbusSelfShadow:airbusSelfShadow,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun)
+                             horizonSegments:horizon,cloudPhase:phase,outputTransform:output,airbusExterior:airbusExterior,drawable:drawable,sourceBloom:sourceBloom,airbusSelfShadow:airbusSelfShadow,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,photoRaster:photoRaster)
     }
 
     struct Report: Encodable {
@@ -166,6 +175,7 @@ struct FramedCapture {
         let airbusSelfShadow:Bool?
         let sourceTerrainAerial:Bool?
         let sourceOceanTerrainSun:Bool?
+        let terrainPhotoRaster:PairedPhotoRaster.Evidence?
         let airframeSHA256: String
         let bindings: Int
         let paint: LocalAirlinerPaint.Evidence?
@@ -175,7 +185,7 @@ struct FramedCapture {
 
     var report: Report {
         Report(ocean: ocean, classifiedWater: ocean && classifiedWater,
-               proceduralOceanSegments:horizonSegments>0 ? horizonSegments:nil,cloudPhase:cloudPhase,outputTransform:outputTransform == .originalBrowser ? outputTransform:nil,airbusExteriorOptics:airbusExterior ? true:nil,requestedDrawable:drawable,sourceBloom:sourceBloom ? true:nil,airbusSelfShadow:airbusSelfShadow ? true:nil,sourceTerrainAerial:sourceTerrainAerial ? true:nil,sourceOceanTerrainSun:sourceOceanTerrainSun ? true:nil,airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
+               proceduralOceanSegments:horizonSegments>0 ? horizonSegments:nil,cloudPhase:cloudPhase,outputTransform:outputTransform == .originalBrowser ? outputTransform:nil,airbusExteriorOptics:airbusExterior ? true:nil,requestedDrawable:drawable,sourceBloom:sourceBloom ? true:nil,airbusSelfShadow:airbusSelfShadow ? true:nil,sourceTerrainAerial:sourceTerrainAerial ? true:nil,sourceOceanTerrainSun:sourceOceanTerrainSun ? true:nil,terrainPhotoRaster:photoRaster?.evidence,airframeSHA256: model.sourceSHA256, bindings: model.rigCoverage(frame.airframe).bound.count,
                paint: paint?.evidence, surface: .init(pair), flyby: view.report(frame))
     }
 }

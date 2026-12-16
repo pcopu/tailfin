@@ -146,7 +146,7 @@ struct FramedMotion {
               input.ocean,input.classifiedWater,input.horizonSegments==0,input.paint==nil,
               input.drawable != nil,input.cloudPhase != nil,input.outputTransform == .originalBrowser,
               input.airbusExterior,input.sourceBloom,input.airbusSelfShadow,input.sourceTerrainAerial,
-              !input.sourceOceanTerrainSun,
+              !input.sourceOceanTerrainSun,input.photoRaster==nil,
               input.model.sourceSHA256==Self.decodedDigest,
               surface.grid==257,surface.demZoom==11,surface.colorZoom==11,
               surface.spacing==85.9375,surface.originX == -11000,surface.originZ == -11000,
