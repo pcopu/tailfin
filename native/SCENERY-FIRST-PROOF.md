@@ -378,6 +378,40 @@ holdout plans passed; 20 incomplete or mixed cases refused. These are
 against the independently sealed reference masks before drawing
 conclusions about transfer. No default or live flight path changes.
 
+### Matched original-repeat envelope
+
+Calibrate repeat noise **before** evaluating subsequent candidates. First
+pair: upward daylight and inlet shore. Keep the original PNG unmodified.
+For each shot take exactly two more independent launches on the same
+hardware, driver and Chrome release, using fresh profiles, the original
+web build, the same input capsule and protocol, and the same script,
+weather, time, warmup sequence and camera. A visually identical capture
+is allowed; reusing its session, log or completion is not. Preserve
+separate physical-GPU and standard SDR 3,072-code witnesses. No adjustment
+to the Metal image, pose, masks or camera is permitted.
+
+Add `browserRepeats` to a private manifest as a list of **two** complete
+`browser` entries using independent relative evidence paths, run
+`compare-scenery.py MANIFEST --measure-independent-labels`, and require
+each additional entry to pass the same build, physical-GPU, pose, exposure,
+transfer, PNG and output checks as the original. The comparator rejects
+mixed refinement, photo or alternate shore inputs for this finite protocol.
+The primary original is still the target for raw mean / p50 / p95
+per-channel linear sRGB errors. Missing calibration is `null`, never zero.
+
+On the joint independently labeled and geometrically admitted pixels
+only, record the per-channel min and max observed sRGB8 codes across the
+three WebGPU sessions. Report the fraction of pixels varying in at least
+one channel, p95 and maximum channel spread in codes, and the fraction of
+native pixels with **any** channel outside that envelope. Separately
+report sensitivity to one more code on either side: two independent
+nearest-code roundings have up to one code of combined uncertainty. The
+latter is not an automatic pass criterion or a post-hoc rejection of
+smaller differences. Three captures do not estimate all possible GPU
+variation. These are descriptive controls of the local adapter, not
+measurements of the stock worldwide provider or of temporal motion.
+An empty intersection has no metric. This cannot rescue a visible defect.
+
 ## Native camera entry
 
 The private native diagnostic now accepts these exact poses without a GLB.

@@ -386,7 +386,82 @@ def no_lower_sky(known,case,p):
     return sky,details
 
 
-def visible_classes(a,b,left,right,known,upward):
+def verified_build(root,meta,case):
+    if "prebuilt" not in meta:
+        return None
+    adapter=runpy.run_path(str(Path(__file__).with_name("reference-scene-build.py")))
+    paths=meta["prebuilt"]
+    release=adapter["release"](read(root,paths["provenance"],16384),read(root,paths["archive"],2*1024*1024))
+    proof=json.loads(read(root,paths["proof"],4096).read_bytes())
+    adapter["bind"](release,proof,case["id"],meta["completionSHA256"])
+    return release
+
+
+def repeat_signature(row,log):
+    # Session ID and captured bytes may vary. Physical backend, transfer
+    # configuration and every other input/output descriptor must not.
+    event=json.loads(log.read_bytes())
+    before,after=event["gpu"],event["gpuAfter"]
+    require(before["devices"]==after["devices"] and before["devices"] and
+            before["featureStatus"]["webgpu"]==after["featureStatus"]["webgpu"],
+            "Physical device or WebGPU status changed during a reference")
+    scene=dict(row)
+    transport=dict(scene.pop("colorTransport"))
+    session=transport.pop("sessionID")
+    png=scene.pop("pngSHA256")
+    require(transport.pop("capturePNGSHA256")==png and
+            event["colorTransport"]["capturePNGSHA256s"]==[png] and
+            event["colorTransport"]["sessionID"]==session,
+            "Need one matched SDR shutter per independent browser session")
+    return (event["version"],before["devices"],before["featureStatus"]["webgpu"],scene,transport),session
+
+
+def browser_envelope(root,main,first,log,pixels,records,build,case,digest,native):
+    require(isinstance(records,list) and len(records)==2 and build is not None,
+            "Calibration requires the fixed browser build and exactly two extra browser sessions")
+    reference,session=repeat_signature(first,log)
+    ids={session}
+    low,high=pixels.copy(),pixels.copy()
+    logs=[main["logsSHA256"]]
+    completed=[main["completionSHA256"]]
+    pngs=[first["pngSHA256"]]
+    for record in records:
+        require(verified_build(root,record,case)==build and record["hardware"]==main["hardware"],
+                "Different reference build or physical renderer")
+        path,row,rgb,_,evidence=S["dimensions"](root,record)
+        browser_proof(root,record,row,path,evidence,case,digest,native)
+        signature,session=repeat_signature(row,evidence)
+        require(reference==signature,"Different browser version, backend, settings or scenario in repeat")
+        require(session not in ids and record["logsSHA256"] not in logs and
+                record["completionSHA256"] not in completed,"Replayed reference capture")
+        ids.add(session)
+        logs.append(record["logsSHA256"])
+        completed.append(record["completionSHA256"])
+        pngs.append(row["pngSHA256"])
+        np.minimum(low,rgb,out=low)
+        np.maximum(high,rgb,out=high)
+    # This is an observed range, not a statistical confidence interval.
+    # Add at most one 8-bit code per side as a separate rounding report.
+    return (low,high),dict(originalSessions=len(ids),logsSHA256=logs,pngSHA256=pngs,
+              completionSHA256=completed,method="per-pixel per-channel observed range",
+              roundingSensitivityCodes=1,stockProviderCoverage=False,automaticPass=False)
+
+
+def outside_band(pixels,span,mask):
+    lo,hi=(x[mask].astype(np.int16) for x in span)
+    observed=pixels[mask].astype(np.int16)
+    error=np.maximum(lo-observed,observed-hi)
+    spread=hi-lo
+    count=int(observed.shape[0])
+    def fraction(condition):
+        return float(np.mean(np.any(condition,axis=1))) if count else None
+    return dict(samplePixels=count,referenceVaryingFraction=fraction(spread>0),
+                maxChannelSpreadCodes=int(np.max(spread)) if count else None,
+                p95ChannelSpreadCodes=float(np.percentile(spread,95)) if count else None,
+                fractionOutsideObserved=fraction(error>0),fractionOutsidePlusOneCode=fraction(error>1))
+
+
+def visible_classes(a,b,left,right,known,upward,span=None):
     expected=set(NO_PLANE_CLASSES)|{0}
     require(set(np.unique(left))<=expected and set(np.unique(right))<=expected,"No aircraft labels are valid here")
     require(not upward or not np.any((left>=4)|(right>=4)), "Upward component labels falsely mark land or water")
@@ -401,7 +476,9 @@ def visible_classes(a,b,left,right,known,upward):
                  nativeOnlyLabeled=int((policy & (left==j) & (right==0)).sum()),
                  originalOnlyLabeled=int((policy & (right==j) & (left==0)).sum()),
                  meanLinearAbs=float(np.mean(x)) if x.size else None,
-                 p95LinearAbs=float(np.percentile(x,95)) if x.size else None)
+                 p50LinearAbs=float(np.percentile(x,50)) if x.size else None,
+                 p95LinearAbs=float(np.percentile(x,95)) if x.size else None,
+                 referenceBand=outside_band(a,span,m) if span is not None else None)
     return profile
 
 
@@ -417,13 +494,7 @@ def main():
     n,o=m["native"],m["browser"]
     nf,nr,ni,ncolor,nlog=S["dimensions"](root,n)
     bf,br,bi,bcolor,blog=S["dimensions"](root,o)
-    build=None
-    if "prebuilt" in o:
-        adapter=runpy.run_path(str(Path(__file__).with_name("reference-scene-build.py")))
-        paths=o["prebuilt"]
-        build=adapter["release"](read(root,paths["provenance"],16384),read(root,paths["archive"],2*1024*1024))
-        proof=json.loads(read(root,paths["proof"],4096).read_bytes())
-        adapter["bind"](build,proof,case["id"],o["completionSHA256"])
+    build=verified_build(root,o,case)
     if "pairedWaterOptics" in nr or (case["id"]=="inlet-shore" and "terrainLandLighting" in nr):
         require(build is not None,"The finite optical experiment requires the verified WebGPU reference build")
     fine,shore,photo="fineGeometry" in m,"measuredShore" in m,"ridgePhoto" in m
@@ -463,6 +534,13 @@ def main():
     if shore:
         result.update(measuredShoreSHA256=SHORE_SHA,completeSurveyCells=int(certified.sum()),
                       priorPairedPixelCenters=held_pair_pixels,excludedUncertainShoreCenters=held_pair_pixels-int(support.sum()))
+    span=None
+    if "browserRepeats" in m:
+        require(args.measure_independent_labels and not (fine or shore or photo),
+                "Repeat envelopes require independent labels on the original coarse pair")
+        span,result["calibration"]=browser_envelope(root,o,br,blog,bi,m["browserRepeats"],build,case,ident,nr)
+    else:
+        result["calibration"]=None
     if args.measure_independent_labels:
         labels=m["labels"]
         require(labels["method"] in ("renderer-components","separate-blinded-annotation"),
@@ -470,7 +548,7 @@ def main():
         pin(read(root,labels["evidence"],262144),labels["evidenceSHA256"])
         left=S["labels"](root,labels["native"],nr["sha256"])
         right=S["labels"](root,labels["browser"],br["pngSHA256"])
-        result.update(componentMetrics=visible_classes(ni,bi,left,right,support,upward))
+        result.update(componentMetrics=visible_classes(ni,bi,left,right,support,upward,span))
     print(json.dumps(result,indent=2,allow_nan=False))
 
 
