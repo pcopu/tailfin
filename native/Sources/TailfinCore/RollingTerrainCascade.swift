@@ -148,9 +148,10 @@ public actor RollingTerrainCascade {
                 let previous=old.surface.mixedLevels ?? old.surface.level
                 let floor=candidate.surface.level,priorFloor=old.surface.level
                 guard floor.dem>=priorFloor.dem,floor.color>=priorFloor.color,
-                      next.dem>=previous.dem,next.color>=previous.color,
-                      floor.dem>priorFloor.dem || floor.color>priorFloor.color ||
-                      next.dem>previous.dem || next.color>previous.color else {continue}
+                      next.dem>=previous.dem,next.color>=previous.color else {continue}
+                let rangesImprove=floor.dem>priorFloor.dem || floor.color>priorFloor.color ||
+                    next.dem>previous.dem || next.color>previous.color
+                guard candidate.surface.improvesDetail(over:old.surface) ?? rangesImprove else {continue}
             }
             if let old,old.surface.generation==candidate.surface.generation,
                old.mesh.origin==candidate.mesh.origin,old.mesh.spacing==candidate.mesh.spacing,old.surface.level==candidate.surface.level {continue}

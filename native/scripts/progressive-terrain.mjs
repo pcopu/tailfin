@@ -31,6 +31,23 @@ const selection=new Function('return '+stripTypeScriptTypes(
        ({z,x,y,needDem,needColor,distSq})=>({z,x,y,dem:needDem,color:needColor,weight:distSq})));
  };\n})`,{mode:'strip'}))()();
 
+// Original browser compositor with a recording Canvas. This proves which
+// cached pages are repainted on each frame; it does not compare GPU pixels.
+const painted=new Function('return '+stripTypeScriptTypes(
+ '(function(){\n'+body(constants)+'\nconst clampCPU=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));\n'+body(projection)+'\n'+
+ body(read('streaming/atlas-compositor.ts'))+`
+ return (pages)=>{
+   const geo=createGlobalGeoTransform(78,179.97),rect={minX:-3000,maxX:25000,minZ:-14000,maxZ:14000};
+   const sets=new Set(pages.map(({z,x,y})=>[z,x,y].join('/')));
+   const hits=[],ctx={fillRect:()=>{},drawImage:(id)=>hits.push(id)};
+   const loader={peekColorCached(z,x,y) {
+      const name=[z,wrapTileX(x,z),y].join('/');
+      return z===7 || sets.has(name) ? name : undefined;
+   },isFallbackColor:()=>false};
+   compositeGlobalColorAtlas({width:256,getContext:()=>ctx},{ctx:null},rect,geo,loader,[7,12]);
+   return hits;
+ };\n})`,{mode:'strip'}))()();
+
 const scratch=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-cadence-')));
 try {
  const exe=join(scratch,'progressive'),file=join(scratch,'frames.json');
@@ -62,26 +79,27 @@ try {
   }
  }
 
- const calls=[],bytes=(...rgb)=>Buffer.from(rgb).toString('latin1'),elevation=bytes(132,176,0),color=bytes(35,79,122),fine=bytes(95,137,200);
+ const calls=[],bytes=(...rgb)=>Buffer.from(rgb).toString('latin1'),elevation=bytes(132,176,0),color=bytes(35,79,122),fine=bytes(95,137,200),extension=bytes(105,161,224);
  let sample=0;
  const server=createServer((req,res)=>{
-  const m=req.url?.match(/^\/(sample|base|refine|missing)\/(elevation|imagery)\/(\d+)\/(\d+)\/(\d+)$/);
+  const m=req.url?.match(/^\/(sample|base|refine|extend|flat|cache|missing)\/(elevation|imagery)\/(\d+)\/(\d+)\/(\d+)$/);
   if(!m) return res.writeHead(400).end();
   const [,mode,layer,Z,X,Y]=m,z=+Z,x=+X,y=+Y;
   if(x<0||y<0||x>=2**z||y>=2**z) return res.writeHead(400).end();
   calls.push({mode,z,x,y,layer});
-  if(mode==='missing'||mode==='base'&&z!==7||mode==='refine'&&z!==7&&z!==12) return res.writeHead(503).end();
+  if(mode==='missing'||mode==='base'&&z!==7||['refine','extend','flat'].includes(mode)&&z!==7&&z!==12) return res.writeHead(503).end();
   if(mode==='sample') {
    sample++;
    if(sample%5===0) return res.writeHead(200).end('not a tile');
    if(sample%2===0) return res.writeHead(404).end();
   }
-  res.writeHead(200,{'Content-Type':'application/octet-stream'}).end(Buffer.from((layer==='elevation'?elevation:mode==='refine'&&z>7?fine:color).repeat(256*256),'latin1'));
+  res.writeHead(200,{'Content-Type':'application/octet-stream'}).end(Buffer.from((layer==='elevation'?elevation:z===12&&mode==='refine'?fine:z===12&&mode==='extend'?extension:color).repeat(256*256),'latin1'));
  });
  try {
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
   const lines=(await promisify(execFile)(exe,['http://127.0.0.1:'+server.address().port],{timeout:75_000})).stdout.trim().split('\n');
   const ordered=JSON.parse(lines.shift()),sampleCalls=calls.filter(x=>x.mode==='sample').map(({mode,...k})=>k);
+  const [firstFine,secondFine]=JSON.parse(lines.shift());
   assert.deepEqual(sampleCalls,ordered.flat());
   const frame={lat:78,lon:179.97,alt:7000,width:99999,x:0,z:0,dx:1,dz:0,skip:false};
   const same=(a,b)=>['z','x','y','layer'].every(k=>a[k]===b[k]);
@@ -95,6 +113,14 @@ try {
   assert.deepEqual(ordered[1],keys(reversed).slice(0,10));
   assert(sampleCalls.some(k=>k.x<4) && sampleCalls.some(k=>k.x>2**k.z-5));
   assert(calls.some(k=>k.mode==='missing'));
+  const firstPaint=painted(firstFine),nextPaint=painted([...firstFine,...secondFine]);
+  const fineCount=keys=>keys.filter(key=>key.startsWith('12/')).length;
+  assert(fineCount(firstPaint)>0 && fineCount(nextPaint)>fineCount(firstPaint));
+  assert(firstPaint.every(key=>nextPaint.includes(key)));
+  assert.deepEqual(painted([...firstFine,...secondFine,...firstFine]),nextPaint);
+  console.log('Original compositor retained '+(firstPaint.length-fineCount(firstPaint))+
+   ' parent pages and expanded z12 from '+fineCount(firstPaint)+' to '+fineCount(nextPaint)+' pages.');
+
   console.log(cases.length+' original-source frames, '+tiles+' exact job identities/order and matched distance weights.');
   console.log(lines.join('\n'));
   console.log(calls.length+' calls to loopback only; original idle gates/turn, validity, warm dedupe, and atomic failed move passed.');

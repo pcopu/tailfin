@@ -21,10 +21,46 @@ public actor SurfaceStream {
         public let level:Level
         public let generation:UInt64
         public var mixedLevels:Level? // Maximum contributing zooms; level is the guaranteed minimum.
+        fileprivate var spatialDetail:SpatialDetail?
+        /// Quality is evaluated in the fixed provider chart, one admitted
+        /// grid sample at a time. Nil means an older caller has no source
+        /// signature, not that a mixed replacement may drop actual coverage.
+        func improvesDetail(over old:Snapshot)->Bool? {
+            guard mesh.origin==old.mesh.origin,mesh.spacing==old.mesh.spacing,
+                  mesh.count==old.mesh.count else {return false}
+            guard spatialDetail != nil || old.spatialDetail != nil else {return nil}
+            if let prior=old.spatialDetail,let next=spatialDetail,
+               prior.location != next.location || prior.origin != next.origin {return false}
+            func uniform(_ scene:Snapshot)->UInt16? {
+                guard scene.mixedLevels==nil || scene.mixedLevels==scene.level,
+                      (0...22).contains(scene.level.dem),(0...22).contains(scene.level.color) else {return nil}
+                return SpatialDetail.code(scene.level.dem,scene.level.color,scene.level.color)
+            }
+            let prior=old.spatialDetail?.values,next=spatialDetail?.values
+            let onePrior=uniform(old),oneNext=uniform(self)
+            guard prior != nil || onePrior != nil,next != nil || oneNext != nil else {return false}
+            let n=mesh.count*mesh.count
+            guard (prior?.count ?? n)==n,(next?.count ?? n)==n else {return false}
+            var improved=false
+            for i in 0..<n {
+                let a=prior?[i] ?? onePrior!,b=next?[i] ?? oneNext!
+                guard b>>10 >= a>>10,(b>>5 & 31) >= (a>>5 & 31),(b & 31) >= (a & 31)
+                else {return false}
+                improved = improved || b != a
+            }
+            return improved && (rgba != old.rgba || mesh.heights != old.mesh.heights)
+        }
         public init(mesh:GroundMesh,rgba:[UInt8],buildings:[VectorBuildingMesh.Vertex]=[],level:Level,
                     generation:UInt64,mixedLevels:Level?=nil) {
             self.mesh=mesh;self.rgba=rgba;self.buildings=buildings;self.level=level
             self.generation=generation;self.mixedLevels=mixedLevels
+        }
+    }
+    fileprivate struct SpatialDetail:Sendable {
+        let location,origin:SIMD2<Double>
+        let values:[UInt16]
+        static func code(_ dem:Int,_ base:Int,_ top:Int)->UInt16 {
+            UInt16(dem<<10 | base<<5 | top)
         }
     }
     public struct Result:Sendable {
@@ -40,7 +76,11 @@ public actor SurfaceStream {
     private let overlay:Overlay?
     private let budgetFallbacks:[Level]
     private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
-    private var unavailable=Set<Key>(),warmOrder=[Key]()
+    private struct WarmScope:Equatable {
+        let layout:AdaptiveTerrainLayout,tier:TerrainTilePriority.Tier,center:SIMD2<Double>,window:Double
+    }
+    private var unavailable=Set<Key>(),warmOrder=[Key](),warmSeen=Set<Key>()
+    private var warmScope:WarmScope?,warmSequence:UInt64=0
     public private(set) var current:Snapshot?
     public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,budgetFallbacks:[Level]=[],source:@escaping Source)throws {
         guard (20...1000).contains(spacing),(9...257).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
@@ -51,26 +91,37 @@ public actor SurfaceStream {
     public func stagingFork()throws->SurfaceStream {
         try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,budgetFallbacks:budgetFallbacks,source:source)
     }
-    public func cancelPending() {generation &+= 1;unavailable.removeAll();warmOrder.removeAll()}
+    public func cancelPending() {
+        generation &+= 1;unavailable.removeAll();warmOrder.removeAll();warmSeen.removeAll();warmScope=nil
+    }
     /// Prime selected decoded bytes only. This does not move or admit a
     /// surface, write a cache file, synthesize a tile, or enlarge the LRU.
     public func warm(layout:AdaptiveTerrainLayout,tier:TerrainTilePriority.Tier,
                      at center:SIMD2<Double>,forward:SIMD2<Double>,window:Double,limit:Int) async throws -> (reads:Int,hits:Int) {
         guard (1...12).contains(limit) else {return (0,0)}
-        let ticket=generation
-        let ordered=TerrainTilePriority.jobs(anchor:anchor,layout:layout,tier:tier,center:center,
-            forward:forward,detailWindow:window,available:{cache[$0] != nil || unavailable.contains($0)})
-        var reads=0,hits=0
-        for key in ordered.lazy.flatMap(\.keys).prefix(limit) {
+        let scope=WarmScope(layout:layout,tier:tier,center:center,window:window)
+        if scope != warmScope {warmSeen.removeAll();warmScope=scope}
+        warmSequence &+= 1
+        let ticket=generation,sequence=warmSequence
+        func verify()throws {
             try check(ticket)
+            guard sequence==warmSequence else {throw Issue.stale}
+        }
+        let ordered=TerrainTilePriority.jobs(anchor:anchor,layout:layout,tier:tier,center:center,
+            forward:forward,detailWindow:window,available:{
+                cache[$0] != nil || unavailable.contains($0) || warmSeen.contains($0)
+            })
+        var reads=0,hits=0
+        for key in ordered.lazy.flatMap(\.keys).prefix(min(limit,1024-warmSeen.count)) {
+            try verify()
             reads+=1
             let bytes:Data?
             do {bytes=try await source(key)}
-            catch {try check(ticket);bytes=nil}
-            try check(ticket)
+            catch {try verify();bytes=nil}
+            try verify()
             if let bytes,bytes.count==TerrainSourceCascade.rgbBytes {
                 remember(bytes,key)
-                warmOrder.append(key)
+                warmOrder.append(key);warmSeen.insert(key)
                 hits+=1
             }
             else if unavailable.count<1024 {unavailable.insert(key)}
@@ -134,13 +185,13 @@ public actor SurfaceStream {
         if let current,current.mesh.height(at:point) != nil {return Result(surface:current,status:.retained)}
         throw Issue.uncovered
     }
-    public func adaptive(at point:SIMD2<Double>,snap:Double,window:Double,levels:[Level])async throws->Snapshot? {
+    public func adaptive(at point:SIMD2<Double>,snap:Double,window:Double,levels:[Level],spatialDetail:Bool=false)async throws->Snapshot? {
         let (origin,end)=try footprint(point,snap:snap,window:window)
         let minimum=Int(ceil(window/1000))+1
         let grid=max(129,count,minimum+(minimum%2==0 ? 1:0))
         let sampleSpacing=window/Double(grid-1)
         generation &+= 1;let ticket=generation
-        if let mixed=try await assembleCached(origin:origin,end:end,ticket:ticket,spacing:sampleSpacing,grid:grid,levels:levels) {
+        if let mixed=try await assembleCached(origin:origin,end:end,ticket:ticket,spacing:sampleSpacing,grid:grid,levels:levels,spatialDetail:spatialDetail) {
             try check(ticket)
             current=mixed
             return mixed
@@ -159,7 +210,7 @@ public actor SurfaceStream {
         return nil
     }
     private func assembleCached(origin:SIMD2<Double>,end:SIMD2<Double>,ticket:UInt64,spacing:Double,
-                                grid:Int,levels:[Level])async throws->Snapshot? {
+                                grid:Int,levels:[Level],spatialDetail:Bool)async throws->Snapshot? {
         let demOrder=Array(Set(levels.prefix(72).map(\.dem))).sorted(by:>)
         let colorOrder=Array(Set(levels.prefix(72).map(\.color))).sorted()
         var dem=[TerrainStream.Address:TerrariumTile](),color=[TerrainStream.Address:Data]()
@@ -199,9 +250,12 @@ public actor SurfaceStream {
         let scene=CachedTerrainSamples(anchor:anchor,origin:origin,end:end,dem:dem,color:color,
                                        demOrder:demOrder,colorOrder:colorOrder)
         var demLow=22,demHigh=0,colorLow=22,colorHigh=0
+        var samples=[UInt16]()
+        if spatialDetail {samples.reserveCapacity(grid*grid)}
         guard let mesh=GroundMesh(count:grid,spacing:spacing,origin:origin,minimumSpacing:3,sample:{p in
             guard let v=scene.height(p) else {return nil}
             demLow=min(demLow,v.zoom);demHigh=max(demHigh,v.zoom)
+            if spatialDetail {samples.append(SpatialDetail.code(v.zoom,0,0))}
             return v.metres
         }) else {return nil}
         var rgba=[UInt8]();rgba.reserveCapacity(grid*grid*4)
@@ -210,13 +264,18 @@ public actor SurfaceStream {
             for x in 0..<grid {
                 guard let v=scene.imagery(origin+SIMD2(Double(x),Double(y))*spacing) else {return nil}
                 colorLow=min(colorLow,v.base);colorHigh=max(colorHigh,v.top)
+                if spatialDetail {samples[y*grid+x] |= SpatialDetail.code(0,v.base,v.top)}
                 rgba += [v.rgb.x,v.rgb.y,v.rgb.z,255]
             }
         }
         let (painted,buildings)=try overlay?(anchor,mesh,rgba) ?? (rgba,[])
         guard painted.count==rgba.count else {return nil}
-        return Snapshot(mesh:mesh,rgba:painted,buildings:buildings,level:.init(dem:demLow,color:colorLow),
-                        generation:ticket,mixedLevels:.init(dem:demHigh,color:colorHigh))
+        var snapshot=Snapshot(mesh:mesh,rgba:painted,buildings:buildings,level:.init(dem:demLow,color:colorLow),
+                              generation:ticket,mixedLevels:.init(dem:demHigh,color:colorHigh))
+        if spatialDetail,let source=anchor.coordinates(at:anchor.center) {
+            snapshot.spatialDetail=SpatialDetail(location:source,origin:anchor.center,values:samples)
+        }
+        return snapshot
     }
     private func overlaps(_ address:TerrainStream.Address,origin:SIMD2<Double>,end:SIMD2<Double>)->Bool {
         let z=address.zoom,n=Double(1<<z)

@@ -60,7 +60,7 @@ enum LocalTerrainCascade {
         if adaptive {
             adaptiveRead={ index,center,snap,window,levels in
                 guard let source=inputs[index] else {return nil}
-                return try await source.stream.adaptive(at:center,snap:snap,window:window,levels:levels).flatMap {TerrainCascade.Ring($0)}
+                return try await source.stream.adaptive(at:center,snap:snap,window:window,levels:levels,spatialDetail:progressive).flatMap {TerrainCascade.Ring($0)}
             }
         } else {adaptiveRead=nil}
         let warm:RollingTerrainCascade.WarmSource?

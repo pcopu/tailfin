@@ -121,7 +121,7 @@ def portable():
             "airframe-controls", "airframe-optics", "livery-glb",
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff", "atlas-coordinate-bookmarks",
             "live-hangar-switch",
-            "flyby-local", "offline-library", "surface-stream", "global-scenery", "polar-surface", "city-facade-reflections",
+            "flyby-local", "offline-library", "surface-stream", "global-scenery", "progressive-terrain", "polar-surface", "city-facade-reflections",
             "lightning-shutter", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
             "cirrus-map-route", "cirrus-radar", "cirrus-vision", "cirrus-overlay", "cirrus-com-position",
             "airbus-panes", "airbus-readout",

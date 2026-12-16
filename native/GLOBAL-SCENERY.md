@@ -170,14 +170,23 @@ imagery per job. Byte counts, LRU and paired admission still apply; loading an
 individual tile cannot change the visible terrain. The application stages one
 paired upgrade at a time. Fine pages can cover only part of a window, but
 real parents must fill everything else without fabricated pixels or elevation.
-If no complete upgrade is possible, retain the last committed pair. The idle
-upgrade must retain both minimum and maximum admitted zooms and improve at
-least one, so warming additional pages at an already admitted zoom may only
-prime the cache. The native rendering scheduler and upload must still admit
-the replacement. This is not the browser's global network atlas or its
-24-request network queue, and it does not implement satellite fallback or
-establish Metal performance parity.
+If no complete upgrade is possible, retain the last committed pair. The
+native sampler records the actual elevation zoom and base/top imagery zoom
+at each enabled grid sample. An unchanged provider chart and lattice can
+publish new fine regions at the same zoom, only if no previously covered
+sample loses resolution and the resulting RGB or height bytes change.
+An identical revisit never triggers another upload. The optional signature
+uses at most two bytes per sample, or 132,098 bytes for a 257² grid; the
+existing tile cache does not grow. A stationary target remembers up to
+1,024 already warmed successes independently of pixel-cache evictions;
+turning the camera reprioritizes unseen pages without cycling the old ones.
+The native rendering scheduler and upload must still admit the replacement.
+This is not the browser's global network atlas or its 24-request network
+queue, and it does not implement satellite fallback or establish Metal
+performance parity.
 
 `node native/scripts/progressive-terrain.mjs` compares frame selection against
-the pinned original TypeScript and exercises the native reader and rolling
-coordinator over a synthetic localhost transport. It does not render.
+the pinned original TypeScript. It checks the original compositor's page
+placements and runs the same two same-zoom arrivals through the native
+reader and rolling coordinator over synthetic localhost transport. It
+does not compare rendered GPU pixels.

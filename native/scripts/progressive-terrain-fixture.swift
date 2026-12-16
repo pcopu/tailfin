@@ -26,6 +26,15 @@ import FoundationNetworking
             return (response as? HTTPURLResponse)?.statusCode==200 ? bytes:nil
         }
     }
+    actor AdmissionProbe {
+        var peer:TerrainCascade.Ring?,inspected=0
+        func set(_ peer:TerrainCascade.Ring?) {self.peer=peer;inspected=0}
+        func staged() -> TerrainCascade.Ring? {
+            if peer != nil {inspected+=1}
+            return peer
+        }
+        func available()->Bool {peer != nil}
+    }
     static func main()async throws {
         let argument=CommandLine.arguments[1]
         if argument.hasPrefix("http:") {try await flight(argument);return}
@@ -88,21 +97,40 @@ import FoundationNetworking
             precondition(TerrainTilePriority.idleOrder(nowMS:t,lastMS:0,detailPending:d,farPending:f).map(\.rawValue)==expected)
         }
 
+        // Use fewer cache entries than one pass on purpose. A valid page
+        // evicted by a later view must not be warmed repeatedly at this target.
+        let churn=try SurfaceStream(anchor:a,spacing:125,budget:8,source:{try await source.pull($0)})
+        await source.set("cache")
+        for step in 0..<5 {
+            let turn=step%2==0 ? forward:-forward
+            let load=try await churn.warm(layout:anchorZoom,tier:.detail,at:center,forward:turn,window:28_000,limit:12)
+            precondition(load.hits==load.reads)
+        }
+        let bounded=await source.made
+        precondition(bounded.count>=48 && Set(bounded.map {"\($0.layer)/\($0.z)/\($0.x)/\($0.y)"}).count==bounded.count)
+
         let old=try TerrainCascade(far:initial[0],mid:initial[1],detail:initial[2])
-        let rollingInputs=try (0..<3).map {_ in try SurfaceStream(anchor:a,spacing:125,budget:globalBudget,source:{try await source.pull($0)})}
-        let roller=RollingTerrainCascade(initial:old,adaptive:{tier,center,snap,span,levels in
-            // The injected fixture uses the production adaptive reader. Give
-            // it the complete coarsest paired body before any fine tiles exist.
-            let allow=tier==0 ? [base]:levels+[base]
-            return try await rollingInputs[tier].adaptive(at:center,snap:snap,window:span,levels:allow).flatMap {TerrainCascade.Ring($0)}
-        },warm:{tier,point,direction,window,layout,budget in
-            try await rollingInputs[tier.rawValue].warm(layout:layout,tier:tier,at:point,forward:direction,window:window,limit:budget)
-        },read:{_,_,_ in preconditionFailure("unexpected fixed layer")})
+        func coordinator(probe:AdmissionProbe?=nil)throws->RollingTerrainCascade {
+            let inputs=try (0..<3).map {_ in try SurfaceStream(anchor:a,spacing:125,budget:globalBudget,source:{try await source.pull($0)})}
+            return RollingTerrainCascade(initial:old,adaptive:{tier,center,snap,span,levels in
+                // Complete z7 parents must remain while any actual finer
+                // samples arrive through the production adaptive reader.
+                if tier==2,let candidate=await probe?.staged() {return candidate}
+                let allow=tier==0 ? [base]:levels+[base]
+                return try await inputs[tier].adaptive(at:center,snap:snap,window:span,levels:allow,
+                    spatialDetail:true).flatMap {TerrainCascade.Ring($0)}
+            },warm:{tier,point,direction,window,layout,budget in
+                if tier == .detail,await probe?.available()==true {return (1,1)}
+                return try await inputs[tier.rawValue].warm(layout:layout,tier:tier,at:point,forward:direction,window:window,limit:budget)
+            },read:{_,_,_ in preconditionFailure("unexpected fixed layer")})
+        }
+        let probe=AdmissionProbe(),roller=try coordinator(probe:probe)
 
         let baseline=await roller.snapshot()
         await source.set("refine")
-        var refined:RollingTerrainCascade.Candidate?
+        var refined:RollingTerrainCascade.Candidate?,firstTime=0.0
         for frame in stride(from:8.0,through:9.8,by:0.12) {
+            firstTime=frame
             refined=try await roller.prepare(p,now:frame)
             if let refined,refined.rings.detail!.surface.rgba != baseline.detail!.surface.rgba {break}
             if let refined {_=await roller.admit(refined,at:.zero)}
@@ -125,17 +153,82 @@ import FoundationNetworking
         precondition(!cancelled)
         let admitted=await roller.admit(refined,at:.zero)
         precondition(admitted)
+        let first=await roller.snapshot()
+        precondition(first.detail!.surface.rgba==better.rgba)
+        let initialFine=await source.made.filter {$0.layer=="imagery" && $0.z==12}
+
+        // Serve a second batch at the identical permitted maximum zoom.
+        // The coarse and fine extrema, terrain heights, and footprint must
+        // be the same; only the original fine region grows.
+        await source.set("extend")
+        var second:RollingTerrainCascade.Candidate?,secondTime=firstTime
+        for i in 1...20 {
+            secondTime=firstTime+Double(i)*0.12
+            if let staged=try await roller.prepare(p,now:secondTime) {
+                if staged.rings.detail!.surface.rgba != better.rgba {second=staged;break}
+                _=await roller.admit(staged,at:.zero)
+            }
+        }
+        guard let second else {throw SurfaceStream.Issue.uncovered}
+        let expanded=second.rings.detail!.surface
+        precondition(expanded.level==better.level && expanded.mixedLevels==better.mixedLevels &&
+                     expanded.mesh.origin==better.mesh.origin && expanded.mesh.heights==better.mesh.heights)
+        let previousCount=stride(from:0,to:better.rgba.count,by:4).filter {better.rgba[$0]==95}.count
+        var newCount=0
+        for k in stride(from:0,to:expanded.rgba.count,by:4) {
+            if better.rgba[k]==95 && better.rgba[k+1]==137 && better.rgba[k+2]==200 {
+                precondition(expanded.rgba[k..<(k+3)]==better.rgba[k..<(k+3)])
+            }
+            if expanded.rgba[k]==105 && expanded.rgba[k+1]==161 && expanded.rgba[k+2]==224 {newCount+=1}
+        }
+        precondition(previousCount>0 && newCount>0 && expanded.rgba.contains(35))
+        let notYet=await roller.snapshot()
+        precondition(notYet.detail!.surface.generation==better.generation)
+        let secondAccepted=await roller.admit(second,at:.zero)
+        precondition(secondAccepted)
         let retained=await roller.snapshot()
-        precondition(retained.detail!.surface.rgba==better.rgba)
+        let laterFine=await source.made.filter {$0.layer=="imagery" && $0.z==12}
+        print(String(decoding:try JSONEncoder().encode([initialFine,laterFine]),as:UTF8.self))
+
+        // Inject a successfully decoded mixed candidate with the wrong source
+        // chart. Same lattice shape and extrema, but not this admitted scene.
+        let wrong=GeoAnchor(latitude:78,longitude:179.987)!
+        let wrongStream=try SurfaceStream(anchor:wrong,spacing:125,budget:globalBudget,source:{try await source.pull($0)})
+        await source.set("extend")
+        _=try await wrongStream.warm(layout:anchorZoom,tier:.detail,at:target,forward:forward,window:28_000,limit:12)
+        let wrongSnapshot=try await wrongStream.adaptive(at:target,snap:plan.snaps[2],window:28_000,
+            levels:anchorZoom.levels(2),spatialDetail:true)!
+        precondition(wrongSnapshot.level==expanded.level && wrongSnapshot.mixedLevels==expanded.mixedLevels &&
+                     wrongSnapshot.mesh.origin==expanded.mesh.origin && wrongSnapshot.rgba != expanded.rgba)
+        await probe.set(TerrainCascade.Ring(wrongSnapshot)!)
+        let mismatched=try await roller.prepare(p,now:secondTime+0.9)
+        let touchedWrong=await probe.inspected
+        precondition(mismatched==nil && touchedWrong==1)
+        await probe.set(nil)
+
+        // Authentically loaded fine bytes that render identically must not
+        // generate a publish. All layers still flow through the real reader.
+        await source.set("flat")
+        let flat=try coordinator()
+        for frame in [30.0,30.12,30.24,30.36,30.48,30.6] {
+            let noChange=try await flat.prepare(p,now:frame)
+            precondition(noChange==nil)
+        }
+        let flatCalls=await source.made
+        precondition(flatCalls.contains(where:{$0.z==12 && $0.layer=="imagery"}))
+        let unchanged=await flat.snapshot()
+        precondition(unchanged.detail!.surface.rgba==baseline.detail!.surface.rgba &&
+                     unchanged.detail!.surface.generation==baseline.detail!.surface.generation)
+
         await source.set("missing")
         let gone=RollingTerrainCascade.Movement(position:SIMD2(150_000,0),forward:forward,altitude:7_000,latitude:78)
-        let failed=try await roller.prepare(gone,now:10)
+        let failed=try await roller.prepare(gone,now:secondTime+2)
         precondition(failed==nil)
-        let obsolete=await roller.admit(refined,at:.zero)
+        let obsolete=await roller.admit(second,at:.zero)
         precondition(!obsolete)
         let whileOffline=await roller.snapshot()
-        precondition(whileOffline.far.surface.rgba==retained.far.surface.rgba && whileOffline.detail!.mesh.heights==retained.detail!.mesh.heights)
-        print("Loopback: two 10-read ordered selection passes retained the original paired snapshot; a later fully paired image refinement staged then admitted, and cancelled, stale and failed relocation left the last pair intact.")
+        precondition(whileOffline.far.surface.rgba==retained.far.surface.rgba && whileOffline.detail!.mesh.heights==retained.detail!.mesh.heights && whileOffline.detail!.surface.rgba==expanded.rgba)
+        print("Loopback: z12 held \(previousCount) full-colour samples, then gained \(newCount) distinct z12 samples over unchanged z7 parents; identical bytes caused no publication, \(bounded.count) cache-thrashing page requests had no repeats, and mismatched/cancelled/stale/missing updates retained the last pair.")
     }
     private static func same(_ a:Key,_ b:Key)->Bool {(a.z,a.x,a.y,a.layer)==(b.z,b.x,b.y,b.layer)}
 }
