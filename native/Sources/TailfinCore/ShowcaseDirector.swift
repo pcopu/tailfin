@@ -21,11 +21,16 @@ public struct ShowcaseDirector {
         public let location:String
         public let heading:[Double]
         public let weather,aircraft:String
-        public let coverage,elapsed,dt:Double
+        public let coverage,elapsed,dt,warmupStart,warmupDt:Double
         public let warmup:Int
         public let actions:[String]
         public let sample:Int
-        public let timeScale:Int
+        public let timeScale:Double
+        public let cameraReset,absoluteCockpitLook:Bool
+    }
+    public enum Command {
+        case shot(FlightCameraMode), relocation(FlightCameraMode?)
+        case cockpitLook(yaw:Double,pitch:Double), autopilot(Bool), flaps(Double), altitude(Double)
     }
     public struct Step {
         public let frame:Frame
@@ -36,6 +41,7 @@ public struct ShowcaseDirector {
         public let sun:SIMD2<Double>
         public let coverage:Double
         public let pointers:[ShowcasePlan.Pointer]
+        public let commands:[Command]
     }
 
     public static func compile(_ plan:ShowcasePlan)throws->[Step] {
@@ -43,13 +49,18 @@ public struct ShowcaseDirector {
         var profile=FlightAirframe.light,weather=Weather.goldenCumulus
         var location=Location.region(.swissAlps),coverage=0.51,sun=SIMD2(12.0,318.0)
         var elapsed=12/Double(plan.fps)
-        var output=[Step](),scale=1
+        var output=[Step](),scale=1.0
         for index in 0..<plan.total {
             let frame=try plan.frame(index)
-            var relocate=index==0,actions=[String]()
+            var relocate=index==0,actions=[String](),commands=[Command]()
+            var cameraReset=index==0,absoluteLook=false
+            func select(_ new:FlightCameraMode) {
+                if shot != new {cameraReset=true;absoluteLook=false}
+                shot=new
+            }
             for cue in frame.cues {
                 if let id=cue.shot,let mode=FlightCameraMode(rawValue:id) {
-                    shot=mode;actions.append("setShot")
+                    select(mode);actions.append("setShot");commands.append(.shot(mode))
                 }
                 if let call=cue.call {
                     actions.append(call)
@@ -57,11 +68,13 @@ public struct ShowcaseDirector {
                     switch call {
                     case "setRegion":
                         guard let text=args.first?.string,let region=FlightRegion(rawValue:text) else {throw ShowcasePlan.Issue.unsupported}
-                        location = .region(region);relocate=true
+                        location = .region(region);relocate=true;cameraReset=true
+                        commands.append(.relocation(nil))
                     case "overfly":
                         guard let id=args.first?.string else {throw ShowcasePlan.Issue.unsupported}
                         let mode:LocalAtlas.Mode=args.last?.number==6 ? .survey:.formation
-                        location = .overfly(id,mode);shot=mode == .survey ? .survey:.formation;relocate=true
+                        location = .overfly(id,mode);select(mode == .survey ? .survey:.formation);relocate=true
+                        cameraReset=true;absoluteLook=false;commands.append(.relocation(shot))
                     case "setAircraft":
                         guard index==0,let id=args.first?.string else {throw ShowcasePlan.Issue.unsupported}
                         if id=="sr22t" {profile = .light} else if id=="a350-1000" {profile = .heavy} else {throw ShowcasePlan.Issue.unsupported}
@@ -77,22 +90,40 @@ public struct ShowcaseDirector {
                     case "setCloudCoverage":
                         guard let value=args.first?.number else {throw ShowcasePlan.Issue.unsupported}
                         coverage=min(0.95,max(0.05,value))
+                    case "setAutopilot":
+                        guard let first=args.first,case .boolean(let on)=first else {throw ShowcasePlan.Issue.unsupported}
+                        commands.append(.autopilot(on))
+                    case "setFlaps":
+                        guard let value=args.first?.number else {throw ShowcasePlan.Issue.unsupported}
+                        commands.append(.flaps(value))
+                    case "setTargetAltitude":
+                        guard let value=args.first?.number else {throw ShowcasePlan.Issue.unsupported}
+                        commands.append(.altitude(value))
+                    case "setCockpitLook":
+                        guard args.count==2,let yaw=args[0].number,let pitch=args[1].number else {throw ShowcasePlan.Issue.unsupported}
+                        select(.cockpit);absoluteLook=true;commands.append(.cockpitLook(yaw:yaw,pitch:pitch))
                     default:throw ShowcasePlan.Issue.unsupported
                     }
                 }
                 if let t=cue.timeScale {
-                    guard t==1 else {throw ShowcasePlan.Issue.unsupported}
-                    scale=1;actions.append("setTimeScale")
+                    // Offline draws are bounded; refuse a slider value outside
+                    // the supported capture range rather than silently changing it.
+                    guard t>0,t<=8 else {throw ShowcasePlan.Issue.unsupported}
+                    scale=t;actions.append("setTimeScale")
                 }
             }
             let warmup=frame.cut ? 8:0
-            elapsed+=Double(warmup)/60+frame.dt
+            let warmupStart=elapsed,warmupDt=(1.0/60.0)*scale,dt=frame.dt*scale
+            for _ in 0..<warmup {elapsed+=warmupDt}
+            elapsed+=dt
             let state=Frame(index:index,shot:shot.rawValue,cut:frame.cut,relocate:relocate,span:frame.spanMeters,
                             location:location.id,heading:[sun.x,sun.y],weather:weather.rawValue,
                             aircraft:profile == .light ? "sr22t":"a350-1000",coverage:coverage,elapsed:elapsed,
-                            dt:frame.dt,warmup:warmup,actions:actions,sample:index,timeScale:scale)
+                            dt:dt,warmupStart:warmupStart,warmupDt:warmupDt,
+                            warmup:warmup,actions:actions,sample:index,timeScale:scale,
+                            cameraReset:cameraReset,absoluteCockpitLook:absoluteLook)
             output.append(Step(frame:state,shot:shot,location:location,profile:profile,weather:weather,
-                               sun:sun,coverage:coverage,pointers:frame.pointer))
+                               sun:sun,coverage:coverage,pointers:frame.pointer,commands:commands))
         }
         return output
     }

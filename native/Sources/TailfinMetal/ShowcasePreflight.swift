@@ -10,6 +10,11 @@ enum ShowcasePreflight {
         let position:[Double]
         let camera:CameraInput.Saved
         let heading:Double
+        var controls:ControlState?=nil
+    }
+    struct ControlState:Encodable {
+        let autopilot:Bool
+        let flaps,actualFlaps,selectedAltitude,simulationTime:Double
     }
     struct Report:Encodable {
         let destination,aircraft,weather:String
@@ -32,11 +37,12 @@ enum ShowcasePreflight {
         var cutTerrain:[Int:LocalCaptureTerrain.Result]=[:]
         var ancillary:[Int:LocalCaptureAncillary.Prepared]=[:]
     }
-    struct Warmup {let flight:FixedWing;let elapsed:Double}
+    struct Warmup {let flight:FixedWing;let elapsed,dt:Double}
     struct RenderFrame {
         let flight:FixedWing
         let camera:CameraInput
         var director:ShowcaseDirector.Frame?=nil
+        var cockpitSnap:CameraInput?=nil
         var subject:SurveyCamera.Subject?=nil
         var warmup:[Warmup]=[]
     }

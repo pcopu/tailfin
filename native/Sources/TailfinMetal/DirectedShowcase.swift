@@ -25,6 +25,7 @@ enum DirectedShowcase {
             let f=step.frame
             guard let destination=catalog.destinations.first(where:{$0.id==step.location.id})
             else {throw ShowcasePlan.Issue.detail}
+            var launch:PreparedFlyby?
             let flyby:FlightPlaceCode.Frame?
             if case .overfly(_,let mode)=step.location {flyby=try destination.frame(step.profile,mode:mode)}
             else {flyby=nil}
@@ -54,18 +55,44 @@ enum DirectedShowcase {
                             yaw:(-destination.headingDeg * .pi/180).truncatingRemainder(dividingBy:2 * .pi),
                             weather:step.weather,sun:step.sun,coverage:step.coverage,camera:step.shot,orbit:nil,subject:nil)
                     }
-                    flight=FixedWing(tuning:step.profile.tuning,position:launched.position,yaw:launched.yaw,altitude:launched.position.y)
-                    location=launched
+                    launch=launched;location=launched
                     if start==nil {start=launched}
                 }
             }
-            guard let covered=current,let scene=location,var state=flight else {throw ShowcasePlan.Issue.detail}
-            if f.index==0 || f.actions.contains("setShot") || f.actions.contains("overfly") {
-                camera.select(step.shot,cockpitPitchDegrees:step.profile.cockpitPitchDegrees)
+            guard let covered=current,let scene=location else {throw ShowcasePlan.Issue.detail}
+            func depart(_ from:PreparedFlyby,autopilot:Bool)->FixedWing {
+                FixedWing(tuning:step.profile.tuning,position:from.position,yaw:from.yaw,altitude:from.position.y,autopilot:autopilot)
             }
-            if f.relocate {
-                pointer=nil
-                if let orbit=scene.orbit {camera.restoreFlyby(orbit,mode:step.shot)}
+            var state=flight ?? depart(scene,autopilot:true)
+            if f.index==0 {
+                guard let initial=FlightCameraMode(rawValue:plan.initialShot) else {throw ShowcasePlan.Issue.plan}
+                camera.select(initial,cockpitPitchDegrees:step.profile.cockpitPitchDegrees)
+            }
+            var cockpitSnap:CameraInput?
+            for command in step.commands {
+                switch command {
+                case .shot(let mode):
+                    if camera.cut(to:mode,cockpitPitchDegrees:step.profile.cockpitPitchDegrees) {cockpitSnap=nil}
+                case .relocation(let mode):
+                    guard let launch else {throw ShowcasePlan.Issue.detail}
+                    // Like original spawn: reset trim/flaps/flight pose, but
+                    // retain the current autopilot setting across the cut.
+                    state=depart(launch,autopilot:state.autopilot);pointer=nil
+                    if let mode {
+                        cockpitSnap=nil
+                        camera.select(mode,cockpitPitchDegrees:step.profile.cockpitPitchDegrees)
+                        if let orbit=launch.orbit {camera.restoreFlyby(orbit,mode:mode)}
+                    } else {
+                        let old=camera.saved,mode=camera.mode
+                        camera.select(mode,cockpitPitchDegrees:step.profile.cockpitPitchDegrees)
+                        if mode == .cockpit {_ = camera.restore(old,mode:mode)}
+                    }
+                case .cockpitLook(let yaw,let pitch):
+                    camera.setCockpitLook(yawDegrees:yaw,pitchDegrees:pitch);cockpitSnap=camera
+                case .autopilot(let value):state.setAutopilot(value)
+                case .flaps(let value):state.setFlaps(value)
+                case .altitude(let value):state.selectAltitude(value);advance(0,f.warmupStart)
+                }
             }
             let fov=scene.subject?.fov ?? 26
             for event in step.pointers {
@@ -88,10 +115,11 @@ enum DirectedShowcase {
                         regionalMax:{covered.rings.far.mesh.maximum(near:$0,radius:$1)})})
             }
             var warmup=[ShowcasePreflight.Warmup]()
-            for tick in 0..<f.warmup {
-                let t=f.elapsed-f.dt-Double(f.warmup-tick-1)/60
-                advance(1/60,t)
-                warmup.append(.init(flight:state,elapsed:t))
+            var time=f.warmupStart
+            for _ in 0..<f.warmup {
+                time+=f.warmupDt
+                advance(f.warmupDt,time)
+                warmup.append(.init(flight:state,elapsed:time,dt:f.warmupDt))
             }
             advance(f.dt,f.elapsed)
             let p=state.position
@@ -105,9 +133,11 @@ enum DirectedShowcase {
                     cityFocus:ready.cityFocus,altitude:p.y,sunY:sunY,transportation:ready.transportation))
             }
             flight=state
-            frames.append(.init(flight:state,camera:camera,director:f,subject:scene.subject,warmup:warmup))
+            frames.append(.init(flight:state,camera:camera,director:f,cockpitSnap:cockpitSnap,subject:scene.subject,warmup:warmup))
             poses.append(.init(index:f.index,time:Double(f.index+1)/Double(plan.fps),position:[p.x,p.y,p.z],
-                               camera:camera.saved,heading:state.instruments.headingDegrees))
+                               camera:camera.saved,heading:state.instruments.headingDegrees,
+                               controls:.init(autopilot:state.autopilot,flaps:state.flapsTarget,actualFlaps:state.flapsActual,
+                                              selectedAltitude:state.selectedAltitude,simulationTime:f.elapsed)))
         }
         guard let start,let boot,let initial=boot.rings.detail else {throw ShowcasePlan.Issue.detail}
         for snapshot in cuts.values {try await snapshot.ensure()}

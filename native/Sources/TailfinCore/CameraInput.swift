@@ -55,6 +55,14 @@ public struct CameraInput: Sendable {
         }
     }
 
+    /// The stage director uses an absolute, immediately applied cockpit look.
+    public mutating func setCockpitLook(yawDegrees:Double,pitchDegrees:Double) {
+        guard yawDegrees.isFinite,pitchDegrees.isFinite else {return}
+        _=cut(to:.cockpit)
+        cockpitYaw=Self.clamp(yawDegrees,-78,78)*(.pi/180)
+        cockpitPitch=Self.clamp(pitchDegrees,-34,38)*(.pi/180)
+    }
+
     public mutating func drag(horizontal dx: Double, vertical dy: Double, subjectFOV: Double = 26) {
         guard dx.isFinite, dy.isFinite, dx.magnitude <= 1_000_000, dy.magnitude <= 1_000_000 else { return }
         let rad = Double.pi/180

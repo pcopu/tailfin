@@ -613,20 +613,21 @@ if [10,11].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--pl
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
-if CommandLine.arguments.count==4,CommandLine.arguments[1]=="--showcase-director-plan" {
-    let a=CommandLine.arguments
-    guard let fps=Double(a[3]) else {exit(2)}
-    let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
-    let frames=try ShowcaseDirector.compile(plan).map(\.frame)
-    FileHandle.standardOutput.write(try JSONEncoder().encode(frames));exit(0)
-}
-if CommandLine.arguments.count==6,CommandLine.arguments[1]=="--showcase-director-preflight" {
-    let a=CommandLine.arguments
-    guard let fps=Double(a[4]) else {exit(2)}
-    let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
-    let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
-    let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:URL(fileURLWithPath:a[5],isDirectory:true))
-    FileHandle.standardOutput.write(try JSONEncoder().encode(take.report));exit(0)
+if ["--showcase-director-plan","--showcase-director-preflight"].contains(CommandLine.arguments.dropFirst().first ?? "") {
+    do {
+        let a=CommandLine.arguments,plansOnly=a[1]=="--showcase-director-plan"
+        guard a.count==(plansOnly ? 4:6),let fps=Double(a[plansOnly ? 3:4]) else {throw ShowcasePlan.Issue.plan}
+        let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
+        if plansOnly {
+            let frames=try ShowcaseDirector.compile(plan).map(\.frame)
+            FileHandle.standardOutput.write(try JSONEncoder().encode(frames))
+        } else {
+            let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
+            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:URL(fileURLWithPath:a[5],isDirectory:true))
+            FileHandle.standardOutput.write(try JSONEncoder().encode(take.report))
+        }
+        exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
 if CommandLine.arguments.count==11,CommandLine.arguments[1]=="--plan-capture-archive" {
@@ -4241,9 +4242,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
             guard take.frames.indices.contains(index) else {return}
             let frame=take.frames[index]
             flight=warmup?.flight ?? frame.flight;camera=frame.camera
-            dt=warmup == nil ? 1/Double(take.clock):1/60
+            dt=warmup?.dt ?? frame.director?.dt ?? 1/Double(take.clock)
             elapsed=warmup?.elapsed ?? frame.director?.elapsed ?? Double(index+1)/Double(take.clock)
             if let f=frame.director {
+                if showcaseWarmupIndex==0 {
+                    if f.cameraReset {
+                        exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
+                        hdr?.resetHistory()
+                    }
+                    if let aim=frame.cockpitSnap,camera.mode == .cockpit {cockpitCamera.snapLook(aim)}
+                }
                 weather=Weather(rawValue:f.weather) ?? weather
                 flybyCoverage=f.coverage;flybySun=SIMD2(f.heading[0],f.heading[1]);surveySubject=frame.subject
                 if f.relocate && index>0 && showcaseWarmupIndex==0 {

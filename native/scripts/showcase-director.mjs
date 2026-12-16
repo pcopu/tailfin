@@ -78,6 +78,104 @@ try {
  assert.equal(prepared.poses.length,360);assert.equal(prepared.poses.at(-1).time,15);
  assert.equal(Object.keys(prepared.verifiedAncillary).length,6);
  assert(Object.values(prepared.verifiedAncillary).every(r=>r[0]===9&&r[1]===0&&r[2]===0));
+ // The real browser frame bridge clips the unscaled input, then multiplies.
+ // The fixed-wing integrator independently bounds the resulting motion step.
+ const viewport=read('src/engine/three/ThreeWebGPUViewport.tsx');
+ const bridge=viewport.match(/const safeDt =\s*([^;]+);/)[1];
+ const scaled=new Function('dtSeconds','timeScale','return '+bridge.replace('viewportControls.state.timeScale','timeScale'));
+ const atmosphere=read('src/simulation/flight-atmosphere.ts');
+ const timeBody=atmosphere.match(/export function flightTimeStep\(seconds: number\) \{([^}]+)\}/)[1];
+ const snapBody=atmosphere.match(/export function snapTargetAltitudeM\(meters: number\): number \{([^}]+)\}/)[1];
+ const evaluate=(name,body)=>new Function(name,'const clamp=(a,b,c)=>Math.min(c,Math.max(b,a)),ALTITUDE_MIN_M=4000,ALTITUDE_MAX_M=12000,ALTITUDE_STEP_M=1000;'+body);
+ const motion=evaluate('seconds',timeBody),snap=evaluate('meters',snapBody);
+ const originalFlight=read('src/simulation/fixed-wing.ts');
+ const flapsMath=originalFlight.match(/flapsActual = (damp\(flapsActual, flapsTarget, [0-9.]+, dt\));/)[1];
+ const moveFlaps=new Function('flapsActual','flapsTarget','dt','const damp=(a,b,r,t)=>a+(b-a)*(1-Math.exp(-r*t));return '+flapsMath);
+ const cockpit=read('src/camera/camera-rig.ts');
+ const lookBody=cockpit.match(/function setCockpitLook\(yawDeg: number, pitchDeg: number\): void \{([^}]+)\}/)[1];
+ const look=new Function('yawDeg','pitchDeg','const clamp=(a,b,c)=>Math.min(c,Math.max(b,a)),DEG_TO_RAD=Math.PI/180; let cockpitYawRad,cockpitTargetYawRad,cockpitPitchRad,cockpitTargetPitchRad;'+lookBody+'return {yaw:cockpitYawRad,pitch:cockpitPitchRad,zoom:1};');
+ const authored={...preset,cues:[
+   {at:0,call:'setAutopilot',args:[false],timeScale:.5},
+   {at:0,call:'setFlaps',args:[.75]},
+   ...preset.cues,
+   {at:0,call:'setTargetAltitude',args:[7260]},
+   {at:.85,call:'setFlaps',args:[.55]},
+   {at:2.8,call:'setCockpitLook',args:[-200,100],timeScale:7},
+   {at:2.8,shot:2},
+   {at:3,call:'setCockpitLook',args:[24,-11]},
+   {at:3.5,timeScale:1.375},
+   {at:5.4,call:'setAutopilot',args:[true]},
+   {at:6.2,timeScale:.25},
+   {at:7.4,call:'setTargetAltitude',args:[11300],timeScale:1},
+   {at:8.5,call:'setFlaps',args:[1]},
+   {at:10.25,call:'setCockpitLook',args:[25,-18]},
+   {at:11,call:'setAutopilot',args:[false]},
+   {at:12.4,timeScale:1.5},
+   {at:12.5,call:'setTargetAltitude',args:[8970]},
+ ]};
+ const authoredPath=join(dir,'controls.json');writeFileSync(authoredPath,JSON.stringify(authored));
+ let final;
+ for(const fps of [15,24,60,120]){
+  const result=JSON.parse(execFileSync(exe,['--showcase-director-plan',authoredPath,String(fps)],{maxBuffer:4*1024*1024}));
+  const tracks=compile(authored,fps);
+  let tempo=1,elapsed=12/fps,shot=1,autopilot=true,flaps=0,actualFlaps=0,altitude=12000;
+  let camera={yaw:0,pitch:0,zoom:1};
+  const expected=[],cameraCut=mode=>{
+   if(shot!==mode){shot=mode;camera=mode===2?look(0,-4.5):{yaw:0,pitch:0,zoom:1};}
+  };
+  for(const [frame,row] of result.entries()){
+   const order=[];
+   await apply({async eval(code){
+     const scale=code.match(/setTimeScale\(([^)]+)\)$/);
+     if(scale){tempo=Number(scale[1]);order.push('setTimeScale');return;}
+     const [_,op]=code.match(/call\(['"]([^'"]+)['"]/);
+     const args=JSON.parse('['+code.slice(code.indexOf(',')+1,-1)+']');
+     order.push(op);
+     switch(op){
+       case 'setShot':cameraCut(args[0]);break;
+       case 'setRegion':flaps=actualFlaps=0;altitude=snap(catalog.destinations.find(d=>d.id==='jungfrau-swiss-alps').recommendedAltM);break;
+       case 'overfly':cameraCut(args[1]);flaps=actualFlaps=0;altitude=snap(catalog.destinations.find(d=>d.id===args[0]).recommendedAltM);
+         camera={yaw:.315,pitch:.525,zoom:1};break;
+       case 'setAutopilot':autopilot=args[0];break;
+       case 'setTargetAltitude':altitude=snap(args[0]);break;
+       case 'setFlaps':flaps=args[0];break;
+       case 'setCockpitLook':cameraCut(2);camera=look(...args);break;
+     }
+   },async send(){throw Error('No pointer cues in this fixture');}},{frame,...tracks,centerX:0,centerY:0});
+   const cut=captures.some(c=>Math.round(c.index/24*fps)===frame);
+   // Rounding different frame rates uses the source cues rather than a rounded prior clock.
+   const cues=tracks.instantByFrame.get(frame)??[];
+   const actualCut=frame===0||cues.some(c=>c.shot!==undefined||c.spanMeters!==undefined||['overfly','teleportToLocation','setRegion','setAircraft','reset'].includes(c.call));
+   if(fps===24)assert.equal(actualCut,cut);
+   assert.equal(row.cut,actualCut);
+   assert(Math.abs(row.warmupStart-elapsed)<1e-11);
+   const warm=scaled(1/60,tempo),dt=scaled(1/fps,tempo);
+   for(let i=0;i<(actualCut?8:0);i++){elapsed+=warm;actualFlaps=moveFlaps(actualFlaps,flaps,motion(warm));}
+   elapsed+=dt;actualFlaps=moveFlaps(actualFlaps,flaps,motion(dt));
+   assert.deepEqual(row.actions,order);assert.equal(row.shot,shot);assert.equal(row.timeScale,tempo);
+   assert.equal(row.warmupDt,warm);assert.equal(row.dt,dt);assert.equal(row.sample,frame);
+   assert(Math.abs(row.elapsed-elapsed)<1e-11);
+   expected.push({autopilot,flaps,actualFlaps,selectedAltitude:altitude,simulationTime:elapsed,camera});
+  }
+  if(fps===24)final=expected;
+ }
+ const flow=JSON.parse(execFileSync(exe,['--showcase-director-preflight',authoredPath,atlas,'24',join(dir,'stock')],{maxBuffer:4*1024*1024}));
+ let compared=0;
+ for(const [i,p] of flow.poses.entries()){
+  const want=final[i];
+  assert.equal(p.time,(i+1)/24);assert.equal(p.controls.autopilot,want.autopilot);
+  for(const k of ['flaps','actualFlaps','selectedAltitude','simulationTime'])assert(Math.abs(p.controls[k]-want[k])<1e-10,k+' @ '+i);
+  // Browser-derived framed Flyby offsets are validated by the separate
+  // original landmark framing probe; compare direct look and ordinary shots here.
+  if(i<captures.at(-1).index)for(const k of ['yaw','pitch','zoom'])assert(Math.abs(p.camera[k]-want.camera[k])<1e-10,k+' @ '+i);
+  compared++;
+ }
+ assert(flow.poses.at(-1).controls.simulationTime>flow.poses.at(-1).time);
+ assert.equal(compared,360);
+ assert.notEqual(flow.poses[120].position[2],prepared.poses[120].position[2]);
+ const excessive=join(dir,'excessive.json');writeFileSync(excessive,JSON.stringify({cues:[{at:0,timeScale:1e6}],duration:1}));
+ assert.throws(()=>execFileSync(exe,['--showcase-director-plan',excessive,'24'],{stdio:'pipe'}));
+ console.log('Pinned manual clock at 15/24/60/120 fps, plus 360 fixed output timestamps, flap integrations, autopilot, altitude and absolute cockpit poses admitted across six synthetic cuts.');
  requireNothing();
  function requireNothing(){
   // A missing surface layer genuinely fails the stock writer preflight.

@@ -11,6 +11,10 @@ public struct CockpitCamera: Sendable {
     private var head=SIMD3<Double>.zero
     public init() {}
 
+    public mutating func snapLook(_ input:CameraInput) {
+        localYaw=input.cockpitYaw;localPitch=input.cockpitPitch
+    }
+
     public mutating func step(dt: Double, elapsed: Double, turbulence: Double, inCloud: Double,
                               load: Double, throttle: Double, position: SIMD3<Double>, yaw: Double,
                               pitch: Double, bank: Double, input: CameraInput,
