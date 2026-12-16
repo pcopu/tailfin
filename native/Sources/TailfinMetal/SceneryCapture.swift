@@ -117,10 +117,12 @@ struct SceneryCapture:Sendable {
         // This bounded composition is useful only after their individual A/Bs.
         let fineFactors:Set<String>=["--terrain-fine-geometry","--terrain-photo-raster"]
         let fineSourcePair:Set<String>=["--terrain-fine-geometry","--source-daylight-sky"]
+        let exactSharpReference=fineSourcePair.union(["--terrain-photo-raster"])
         let selectedFactors=Set(options.keys)
         guard !fineGeometry || (args[1]=="ridge-light" &&
-            (selectedFactors.isSubset(of:fineFactors) || selectedFactors==fineSourcePair)) else {
-            throw FramedCapture.Issue("Fine z11 geometry accepts ridge-light with the admitted photo raster or source daylight, not both.")
+            (selectedFactors.isSubset(of:fineFactors) || selectedFactors==fineSourcePair ||
+             selectedFactors==exactSharpReference)) else {
+            throw FramedCapture.Issue("Fine z11 geometry requires the ridge and only the sealed reference photo and/or daylight.")
         }
         let landLighting=options["--terrain-land-light"] != nil
         guard !landLighting || !["--terrain-normals","--terrain-photo-raster","--terrain-outer"].contains(where:{options[$0] != nil})

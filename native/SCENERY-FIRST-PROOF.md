@@ -236,11 +236,12 @@ Both receipts remain distinct: z11 geometry keeps the old extent and SCL
 classification, texture still supplies only land color. Keep exact single-factor
 controls before grading the combination. An outer ring, original low-raster
 land-light taps, macro normals, or any other extra treatment still refuses on the
-geometry arm. A separate matching-source ridge preview may combine only
+geometry arm. A separate matching-source ridge capture may use
 `--terrain-fine-geometry local-z11` and `--source-daylight-sky original-browser`
-with the unchanged base photo, not the 2048² raster. Apple verified the original pair's individual z11 mesh effect
-at `3f5f17d`; mixed-factor Apple pixels, cost and stock-reference matching
-are separate and not yet verified.
+with the unchanged base photo, or add the exact admitted 2048² photo as
+described below. Apple verified the individual z11 mesh at `3f5f17d` and
+the same finer geometry with the higher photo at `4839b73`. Those were
+native-only treatments; neither verifies the paired WebGPU recipe below.
 
 For portable topology and source differential with the authorized local
 TFPAIR1 (independent NumPy reference, no GPU or asset files written):
@@ -530,3 +531,32 @@ excluded; that does not expand capture coverage or classify missing sky.
 `python native/scripts/check-measured-shore-support.py "$MASK_RG8" "$TFPAIR1" "$PLAN"`
 reproduces the exact held-input support and refusal gates without images.
 No complete paired WebGPU/Metal result or stock vector claim is implied.
+
+### Matched refined ridge and authored photograph
+
+The ridge-only paired operator may use the exact refined draw list plus
+the same 2048², twelve-level authored mip chain privately held by the
+native operator. To check the scoped recipe:
+
+```sh
+"$APP" --check-scenery-once "$PRIVATE_PLAN" ridge-light "$WORLD" "$NEW_RESULT" \
+  --terrain-fine-geometry local-z11 --terrain-photo-raster "$PRIVATE_PHOTO" \
+  --source-daylight-sky original-browser
+```
+
+Select the separate controlled original route
+`?tailfin-compare=ridge-light&terrain=local-z11&photo=locked-mips`.
+It samples the same area-centered photograph for land color only,
+leaving the coarse classified source independent. It has to report a
+real 2048² sRGB GPU texture with all twelve authored levels after the
+same completed warmups. The grader takes `"ridgePhoto"` (raw mip
+chain) **and** `"fineGeometry"` in the manifest, verifies both actual
+receipts and original completion, and lays support over the same
+indexed mesh. An unbound photo, stale proof, generic coarse capture
+or different input cannot qualify. None of this claims identical
+filtering or shade/texture pixels across GPU backends.
+
+`python native/scripts/check-matched-ridge-photo.py "$APP" "$PLAN" "$WORLD" "$PRIVATE_PHOTO"`
+runs the exact portable chain/profile admission. The already proved
+native-only ridge composite is not the paired proof. No data transfer is
+implied; keep the Copernicus-derived files private and outside Git.

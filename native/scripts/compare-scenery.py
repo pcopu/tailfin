@@ -19,7 +19,10 @@ PLAN = "34883b2b72a88b543cc1bb01433457cafe4e67c5dcf19ff827df56b7b0a73f1f"
 UPWARD = "9149fed3e5cb5b24e9385a644838ef6e09de52e6d4e0a32d118f6aca024527f5"
 HERO,WIND=N["HERO"],N["WIND"]
 GEOMETRY=("ridge-light","inlet-shore","golden-sky")
-NO_SPATIAL_FACTORS=("terrainOuter","terrainOuterPhoto","terrainPhotoRaster")
+NO_SPATIAL_FACTORS=("terrainOuter","terrainOuterPhoto")
+PHOTO_SHA="17c0f4b8a3f64e3b456c6d3897d703ec87258ec1488af1d4caf3489df81c2ed4"
+PHOTO_SOURCE="8580342fce9ca6e84c1f505224281e44f105f42016913b34bec471686bba122d"
+PHOTO_BYTES=22_369_620
 SHORE_SHA="b3e055442457b1bfc7bf4fdda25380562b80344ea82c1e835c27f1e1b2f56a9c"
 SHORE_SOURCE="42d9ffc16cc738b5215b41dd64af9ce8ba16b631dc58acdfe43c77395a73e48c"
 SHORE_SIDE,SHORE_BYTES=1024,2_097_152
@@ -202,7 +205,33 @@ def browser_shore_witness(row,name,shore):
                    known=968367,unknown=80209,positiveWater=736237),"measured original shore")
 
 
-def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False):
+def ridge_photo_input(path):
+    path=N["standalone_file"](path,PHOTO_BYTES)
+    pin(path,PHOTO_SHA)
+    data=path.read_bytes()
+    require(len(data)==PHOTO_BYTES and np.all(np.frombuffer(data,"u1")[3::4]==255),
+            "Wrong opaque authored ridge mip chain")
+
+
+def native_photo_witness(row,name,fine,photo):
+    require(photo==("terrainPhotoRaster" in row),"Unexpected native photo source for this comparison")
+    if photo:
+        require(fine and name=="ridge-light","The sealed reference photo requires its exact refined ridge")
+        pin_fields(row["terrainPhotoRaster"],dict(version=1,width=2048,height=2048,
+                     heightSHA256=HEIGHT,rgbaSHA256=RGBA,sourceSHA256=PHOTO_SOURCE,mipSHA256=PHOTO_SHA),"native authored ridge photo")
+
+
+def browser_photo_witness(row,name,fine,photo):
+    require(photo==("ridgePhoto" in row),"Unexpected original photo source for this comparison")
+    if photo:
+        require(fine and name=="ridge-light","Original photo must be on the exact refined ridge")
+        pin_fields(row["ridgePhoto"],dict(mipSHA256=PHOTO_SHA,sourceSHA256=PHOTO_SOURCE,
+                   side=2048,levels=12,scope="same-admitted-finite-land-albedo-only",
+                   coarseClassificationChanged=False,gpuBound=True,format="rgba8unorm-srgb"),
+                   "original live ridge photo")
+
+
+def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo=False):
     name=case["id"]; golden=case["preset"]=="golden"
     pin(image,row["sha256"])
     pin_fields(row,dict(scene="fixed-lofoten-scenery",shot=name,renderer="experimental-hdr",gpuCompleted=True,
@@ -219,13 +248,14 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False):
     require(not any(k in row for k in NO_SPATIAL_FACTORS),"Native changed exact shared terrain or imagery data")
     native_refined_witness(row,name,fine)
     native_shore_witness(row,name,shore)
+    native_photo_witness(row,name,fine,photo)
     present={k for k in SHADER_FACTORS if k in row}
     selected=meta.get("shaderFactors")
     require(isinstance(selected,list) and all(isinstance(k,str) for k in selected) and
             len(set(selected))==len(selected) and set(selected)==present and
             all(row[k].get("transform")=="original-browser" for k in present),
             "Need actual explicitly declared independent Metal shader choices")
-    if name=="upward-daylight" or shore: require(present=={"daylightSky"},"Unexpected matched-reference treatment")
+    if name=="upward-daylight" or shore or photo: require(present=={"daylightSky"},"Unexpected matched-reference treatment")
     require(row.get("terrainLandLighting") is None or name=="ridge-light","Unmatched land treatment")
     require(row.get("daylightSky",{}).get("transform")=="original-browser",
             "The original daylight front end must actually be encoded for comparison")
@@ -250,15 +280,15 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False):
                 sky.get("requiresVisibleCloudLabels") is True,"Actual Mac did not bind the upward terrain exclusion")
 
 
-def native_proof(root,meta,row,image,log,case,digest,fine=False,shore=False):
-    native_scene_receipt(meta,row,image,case,digest,fine,shore)
+def native_proof(root,meta,row,image,log,case,digest,fine=False,shore=False,photo=False):
+    native_scene_receipt(meta,row,image,case,digest,fine,shore,photo)
     witness=[json.loads(x) for x in log.read_text().splitlines() if x.startswith("{")]
     require(any(p.get("gate")=="apple-build" and p.get("status")=="pass" and p.get("revision")==meta["revision"] for p in witness) and
             any(p.get("gate")=="same-drawable-evidence" and p.get("status")=="pass" and p.get("sha256")==row["sha256"]
             for p in witness),"Need current exact same-drawable and native build evidence")
 
 
-def browser_proof(root,meta,row,image,log,case,digest,native,shore=False):
+def browser_proof(root,meta,row,image,log,case,digest,native,shore=False,photo=False):
     name=case["id"];golden=case["preset"]=="golden"
     pin(image,row["pngSHA256"])
     pin_fields(row,dict(mode="controlled-matched-local-scenery",shot=name,source=ORIGINAL,planSHA256=digest,
@@ -280,6 +310,7 @@ def browser_proof(root,meta,row,image,log,case,digest,native,shore=False):
     fine="fineTerrain" in native
     browser_refined_witness(row,fine)
     browser_shore_witness(row,name,shore)
+    browser_photo_witness(row,name,fine,photo)
     browser=json.loads(log.read_bytes())
     N["original_gpu"](browser)
     complete=read(root,meta["completion"],65536)
@@ -289,6 +320,8 @@ def browser_proof(root,meta,row,image,log,case,digest,native,shore=False):
             "Original completed run did not agree with selected geometry")
     require((completion.get("measuredShoreSHA256")==SHORE_SHA if shore else "measuredShoreSHA256" not in completion),
             "Original completed run did not agree with selected shore data")
+    require((completion.get("ridgePhotoSHA256")==PHOTO_SHA if photo else "ridgePhotoSHA256" not in completion),
+            "Original completion did not agree with the authored ridge photo")
     pin_fields(completion,dict(status="original-controlled-WebGPU-scenery",shot=name,
                pngSHA256=row["pngSHA256"],revision=ORIGINAL,logsSHA256=meta["logsSHA256"],
                untouchedPixels=True,stockProviderCoverage=False),"completed isolated browser run")
@@ -340,12 +373,15 @@ def main():
     n,o=m["native"],m["browser"]
     nf,nr,ni,ncolor,nlog=S["dimensions"](root,n)
     bf,br,bi,bcolor,blog=S["dimensions"](root,o)
-    fine,shore="fineGeometry" in m,"measuredShore" in m
-    require(not (fine and shore),"Do not mix refined-geometry and measured-shore comparisons")
+    fine,shore,photo="fineGeometry" in m,"measuredShore" in m,"ridgePhoto" in m
+    require(not (fine and shore) and (not photo or (fine and case["id"]=="ridge-light")),
+            "Do not mix shore, other views and refined ridge photography")
     refined=refined_input(read(root,m["fineGeometry"],FINE_BYTES)) if fine else None
     certified=shore_cells(read(root,m["measuredShore"],SHORE_BYTES)) if shore else None
-    native_proof(root,n,nr,nf,nlog,case,ident,fine,shore)
-    browser_proof(root,o,br,bf,blog,case,ident,nr,shore)
+    if photo:
+        ridge_photo_input(read(root,m["ridgePhoto"],PHOTO_BYTES))
+    native_proof(root,n,nr,nf,nlog,case,ident,fine,shore,photo)
+    browser_proof(root,o,br,bf,blog,case,ident,nr,shore,photo)
     require(nr["sha256"]!=br["pngSHA256"],"One file cannot prove two independent renderers")
     p,q=pose(nr,case),pose(br,case)
     pair=N["capsule"](read(root,m["tfpair"],3_129_209))
@@ -366,6 +402,9 @@ def main():
         actualGpuObservation=True,visualReviewRequired=True,stockProviderCoverage=False,nativeShaderFactors=n['shaderFactors'])
     if fine:
         result.update(fineGeometrySHA256=FINE_SHA,fineTriangles=FINE_TRIANGLES)
+    if photo:
+        result.update(ridgePhotoSHA256=PHOTO_SHA,ridgePhotoMipLevels=12,
+                      geometryAndPhotoInputsMatched=True)
     if shore:
         result.update(measuredShoreSHA256=SHORE_SHA,completeSurveyCells=int(certified.sum()),
                       priorPairedPixelCenters=held_pair_pixels,excludedUncertainShoreCenters=held_pair_pixels-int(support.sum()))
