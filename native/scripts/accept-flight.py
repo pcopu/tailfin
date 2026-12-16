@@ -24,6 +24,19 @@ A350 = {
 DEBUG = ROOT / "native/.build/debug/TailfinMetal"
 
 
+# Source-only proof corpus: one public upstream Flyby, the public local Atlas
+# destination list, stock clear-control script, and deliberately synthetic smoke.
+# This does not contain or assert rights to the private airframe or real tiles.
+PROOF_CORPUS = {
+    "flight-code.txt": "854a02cdbbdbfb2da46048e0e4de8223aee3061b45fc8bcb6c81a7fc95521993",
+    "atlas.json": "f0e712856daddd2c64d473f5cdb360c70c326648bf9942902931320dc7dd3dc1",
+    "lofoten.json": "5377ef7d962592d2a7f9d085cd959d541b643dc3e90ef50036539700483cd5f4",
+    "smoke/world/surface.json": "321777ab918455fdfe2b934ed9c8121543d384abe5ba8b794bfaa01e74a0c5ae",
+    "smoke/world/elevation/0/0-0.rgb": "a0b9c1f0b261099bc0f8928bcc23ef9035429af4e2ed476ce56eb116530bdb61",
+    "smoke/world/imagery/0/0-0.rgb": "52ddf9f21075830e57c839c3c002bc45e49a81ec8aab1ac96b2ee6749ff764c4",
+}
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -59,14 +72,31 @@ def digest(path):
         return sha.hexdigest()
 
 
-def synthetic(bin_path):
-    with tempfile.TemporaryDirectory(prefix="tailfin-smoke-") as directory:
-        fixture = Path(directory) / "local"
-        command("node", "native/scripts/make-apple-smoke-fixture.mjs", fixture)
+def proof_corpus(directory):
+    directory = directory.absolute()
+    require(directory.is_dir() and directory == directory.resolve(), "Invalid source-only proof directory")
+    for name, expected in PROOF_CORPUS.items():
+        path = directory / name
+        require(path.is_file() and path.resolve() == path
+                and 0 < path.stat().st_size <= 1_048_576 and digest(path) == expected,
+                f"Invalid source-only proof file: {name}")
+    report("proof-corpus", upstream=PIN, pinnedFiles=len(PROOF_CORPUS), rendered=False)
+    return directory
+
+
+def synthetic(bin_path, proof=None):
+    def check(fixture):
         command(bin_path, "--check-offline-library", fixture)
         grid = query(bin_path, "--check-world-surface", fixture / "world", "0,0")
         require(grid == dict(status="base", elevationZoom=0, imageryZoom=0, count=129,
                              elevation=1024, rgba=[80, 150, 30, 255]), "Unexpected synthetic grid")
+    if proof is not None:
+        check(proof / "smoke")
+    else:
+        with tempfile.TemporaryDirectory(prefix="tailfin-smoke-") as directory:
+            fixture = Path(directory) / "local"
+            command("node", "native/scripts/make-apple-smoke-fixture.mjs", fixture)
+            check(fixture)
     report("synthetic-local-library")
 
 
@@ -109,13 +139,15 @@ def portable():
     require(not failures, "Failed: " + ", ".join(failures))
 
 
-def apple(build):
+def apple(build, proof=None, staged=None):
     require(sys.platform == "darwin", "Requires an authorized Mac; no GPU checks run")
     receipt = dict(line.split("=", 1) for line in (build / "receipt").read_text().splitlines())
+    expected = staged or (git("rev-parse", "HEAD"), git("rev-parse", "HEAD:native"))
     require(receipt.get("status") == "compiled-not-run" and receipt.get("configuration") == "release"
-            and receipt.get("commit") == git("rev-parse", "HEAD")
-            and receipt.get("native_tree") == git("rev-parse", "HEAD:native"),
-            "Build is not the release staged from this HEAD")
+            and (receipt.get("commit"), receipt.get("native_tree")) == tuple(expected),
+            "Build is not the release staged from the expected commit and native tree")
+    if staged:
+        command("bash", ROOT / "native/scripts/prepare-apple-acceptance.sh", "--verify-staged", *expected, build)
     folder = Path(receipt["binary_directory"])
     expected = (build / "binary-sha256").read_text().splitlines()
     for product in ("TailfinMetal", "TailfinReplay", "TailfinStudio"):
@@ -131,7 +163,7 @@ def apple(build):
     smoke = command(binary, "--check-metal-cloud-pipeline", capture=True)
     require("verified clear/cloudy/IMC 8×8" in smoke, "Expected all three pipeline cases")
     report("apple-injected-pipeline", observation=smoke)
-    synthetic(binary)
+    synthetic(binary, proof)
     return binary
 
 
@@ -150,7 +182,9 @@ def plane(binary, path):
     return sha
 
 
-def flight_code():
+def flight_code(proof=None):
+    if proof is not None:
+        return (proof / "flight-code.txt").read_text().strip()
     text = git("show", PIN + ":docs/sharing.md")
     return next(line for line in text.splitlines() if line.startswith("tf:version=1;lat=67.98178;"))
 
@@ -181,9 +215,9 @@ def paint_spec(folder):
     return spec
 
 
-def capture_args(model, world, album, paint=None, ocean=False):
+def capture_args(model, world, album, paint=None, ocean=False, proof=None):
     # No provider, online tiles, generic flag passthrough or automatic export.
-    args = ["--framed-flyby", flight_code(), "--world-surface", world, "--airframe", model,
+    args = ["--framed-flyby", flight_code(proof), "--world-surface", world, "--airframe", model,
             "--airframe-rig", "enabled", "--airframe-optics", "experimental",
             "--renderer", "experimental-hdr", "--album", album, "--capture-framed-once", "enabled"]
     if paint is not None:
@@ -205,7 +239,7 @@ def same_grid(actual, expected):
         require(actual[field] == expected[field], f"Wrong local grid: {field}")
 
 
-def surface(binary, world, model, model_sha, paint=None, ocean=False):
+def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None):
     expected_paint = paint_spec(paint)
     # The local pilot can be regenerated independently. Require the exact
     # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
@@ -244,7 +278,7 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False):
     base = query(binary, "--check-world-base", world, START)
     require(base["status"] == "base" and base["elevationZoom"] == base["imageryZoom"] == 10,
             "Missing paired base")
-    code = flight_code()
+    code = flight_code(proof)
     flyby = query(binary, "--check-world-flyby", world, code)
     x, y, z = flyby["subjectPosition"]
     require(flyby["canonicalCode"] == code and flyby["position"] == [0, 6000, 0]
@@ -253,7 +287,7 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False):
     report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
     with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
         album = Path(directory) / "unwritten-album"
-        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean))
+        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof))
         require(dry["rendered"] is False and not album.exists() and dry["flyby"] == flyby
                 and dry["airframeSHA256"] == model_sha and dry["bindings"] == 13,
                 "Frozen launch did not match independent input checks")
@@ -263,9 +297,12 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False):
         if expected_paint:
             report("local-airliner-paint", sha256=expected_paint["finishSHA256"], rendered=False)
         report("frozen-launch-inputs", oceanRequested=ocean, rendered=False)
-        atlas = Path(directory) / "atlas.json"
-        command("node", "native/scripts/export-local-atlas.mjs", "en", atlas)
-        take = query(binary, "--showcase-preflight", "examples/lofoten.json", atlas, world, "60")
+        if proof is not None:
+            atlas, plan = proof / "atlas.json", proof / "lofoten.json"
+        else:
+            atlas, plan = Path(directory) / "atlas.json", "examples/lofoten.json"
+            command("node", "native/scripts/export-local-atlas.mjs", "en", atlas)
+        take = query(binary, "--showcase-preflight", plan, atlas, world, "60")
     require(take["weather"] == "sky-clear" and take["sun"] == [24, 254]
             and take["aircraft"] == "a350-1000" and take["shot"] == 7
             and take["destination"] == "lofoten-islands" and take["spanMeters"] == 13200
@@ -374,10 +411,10 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
     report("browser-visual-parity", "not-run")
 
 
-def launch(binary, model, world, album, paint, ocean):
+def launch(binary, model, world, album, paint, ocean, proof=None):
     require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
     album.mkdir(mode=0o700)
-    command(binary, *capture_args(model, world, album, paint, ocean), timeout=240)
+    command(binary, *capture_args(model, world, album, paint, ocean, proof), timeout=240)
     photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
     require(len(photos) == 1, "Expected exactly one new saved photo")
     return photos[0]
@@ -386,10 +423,17 @@ def launch(binary, model, world, album, paint, ocean):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     lanes = cli.add_subparsers(dest="lane", required=True)
-    for name in ("portable", "apple", "model", "inputs", "launch", "verify"):
+    for name in ("portable", "apple", "model", "inputs", "launch", "verify", "proof"):
         parser = lanes.add_parser(name)
         if name in ("apple", "launch"):
             parser.add_argument("build", type=Path)
+            parser.add_argument("--staged-source", nargs=2, metavar=("COMMIT", "NATIVE_TREE"),
+                                help="Use the pinned source-only proof stage instead of a Git checkout")
+        if name == "proof":
+            parser.add_argument("proof", type=Path)
+        if name in ("inputs", "verify"):
+            parser.add_argument("--proof-dir", type=Path, metavar="DIR",
+                                help="Use a stage's pinned proof corpus without needing upstream Git objects")
         if name in ("model", "inputs", "launch", "verify"):
             parser.add_argument("model", type=Path)
         if name in ("inputs", "launch", "verify"):
@@ -405,7 +449,18 @@ def main():
     args = cli.parse_args()
     if args.lane == "portable":
         return portable()
-    binary = apple(args.build.resolve()) if args.lane in ("apple", "launch") else DEBUG
+    if args.lane == "proof":
+        return proof_corpus(args.proof)
+    proof = None
+    if args.lane in ("apple", "launch"):
+        build = args.build.resolve()
+        if args.staged_source:
+            proof = proof_corpus(build / "proof")
+        binary = apple(build, proof, args.staged_source)
+    else:
+        if getattr(args, "proof_dir", None):
+            proof = proof_corpus(args.proof_dir)
+        binary = DEBUG
     if args.lane == "apple":
         return
     model = args.model.resolve()
@@ -415,9 +470,9 @@ def main():
     world = args.world.resolve()
     paint = args.airliner_paint.resolve() if args.airliner_paint else None
     ocean = args.ocean_surface == "experimental"
-    sample, height, spec = surface(binary, world, model, model_sha, paint, ocean)
+    sample, height, spec = surface(binary, world, model, model_sha, paint, ocean, proof)
     if args.lane == "launch":
-        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean)
+        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof)
         verify_photo(photo, model_sha, sample, height, spec, ocean)
     if args.lane == "verify":
         verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean)

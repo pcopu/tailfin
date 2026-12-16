@@ -238,3 +238,50 @@ environment cube warms. Compare dry vs wet surfaces and instrument
 lighting. Observe the peak native allocation while all seven mip chains
 are resident. The portable atlas receipt verifies bytes and bind slots, not
 ImageIO decoding or GPU appearance.
+
+### First Lofoten proof without cloning on Apple
+
+A source-only capsule can be prepared on Dot from the same pinned Git checkout.
+It contains the exact native source and six pinned public or synthetic proof
+files: the single shared Flyby code, the public Atlas catalog, the stock clear
+control, and the synthetic smoke terrain. It does **not** contain the original
+airframe, real paired tiles, paint, credentials, or any captures.
+
+```sh
+# On Dot (Node 24, Git and Python):
+COMMIT=$(git rev-parse HEAD)
+TREE=$(git rev-parse HEAD:native)
+bash native/scripts/prepare-apple-acceptance.sh --stage-proof "$COMMIT" "$CAPSULE"
+```
+
+Keep both identifiers from Dot. For a later authorized Apple run, bring the
+capsule and independently authorized private inputs. No Git checkout, upstream
+objects, package downloads, or Node are needed there. The Apple device still
+needs working Xcode command tools (including Git), Python, the GPU, and space
+for a release build. The build and verifier independently reconstruct the
+source tree and compare it to `TREE`; neither trusts the capsule label alone.
+
+```sh
+bash "$CAPSULE/source/native/scripts/prepare-apple-acceptance.sh" \
+  --build-staged "$COMMIT" "$TREE" "$CAPSULE"
+python3 "$CAPSULE/source/native/scripts/accept-flight.py" launch \
+  "$CAPSULE" "$MODEL" "$WORLD" "$NEW_ALBUM" --staged-source "$COMMIT" "$TREE"
+```
+
+Use `--ocean-surface experimental` only with the pinned masked pilot.
+For the first proof, omit optional paint unless you also want to validate that
+finish. The capsule path runs the same Metal/cache gates and verifies the same
+new photo. An unchanged source tree and passing proof corpus do not certify
+native execution. On Dot, a prebuilt debug executable can re-run `inputs`
+against exactly the same corpus with `--proof-dir "$CAPSULE/proof"`.
+`bash native/scripts/proof-capsule.sh "$COMMIT"` checks the standalone
+source and proof stages, including refusal of changed data.
+
+Do not substitute cohesive clipmap options into this launch. The Lofoten
+pilot is one 22 km local grid; it lacks the 220 km far and 64 km mid paired
+sets and their matching detail/packed resources. Nor is its classified R8
+mask a cascade texture. The frozen proof deliberately uses its complete z11
+detail pair and original base-resolved subject. Worldwide visual parity still
+requires adequate rights-cleared, geographically complete imagery paired
+with elevation; a local revision marker or a successful GPU receipt is not
+permission to acquire or reuse provider data.
