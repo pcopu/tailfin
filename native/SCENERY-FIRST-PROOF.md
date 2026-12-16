@@ -176,6 +176,48 @@ color differences as masks. Revalidate the registered class interiors
 before comparing errors, report regressions as well as gains and keep
 defaults unchanged until the remaining views, weather and motion pass.
 
+### M2 five-shutter result
+
+One release binary at `45345b5a1901030c11c3eb8b1a74dd1991bb65d0`
+rendered these five fresh shutters in the prescribed order. The WebGPU
+reference did not change. The control reproduced the previous PNG byte
+for byte. All 9,136 shared in-frustum grid knots projected within
+0.000087 px of one another across the two cameras. This checks framing,
+not shaded visibility. The native-only reviewer independently reconfirmed
+the six prior interior rectangles for every treatment before measurement.
+
+| Shutter | Land MAE / p95 | Water MAE / p95 | Land Y bias | Water Y bias |
+|---|---:|---:|---:|---:|
+| Control | 0.032566 / 0.074352 | 0.023906 / 0.044619 | −57.82% | −55.66% |
+| Atmosphere | 0.027174 / 0.069953 | 0.018954 / 0.035270 | −50.82% | −47.33% |
+| Water | 0.032566 / 0.074352 | 0.005231 / 0.012654 | −57.82% | −8.68% |
+| Land | 0.006089 / 0.015281 | 0.023906 / 0.044619 | −6.54% | −55.66% |
+| Combined | 0.000078 / 0.000000 | 0.000089 / 0.000882 | +0.12% | +0.26% |
+
+MAE and p95 are pointwise absolute linear channel differences. Bias is the
+ratio of means of linear luminance minus one. On the **same 114,189 land
+and 244,604 water pixels** the water treatment changed no observed land;
+the land treatment changed no observed water. Combined improved per-pixel
+RGB MAE everywhere in those interiors against control. The tiny positive
+brightness bias is real; a zero land p95 is not zero error in the tails.
+
+**Reject promotion.** Outside those samples the combined view has a
+conspicuous jagged dark band near the waterline. Test the restricted
+38 m / alpha lighting switch separately from the controlled adapter's
+mapped water vote. Keep the current combined frame as the next control.
+Do not extend the interior labels into that transition. Recheck the
+unscaled strip x=[105,985), y=[610,955) visually and independently
+reconfirm the old class interiors; the strip is a diagnostic, not a new
+score mask. No sky, motion, global-provider or other-camera pass here.
+
+Private evidence pins (SHA-256; no imagery or local paths distributed):
+
+- WebGPU: `9cfa6ada9aa4249f1ec97316ae2fff805680df165a3b0c77b4b40aceca54c191`.
+- M2 binary: `f2b6d5a1ac0f2ed77d539e75af91364b7911ca65de62f2b5a97a7fb64ccf1edd`.
+- Control: `02b864d355c69a389fc87d95225d3725a8924c5ef6f6b56b78090a7602cf9009`.
+- Combined: `65d66e18a5bb2403a94394f16215162aa393075d8f6750f0d74f04c902296636`.
+- Five-arm archive: `cd83e4a13a6453cce91ce4590cb2d9bc39c74a5f6e6ce4cf840d09b5a15fb6f6`.
+
 ## Native camera entry
 
 The private native diagnostic now accepts these exact poses without a GLB.
