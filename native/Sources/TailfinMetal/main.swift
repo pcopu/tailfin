@@ -1652,6 +1652,18 @@ if CommandLine.arguments.count==4,["--check-rolling-cascade","--check-cohesive-c
         FileHandle.standardOutput.write(try JSONEncoder().encode(values));exit(0)
     } catch {FileHandle.standardError.write(Data("Rolling cascade fixture failed.\n".utf8));exit(1)}
 }
+if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--plan-local-far-supply" {
+    do {
+        let args=CommandLine.arguments
+        let start=args.count==4 ? TerrainStart.parse(args[3]):nil
+        if args.count==4 && start==nil {throw TerrainCascade.Issue.invalid}
+        let layout=try await LocalTerrainCascade.planFarSupply(URL(fileURLWithPath:args[2],isDirectory:true),at:start)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(layout));print("");exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("Wide far supply requires a complete read-only 220 km paired-source plan.\n".utf8))
+        exit(1)
+    }
+}
 if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--check-terrain-cascades" {
     struct Report:Encodable {let loaded:[Bool];let center:SIMD3<Double>?;let height:Double?;let offEdge:Double?;let spans:[Double?]}
     do {

@@ -10,6 +10,7 @@ struct LocalSurfaceInput:Sendable {
         let revision:String?
         let offlineAlternates:Bool?
         let cascadeGrid:Int?
+        let wideFarCoverage:Bool?
         let surfaceGrid:Int?
         let vectorSurfaceZoom:Int?
         let waterCoverageZoom:Int?
@@ -23,8 +24,9 @@ struct LocalSurfaceInput:Sendable {
     var waterCoverageZoom:Int?=nil
     var hasWaterCoverage:Bool {waterCoverageZoom != nil}
     var acceptsFramingWindow=false // Only authorized files, never display-only remote imagery.
+    var wideFarCoverage=false
 
-    static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false)throws -> Self {
+    static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false,allowWideFar:Bool=false)throws -> Self {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
         let config=root.appendingPathComponent("surface.json")
         let data=try read(config,cap:16_384)
@@ -56,7 +58,11 @@ struct LocalSurfaceInput:Sendable {
         // flight keep twice as many samples per axis without changing defaults.
         let count=allowCascade ? m.cascadeGrid ?? 129 : m.surfaceGrid ?? 129
         guard allowCascade || count==129 || count==257 else {throw SurfaceStream.Issue.invalid}
-        let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,count:count,overlay:overlay,source:{ key in
+        let wide=m.wideFarCoverage==true
+        guard !wide || (allowCascade && allowWideFar && abs(Double(count-1)*m.spacing-220_000)<0.01 &&
+              m.detailDEM==nil && m.offlineAlternates != true && parent==nil) else {throw SurfaceStream.Issue.invalid}
+        let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,count:count,overlay:overlay,
+                                     fixedLayerLimit:wide ? 128:nil,source:{ key in
             let slot=LocalTileDiskCache.Key(layer:key.layer == .elevation ? .dem : .satNative,
                                           z:key.address.zoom,x:key.address.x,y:key.address.y)
             if let diskCache,let slot,let data=await diskCache.get(slot),data.count==256*256*3 {return data}
@@ -72,7 +78,7 @@ struct LocalSurfaceInput:Sendable {
             return resolved.data
         })
         return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache,
-                    hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom,acceptsFramingWindow:true)
+                    hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom,acceptsFramingWindow:true,wideFarCoverage:wide)
     }
 
     static func existingCache(_ folder:URL,parent:URL)throws ->LocalTileDiskCache {
@@ -100,7 +106,7 @@ struct LocalSurfaceInput:Sendable {
     func stagingFork()async throws->Self {
         let independent=try await stream.stagingFork()
         return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache,
-                    hasLocalVectors:hasLocalVectors,waterCoverageZoom:waterCoverageZoom,acceptsFramingWindow:acceptsFramingWindow)
+                    hasLocalVectors:hasLocalVectors,waterCoverageZoom:waterCoverageZoom,acceptsFramingWindow:acceptsFramingWindow,wideFarCoverage:wideFarCoverage)
     }
 
     func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {

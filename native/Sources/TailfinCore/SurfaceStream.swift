@@ -75,6 +75,7 @@ public actor SurfaceStream {
     private let source:Source
     private let overlay:Overlay?
     private let budgetFallbacks:[Level]
+    private let fixedLayerLimit:Int?
     private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
     private struct WarmScope:Equatable {
         let layout:AdaptiveTerrainLayout,tier:TerrainTilePriority.Tier,center:SIMD2<Double>,window:Double
@@ -82,14 +83,15 @@ public actor SurfaceStream {
     private var unavailable=Set<Key>(),warmOrder=[Key](),warmSeen=Set<Key>()
     private var warmScope:WarmScope?,warmSequence:UInt64=0
     public private(set) var current:Snapshot?
-    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,budgetFallbacks:[Level]=[],source:@escaping Source)throws {
-        guard (20...1000).contains(spacing),(9...257).contains(count),count%2==1,(8...96).contains(budget) else {throw Issue.invalid}
+    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,budgetFallbacks:[Level]=[],fixedLayerLimit:Int?=nil,source:@escaping Source)throws {
+        guard (20...1000).contains(spacing),(9...257).contains(count),count%2==1,(8...96).contains(budget),
+              fixedLayerLimit.map({(1...128).contains($0)}) ?? true else {throw Issue.invalid}
         (self.anchor,self.spacing,self.count,self.capacity,self.source)=(anchor,spacing,count,budget,source)
-        self.overlay=overlay;self.budgetFallbacks=budgetFallbacks
+        self.overlay=overlay;self.budgetFallbacks=budgetFallbacks;self.fixedLayerLimit=fixedLayerLimit
     }
     /// A transaction can stage different coverage without replacing an actor's admitted snapshot.
     public func stagingFork()throws->SurfaceStream {
-        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,budgetFallbacks:budgetFallbacks,source:source)
+        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,budgetFallbacks:budgetFallbacks,fixedLayerLimit:fixedLayerLimit,source:source)
     }
     public func cancelPending() {
         generation &+= 1;unavailable.removeAll();warmOrder.removeAll();warmSeen.removeAll();warmScope=nil
@@ -169,9 +171,12 @@ public actor SurfaceStream {
         let natural=nominal*step
         return natural==centered ? [natural]:[natural,centered]
     }
-    private func keys(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level)throws -> [Key] {
-        let dem=try TerrainStream.addresses(anchor:anchor,zoom:level.dem,min:origin,max:end,limit:capacity/2)
-        let rgb=try TerrainStream.addresses(anchor:anchor,zoom:level.color,min:origin,max:end,limit:capacity/2)
+    private func keys(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,fixed:Bool=true)throws -> [Key] {
+        // A complete explicitly authored fixed window may need more read tiles
+        // than the persistent working cache. Adaptive admission stays unchanged.
+        let limit=fixed ? (fixedLayerLimit ?? capacity/2):capacity/2
+        let dem=try TerrainStream.addresses(anchor:anchor,zoom:level.dem,min:origin,max:end,limit:limit)
+        let rgb=try TerrainStream.addresses(anchor:anchor,zoom:level.color,min:origin,max:end,limit:limit)
         return dem.map{Key(address:$0,layer:.elevation)}+rgb.map{Key(address:$0,layer:.imagery)}
     }
     public func plan(at point:SIMD2<Double>,level:Level)throws -> [Key] {
@@ -222,10 +227,10 @@ public actor SurfaceStream {
         }
         for level in levels.prefix(72) {
             try check(ticket)
-            guard (try? keys(origin:origin,end:end,level:level)) != nil else {continue}
+            guard (try? keys(origin:origin,end:end,level:level,fixed:false)) != nil else {continue}
             if let current,current.mesh.origin==origin,current.mesh.spacing==sampleSpacing,current.level==level {return current}
             do {
-                let staged=try await assemble(origin:origin,end:end,level:level,ticket:ticket,spacing:sampleSpacing,grid:grid)
+                let staged=try await assemble(origin:origin,end:end,level:level,ticket:ticket,spacing:sampleSpacing,grid:grid,fixed:false)
                 try check(ticket)
                 current=staged
                 return staged
@@ -312,9 +317,9 @@ public actor SurfaceStream {
         try Task.checkCancellation()
         guard generation==ticket else {throw Issue.stale}
     }
-    private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64,spacing:Double,grid:Int)async throws -> Snapshot {
+    private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64,spacing:Double,grid:Int,fixed:Bool=true)async throws -> Snapshot {
         var heights=[EarthElevation.Key:TerrariumTile](),image=[TerrainStream.Address:Data]()
-        for key in try keys(origin:origin,end:end,level:level) {
+        for key in try keys(origin:origin,end:end,level:level,fixed:fixed) {
             try check(ticket)
             let bytes:Data
             if let hit=cache[key] {bytes=hit}

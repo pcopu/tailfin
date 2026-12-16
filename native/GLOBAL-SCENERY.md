@@ -309,3 +309,38 @@ does not add an aircraft, change any control, or affect frozen stills.
 `node native/scripts/check-cockpit-cloud-wisps.mjs` compares literal Metal
 arithmetic to the pinned original with controlled texture taps and depth.
 A physical Apple run inside moving clouds is still needed.
+
+## Complete 220 km fixed far supply (local opt-in)
+
+The pinned browser layout at Lofoten chooses z9 elevation and z9 imagery
+for its 220 km far footprint. At this launch anchor, the native bilinear
+apron requires 81 tiles **per layer**, which the old fixed 24-per-layer
+admission cap rejected even if every file was supplied. A curated local
+far ring may explicitly set `wideFarCoverage: true` in `far/surface.json`.
+The fixed reader then allows up to 128 decoded tiles per layer; its regular
+48-entry working cache is unchanged. This is limited to the actual
+220 km paired far ring, not the normal local pilot, remote readers,
+alternative sources or adaptive progressive selection. The opt-in requires
+a local decodable elevation and image file for every needed address; a
+missing, malformed or linked input does not create a partial scene.
+
+Before any data acquisition or Apple work, run:
+
+```sh
+"$APP" --plan-local-far-supply "$CASCADE"
+"$APP" --check-terrain-cascades "$CASCADE"
+```
+
+Both accept an optional starting latitude/longitude pair. The first command
+needs only the local `far/surface.json`: it reports exact required,
+missing and invalid files, counts the decoded bytes, and reads **no** raster
+bytes. The second actually samples the files; it separately reports every
+loaded ring. This does not authorize providers or establish imagery parity.
+For the public Lofoten launch anchor an original-layout starting manifest
+has `cascadeGrid: 257`, `spacing: 859.375`, `baseDEM: 9`, `baseColor: 9`
+and the explicit opt-in. A complete pair is only the first far tier, not
+the z11/z12 mid tier, aircraft-altitude fine atlas, coastline, or coverage
+outside that window. The existing six z10 tiles do not supply this fixed
+z9 pair. `node native/scripts/local-far-supply.mjs` drives the built
+reader and inventory with independent tile address math and disposable
+synthetic fixtures, not provider files or hardware results.

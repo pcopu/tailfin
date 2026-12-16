@@ -51,7 +51,8 @@ enum LocalTerrainCascade {
                 if i==0 {throw TerrainCascade.Issue.invalid}
                 return nil
             }
-            let source=try LocalSurfaceInput.open(dir,allowCascade:true)
+            let source=try LocalSurfaceInput.open(dir,allowCascade:true,allowWideFar:i==0)
+            guard !adaptive || !source.wideFarCoverage else {throw TerrainCascade.Issue.invalid}
             guard source.anchor.coordinates(at:source.anchor.center)==initial.anchor.coordinates(at:initial.anchor.center)
             else {throw TerrainCascade.Issue.invalid}
             return source
@@ -81,13 +82,59 @@ enum LocalTerrainCascade {
             catch {return nil}
         })
     }
+    struct FarSupply:Encodable {
+        struct Layer:Encodable {
+            let required:[String],missing:[String],invalid:[String]
+        }
+        let coverageSpanMetres=220_000, rendered=false, providerRequests=0, layerLimit=128
+        let elevation,imagery:Layer
+        let requiredDecodedBytes:Int
+        let filesReady:Bool
+    }
+    /// Inspect the same fixed bilinear tile inventory used for admission.
+    /// Count correctly sized regular inputs without reading any raster bytes.
+    static func planFarSupply(_ root:URL,at location:SIMD2<Double>?)async throws->FarSupply {
+        let u=root.standardizedFileURL
+        guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
+        let far=u.appendingPathComponent("far",isDirectory:true)
+        guard far.resolvingSymlinksInPath().path==far.path else {throw TerrainCascade.Issue.invalid}
+        let input=try LocalSurfaceInput.open(far,allowCascade:true,allowWideFar:true)
+        guard input.wideFarCoverage else {throw TerrainCascade.Issue.invalid}
+        let position=try input.origin(location)
+        let keys=try await input.stream.plan(at:position,level:input.base)
+        func report(_ layer:SurfaceStream.Layer)throws->FarSupply.Layer {
+            var required=[String](),missing=[String](),invalid=[String]()
+            for key in keys where key.layer==layer {
+                try Task.checkCancellation()
+                let a=key.address
+                let name="\(layer.rawValue)/\(a.zoom)/\(a.x)-\(a.y).rgb"
+                let file=far.appendingPathComponent(name)
+                required.append(name)
+                if file.resolvingSymlinksInPath().path != file.path {invalid.append(name);continue}
+                if (try? FileManager.default.destinationOfSymbolicLink(atPath:file.path)) != nil {
+                    invalid.append(name);continue
+                }
+                if !FileManager.default.fileExists(atPath:file.path) {missing.append(name);continue}
+                guard let info=try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+                      info.isRegularFile==true,info.isSymbolicLink != true,info.fileSize==TerrainSourceCascade.rgbBytes
+                else {invalid.append(name);continue}
+            }
+            return .init(required:required,missing:missing,invalid:invalid)
+        }
+        let elevation=try report(.elevation),imagery=try report(.imagery)
+        return .init(elevation:elevation,imagery:imagery,
+                     requiredDecodedBytes:keys.count*TerrainSourceCascade.rgbBytes,
+                     filesReady:elevation.missing.isEmpty && imagery.missing.isEmpty &&
+                                elevation.invalid.isEmpty && imagery.invalid.isEmpty)
+    }
+
     static func load(_ root:URL,start:SIMD2<Double>?=nil,cohesive:Bool=false)async throws->Prepared {
         let u=root.standardizedFileURL
         guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
         let dataset=try cohesive ? Dataset(u):nil
         let farFolder=u.appendingPathComponent("far",isDirectory:true)
         guard farFolder.resolvingSymlinksInPath().path==farFolder.path else {throw TerrainCascade.Issue.invalid}
-        let far=try LocalSurfaceInput.open(farFolder,allowCascade:true)
+        let far=try LocalSurfaceInput.open(farFolder,allowCascade:true,allowWideFar:true)
         let point=try far.origin(start),a=far.anchor
         guard let initial=TerrainCascade.Ring(try await far.initial(start).surface),initial.contains(point) else {throw TerrainCascade.Issue.invalid}
         func layer(_ name:String)async->TerrainCascade.Ring? {
