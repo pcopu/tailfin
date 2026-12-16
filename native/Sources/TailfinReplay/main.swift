@@ -1432,6 +1432,7 @@ if CommandLine.arguments.contains("--ocean-horizon-plan") {
         let bed,radius,earth:Double
         let rings:Int,areas:[Double],inner:Double,vertices:Int
         let sample:[Sample]
+        let admitted,cropped,raised,missing:[UInt16]
     }
     let n=128,inner=28800.0,rings=OceanHorizon.rings
     var areas=[Double]()
@@ -1453,8 +1454,25 @@ if CommandLine.arguments.contains("--ocean-horizon-plan") {
         let offset=SIMD2(Double(i)*123-111900,Double(i)*982-72000),h=Double(i)*1.12-64
         return Sample(raw:h,offset:[offset.x,offset.y],y:OceanHorizon.projectedHeight(h,offset:offset))
     }
+    let side=33,spacing=100.0
+    let mesh=GroundMesh(count:side,spacing:spacing,origin:.zero) {p in
+        (p.x>=2700 && (p.y==1700 || p.y==1800)) ? 4:0.25
+    }!
+    var mask=[UInt8](repeating:255,count:side*side*4)
+    // A thick classified seam connects to the east edge, with an elevated
+    // interruption and two wet marks too short to open a new sector.
+    for j in Array(3...29)+[0,1] {for i in 26..<side {
+        mask[(j*side+i)*4+3]=0
+    }}
+    for i in 20...24 {mask[(32*side+i)*4+3]=0} // One wet edge row is insufficient.
+    let admitted=OceanHorizon.classifiedSegments(mesh,rgba:mask)
+    let raised=GroundMesh(count:side,spacing:spacing,origin:.zero){_ in 6}!
+    for j in 20..<side {mask[(j*side+29)*4+3]=255}
+    let cropped=OceanHorizon.classifiedSegments(mesh,rgba:mask)
     let result=Result(bed:OceanHorizon.bed,radius:OceanHorizon.minimumRadius,earth:OceanHorizon.earthRadius,
-        rings:rings,areas:areas,inner:inner,vertices:n*4*6*rings,sample:cases)
+        rings:rings,areas:areas,inner:inner,vertices:n*4*6*rings,sample:cases,
+        admitted:admitted,cropped:cropped,raised:OceanHorizon.classifiedSegments(raised,rgba:mask),
+        missing:OceanHorizon.classifiedSegments(mesh,rgba:[]))
     FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
 }
 

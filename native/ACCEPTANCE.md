@@ -285,3 +285,20 @@ detail pair and original base-resolved subject. Worldwide visual parity still
 requires adequate rights-cleared, geographically complete imagery paired
 with elevation; a local revision marker or a successful GPU receipt is not
 permission to acquire or reuse provider data.
+
+
+### Optional photographed coastal continuation
+
+For an authorized comparison shot of the masked Lofoten pilot, append
+`--ocean-horizon experimental` as well as `--ocean-surface experimental` to
+the existing `inputs`, `launch` and `verify` commands. With neither change
+to the paired grid nor a loaded replacement asset, the renderer may extend
+the original curved procedural ocean through long stretches of positively
+classified near-sea-level edge. It welds to the supplied grid; short marks,
+high terrain, weak or missing masks, and unclassified edges do not qualify.
+The continuation carries no imagery, elevation or physical surface beyond
+the paired source boundary. A new receipt must contain
+`proceduralOceanSegments` matching preflight on the same completed drawable.
+The baseline command still draws no apron. A matched receipt proves admission
+and encoding, not the visual quality of the seam or parity with the browser's
+220 km source coverage.

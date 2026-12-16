@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const get=path=>execFileSync('git',['show',pin+':'+path],{encoding:'utf8'});
@@ -51,6 +51,13 @@ for(const [h,slope,r,g,b,sea,evidence,snow,mid,tropical,water,weight,bridge,...o
 }
 const horizon=JSON.parse(execFileSync('native/.build/debug/TailfinReplay',['--ocean-horizon-plan']));
 const constants=get('src/world/world-constants.ts');
+assert.deepEqual(horizon.admitted,[...Array.from({length:13},(_,i)=>35+i),...Array.from({length:10},(_,i)=>51+i)]);
+assert.deepEqual(horizon.cropped,Array.from({length:13},(_,i)=>35+i));
+assert.deepEqual(horizon.raised,[]);assert.deepEqual(horizon.missing,[]);
+const msl=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+assert(msl.includes('xz=p.grid.xy+float2(border)*p.grid.z'));
+assert(msl.includes('contact-dot(offset,offset)/(2.f*6371000.f)'));
+assert(msl.includes('proceduralOceanSegments:encodedOceanSegments>0 ? encodedOceanSegments:nil'));
 assert.equal(horizon.rings,+constants.match(/CLIPMAP_NUM_RINGS = ([0-9]+);/)[1]);
 assert.equal(horizon.bed,+constants.match(/OPEN_OCEAN_BED_Y = (-?[0-9.]+);/)[1]);
 assert.equal(horizon.radius,+constants.match(/oceanRadiusMeters, ([0-9_]+)/)[1].replaceAll('_',''));
@@ -143,7 +150,7 @@ try {
   assert.equal(temperate.water,0);assert.equal(tropical.distantOcean,false);
   assert.notEqual(spawnSync(shell,['--inspect-ocean-surface',folder,'--ocean-tropical','1.1']).status,0);
   console.log(`Reef: ${reefs.length} exact pinned latitude/wind/state/reef output cases; positive-height marine shelf differs from temperate override as expected.`);
-  console.log(`Offshore apron: ${horizon.vertices} vertices, eight closed rings, 128 pinned curvature results; inland/coastal-edge veto and wholly submerged admission verified.`);
+  console.log(`Offshore apron: ${horizon.vertices} vertices, eight closed rings, 128 pinned curvature results; inland/coastal-edge veto and wholly submerged admission verified. Classified weld leaves short, dry, shallow-evidence and elevated borders unextended.`);
   rmSync(join(folder,'imagery',String(zoom),`${x}-${y}.rgb`));
   assert.notEqual(spawnSync(shell,['--inspect-ocean-surface',folder,'--ocean-tropical','0']).status,0);
   console.log(`Coast: ${rows.length} pinned spectral/swell/visibility/Fresnel examples, real local tile pipeline synthetic coastal pair ${result.land} land / ${result.water} water; plus ${lake.inland} elevated inland lake samples and ${cases.length} exact source partition cases; missing imagery rejected.`);

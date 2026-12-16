@@ -11,6 +11,7 @@ struct FlightCapture: Sendable {
     let rig, optics: Bool
     let snapshot: SurfaceStream.Snapshot?
     let blending, cockpit, ocean, classifiedWater: Bool
+    let proceduralOceanSegments:Int?
     let eye, forward, up: SIMD3<Float>
     let fov: Double
 
@@ -51,6 +52,7 @@ struct FlightCapture: Sendable {
             let airframeDraws: Int
             let paint: LocalAirlinerPaint.Evidence?
             let rig, optics, pairedSurface, blending, cockpit, ocean, classifiedWater: Bool
+            let proceduralOceanSegments:Int?
             let surface: Surface?
             let eye, forward, up: SIMD3<Float>
             let fov: Double
@@ -67,7 +69,7 @@ struct FlightCapture: Sendable {
             paint: model == nil || cockpit ? nil : paint,
             rig: model != nil && rig, optics: model != nil && optics,
             pairedSurface: snapshot != nil, blending: blending, cockpit: cockpit,
-            ocean: ocean, classifiedWater: classifiedWater, surface: snapshot.map(Surface.init),
+            ocean: ocean, classifiedWater: classifiedWater,proceduralOceanSegments:proceduralOceanSegments, surface: snapshot.map(Surface.init),
             eye: eye, forward: forward, up: up, fov: fov, frame: photo.frame)
         return try JSONEncoder().encode(record)
     }

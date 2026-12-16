@@ -406,7 +406,7 @@ if ["--hangar-inventory","--hangar-board"].contains(CommandLine.arguments.dropFi
 
 if [3,5].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--inspect-ocean-surface" {
     do {
-        struct Result:Encodable {let water,land,inland,covered:Int;let distantOcean:Bool;let seaMinimum,seaMaximum,tropical:Double}
+        struct Result:Encodable {let water,land,inland,covered:Int;let distantOcean:Bool;let classifiedOceanSegments:Int?;let seaMinimum,seaMaximum,tropical:Double}
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
         let pair=try await input.initial(nil).surface
         let args=CommandLine.arguments
@@ -448,7 +448,8 @@ if [3,5].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--insp
             if OceanSurface.visible(mask:sea,land:false,ocean:true) {water+=1}
         }
         FileHandle.standardOutput.write(try JSONEncoder().encode(Result(water:water,land:heights.count-water,inland:lake,
-            covered:heights.count,distantOcean:OceanHorizon.admits(pair.mesh),seaMinimum:seaMinimum,seaMaximum:seaMaximum,tropical:tropical)))
+            covered:heights.count,distantOcean:OceanHorizon.admits(pair.mesh),
+            classifiedOceanSegments:input.hasWaterCoverage ? OceanHorizon.classifiedSegments(pair.mesh,rgba:pixels).count:nil,seaMinimum:seaMinimum,seaMaximum:seaMaximum,tropical:tropical)))
         print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -2304,6 +2305,9 @@ private enum Scene {
                            ,device const float *outerDem [[buffer(9)]]
                            #endif
                            PACKED_VT
+                           #ifdef TAILFIN_LOCAL_OCEAN
+                           ,constant ushort *oceanArcs [[buffer(10)]]
+                           #endif
                            ) {
         const uint tiles=p.grid.w > 0 ? uint(p.grid.w) - 1 : 160;
         constexpr uint2 corner[6] = {uint2(0,0),uint2(1,0),uint2(1,1),
@@ -2314,15 +2318,22 @@ private enum Scene {
         uint2 ij=uint2(cell%tiles,cell/tiles)+corner[v%6];
         #ifdef TAILFIN_LOCAL_OCEAN
         if(p.surface.z>.5f) {
-            const uint side=(cell/tiles)%4,ring=cell/(4*tiles);
-            const float normalized=2.f*float((cell%tiles)+corner[v%6].x)/float(tiles)-1.f;
+            const uint count=uint(p.surface.z),arc=uint(oceanArcs[cell%count]),ring=cell/count;
+            const uint side=arc/tiles,t=arc%tiles+corner[v%6].x;
+            const float normalized=2.f*float(t)/float(tiles)-1.f;
             const float2 edge=side==0 ? float2(normalized,-1.f):side==1 ? float2(1.f,normalized):
                 side==2 ? float2(-normalized,1.f):float2(-1.f,-normalized);
-            const float inner=p.grid.z*float(tiles)*.5f, fraction=float(ring+corner[v%6].y)/8.f;
+            const uint tier=ring+corner[v%6].y;
+            const float inner=p.grid.z*float(tiles)*.5f, fraction=float(tier)/8.f;
             const float extent=inner*pow(325000.f/inner,fraction);
             xz=p.grid.xy+inner+edge*extent;
+            const uint2 border=side==0 ? uint2(t,0):side==1 ? uint2(tiles,t):
+                side==2 ? uint2(tiles-t,tiles):uint2(0,tiles-t);
+            // Use exactly the supplied grid address and height at the weld.
+            if(tier==0) xz=p.grid.xy+float2(border)*p.grid.z;
             const float2 offset=xz-p.eye.xz;
-            const float3 world=float3(xz.x,-dot(offset,offset)/(2.f*6371000.f),xz.y);
+            const float contact=tier==0 ? max(0.f,samples[border.y*(tiles+1)+border.x]):0.f;
+            const float3 world=float3(xz.x,contact-dot(offset,offset)/(2.f*6371000.f),xz.y);
             const float3 d=world-p.eye.xyz;
             return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,.08f,dot(d,p.forward.xyz)),world,float3(-46.f,0.f,1.f)};
         }
@@ -2982,13 +2993,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
     // temporal history; the shutter frame itself is proved by FlightPhotoMetal.
     private var framedWarmup:Int?
     private var framedWaterCoverage=false
+    private var framedHorizonSegments=0
     private var paintedAirliner:LocalAirlinerPaint.Evidence?
-    fileprivate func beginFramedCapture(classifiedWater:Bool) throws {
+    fileprivate func beginFramedCapture(classifiedWater:Bool,horizonSegments:Int=0) throws {
         guard hdrPolicy.enabled,openingFlyby != nil,album != nil,surface != nil,
               controlRigEnabled,materialOptics,animatedAircraft != nil else {
             throw FramedCapture.Issue("Cannot arm a complete HDR flight capture.")
         }
-        flightPaused=true;framedWarmup=8;framedWaterCoverage=classifiedWater
+        flightPaused=true;framedWarmup=8;framedWaterCoverage=classifiedWater;framedHorizonSegments=horizonSegments
         DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self] in
             if self?.framedWarmup != nil { self?.abortCapture("Timed out waiting for the HDR flight photo.") }
         }
@@ -4572,14 +4584,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             materialEffects=controlsRig.step(u,allowFlashes:!reducedFlashes)
             animated=animatedAircraft.controlledPose(profile:profile,input:u,state:controlsRig)
         } else {animated=airframeClip.flatMap {animatedAircraft?.pose(clip:$0,seconds:elapsed)}}
-        var encodedDraws=0
+        var encodedDraws=0,encodedOceanSegments=0
         var encodedSurface:SurfaceStream.Snapshot?
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil) throws {
             // Reset on every invocation: an abandoned HDR encoder may already
             // have emitted geometry before the legacy retry uses a new buffer.
-            encodedDraws=0
+            encodedDraws=0;encodedOceanSegments=0
             encodedSurface=nil
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterCount:Int
@@ -4665,6 +4677,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
             encoder.setVertexBuffer(samples,offset:0,index:1)
             encoder.setVertexBuffer(oldSurface?.heights ?? samples,offset:0,index:2)
+            if localOcean {
+                // The base terrain does not read the arc list, but this
+                // pipeline declares it even when no distant apron is drawn.
+                var unused:UInt16=0
+                encoder.setVertexBytes(&unused,length:MemoryLayout<UInt16>.stride,index:10)
+            }
             if let cityShadow {
                 encoder.setFragmentTexture(cityShadow.atlas,index:15)
                 encoder.setFragmentBytes(&shadow,length:MemoryLayout<CityShadowMetal.Params>.stride,index:10)
@@ -4725,15 +4743,28 @@ private final class FlightView: MTKView, MTKViewDelegate {
             } else {
                 encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(mesh.map { ($0.count-1)*($0.count-1) } ?? (160*160))*6)
             }
-            if distantOcean,layers.ocean,let surface,surface.admitsOcean,
-               blend==nil || oldSurface?.admitsOcean==true {
-                var apron=uniform;apron.surface.z=1
-                encoder.setVertexBytes(&apron,length:MemoryLayout<Uniforms>.stride,index:0)
-                encoder.setFragmentBytes(&apron,length:MemoryLayout<Uniforms>.stride,index:0)
-                encoder.drawPrimitives(type:.triangle,vertexStart:0,
-                    vertexCount:(surface.snapshot.mesh.count-1)*4*OceanHorizon.rings*6)
-                encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
-                encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+            if distantOcean,layers.ocean,let surface {
+                let cells=surface.snapshot.mesh.count-1
+                let arcs:[UInt16]
+                if surface.admitsOcean,blend==nil || oldSurface?.admitsOcean==true {
+                    arcs=(0..<(cells*4)).map(UInt16.init)
+                } else if uniform.surface.w>0,blend==nil {
+                    // Classified continuation is strictly outside the
+                    // supplied mesh and non-authoritative for physics.
+                    arcs=surface.classifiedOceanSegments
+                } else {arcs=[]}
+                if !arcs.isEmpty {
+                    var apron=uniform;apron.surface.z=Float(arcs.count)
+                    encoder.setVertexBytes(&apron,length:MemoryLayout<Uniforms>.stride,index:0)
+                    encoder.setFragmentBytes(&apron,length:MemoryLayout<Uniforms>.stride,index:0)
+                    arcs.withUnsafeBytes {
+                        encoder.setVertexBytes($0.baseAddress!,length:$0.count,index:10)
+                    }
+                    encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:arcs.count*OceanHorizon.rings*6)
+                    encodedOceanSegments=arcs.count
+                    encoder.setVertexBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+                    encoder.setFragmentBytes(&uniform,length:MemoryLayout<Uniforms>.stride,index:0)
+                }
             }
             }
             if visible.terrain,(!localOcean || cityReflections),blend==nil,let surface,let vertices=directedAncillary?.buildings ?? surface.buildingVertices,
@@ -5008,7 +5039,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else if triggered == .busy {photoStatus="\nLightning shutter disarmed: a photo is already being saved"}
         else if wasArmed && !shutter.armed {photoStatus="\nLightning shutter disarmed"}
         if framedWarmup==0 {
-            guard encodedDraws>0,encodedSurface != nil,blend==nil,animated != nil else {
+            guard encodedDraws>0,encodedSurface != nil,blend==nil,animated != nil,
+                  encodedOceanSegments==framedHorizonSegments else {
                 abortCapture("Incomplete aircraft, rig or surface on shutter frame.")
             }
             photographRequested=true
@@ -5031,7 +5063,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     modelDigest:visiblePaintModel?.sourceSHA256,paint:paintedAirliner,rig:controlRigEnabled && animated != nil,
                     optics:materialOptics,snapshot:encodedSurface,blending:blend != nil,cockpit:cockpit,
                     ocean:encodedOcean,classifiedWater:encodedOcean && uniform.surface.w>0,
-                    eye:eye,forward:forward,up:up,fov:Double(fov))
+                    proceduralOceanSegments:encodedOceanSegments>0 ? encodedOceanSegments:nil,eye:eye,forward:forward,up:up,fov:Double(fov))
                 try FlightPhotoMetal.enqueue(command:submitted,texture:drawable.texture,album:album,frame:frame,capture:capture) { [weak self] result in
                     Task { @MainActor in
                         guard let self else {return}
@@ -5645,8 +5677,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         // checked pair or shift the base-resolved landmark during warmup.
         let view=try FlightView(gpu:gpu,terrain:terrain,aircraft:input.model,profile:input.frame.airframe,
             useOriginalClouds:true,album:album,openingFlyby:start,experimentalHDR:true,controlRig:true,
-            worldInitial:input.pair,localOcean:input.ocean,materialOptics:true,airlinerPaint:input.paint)
-        try view.beginFramedCapture(classifiedWater:input.classifiedWater)
+            worldInitial:input.pair,localOcean:input.ocean,distantOcean:input.horizonSegments>0,materialOptics:true,airlinerPaint:input.paint)
+        try view.beginFramedCapture(classifiedWater:input.classifiedWater,horizonSegments:input.horizonSegments)
         let win=NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:650),styleMask:[.titled],backing:.buffered,defer:false)
         win.title="Tailfin Metal · Framed flight"
         win.ignoresMouseEvents=true

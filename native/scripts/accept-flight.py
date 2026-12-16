@@ -121,7 +121,7 @@ def portable():
             "airframe-controls", "airframe-optics", "livery-glb",
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff", "atlas-coordinate-bookmarks",
             "live-hangar-switch",
-            "flyby-local", "offline-library", "surface-stream", "global-scenery", "progressive-terrain", "polar-surface", "city-facade-reflections",
+            "flyby-local", "offline-library", "surface-stream", "ocean-surface", "global-scenery", "progressive-terrain", "polar-surface", "city-facade-reflections",
             "lightning-shutter", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
             "cirrus-map-route", "cirrus-radar", "cirrus-vision", "cirrus-overlay", "cirrus-com-position",
             "airbus-panes", "airbus-readout",
@@ -216,7 +216,7 @@ def paint_spec(folder):
     return spec
 
 
-def capture_args(model, world, album, paint=None, ocean=False, proof=None):
+def capture_args(model, world, album, paint=None, ocean=False, proof=None, horizon=False):
     # No provider, online tiles, generic flag passthrough or automatic export.
     args = ["--framed-flyby", flight_code(proof), "--world-surface", world, "--airframe", model,
             "--airframe-rig", "enabled", "--airframe-optics", "experimental",
@@ -225,6 +225,8 @@ def capture_args(model, world, album, paint=None, ocean=False, proof=None):
         args.extend(["--airliner-paint", paint])
     if ocean:
         args.extend(["--ocean-surface", "experimental"])
+    if horizon:
+        args.extend(["--ocean-horizon", "experimental"])
     return args
 
 
@@ -240,7 +242,7 @@ def same_grid(actual, expected):
         require(actual[field] == expected[field], f"Wrong local grid: {field}")
 
 
-def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None):
+def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None, horizon=False):
     expected_paint = paint_spec(paint)
     # The local pilot can be regenerated independently. Require the exact
     # 22 Terrarium and 22 Sentinel-2 RGB payloads, not just claimed metadata.
@@ -288,12 +290,19 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
     report("golden-cumulus-flyby", subjectMeters=y, rendered=False)
     with tempfile.TemporaryDirectory(prefix="tailfin-control-") as directory:
         album = Path(directory) / "unwritten-album"
-        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof))
+        dry = query(binary, "--check-framed-capture", *capture_args(model, world, album, paint, ocean, proof, horizon))
         require(dry["rendered"] is False and not album.exists() and dry["flyby"] == flyby
                 and dry["airframeSHA256"] == model_sha and dry["bindings"] == 13,
                 "Frozen launch did not match independent input checks")
         same_grid(dry["surface"], result["surface"])
         same_ocean(dry, ocean)
+        segments = dry.get("proceduralOceanSegments")
+        if horizon:
+            require(type(segments) is int and 0 < segments <= 4 * (grid - 1),
+                    "Missing or invalid classified ocean continuation")
+            report("procedural-ocean-candidate", segments=segments, rendered=False)
+        else:
+            require(segments is None, "Unexpected procedural ocean continuation")
         require(dry.get("paint") == expected_paint, "Wrong local finish or material assignments")
         if expected_paint:
             report("local-airliner-paint", sha256=expected_paint["finishSHA256"], rendered=False)
@@ -311,7 +320,7 @@ def surface(binary, world, model, model_sha, paint=None, ocean=False, proof=None
             and [row["index"] for row in take["poses"]] == list(range(180)),
             "Unexpected clear control schedule")
     report("clear-control-poses", poses=180, rendered=False)
-    return result["surface"], y, expected_paint
+    return result["surface"], y, expected_paint, segments
 
 
 def verify_frame(frame, subject_height):
@@ -375,7 +384,7 @@ def composition(receipt, width, height, subject_height):
     return round(error, 4)
 
 
-def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean):
+def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocean, segments):
     photo = json.loads((folder / "photo.json").read_text())
     receipt = json.loads((folder / "receipt.json").read_text())
     image = folder / "original.png"
@@ -403,19 +412,21 @@ def verify_photo(folder, model_sha, sample, subject_height, expected_paint, ocea
     require(abs(receipt["fov"] - 32) < 1e-4 and all(
         abs(math.hypot(*receipt[k]) - 1) < 1e-4 for k in ("forward", "up")), "Unexpected camera")
     same_ocean(receipt, ocean)
+    require(receipt.get("proceduralOceanSegments") == segments,
+            "Capture did not encode the admitted procedural ocean continuation")
     require(receipt.get("paint") == expected_paint, "Capture did not use the admitted finish")
     same_grid(receipt["surface"], sample)
     distance = verify_frame(photo["frame"], subject_height)
-    report("same-drawable-evidence", oceanEncoded=ocean, sha256=receipt["sha256"], width=width, height=height,
+    report("same-drawable-evidence", oceanEncoded=ocean, proceduralOceanSegments=segments, sha256=receipt["sha256"], width=width, height=height,
            draws=receipt["airframeDraws"], metersFromStart=distance,
            projectionErrorPx=composition(receipt, width, height, subject_height))
     report("browser-visual-parity", "not-run")
 
 
-def launch(binary, model, world, album, paint, ocean, proof=None):
+def launch(binary, model, world, album, paint, ocean, proof=None, horizon=False):
     require(not album.is_relative_to(ROOT), "Use a private new album outside the checkout")
     album.mkdir(mode=0o700)
-    command(binary, *capture_args(model, world, album, paint, ocean, proof), timeout=240)
+    command(binary, *capture_args(model, world, album, paint, ocean, proof, horizon), timeout=240)
     photos = [p for p in album.iterdir() if (p / "photo.json").is_file()]
     require(len(photos) == 1, "Expected exactly one new saved photo")
     return photos[0]
@@ -441,6 +452,8 @@ def main():
             parser.add_argument("world", type=Path)
             parser.add_argument("--ocean-surface", choices=("experimental",),
                                 help="Require the Lofoten masked pack and the native ocean pass")
+            parser.add_argument("--ocean-horizon", choices=("experimental",),
+                                help="Require and verify a procedural sea horizon outside positively classified coverage")
             parser.add_argument("--airliner-paint", type=Path, metavar="DIR",
                                 help="Match a locally supplied A350 finish and any visible mark artwork")
         if name == "launch":
@@ -471,12 +484,14 @@ def main():
     world = args.world.resolve()
     paint = args.airliner_paint.resolve() if args.airliner_paint else None
     ocean = args.ocean_surface == "experimental"
-    sample, height, spec = surface(binary, world, model, model_sha, paint, ocean, proof)
+    horizon = args.ocean_horizon == "experimental"
+    require(not horizon or ocean, "The horizon option requires the masked ocean option")
+    sample, height, spec, segments = surface(binary, world, model, model_sha, paint, ocean, proof, horizon)
     if args.lane == "launch":
-        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof)
-        verify_photo(photo, model_sha, sample, height, spec, ocean)
+        photo = launch(binary, model, world, args.new_album.resolve(), paint, ocean, proof, horizon)
+        verify_photo(photo, model_sha, sample, height, spec, ocean, segments)
     if args.lane == "verify":
-        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean)
+        verify_photo(args.photo_folder.resolve(), model_sha, sample, height, spec, ocean, segments)
 
 
 if __name__ == "__main__":

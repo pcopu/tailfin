@@ -8,6 +8,7 @@ struct SurfaceMetal {
     let color:MTLTexture
     let buildingVertices:MTLBuffer?
     let admitsOcean:Bool
+    let classifiedOceanSegments:[UInt16]
     init(_ snapshot:SurfaceStream.Snapshot,gpu:MTLDevice)throws {
         let size=snapshot.mesh.count
         let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm_srgb,width:size,height:size,mipmapped:false)
@@ -34,6 +35,7 @@ struct SurfaceMetal {
     private init(snapshot:SurfaceStream.Snapshot,heights:MTLBuffer,color:MTLTexture,vertices:MTLBuffer?) {
         self.snapshot=snapshot;self.heights=heights;self.color=color;buildingVertices=vertices
         admitsOcean=OceanHorizon.admits(snapshot.mesh)
+        classifiedOceanSegments=OceanHorizon.classifiedSegments(snapshot.mesh,rgba:snapshot.rgba)
     }
 
     private static func uploadBuildings(_ snapshot:SurfaceStream.Snapshot,gpu:MTLDevice)throws->MTLBuffer? {
