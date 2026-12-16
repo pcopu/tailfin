@@ -80,6 +80,9 @@ public enum AircraftEnvironment {
         private var weather:Weather?
         private var amount=0.0
         public init(){}
+        // A geographic reset clears the filtered amount but preserves the
+        // previous on-frame weather key, just like resetWeatherOrigin.
+        public mutating func resetGeographicPhase() {amount=0}
         public mutating func step(weather next:Weather,enabled:Bool,seconds:Double,measured:Double)->Double {
             if weather != next {weather=next;amount=enabled && next == .imcStorm ? 0.96:0}
             guard enabled else {amount=0;return 0}

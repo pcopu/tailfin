@@ -228,3 +228,25 @@ cancelled landing cannot reseed the current weather. Default and frozen
 capture paths are unchanged. `node native/scripts/cloud-launch-phase.mjs`
 compares the phase against executable pinned original source; it does not
 validate moving GPU clouds, their temporal output, or original visual parity.
+
+### Original display color in an ordinary paired flight
+
+Keep the locally admitted HDR setup and geographic cloud phase above; add
+`--output-transform original-browser` to use the original camera-derived
+exposure, ACES color transform, and sRGB encoding. Add
+`--source-bloom original-browser` separately for the original restrained
+five-level bloom. Bloom without original color refuses; no option changes
+the terrain/imagery provider, standard launch, or frozen-capture settings.
+
+The live exposure has an independent camera-position cloud sample. Aircraft
+visibility, body density, HUD, and frame pixel alpha do not stand in for
+the camera. An admitted relocation samples its six clamped weather updates
+from the new chart before the next motion frame; a manual weather change
+settles the new wind without moving the aircraft. The camera history keeps
+running during a temporary renderer fallback; the HUD does not report
+original color/bloom as active without a valid HDR submission.
+
+`node native/scripts/check-live-display.mjs` executes the pinned browser
+filter and exposure rules over live weather sequences and launch choices.
+The existing display and bloom arithmetic checks remain independent; none
+is an Apple runtime, moving-original image, or complete atmosphere match.

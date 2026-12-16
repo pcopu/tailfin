@@ -5,6 +5,13 @@ public enum FlightDisplayTransform: String, Codable, Sendable {
     case nativeLinear = "native-linear"
     case originalBrowser = "original-browser"
 
+    /// Ordinary original-color rendering must have the source cloud field and
+    /// a chart-bound geo phase, not a body density, literal zero, or fallback.
+    public static func admitsLive(output:Bool,bloom:Bool,hdr:Bool,originalClouds:Bool,
+                                  localPair:Bool,geographicWeather:Bool)->Bool {
+        (!bloom || output) && (!output || (hdr && originalClouds && localPair && geographicWeather))
+    }
+
     /// localCloud is the settled, camera-local density, not aircraft density or render alpha.
     public func exposure(sunElevation: Double, cameraInCloud: Double, skyCover: Double, cockpit: Bool) -> Double? {
         guard self == .originalBrowser, sunElevation.isFinite, (0...1).contains(cameraInCloud),

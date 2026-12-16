@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const repo=fileURLToPath(new URL('../..',import.meta.url));
 const read=p=>readFileSync(join(repo,p),'utf8');
-const rig=read('src/atmosphere/atmosphere-rig.ts');
-const app=read('src/app/create-flight.ts');
+const pinned=p=>execFileSync('git',['show','522c6550e0181cd64bef41434d4a724f6037a105:'+p],{cwd:repo,encoding:'utf8'});
+const rig=pinned('src/atmosphere/atmosphere-rig.ts');
+const app=pinned('src/app/create-flight.ts');
 assert.match(app,/renderer\.toneMapping = THREE\.ACESFilmicToneMapping/);
 assert.match(app,/renderOutput\(\s*vec4\(cloudTex\.rgb\.add\(bloomPass\.rgb\), 1\)/);
 const expression=rig.match(/renderer\.toneMappingExposure =\s*([^;]+);/)?.[1];

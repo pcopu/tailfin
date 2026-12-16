@@ -109,7 +109,7 @@ struct Row:Decodable {
 }
 struct Result:Encodable {
     let hero:[Double]
-    let offset:[[Double]]
+    let offset,arrivalTrail,manualTrail:[[Double]]
     let invalidOffset:Bool
 }
 func vector(_ p:[Double])->SIMD2<Double>{SIMD2(p[0],p[1])}
@@ -122,10 +122,12 @@ let result:[Result?]=rows.map { row in
                                    weatherWind:vector(row.wind),arrival:row.settled ? .restoredWeather:.geographicOnly),
           let initial=phase.offset(renderOrigin:origin) else {return nil}
     var samples=[pair(initial)]
+    let arrival=phase.arrivalSamples(wind:vector(row.wind),renderOrigin:origin).map(pair)
+    var manual=[[Double]]()
     for op in row.operations {
         switch op.kind {
         case "shift": origin+=vector(op.shift!)
-        case "settle": phase.settle(wind:vector(op.wind!))
+        case "settle": manual=phase.settle(wind:vector(op.wind!),observingRenderOrigin:origin).map(pair)
         default: phase.advance(seconds:op.seconds!,wind:vector(op.wind!))
         }
         samples.append(pair(phase.offset(renderOrigin:origin)!))
@@ -133,7 +135,7 @@ let result:[Result?]=rows.map { row in
     let before=phase.offset(renderOrigin:origin)
     phase.advance(seconds:.nan,wind:SIMD2(20,-14))
     phase.advance(seconds:1,wind:SIMD2(.infinity,-14))
-    return Result(hero:pair(phase.hero),offset:samples,
+    return Result(hero:pair(phase.hero),offset:samples,arrivalTrail:arrival,manualTrail:manual,
                   invalidOffset:phase.offset(renderOrigin:SIMD2(Double.infinity,0))==nil && phase.offset(renderOrigin:origin)==before)
 }
 print(String(decoding:try JSONEncoder().encode(result),as:UTF8.self))
@@ -149,8 +151,20 @@ for(const [i,row] of exactRows.entries()){
   const moment=reset(row.latitude,row.longitude,[0,0],{windSpeedX:row.wind[0],windSpeedZ:row.wind[1]});
   const initial=row.settled?moment.wind:moment.geographic;
   const expected=[initial,...moveOriginal(initial,row.operations)];
+  const ticks=(step)=>Array.from({length:count},()=>({...step,count:1}));
+  const initialTrail=row.settled?moveOriginal(moment.geographic,
+    ticks({kind:'settle',wind:row.wind,seconds:requested})):[];
   const chart=[...row.local];
   assert(result.invalidOffset&&result.offset.length===expected.length);
+  function checkTrail(observed,desired,local) {
+    assert.equal(observed.length,desired.length);
+    for(let k=0;k<desired.length;k++)for(let j=0;j<2;j++){
+      const error=Math.abs(observed[k][j]+local[j]-desired[k][j]);
+      assert(error<1e-8);
+      maxPhaseError=Math.max(maxPhaseError,error);
+    }
+  }
+  checkTrail(result.arrivalTrail,initialTrail,row.local);
   for(let j=0;j<2;j++)assert(Math.abs(result.hero[j]-moment.hero[j])<1e-8);
   for(let k=0;k<expected.length;k++){
     // At a chart shift, the old local point has the negative translation in
@@ -158,6 +172,10 @@ for(const [i,row] of exactRows.entries()){
     if(k&&row.operations[k-1].kind==='shift')for(let j=0;j<2;j++){
       chart[j]-=row.operations[k-1].shift[j];
       assert(Math.abs(result.offset[k][j]-result.offset[k-1][j]-row.operations[k-1].shift[j])<1e-8);
+    }
+    if(k&&row.operations[k-1].kind==='settle') {
+      const samples=moveOriginal(expected[k-1],ticks(row.operations[k-1]));
+      checkTrail(result.manualTrail,samples,row.local);
     }
     for(let j=0;j<2;j++){
       const rebase=row.local[j]-chart[j];
@@ -167,4 +185,4 @@ for(const [i,row] of exactRows.entries()){
     }
   }
 }
-console.log(`${exactRows.length-3} pinned live arrival/settle charts × 10 phases, including two preserving shifts: max ${maxPhaseError} m; three invalid initializers and non-finite updates rejected.`);
+console.log(`${exactRows.length-3} pinned live arrival/settle charts × 10 phases, including two preserving shifts and intermediate camera wind samples: max ${maxPhaseError} m; three invalid initializers and non-finite updates rejected.`);

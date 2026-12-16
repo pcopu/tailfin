@@ -38,8 +38,22 @@ public struct LiveCloudCoordinates: Sendable {
 
     /// Source setWeather settles contributions at the new wind without
     /// advancing the aircraft or the preview playback clock.
-    public mutating func settle(wind:SIMD2<Double>) {
-        for _ in 0..<seed.settleSteps {advance(seconds:seed.requestedStep,wind:wind)}
+    @discardableResult public mutating func settle(wind:SIMD2<Double>,
+                                                    observingRenderOrigin:SIMD2<Double>?=nil)->[SIMD2<Double>] {
+        var samples=[SIMD2<Double>]()
+        for _ in 0..<seed.settleSteps {
+            advance(seconds:seed.requestedStep,wind:wind)
+            if let origin=observingRenderOrigin,let sample=offset(renderOrigin:origin) {samples.append(sample)}
+        }
+        return samples
+    }
+
+    /// Read the same six phases without advancing the already-settled field.
+    public func arrivalSamples(wind:SIMD2<Double>,renderOrigin:SIMD2<Double>)->[SIMD2<Double>] {
+        guard arrival == .restoredWeather else {return []}
+        var initial=self
+        initial.normalizedWind=seed.geographic/seed.weatherTextureSpan
+        return initial.settle(wind:wind,observingRenderOrigin:renderOrigin)
     }
 
     // The original destination resets the plane to chart local zero. Here
