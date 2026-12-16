@@ -272,3 +272,32 @@ warm-ups, weather phase, physical GPU, source inputs and full depth/scene
 dimensions. A native-only A/B can prove the stage and its isolation. Original
 visual comparison additionally requires the independently built original
 WebGPU mode with the same upward plan/hash and the same-display capture check.
+
+### Bounded finer shoreline evidence
+
+`--terrain-shore-mask "$SHORE"` is separate and only admitted for
+`inlet-shore`. It replaces the supplemental 257² positive SCL water signal
+where all four neighboring 1024² area-centered inputs are known. The only
+admitted source classes are vegetation/bare terrain (4/5) or positively
+observed water (6). Any unknown class keeps previous rendering, not a
+new wet/dry claim. Geometry, geometric slope, original spectral Fresnel/reef
+logic, source imagery, water optical colors, physics, and geographic extent
+do not change. This is from a retained 2024 Sentinel classification, not
+an original stock provider/shore bank or vector replacement. 968,367 texels
+are positively classified, 80,209 remain unknown, and 1,549 change the
+known wet fraction by over 0.5 relative to the old 257² inputs.
+
+```sh
+# Run only on authorized, retained local SCL and TFPAIR1, never a remote URL.
+python3 native/scripts/prepare-paired-shore.py "$SCL" "$TFPAIR1" "$NEW_PRIVATE_SHORE"
+python3 native/scripts/check-paired-shore.py "$APP" "$PRIVATE_PLAN" "$WORLD" "$NEW_PRIVATE_SHORE"
+"$APP" --check-scenery-once "$PRIVATE_PLAN" inlet-shore "$WORLD" "$NEW_RESULT" --terrain-shore-mask "$NEW_PRIVATE_SHORE"
+```
+
+The matched prior terrain and RGB/alpha hashes plus the exact local SCL
+source and new two-channel bytes are checked before rendering. All other
+treatments and cameras refuse on this arm. Proposed GPU validation is a
+same-binary A/B with the separate authorized input already in hand; do not
+grade unknown/transition cells, replace the broader coastline, or call the
+held finite-boundary result exact original scenery. Keep attribution
+“Contains modified Copernicus Sentinel data 2024” with any authorized output.

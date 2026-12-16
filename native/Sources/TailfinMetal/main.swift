@@ -1964,18 +1964,19 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false)->String {
         let aerial=sourceTerrainAerial ? TerrainAerialMetal.enabled : TerrainAerialMetal.disabled
         let waterSun=(sourceOceanTerrainSun || sourcePairedLand) ? PairedWaterSunMetal.source : PairedWaterSunMetal.disabled
         let waterSwitch=sourcePairedLand && !sourceOceanTerrainSun ? "\n#undef TAILFIN_PAIRED_WATER_TERRAIN_SUN\n":""
         let photo=pairedPhotoRaster ? PairedPhotoRaster.shader:PairedPhotoRaster.disabled
+        let shore=sceneryShore ? PairedShoreRaster.shader:PairedShoreRaster.disabled
         let normals:String
         if sourceTerrainNormals {normals=PairedTerrainNormalMetal.source}
         else if sourcePairedLand {
             normals=PairedTerrainNormalMetal.source+"\n#undef TAILFIN_PAIRED_TERRAIN_NORMALS\n#undef PAIRED_TERRAIN_NORMAL_ARGS\n"+PairedTerrainNormalMetal.disabled
         } else {normals=PairedTerrainNormalMetal.disabled}
         let bound=sceneryFar.map {"#define TAILFIN_SCENERY_FAR "+String($0)+"f\n"} ?? ""
-        let prefix="#include <metal_stdlib>\nusing namespace metal;\n"+aerial+"\n"+waterSun+"\n"+waterSwitch+photo+"\n"+normals+"\n"+bound
+        let prefix="#include <metal_stdlib>\nusing namespace metal;\n"+aerial+"\n"+waterSun+"\n"+waterSwitch+photo+"\n"+shore+"\n"+normals+"\n"+bound
         let biomeSource=TerrainBiomeMetal.source+"\n"+TerrainImageTapsMetal.source
         let groundCode:String
         if biome {
@@ -2607,7 +2608,7 @@ private enum Scene {
         return (1.f-dry)*(1.f-smoothstep(9.f,38.f,s.coastal.x));
     }
     OceanOptics coastalOptics(Surface s,constant Pose &p,float3 photo,float slopeUp,
-                        texture2d<float> current,texture2d<float> previous,thread float &mask,float sunlight=1.f) {
+                        texture2d<float> current,texture2d<float> previous,thread float &mask,float sunlight=1.f,float measuredShore=-1.f) {
         const float footprint=max(.001f,max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz))));
         const float tropical=p.waterWarm.w;
         const bool supplied=p.surface.x>.5f && s.coastal.z<.5f;
@@ -2618,7 +2619,11 @@ private enum Scene {
         mask=partition.x;
         // Optional positive water evidence is independent of the spectral
         // test. Fade it above the upstream marine band; do not flood peaks.
-        if(supplied && p.surface.w>.5f) mask=max(mask,admittedCoastalWet(s,p,current,previous));
+        if(supplied && p.surface.w>.5f) {
+            const float admitted=measuredShore>=0.f ? measuredShore*(1.f-smoothstep(9.f,38.f,s.coastal.x))
+                : admittedCoastalWet(s,p,current,previous);
+            mask=max(mask,admitted);
+        }
         if(mix(p.ocean.x,p.ocean.y,mask)<.5f) discard_fragment();
         if(mask<=.001f) return OceanOptics{};
         const float3 delta=p.eye.xyz-s.world;
@@ -2632,9 +2637,9 @@ private enum Scene {
 
     }
     float3 shadeCoastal(Surface s,constant Pose &p,float3 land,float3 photo,float slopeUp,
-                        texture2d<float> current,texture2d<float> previous,float sunlight=1.f) {
+                        texture2d<float> current,texture2d<float> previous,float sunlight=1.f,float measuredShore=-1.f) {
         float mask=0;
-        const OceanOptics water=coastalOptics(s,p,photo,slopeUp,current,previous,mask,sunlight);
+        const OceanOptics water=coastalOptics(s,p,photo,slopeUp,current,previous,mask,sunlight,measuredShore);
         return mask<=.001f ? land : mix(land,oceanComposite(water,water.sky),mask);
     }
     #ifdef TAILFIN_LOCAL_HARBOR
@@ -2688,7 +2693,7 @@ private enum Scene {
     #define CITY_SUN 1.f
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY CAPTURE_WATER_REFLECTIONS TERRAIN_AERIAL_ARGS PAIRED_WATER_SUN_ARGS PAIRED_PHOTO_ARGS PAIRED_TERRAIN_NORMAL_ARGS) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY CAPTURE_WATER_REFLECTIONS TERRAIN_AERIAL_ARGS PAIRED_WATER_SUN_ARGS PAIRED_PHOTO_ARGS PAIRED_TERRAIN_NORMAL_ARGS PAIRED_SHORE_ARGS) {
         #ifdef TAILFIN_SCENERY_FAR
         // The existing 0.08 m reversed-Z near depth remains compatible with
         // cloud depth reconstruction. Only physical ground uses the far clip.
@@ -2863,7 +2868,7 @@ private enum Scene {
         #else
         constexpr float sunlight=1.f;
         #endif
-        return half4(half3(TERRAIN_AERIAL(shadeCoastal(s,p,land,photo,normal.y,current,previous,sunlight),s)),1);
+        return half4(half3(TERRAIN_AERIAL(shadeCoastal(s,p,land,photo,normal.y,current,previous,sunlight,PAIRED_SHORE_WET(s.world.xz,p.grid)),s)),1);
         #else
         #ifdef TAILFIN_NASA_NIGHT
         #ifdef TAILFIN_CAPTURE_ANCILLARY
@@ -2948,6 +2953,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let sceneryFineTerrain:SceneryFineTerrainMetal?
     private var sceneryFineTerrainPSO:MTLRenderPipelineState?
     private let sceneryDaylightSky:FlightDaylightSkyEncoder?
+    private let sceneryShore:(texture:MTLTexture,evidence:PairedShoreRaster.Evidence)?
     private var cityShadow:CityShadowMetal?
     private var cityReflections=false
     private var vectorBuildingPipelines:VectorBuildingsMetal.Pipelines?
@@ -3269,6 +3275,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else {sceneryOuter=nil}
         sceneryFineTerrain=try scenery?.fineTerrain.map {try SceneryFineTerrainMetal($0,gpu:gpu)}
         sceneryDaylightSky = scenery?.daylightSky==true ? try FlightDaylightSkyEncoder(device:gpu):nil
+        sceneryShore=try scenery?.shoreRaster.map {(try $0.upload(gpu),$0.evidence)}
         guard pairedPhotoRaster == nil || (experimentalHDR && worldInitial != nil && !distantOcean && !waterReflections &&
                harborScene==nil && !cityReflections && startingAncillary==nil && terrainStream==nil && worldInput==nil &&
                terrainCascade==nil && rollingCascade==nil && !clipmap && !terrainBiome && baseAtlas==nil && startingAtlas==nil)
@@ -3367,7 +3374,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let source=Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil)
             let fineShader=sceneryFineTerrain == nil ? "":"\n"+SceneryFineTerrainMetal.source
             let scene=try gpu.makeLibrary(source:source+(sceneryOuter == nil ? "":"\n"+SceneryOuterMetal.source)+fineShader,options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
@@ -4904,13 +4911,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var landLightProof:PairedLandLightingMetal.Evidence?
         var skyProof:FlightDaylightSkyMetal.Evidence?
         var fineTerrainProof:SceneryFineTerrain.Evidence?
+        var shoreRasterProof:PairedShoreRaster.Evidence?
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil) throws {
             // Reset on every invocation: an abandoned HDR encoder may already
             // have emitted geometry before the legacy retry uses a new buffer.
             encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
-            encodedSurface=nil;shadowProof=nil;aerialProof=nil;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil
+            encodedSurface=nil;shadowProof=nil;aerialProof=nil;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil;shoreRasterProof=nil
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterCount:Int
             if let capture=directedAncillary {
@@ -5021,6 +5029,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     throw CloudRenderGraph.Issue.layout
                 }
                 encoder.setFragmentTexture(pairedPhoto.texture,index:PairedPhotoRaster.textureSlot)
+            }
+            if let sceneryShore {
+                guard palette != nil,target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
+                      framedDrawable != nil,visible.terrain,layers.ocean,framedWaterCoverage,
+                      let surface,surface.heights === samples,blend==nil else {
+                    encoder.endEncoding()
+                    throw CloudRenderGraph.Issue.layout
+                }
+                encoder.setFragmentTexture(sceneryShore.texture,index:PairedShoreRaster.textureSlot)
             }
             if scenery?.normals==true {
                 guard palette != nil,target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
@@ -5159,6 +5176,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             if encodedSurface != nil {
                 photoRasterProof=pairedPhoto?.evidence
+                shoreRasterProof=sceneryShore?.evidence
                 if scenery?.landLighting==true {landLightProof=PairedLandLightingMetal.Evidence()}
                 if scenery?.normals==true {
                     normalProof=PairedTerrainNormalMetal.Evidence(sampleGrid:257,heightSHA256:FramedMotion.heightDigest)
@@ -5600,6 +5618,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       let bloom=bloomMipSizes,bloom.count==5,(sceneryOuter==nil || outerProof != nil),
                       (!scenery.normals || normalProof != nil),(!scenery.landLighting || landLightProof != nil),
                       (!scenery.daylightSky || skyProof != nil),(scenery.fineTerrain==nil || fineTerrainProof != nil),
+                      (scenery.shoreRaster==nil || shoreRasterProof != nil),
                       let pose=framedDrawable,pose.matches(width:raster.sceneWidth,height:raster.sceneHeight) else {
                     abortCapture("The same-drawable scenery scene, history, water or output proof was incomplete.")
                 }
@@ -5608,7 +5627,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let pair=FlightCapture.Surface(surface)
                 let temporal=motionTemporal,photo=photoRasterProof,outer=outerProof,aerial=aerialProof,sunlight=wetSunProof,normals=normalProof
                 let cloud=renderedClouds ? "original":"none"
-                let lightEvidence=landLightProof,skyEvidence=skyProof,fineEvidence=fineTerrainProof
+                let lightEvidence=landLightProof,skyEvidence=skyProof,fineEvidence=fineTerrainProof,shoreEvidence=shoreRasterProof
                 let rowSun=[scenery.start.sun.x,scenery.start.sun.y]
                 let completeWarmups=sceneryCompletedWarmups
                 let optics=scenery.start.weather.style
@@ -5622,7 +5641,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                 up:[up.x,up.y,up.z],right:[right.x,right.y,right.z],sun:rowSun,
                                 cloudPhase:scenery.cloudPhase,cloudDensityMultiplier:optics.densityMultiplier,cirrusStrength:optics.cirrusStrength,
                                 zeroDeltaWarmupDraws:completeWarmups,raster:raster,surface:pair,bloomMipSizes:bloom,
-                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,fineTerrain:fineEvidence,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,skyEnvelope:scenery.skyEnvelope,cloudTemporal:temporal)
+                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,fineTerrain:fineEvidence,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,skyEnvelope:scenery.skyEnvelope,shoreRaster:shoreEvidence,cloudTemporal:temporal)
                             try scenery.save(png:png,record:proof)
                             Task { @MainActor in print(scenery.output.path);exit(0) }
                         } catch {
