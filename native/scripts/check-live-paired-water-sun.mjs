@@ -21,6 +21,13 @@ const scene=readFileSync(join(native,'main.swift'),'utf8');
 assert.match(scene,/livePairedWaterSun && cloudShadows \? LivePairedWaterSunMetal.shader/);
 assert.match(scene,/if livePairedWaterSun \{\s*let staged=try makeScene\(true,wanted\.1\)/);
 assert.match(scene,/case "--ocean-cloud-sun" where !livePairedWaterSun/);
+assert.match(scene,/case "--ocean-terrain-sun" where !livePairedWetTerrainSun/);
+assert.match(scene,/if livePairedNormals \|\| livePairedLand \|\| livePairedWetTerrainSun \{\s*let actualHDR/);
+assert.match(scene,/visibleLand:visible.terrain \|\| \(livePairedWetTerrainSun && layers.ocean\),\s*blending:blend != nil,previousAligned:aligned/);
+assert.match(scene,/cloudSurfaceShadow:LivePairedWaterSunMetal.needsCloudCache\(receiver:cloudSurfaceShadows,\s*terrainVisible:visible.terrain,waterVisible:localOcean && layers.ocean,\s*waterSun:livePairedWaterSun\)/);
+const wetTerrain=scene.match(/#ifdef TAILFIN_LIVE_PAIRED_WET_TERRAIN_SUN\n([^]*?)#elif defined\(TAILFIN_PAIRED_WATER_TERRAIN_SUN\)/)[1];
+assert.match(wetTerrain,/admittedCoastalWet\(s,p,current,previous\)>\.001f/);
+assert.match(wetTerrain,/livePairedTerrainSun\(s.world.xz,p.sun.xyz,p.grid,pairedNormalElevations,previousPairedNormalElevations,p.surface.y\):1.f/);
 const block=scene.match(/        #ifdef TAILFIN_LIVE_PAIRED_WATER_SUN\n([^]*?)        #else\n        #ifdef TAILFIN_NASA_NIGHT/)[1];
 assert.match(block,/liveWaterSunPosition\(s.world.xz,s.coastal.x\)/);
 assert(!block.includes('s.world.y'));
@@ -35,10 +42,19 @@ try{
 for paired in [false,true] {for receiver in [false,true] {
     precondition(LivePairedWaterSunMetal.admits(pairedWater:paired,cloudReceiver:receiver)==(paired&&receiver))
 }}
-print("4")
+var rows=[Bool]()
+for receiver in [false,true] {for terrain in [false,true] {for water in [false,true] {for candidate in [false,true] {
+    let actual=LivePairedWaterSunMetal.needsCloudCache(receiver:receiver,terrainVisible:terrain,
+        waterVisible:water,waterSun:candidate)
+    let expected=receiver && (terrain || (water && candidate))
+    precondition(actual==expected)
+    rows.append(actual)
+}}}}
+precondition(rows.filter {$0}.count==5)
+print("4+16")
 `);
   execFileSync('swiftc',[path,swift,'-o',admit]);
-  assert.equal(execFileSync(admit,{encoding:'utf8'}).trim(),'4');
+  assert.equal(execFileSync(admit,{encoding:'utf8'}).trim(),'4+16');
   const cpp=join(tmp,'gate.cpp'),app=join(tmp,'gate');
   writeFileSync(cpp,`
 #include <algorithm>
@@ -83,5 +99,5 @@ int main(){
     if(enabled) lit++;
   }
   assert.equal(maxDelta,0);
-  console.log(`4 opt-in launch conditions; ${rows.length} literal Metal receiver rows (${lit} observed-wet/active); source sample position and transmission exact at float32. No GPU.`);
+  console.log(`4 opt-in launch and 16 cloud-cache visibility conditions; ${rows.length} literal Metal receiver rows (${lit} observed-wet/active); source sample position and transmission exact at float32. No GPU.`);
 }finally{rmSync(tmp,{recursive:true,force:true});}

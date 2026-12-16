@@ -3,6 +3,10 @@
 enum LivePairedWaterSunMetal {
     static func admits(pairedWater:Bool,cloudReceiver:Bool)->Bool { pairedWater && cloudReceiver }
 
+    static func needsCloudCache(receiver:Bool,terrainVisible:Bool,waterVisible:Bool,waterSun:Bool)->Bool {
+        receiver && (terrainVisible || (waterVisible && waterSun))
+    }
+
     static let shader="""
     #define TAILFIN_LIVE_PAIRED_WATER_SUN 1
     bool liveWaterSunReceiver(float wet,float enabled,float active) {

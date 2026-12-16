@@ -418,3 +418,19 @@ Run `node native/scripts/check-live-paired-water-sun.mjs` with the pinned
 original source available as a Git object. It checks the source call
 contract and compares the literal Metal arithmetic on CPU, not images or
 the correctness of a physical sampler on Apple hardware.
+
+`--ocean-terrain-sun original-browser` adds the separate finite
+terrain-sun term on the same positive wet receivers. Its eight source
+probes sample the actual current / previous aligned DEM at the mesh's
+same transition fraction. It fails closed on a mismatched mesh and
+never asks for data past the held footprint. When both original water
+sun options are selected, the cloud transmittance multiplies that
+terrain term. Even with land visibility off, the water-only scene now
+asks for the original same-frame cloud cache while its source cloud
+sunlight is enabled. These changes do not affect ordinary defaults,
+frozen stills, or unclassified regions. This is the bounded local-grid
+rule, not the original multi-tier provider's missing coverage.
+
+The water-sun executable gate includes water-only cache visibility;
+`check-live-paired-land.py` independently compares the reused live
+eight-probe arithmetic against explicitly premixed DEMs.
