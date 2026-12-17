@@ -463,6 +463,16 @@ whole wide tuple independently at both poles and across the date line.
 The default narrow path, measured raster, stock mixed bands and Apple
 hardware remain separate.
 
+The separate opt-in `--mapzen-polar-water original-browser` requires
+that wide original-cloud HDR transition. It uses the existing Arctic
+open-lead optics only after the active, complete Arctic tuple has been
+committed and its exact height buffers are bound. The measured chart,
+short or uncommitted windows, Antarctica, and return/reset keep the
+existing dry material. This does not introduce a raster provider, a
+near/far apron, wave-origin changes or cloud reflection. The optional
+cache-only headless witness reports material eligibility, not a rendered
+image, and verifies identical height and RGB hashes.
+
 ## Optional Mapzen elevation cache
 
 Give the application an existing dedicated directory:

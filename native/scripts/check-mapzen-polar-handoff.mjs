@@ -21,8 +21,11 @@ const run=(...a)=>JSON.parse(execFileSync(cli,a,{encoding:'utf8'}));
 const fails=(...a)=>{const r=spawnSync(cli,a,{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');};
 const root=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-polar-handoff-')));
 try {
- let checks=0,wideChecks=0;
+ let checks=0,wideChecks=0,arcticWet=0,heldOrAntarcticDry=0;
  const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+ assert.match(host,/if\(p\.localOceanChart\.w<=\.5f\) return [^;]+;[^]*const float coveredFar=polarLandCoverage/);
+ assert.match(host,/capWaterReady=mapzenCapWater && mapzenChartEntered &&[^]*MapzenCapWaterMetal\.admits\(kind:proceduralPole,rings:polarCoverage\?\.rings\)/);
+ assert.match(host,/if mapzenCapWater,palette != nil \{[^]*surface\.heights === samples[^]*terrainUniform\.localOceanChart\.w=drawCapWater \? 1:0/);
  assert.match(host,/if \(bounds\.w < 2\.f\) return 0\.f/);
  assert.match(host,/cascades:terrainCascade != nil \|\| mapzenWidePolar/);
  assert.match(host,/else if mapzenWidePolar \{[^]*var placement=TerrainCascadeMetal\.Placement\(mid:\.zero,detail:\.zero\)/);
@@ -38,11 +41,17 @@ try {
    const sourceChart=chart(sign*85.04,180);
    const args=['--check-mapzen-terrain',[sign*85.04,180].join(','),'--from-cache',cache,'--mapzen-polar-edge','original-browser-continuation'];
    const handoff=['--mapzen-polar-chart','original-browser'],wide=['--mapzen-polar-wide','original-browser'];
+   const water=['--mapzen-polar-water','original-browser'];
    const expected=run('--check-polar-coverage',kind,'0','0','0','-1').initial;
    const held=run(...args,...handoff,'--start-at',[sign*85.21,-179.95].join(','));
    assert.equal(held.entirelyAnalytic,true);assert.equal(held.handoff,undefined);
    assert.deepEqual(run(...args,...handoff,...wide,'--start-at',[sign*85.21,-179.95].join(',')),held);
+   const {arcticWater:heldWet,...sameHeld}=run(...args,...handoff,...wide,...water,'--start-at',[sign*85.21,-179.95].join(','));
+   assert.deepEqual(sameHeld,held);assert.equal(heldWet,false);heldOrAntarcticDry++;
    fails(...args,...wide,'--start-at',[sign*86,-179.95].join(','));
+   fails(...args,...handoff,...water,'--start-at',[sign*86,-179.95].join(','));
+   fails(...args,...handoff,...wide,'--mapzen-polar-water','experimental','--start-at',[sign*86,-179.95].join(','));
+   fails(...args,...handoff,...wide,...water,...water);
    for(const [latitude,longitude] of [[sign*85.65,-179.9],[sign*86.8,179.6]]){
      const start=[latitude,longitude].join(',');
      const withChart=run(...args,...handoff,'--start-at',start);
@@ -69,6 +78,9 @@ try {
      assert.deepEqual(wideMid,expected[1].source);
      assert.equal(wideNext.heightSHA256,expected[2].source.heightSHA256);
      assert.equal(wideNext.rgbaSHA256,expected[2].source.rgbaSHA256);
+     const {arcticWater:wet,...unchanged}=run(...args,...handoff,...wide,...water,'--start-at',start);
+     assert.deepEqual(unchanged,wider);assert.equal(wet,sign===1);
+     if(wet) arcticWet++;else heldOrAntarcticDry++;
      checks++;wideChecks++;
    }
    fails(...args,...handoff); // no real tile can be borrowed from the empty source cache
@@ -76,5 +88,7 @@ try {
    fails('--check-mapzen-terrain',[sign*85.04,180].join(','),'--from-cache',cache,...handoff);
    fails('--check-mapzen-terrain',[sign*85.04,180].join(','),'--mapzen-polar-edge','original-browser-continuation',...handoff,'--start-at',[sign*86,180].join(','));
  }
+ assert.equal(arcticWet,2);assert.equal(heldOrAntarcticDry,4);
+ console.log(JSON.stringify({arcticWetAdmitted:arcticWet,heldOrAntarcticDry,cacheOnly:true,rendered:false}));
  console.log(wideChecks+' exact matched complete wide bundles; '+checks+' real cache-only native chart handoffs across both hemispheres/date-line sides. Original shift and geographic charts agree, both new cap buffers match the standalone source scratch, short origins hold and no real tiles are fabricated.');
 } finally {rmSync(root,{recursive:true,force:true});}
