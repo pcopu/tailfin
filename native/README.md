@@ -596,6 +596,10 @@ uses the source mountain-horizon shadows from the same admitted 1024²
 packed middle DEM, including when the optional mapped scene pack is
 absent. It needs phase and Ultra, not the sky/aerial/display switches.
 It uses no coarse shadow grid and preserves the old mapped-scene path.
+`--director-land-climate original-browser` likewise uses phase and Ultra.
+It derives the original latitude-dependent land tint from the current
+packed cut's actual aircraft position, even without mapped water. It
+refuses a missing geographic chart and leaves water's own control intact.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
@@ -614,8 +618,9 @@ to validate camera startup and report the planned display choice. Add
 `--director-bloom original-browser` to include its planned bloom choice.
 The independent sky path only needs phase, Ultra and
 `--director-sky original-browser`; use `--director-terrain-aerial original-browser`
-and/or `--director-terrain-sun original-browser` for the planned ground
-effects. These graph options use the same admission as export and may be
+and/or `--director-terrain-sun original-browser` and
+`--director-land-climate original-browser` for the planned ground effects.
+These graph options use the same admission as export and may be
 reordered. Preflight writes no movie and
 does not admit a drawable.
 The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The

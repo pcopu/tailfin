@@ -3,6 +3,12 @@ import Foundation
 
 public enum OceanReef {
     public static func tropical(latitude:Double)->Double {1-OceanSurface.smooth(24,36,abs(latitude))}
+    /// A covered original terrain draw must use its actual geographic chart.
+    /// Missing coordinates are not an instruction to choose temperate land.
+    public static func admittedLandClimate(latitude:Double?)->Double? {
+        guard let latitude,(-90...90).contains(latitude) else {return nil}
+        return tropical(latitude:latitude)
+    }
     /// The source geographic land climate is independent of a diagnostic
     /// override for the native water surface.
     public static func opticalTropics(latitude:Double?,localWater:Bool,waterOverride:Double?)->(land:Double,water:Double) {

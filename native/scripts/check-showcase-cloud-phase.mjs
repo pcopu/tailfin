@@ -472,6 +472,12 @@ try {
  assert.equal(legacy.weather,'golden-cumulus');assert.deepEqual(legacy.sun,[12,318]);
  assert.equal(bound.weather,'clear-alpine');assert.deepEqual(bound.sun,[34,225]);assert.equal(bound.preparedCloudFrames,24);
  assert.deepEqual(bound.subject,legacy.subject);assert.deepEqual(bound.verifiedTiles,legacy.verifiedTiles);
+ const landClimateArgs=['--director-land-climate','original-browser','--video-raster','original-ultra'];
+ const landClimate=JSON.parse(execFileSync(cli,[...autoArgs,'--director-cloud-phase','original-browser',...landClimateArgs]));
+ assert.equal(landClimate.plannedGeographicLandClimate,true);
+ const {plannedGeographicLandClimate,...landControl}=landClimate;
+ assert.deepEqual(landControl,bound);
+ assert.notEqual(spawnSync(cli,[...autoArgs,...landClimateArgs]).status,0);
  assert.notDeepEqual(bound.poses[0].position,legacy.poses[0].position,'Bound weather reaches the flight solver too');
  rmSync(boraLast);assert.notEqual(spawnSync(cli,[...autoArgs,'--director-cloud-phase','original-browser']).status,0);
  const autoPlan=make(automatic);

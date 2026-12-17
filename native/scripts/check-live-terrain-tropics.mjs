@@ -14,6 +14,9 @@ assert.match(app,/let liveLandGeography=\(livePairedLand \|\| terrainBiome\) && 
 assert.match(app,/let latitude=\(localOcean \|\| liveLandGeography\) \? surfaceViewAnchor\?\.coordinates\(at:SIMD2\(flight.position.x,flight.position.z\)\)\?\.x : nil/);
 assert.match(app,/#ifdef TAILFIN_LIVE_PAIRED_LAND_LIGHT\s+const float landTropical=p.waterHorizon.w;\s+#else\s+const float landTropical=0.f;/);
 assert.match(app,/landTropical,p.ocean.w,solar,clamp\(tap.grad/);
+assert.match(app,/if sourcePackedLandClimate \{\s*guard showcase != nil,let latitude=geoAnchor\?\.coordinates\(at:SIMD2\(flight.position.x,flight.position.z\)\)\?\.x,\s+let weight=OceanReef.admittedLandClimate\(latitude:latitude\)/);
+assert.match(app,/if let packedClimate \{map.geography.x=Float\(packedClimate.latitude\)\}/);
+assert.match(app,/terrainUniform.waterHorizon.w==Float\(packedClimate.weight\)/);
 assert.match(app,/waterHorizon:SIMD4\(SIMD3<Float>\(oceanPalette\?\.horizon \?\? \.zero\),Float\(landTropical\)\),\s+waterWarm:SIMD4\(SIMD3<Float>\(oceanPalette\?\.warm \?\? \.zero\),Float\(climates.water\)\)/);
 const formula=world.match(/shaderUniforms.uTropical.value\s*=\s*([^;]+);/)[1];
 const tropical=new Function('input','THREE','return '+formula);
@@ -27,10 +30,15 @@ const states=latitudes.flatMap(lat=>[0,1].flatMap(water=>[-1,0,.2,1].map(overrid
 const temp=mkdtempSync(join(tmpdir(),'tailfin-terrain-climate-'));
 try {
   const main=join(temp,'main.swift'),swift=join(temp,'climate'),cpp=join(temp,'probe.cpp'),native=join(temp,'tint');
-  writeFileSync(main,`while let row=readLine(){
+  writeFileSync(main,`let invalidLatitudes:[Double?]=[nil,.nan,.infinity,-90.00001,90.00001]
+  for bad in invalidLatitudes {
+    precondition(OceanReef.admittedLandClimate(latitude:bad)==nil)
+  }
+  while let row=readLine(){
     let a=row.split(separator:" "),override=Double(a[2])!
     let out=OceanReef.opticalTropics(latitude:Double(a[0]),localWater:a[1]=="1",waterOverride:override<0 ? nil:override)
-    print("\\(out.land) \\(out.water)")
+    let covered=OceanReef.admittedLandClimate(latitude:Double(a[0]))
+    print("\\(out.land) \\(out.water) \\(covered ?? -1)")
   }`);
   const core='native/Sources/TailfinCore/';
   execFileSync('swiftc',[core+'OceanSurface.swift',core+'OceanReef.swift',main,'-o',swift]);
@@ -38,8 +46,9 @@ try {
   let max=0;
   const rows=[];
   states.forEach(([lat,water,override],i)=>{
-    const [a,b]=out[i].split(' ').map(Number);
+    const [a,b,covered]=out[i].split(' ').map(Number);
     const expected=lat===null?0:tropical({latitude:lat},{MathUtils:{smoothstep:smooth}});
+    assert.equal(covered,lat===null?-1:expected);
     max=Math.max(max,Math.abs(a-expected),Math.abs(b-(override>=0?override:water?expected:0)));
     for(const rgb of [[.025,.25,.055],[.1,.065,.025],[.8,.9,1.23],[.4,.4,.4]])rows.push({a,expected,rgb});
   });
@@ -65,5 +74,5 @@ int main(){std::cout<<std::setprecision(10);float tropical;float3 photo(0);
     tints[i].split(' ').map(Number).forEach((v,j)=>max=Math.max(max,Math.abs(v-(adjusted[j]+(y-adjusted[j])*w))));
   });
   assert.ok(max<1.1e-7,max);
-  console.log(`${states.length} exact geographic/water climate states, ${rows.length} source-vs-MSL terrain tints, max channel delta ${max}. Frozen and water override paths preserved; no Apple GPU evidence.`);
+  console.log(`${states.length} exact geographic/water climate states, ${rows.length} source-vs-MSL terrain tints, max channel delta ${max}. Covered path refuses missing/invalid latitude. Frozen and water override paths preserved; no Apple GPU evidence.`);
 } finally {rmSync(temp,{recursive:true,force:true});}

@@ -26,6 +26,8 @@ assert.match(host,/guard aerialProof != nil,coveredShowcaseReady,rollingAtlas\?\
 assert.match(host,/if admittedAerial,let encodedSurface \{\s*aerialProof=FlightCapture.TerrainAerial/);
 assert.match(host,/showcaseCamera:rendering.sourceCamera,sourcePackedTerrainSun:rendering.sourceTerrainSun/);
 assert.match(host,/if showcase != nil,sourcePackedTerrainSun,!packedTerrainSunBound \{throw CloudRenderGraph.Issue.layout\}/);
+assert.match(host,/if showcase != nil,sourcePackedLandClimate,!packedLandClimateBound \{throw CloudRenderGraph.Issue.layout\}/);
+assert.match(host,/sourcePackedLandClimate:rendering.sourceLandClimate/);
 assert.match(writer,/guard size.width==CGFloat\(policy.width\),size.height==CGFloat\(policy.height\)/);
 assert.match(writer,/CMSampleBufferGetPresentationTimeStamp\(frame\)/);
 const values=[0,1,2,15,16,640,720,1080,1082,1440,1920,1922,2160,2162,2560,3840,4096,8192,8194];
@@ -41,7 +43,7 @@ struct MovieBloomWitness {
     ${bloomWitness}
 }
 let normal=try ShowcaseRendering(options:[],director:false)
-precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky && !normal.sourceAerial && !normal.sourceTerrainSun)
+precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky && !normal.sourceAerial && !normal.sourceTerrainSun && !normal.sourceLandClimate)
 let ultra=try ShowcaseRendering(options:["/local/held-archive","--renderer","experimental-hdr","--video-raster","original-ultra"][...],director:false)
 precondition(ultra.raster == .originalUltra && ultra.hdr && !ultra.sourceCamera)
 let camera=try ShowcaseRendering(options:["/local/held-archive","--director-cloud-phase","original-browser",
@@ -79,6 +81,17 @@ precondition(originalTerrainSun.sourceTerrainSun && !originalTerrainSun.sourceAe
              !originalTerrainSun.sourceDisplay && !originalTerrainSun.sourceCamera && !originalTerrainSun.sourceBloom)
 precondition(originalTerrainSun.summary(displayPolicy).contains("terrain-sun=original-packed-middle"))
 precondition(!originalAerial.sourceTerrainSun && !originalAerial.summary(displayPolicy).contains("terrain-sun="))
+let land=["--director-land-climate","original-browser"]
+let originalLand=try ShowcaseRendering(options:(held+land+raster+phase)[...],director:true)
+precondition(originalLand.sourceLandClimate && !originalLand.sourceTerrainSun && !originalLand.sourceAerial &&
+             !originalLand.sourceDisplay && !originalLand.sourceCamera && !originalLand.sourceBloom && !originalLand.sourceSky)
+precondition(originalLand.summary(displayPolicy).contains("land-climate=original-geographic"))
+precondition(!originalTerrainSun.sourceLandClimate && !originalTerrainSun.summary(displayPolicy).contains("land-climate="))
+let landRefusals:[([String],Bool)]=[(held+land+raster,true),(held+land+phase,true),(held+land+raster+phase,false),
+                                    (held+land+land+raster+phase,true),(held+["--director-land-climate","true"]+raster+phase,true)]
+for (options,director) in landRefusals {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered land option accept")}catch{}
+}
 let terrainSunRefusals:[([String],Bool)]=[(held+terrainSun+raster,true),(held+terrainSun+phase,true),(held+terrainSun+raster+phase,false),
                                            (held+terrainSun+terrainSun+raster+phase,true),
                                            (held+["--director-terrain-sun","true"]+raster+phase,true)]
@@ -161,5 +174,5 @@ while let line=readLine(){
     assert.equal(output[i],allowed?`${mode?'ultra':'balanced'} ${stride} ${stride*height}`:'-');
     if(allowed){if(mode)ultra++;else legacy++}
   });
-  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial/terrain sun requests. Real GPU/AVFoundation export not run.`);
+  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial/terrain sun/land climate requests. Real GPU/AVFoundation export not run.`);
 } finally {rmSync(tmp,{recursive:true,force:true})}
