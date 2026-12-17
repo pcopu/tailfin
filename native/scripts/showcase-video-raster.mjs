@@ -97,15 +97,22 @@ precondition(originalGround.summary(displayPolicy).contains("ground-light=origin
 precondition(!originalLand.sourceGroundLight && !originalLand.summary(displayPolicy).contains("ground-light="))
 let cloudShadow=["--director-cloud-shadow","original-daylight"]
 let originalCloudShadow=try ShowcaseRendering(options:(held+cloudShadow+raster+phase)[...],director:true)
-precondition(originalCloudShadow.sourceCloudShadow && !originalCloudShadow.sourceGroundLight &&
+precondition(originalCloudShadow.sourceCloudShadow && !originalCloudShadow.sourceLunarCloudShadow && !originalCloudShadow.sourceGroundLight &&
              !originalCloudShadow.sourceTerrainSun && !originalCloudShadow.sourceSky && !originalCloudShadow.sourceAerial &&
              !originalCloudShadow.sourceDisplay && !originalCloudShadow.sourceCamera && !originalCloudShadow.sourceBloom &&
              !originalCloudShadow.sourceLandClimate)
 precondition(originalCloudShadow.summary(displayPolicy).contains("cloud-shadow=original-daylight"))
 precondition(!originalGround.sourceCloudShadow && !originalGround.summary(displayPolicy).contains("cloud-shadow="))
+let lunar=["--director-cloud-shadow","original-browser"]
+let originalLunar=try ShowcaseRendering(options:(held+lunar+raster+phase)[...],director:true)
+precondition(originalLunar.sourceCloudShadow && originalLunar.sourceLunarCloudShadow)
+precondition(originalLunar.cloudShadow?.admitsMappedScene==false &&
+             originalCloudShadow.cloudShadow?.admitsMappedScene==true)
+precondition(originalLunar.summary(displayPolicy).contains("cloud-shadow=original-browser"))
 let cloudRefusals:[([String],Bool)]=[(held+cloudShadow+raster,true),(held+cloudShadow+phase,true),(held+cloudShadow+raster+phase,false),
                                      (held+cloudShadow+cloudShadow+raster+phase,true),
-                                     (held+["--director-cloud-shadow","original-browser"]+raster+phase,true)]
+                                     (held+lunar+cloudShadow+raster+phase,true),
+                                     (held+["--director-cloud-shadow","assume-moon"]+raster+phase,true)]
 for (options,director) in cloudRefusals {
     do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected cloud shadow option accept")}catch{}
 }
@@ -201,5 +208,5 @@ while let line=readLine(){
     assert.equal(output[i],allowed?`${mode?'ultra':'balanced'} ${stride} ${stride*height}`:'-');
     if(allowed){if(mode)ultra++;else legacy++}
   });
-  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial/terrain sun/land climate/ground light/daylight cloud shadow requests. Real GPU/AVFoundation export not run.`);
+  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial/terrain sun/land climate/ground light/daylight and lunar cloud shadow requests. Real GPU/AVFoundation export not run.`);
 } finally {rmSync(tmp,{recursive:true,force:true})}

@@ -30,7 +30,13 @@ assert.match(shader,/if let capture=directedAncillary \{\s*caster=capture.buildi
 assert.match(shader,/var shadow=CityShadowMetal.Params\(\)[\s\S]*if cityShadow.encode\(command:buffer,positions:caster,count:casterCount,params:params\) \{shadow=params\}/);
 assert.match(shader,/clamp\(CLOUD_DIRECT_SUN\(float3\(s.world.x,max\(materialHeight,0.f\),s.world.z\)\),.24f,1.f\)\s*\*terrainSun\*CITY_SUN/);
 assert.match(shader,/sourcePackedCloudShadow && packedDEM && biome \? "#define TAILFIN_DIRECTOR_PACKED_CLOUD_SHADOW/);
-assert.match(shader,/packedCloudShadowActive==\(work.renderedClouds && sun.y>0\)/);
+assert.match(shader,/packedCloudShadowActive==\(work.renderedClouds && expectedKeyY>0\)/);
+assert.match(shader,/work.volumeKey==\(work.renderedClouds \? coveredVolumeKey:nil\)/);
+assert.match(shader,/sourceReceiver=livePairedWaterSun \|\| sourcePackedLunarCloudShadow/);
+assert.match(shader,/pairedVolumeSurface:\(\(sourceCloudVolumeKey && livePairedWaterSun\) \|\| sourcePackedLunarCloudShadow\) && wantsCloudSurface/);
+const pipeline=readFileSync('native/Sources/TailfinMetal/CloudScenePipeline.swift','utf8');
+assert.match(pipeline,/caches:baked,volumeKey:baked.volumeKey/);
+assert.match(pipeline,/volumeKey:baked.volumeKey,cloudTemporal:encoded.temporal/);
 assert.match(shader,/cloudSurfaceShadows:rendering.sourceCloudShadow/);
 assert.match(shader,/sourcePackedCloudShadow:rendering.sourceCloudShadow/);
 assert.match(shader,/mappedBank,mapped.a,sunTransmission,true/);

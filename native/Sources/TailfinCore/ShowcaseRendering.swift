@@ -9,14 +9,19 @@ public enum ShowcaseSourceFrame:Equatable,Sendable {
 /// The optional capture archive chooses the render path. An explicit HDR
 /// request is an assertion, never permission to silently record a legacy take.
 public struct ShowcaseRendering {
+    public enum CloudShadow:String,Codable,Equatable,Sendable {
+        case daylight="original-daylight", original="original-browser"
+        public var admitsMappedScene:Bool {self == .daylight}
+    }
     public enum Issue:LocalizedError {
-        case options,archive,airframe,nightCloudShadow
+        case options,archive,airframe,nightCloudShadow,mappedCloudShadow
         public var errorDescription:String? {
             switch self {
-            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast] [--director-cloud-phase original-browser] [--director-camera-cloud original-browser] [--director-display original-browser] [--director-bloom original-browser] [--director-sky original-browser] [--director-terrain-aerial original-browser] [--director-terrain-sun original-browser] [--director-land-climate original-browser] [--director-ground-light original-browser] [--director-cloud-shadow original-daylight]. Optics require the rig; draft requires local ffmpeg; camera response requires the covered original director phase; original display also requires that camera response and the full Ultra raster, and original bloom requires original display. Original sky, terrain aerial perspective, terrain sun, land climate, ground light and daylight cloud shadow require covered original phase and the full Ultra raster."
+            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast] [--director-cloud-phase original-browser] [--director-camera-cloud original-browser] [--director-display original-browser] [--director-bloom original-browser] [--director-sky original-browser] [--director-terrain-aerial original-browser] [--director-terrain-sun original-browser] [--director-land-climate original-browser] [--director-ground-light original-browser] [--director-cloud-shadow original-daylight|original-browser]. Optics require the rig; draft requires local ffmpeg; camera response requires the covered original director phase; original display also requires that camera response and the full Ultra raster, and original bloom requires original display. Original sky, terrain aerial perspective, terrain sun, land climate, ground light and cloud shadow require covered original phase and the full Ultra raster."
             case .archive: "Director and experimental HDR recordings require a covered capture archive."
             case .airframe: "The local model does not have the complete rig and material bindings requested for this aircraft."
-            case .nightCloudShadow: "Original daylight cloud shadow requires every covered draw to have sun elevation at or above -4°; the covered lunar cache path is not available."
+            case .nightCloudShadow: "Original daylight cloud shadow requires sun elevation at or above -4° in every covered draw. Use original-browser for a take without mapped scene caches."
+            case .mappedCloudShadow: "Covered original lunar cloud lighting does not yet share cache textures with optional mapped water, skyline or harbor reflections."
             }
         }
     }
@@ -25,7 +30,10 @@ public struct ShowcaseRendering {
     public let raster:ShowcaseExportPolicy.Raster
     public let sourceEncoder:URL?
     public let sourceFrame:ShowcaseSourceFrame
-    public let sourcePhase,sourceCamera,sourceDisplay,sourceBloom,sourceSky,sourceAerial,sourceTerrainSun,sourceLandClimate,sourceGroundLight,sourceCloudShadow:Bool
+    public let sourcePhase,sourceCamera,sourceDisplay,sourceBloom,sourceSky,sourceAerial,sourceTerrainSun,sourceLandClimate,sourceGroundLight:Bool
+    public let cloudShadow:CloudShadow?
+    public var sourceCloudShadow:Bool {cloudShadow != nil}
+    public var sourceLunarCloudShadow:Bool {cloudShadow == .original}
     public var hdr:Bool {archive != nil}
 
     public init(options:ArraySlice<String>,director:Bool)throws {
@@ -33,7 +41,8 @@ public struct ShowcaseRendering {
         if let first=remaining.first,!first.hasPrefix("--"),!first.isEmpty {
             archive=URL(fileURLWithPath:remaining.removeFirst(),isDirectory:true)
         } else {archive=nil}
-        var requireHDR=false,rig=false,optics=false,sourcePhase=false,sourceCamera=false,sourceDisplay=false,sourceBloom=false,sourceSky=false,sourceAerial=false,sourceTerrainSun=false,sourceLandClimate=false,sourceGroundLight=false,sourceCloudShadow=false
+        var requireHDR=false,rig=false,optics=false,sourcePhase=false,sourceCamera=false,sourceDisplay=false,sourceBloom=false,sourceSky=false,sourceAerial=false,sourceTerrainSun=false,sourceLandClimate=false,sourceGroundLight=false
+        var cloudShadow:CloudShadow?
         var raster=ShowcaseExportPolicy.Raster.nativeDefault
         var sourceEncoder:URL?
         var sourceFrame=ShowcaseSourceFrame.losslessPNG
@@ -58,7 +67,9 @@ public struct ShowcaseRendering {
             case ("--director-terrain-sun","original-browser") where director && !sourceTerrainSun: sourceTerrainSun=true
             case ("--director-land-climate","original-browser") where director && !sourceLandClimate: sourceLandClimate=true
             case ("--director-ground-light","original-browser") where director && !sourceGroundLight: sourceGroundLight=true
-            case ("--director-cloud-shadow","original-daylight") where director && !sourceCloudShadow: sourceCloudShadow=true
+            case ("--director-cloud-shadow",let mode) where director && cloudShadow==nil:
+                guard let chosen=CloudShadow(rawValue:mode) else {throw Issue.options}
+                cloudShadow=chosen
             case ("--ffmpeg",let path) where sourceEncoder==nil:
                 guard path.hasPrefix("/"),URL(fileURLWithPath:path).lastPathComponent=="ffmpeg" else {throw Issue.options}
                 sourceEncoder=URL(fileURLWithPath:path)
@@ -67,10 +78,10 @@ public struct ShowcaseRendering {
         }
         guard (!optics || rig),(!sourceCamera || sourcePhase),
               (!sourceDisplay || (sourceCamera && raster == .originalUltra)),(!sourceBloom || sourceDisplay),
-              (!(sourceSky || sourceAerial || sourceTerrainSun || sourceLandClimate || sourceGroundLight || sourceCloudShadow) || (sourcePhase && raster == .originalUltra)),
+              (!(sourceSky || sourceAerial || sourceTerrainSun || sourceLandClimate || sourceGroundLight || cloudShadow != nil) || (sourcePhase && raster == .originalUltra)),
               sourceFrame == .losslessPNG || sourceEncoder != nil else {throw Issue.options}
         guard archive != nil || !(director || requireHDR || raster == .originalUltra || sourceEncoder != nil) else {throw Issue.archive}
-        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame;self.sourcePhase=sourcePhase;self.sourceCamera=sourceCamera;self.sourceDisplay=sourceDisplay;self.sourceBloom=sourceBloom;self.sourceSky=sourceSky;self.sourceAerial=sourceAerial;self.sourceTerrainSun=sourceTerrainSun;self.sourceLandClimate=sourceLandClimate;self.sourceGroundLight=sourceGroundLight;self.sourceCloudShadow=sourceCloudShadow
+        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame;self.sourcePhase=sourcePhase;self.sourceCamera=sourceCamera;self.sourceDisplay=sourceDisplay;self.sourceBloom=sourceBloom;self.sourceSky=sourceSky;self.sourceAerial=sourceAerial;self.sourceTerrainSun=sourceTerrainSun;self.sourceLandClimate=sourceLandClimate;self.sourceGroundLight=sourceGroundLight;self.cloudShadow=cloudShadow
     }
 
     public func validateBindings(model:AirframeMesh,profile:FlightAirframe)throws {
@@ -91,7 +102,7 @@ public struct ShowcaseRendering {
         let terrainSunNote=sourceTerrainSun ? " terrain-sun=original-packed-middle":""
         let landNote=sourceLandClimate ? " land-climate=original-geographic":""
         let groundLightNote=sourceGroundLight ? " ground-light=original-surface-sun":""
-        let cloudShadowNote=sourceCloudShadow ? " cloud-shadow=original-daylight":""
+        let cloudShadowNote=cloudShadow.map {" cloud-shadow="+$0.rawValue} ?? ""
         return "Showcase: \(policy.frames) frames at \(policy.fps) fps; renderer=\(path) rig=\(rig) optics=\(optics) output=H.264/Rec.709 SDR, silent"+fullRaster+encoderNote+phaseNote+cameraNote+displayNote+bloomNote+skyNote+aerialNote+terrainSunNote+landNote+groundLightNote+cloudShadowNote
     }
 }

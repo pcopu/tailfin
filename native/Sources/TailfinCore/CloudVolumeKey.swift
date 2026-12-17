@@ -1,7 +1,7 @@
 // Separate the source-directed cloud volume light from the geometric solar sky.
 import Foundation
 
-public struct CloudVolumeKey: Sendable {
+public struct CloudVolumeKey: Equatable, Sendable {
     public let direction,color:SIMD3<Double>
     public let moonlight:Double
 

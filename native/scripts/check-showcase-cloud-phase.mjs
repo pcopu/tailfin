@@ -390,9 +390,14 @@ try {
  assert.equal(packedSun.plannedTerrainAerial,undefined);assert.equal(packedSun.cameraStartupAdmitted,undefined);
  const {plannedPackedTerrainSun,...sunControl}=packedSun;
  assert.deepEqual(sunControl,result);
- const fullyScenic=JSON.parse(execFileSync(cli,[...cameraPreflight,...displayOptions,...skyOptions,...bloomOptions,...aerialOptions,...terrainSunOptions]));
+ const fullyScenic=JSON.parse(execFileSync(cli,[...cameraPreflight,...displayOptions,...skyOptions,...bloomOptions,...aerialOptions,...terrainSunOptions,
+   '--director-land-climate','original-browser','--director-ground-light','original-browser',
+   '--director-cloud-shadow','original-browser']));
  assert.equal(fullyScenic.plannedPackedTerrainSun,true);assert.equal(fullyScenic.plannedTerrainAerial,true);
  assert.equal(fullyScenic.plannedSourceSky,true);assert.equal(fullyScenic.plannedSourceBloom,true);
+ assert.equal(fullyScenic.plannedDisplayTransform,'original-browser');assert.equal(fullyScenic.cameraStartupAdmitted,true);
+ assert.equal(fullyScenic.plannedGeographicLandClimate,true);assert.equal(fullyScenic.plannedGroundIlluminant,true);
+ assert.equal(fullyScenic.plannedLunarCloudKey,true);
  assert.notEqual(spawnSync(cli,[...preflight,...terrainSunOptions]).status,0);
  const groundOptions=['--director-ground-light','original-browser'];
  const groundPreflight=[...preflight,...groundOptions,'--video-raster','original-ultra','--director-cloud-phase','original-browser'];
@@ -427,8 +432,14 @@ try {
  const night=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setTimeOfDay',args:[-4.25,238]}]});
  assert.equal(night,named);
  const deniedShadow=spawnSync(cli,cloudShadowPreflight,{encoding:'utf8'});
- assert.notEqual(deniedShadow.status,0);assert.match(deniedShadow.stderr,/covered lunar cache path is not available/);
- assert.deepEqual(JSON.parse(execFileSync(cli,[...preflight,'--director-cloud-phase','original-browser'])).sun,[-4.25,238]);
+ assert.notEqual(deniedShadow.status,0);assert.match(deniedShadow.stderr,/sun elevation at or above -4/);
+ const normalNight=JSON.parse(execFileSync(cli,[...preflight,'--director-cloud-phase','original-browser']));
+ assert.deepEqual(normalNight.sun,[-4.25,238]);
+ const lunarOptions=['--director-cloud-shadow','original-browser',...cloudShadowOpts.slice(2)];
+ const lunar=JSON.parse(execFileSync(cli,[...preflight,...lunarOptions]));
+ assert.equal(lunar.plannedLunarCloudKey,true);assert.equal(lunar.plannedDaylightCloudShadow,undefined);
+ const {plannedLunarCloudKey,...lunarControl}=lunar;assert.deepEqual(lunarControl,normalNight);
+ assert.notEqual(spawnSync(cli,[...preflight,...lunarOptions.slice(0,4)]).status,0);
 
  const poseFile=make({duration:1,initialShot:1,cues:[
     {at:0,call:'setTargetAltitude',args:[8450]},

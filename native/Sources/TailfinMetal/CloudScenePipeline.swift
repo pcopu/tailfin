@@ -20,6 +20,7 @@ import TailfinCore
         let presentedLight:Double
         let displayExposure:Double?
         let bloomMipSizes:[SIMD2<Int>]?
+        let volumeKey:CloudVolumeKey?
         /// Observe only from the completed command that rendered this work.
         let cloudTemporal:CloudRenderGraph.TemporalState?
         var renderedClouds:Bool {rawSerial != nil}
@@ -160,7 +161,7 @@ import TailfinCore
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
             let bloomMips=try present(image)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,cloudTemporal:nil,rawSerial:nil,cacheSerial:nil)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:nil,cloudTemporal:nil,rawSerial:nil,cacheSerial:nil)
         }
         let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
@@ -203,7 +204,7 @@ import TailfinCore
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
             let bloomMips=try present(image)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,cloudTemporal:encoded.temporal,rawSerial:graphTicket,cacheSerial:baked.ticket)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:baked.volumeKey,cloudTemporal:encoded.temporal,rawSerial:graphTicket,cacheSerial:baked.ticket)
         } catch {
             if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
             if let graphTicket {clouds.abandon(serial:graphTicket)}

@@ -740,7 +740,11 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             if rendering.sourceTerrainSun {report.plannedPackedTerrainSun=true}
             if rendering.sourceLandClimate {report.plannedGeographicLandClimate=true}
             if rendering.sourceGroundLight {report.plannedGroundIlluminant=true}
-            if rendering.sourceCloudShadow {try take.validateDaylightCloudShadow();report.plannedDaylightCloudShadow=true}
+            if let cloudShadow=rendering.cloudShadow {
+                try take.validateCloudShadow(cloudShadow)
+                if cloudShadow == .daylight {report.plannedDaylightCloudShadow=true}
+                else {report.plannedLunarCloudKey=true}
+            }
             FileHandle.standardOutput.write(try JSONEncoder().encode(report))
         }
         exit(0)
@@ -3648,7 +3652,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var framedProgress="waiting for a drawable"
     private let outputTransform:FlightDisplayTransform
     private let sourceTerrainAerial:Bool,liveTerrainAerial:Bool,liveCityAerial:Bool,sourceBloom:Bool,sourceOceanTerrainSun:Bool
-    private let sourcePackedTerrainSun,sourcePackedLandClimate,sourcePackedGroundLight,sourcePackedCloudShadow:Bool
+    private let sourcePackedTerrainSun,sourcePackedLandClimate,sourcePackedGroundLight,sourcePackedCloudShadow,sourcePackedLunarCloudShadow:Bool
     private let pairedPhoto:(texture:MTLTexture,evidence:PairedPhotoRaster.Evidence)?
     private var paintedAirliner:LocalAirlinerPaint.Evidence?
     fileprivate func beginFramedCapture(classifiedWater:Bool,horizonSegments:Int=0,phase:CloudLaunchPhase?=nil,
@@ -3736,7 +3740,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false) throws {
         guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
               !materialOptics && !controlRig && aircraft==nil && album==nil && worldInitial != nil &&
               worldInput==nil && terrainStream==nil && terrainCascade==nil && !clipmap &&
@@ -3808,6 +3812,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
               startingAtlas != nil && clipmap && terrainBiome && rollingPackedDEM && cloudSurfaceShadows &&
               !sourceCloudVolumeKey) else {throw CloudRenderGraph.Issue.layout}
         self.sourcePackedCloudShadow=sourcePackedCloudShadow
+        guard !sourcePackedLunarCloudShadow || (sourcePackedCloudShadow && startingAncillary==nil &&
+              !waterReflections && !livePairedWaterReflection) else {throw CloudRenderGraph.Issue.layout}
+        self.sourcePackedLunarCloudShadow=sourcePackedLunarCloudShadow
         guard !sourceTerrainAerial || (experimentalHDR && worldInitial != nil && !distantOcean) else {throw CloudRenderGraph.Issue.layout}
         guard !liveTerrainAerial || (scenery==nil && sourceTerrainAerial &&
             TerrainAerialMetal.admitsLive(hdr:experimentalHDR,originalClouds:useOriginalClouds,
@@ -5555,6 +5562,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } else {wing = .off}
         let effectivePulse=reducedFlashes ? 0 : wing.pulse
         let solarAngles=flybySun ?? daylight.anglesDegrees
+        let coveredVolumeKey=sourcePackedLunarCloudShadow ? CloudVolumeKey.originalNight(elevation:solarAngles.x):nil
         // Weather overlays and the HDR filter see the same actual camera
         // sample. Body motion/instruments retain their own input.
         let liveCameraDensity=liveCameraCloud(eye:SIMD3<Double>(eye),dt:dt,cockpit:cockpit,solar:solarAngles.x,style:style)
@@ -5831,7 +5839,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if cloudSurfaceShadows {
                 let admitted=palette == nil ? nil:cloudSurface
                 let daylightKey=SIMD3(sun.x,sun.y,sun.z)
-                let receiverKey=livePairedWaterSun ? (admitted?.volumeKey.map {SIMD3<Float>($0.direction)} ?? daylightKey):daylightKey
+                let sourceReceiver=livePairedWaterSun || sourcePackedLunarCloudShadow
+                let receiverKey=sourceReceiver ? (admitted?.volumeKey.map {SIMD3<Float>($0.direction)} ?? daylightKey):daylightKey
                 let active=admitted != nil && receiverKey.y>0
                 var receiver=CloudReceiverUniform(eyeBase:SIMD4(eye.x,eye.z,Float(style.cloudBase),0),
                     windTop:SIMD4(Float(weatherTravel.x),Float(weatherTravel.y),Float(style.cloudTop),0),
@@ -5842,8 +5851,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentTexture(admitted?.farLight ?? cloudTexture,index:17)
                 goldenSunBound=active
                 if sourcePackedCloudShadow {
+                    let minimumSun:Double=sourcePackedLunarCloudShadow ? -90:-4
                     guard palette != nil,target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
-                          (-4...90).contains(solarAngles.x),admitted?.volumeKey==nil
+                          (minimumSun...90).contains(solarAngles.x),
+                          !sourcePackedLunarCloudShadow || directedAncillary==nil,
+                          admitted.map({$0.volumeKey==coveredVolumeKey}) ?? true
                     else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
                     packedCloudShadowActive=active
                 }
@@ -6517,7 +6529,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:visualCloud,
                 wind:weatherTravel,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
                 portPosition:wing.port,starboardPosition:wing.starboard,lightning:transient?.intensity ?? 0,strobe:effectivePulse,wingLights:wing.enabled ? 1 : 0,styleOverride:adjustedStyle,cockpitWispsForward:mistForward,
-                sourceVolumeKey:sourceCloudVolumeKey)
+                sourceVolumeKey:sourceCloudVolumeKey || sourcePackedLunarCloudShadow)
             let glass:WindshieldMetal.Frame?=rainFrame.flatMap { frame in
                 guard frame.windshield > 0.01,frame.wetness > 0.005 else {return nil}
                 let yaw=Float(flight.yaw),pitch=Float(flight.pitch),bank=Float(flight.bank)
@@ -6580,7 +6592,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      cloudSurfaceShadow:wantsCloudSurface,glass:glass,elapsed:elapsed,
                                      displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil || directedCloudSample != nil,
                                      pairedVolumeWater:sourceCloudVolumeKey && livePairedWaterReflection && layers.ocean,
-                                     pairedVolumeSurface:sourceCloudVolumeKey && livePairedWaterSun && wantsCloudSurface,
+                                     pairedVolumeSurface:((sourceCloudVolumeKey && livePairedWaterSun) || sourcePackedLunarCloudShadow) && wantsCloudSurface,
                                      sourceConditions:sourceConditions,renderScene:{ target,palette,cloudSurface in
                     if let writer=showcaseWriter,
                        !writer.admitsHDR(scene:target.colorAttachments[0].texture,depth:target.depthAttachment.texture,
@@ -6621,7 +6633,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                           rollingAtlas?.values.count==3 else {throw CloudRenderGraph.Issue.layout}
                 }
                 if showcase != nil,sourcePackedCloudShadow {
-                    guard let packedCloudShadowActive,packedCloudShadowActive==(work.renderedClouds && sun.y>0),
+                    let expectedKeyY=coveredVolumeKey?.direction.y ?? Double(sun.y)
+                    guard let packedCloudShadowActive,packedCloudShadowActive==(work.renderedClouds && expectedKeyY>0),
+                          work.volumeKey==(work.renderedClouds ? coveredVolumeKey:nil),
                           coveredShowcaseReady,encodedSurface != nil,blend==nil,rollingAtlas?.values.count==3
                     else {throw CloudRenderGraph.Issue.layout}
                 }
@@ -7759,7 +7773,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
         }
         if rendering.sourceCamera {try take.validateCameraStartup()}
-        if rendering.sourceCloudShadow {try take.validateDaylightCloudShadow()}
+        if let cloudShadow=rendering.cloudShadow {try take.validateCloudShadow(cloudShadow)}
         let packed:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
         if let coverage=take.capturedTerrain {
             try await coverage.ensure()
@@ -7786,7 +7800,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             sourceTerrainAerial:rendering.sourceAerial,liveSourceSky:rendering.sourceSky,
             showcaseCamera:rendering.sourceCamera,sourcePackedTerrainSun:rendering.sourceTerrainSun,
             sourcePackedLandClimate:rendering.sourceLandClimate,sourcePackedGroundLight:rendering.sourceGroundLight,
-            sourcePackedCloudShadow:rendering.sourceCloudShadow)
+            sourcePackedCloudShadow:rendering.sourceCloudShadow,
+            sourcePackedLunarCloudShadow:rendering.sourceLunarCloudShadow)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
         let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder,

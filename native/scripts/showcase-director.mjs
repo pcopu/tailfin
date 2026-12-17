@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,linkSync,openSync,closeSync,ftruncateSync,truncateSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -80,6 +80,10 @@ try {
  assert(Object.values(prepared.verifiedAncillary).every(r=>r[0]===9&&r[1]===0&&r[2]===0));
  const phase=JSON.parse(execFileSync(exe,[...cmd,'--director-cloud-phase','original-browser'],{maxBuffer:2*1024*1024}));
  assert.equal(phase.preparedCloudFrames,360);
+ const mappedLunar=spawnSync(exe,[...cmd,'--director-cloud-phase','original-browser','--video-raster','original-ultra',
+                                   '--director-cloud-shadow','original-browser'],{encoding:'utf8'});
+ assert.notEqual(mappedLunar.status,0);
+ assert.match(mappedLunar.stderr,/does not yet share cache textures with optional mapped water/);
  const {preparedCloudFrames,poses:inCloudPoses,...sameTake}=phase;
  const {poses:dryPoses,...sameCoverage}=prepared;
  assert.deepEqual(sameTake,sameCoverage,'Atmosphere must leave terrain, raster and ancillary admission unchanged');
