@@ -3,6 +3,52 @@ import TailfinCore
 
 /// Portable operator proof. Never reads the real application-support directory.
 enum FlightHandlingLaunchCheck {
+    static func quality()throws->Data {
+        typealias Preference=FlightQuality.Preference
+        struct Trace:Encodable {
+            struct Change:Encodable {let frame:Int;let level:String}
+            let initial:String,changes:[Change],final:String
+        }
+        struct Report:Encodable {
+            let preservedChoices:Int,isolatedLaunches:Int
+            let slow,fast,pinned:Trace
+        }
+        func open(_ preference:Preference?,_ args:[String],_ explicit:Bool)->FlightQuality.Controller {
+            Preference.controllerForLaunch(preference,supplied:args,explicitHandling:explicit)
+        }
+        var preserved=0
+        let contexts:[([String],Bool)]=[([],false),([],true),(["--world-surface","fixture"],false)]
+        for preference in Preference.allCases {
+            for (args,explicit) in contexts {
+                let selected=open(preference,args,explicit)
+                let existing=Preference.controller(preference)
+                guard selected.manual==existing.manual,selected.level==existing.level else {throw FlightHandling.Issue.invalid}
+                preserved+=1
+            }
+        }
+        let isolated=[["--flight-handling","fixture"],["--world-surface","fixture"],["--renderer","experimental-hdr","--terrain","fixture"],
+            ["--capture-scenery-once"],["--capture-framed-once"],["--capture-framed-motion"],["--record-showcase-experimental"],
+            ["--record-showcase-director-experimental"],["--offline-library","fixture"]]
+        guard open(nil,[],true).manual == .balanced,
+              isolated.allSatisfy({open(nil,$0,false).manual == .balanced && open(nil,$0,false).level == .balanced})
+        else {throw FlightHandling.Issue.invalid}
+        func simulate(_ controller:FlightQuality.Controller,ms:Double,count:Int)->Trace {
+            var c=controller,previous=c.level
+            let initial=previous.rawValue
+            var changes=[Trace.Change]()
+            for frame in 1...count {
+                c.observe(ms)
+                if c.level != previous {previous=c.level;changes.append(.init(frame:frame,level:previous.rawValue))}
+            }
+            return Trace(initial:initial,changes:changes,final:c.level.rawValue)
+        }
+        let ordinary=open(nil,[],false)
+        guard ordinary.manual==nil,ordinary.level == .high else {throw FlightHandling.Issue.invalid}
+        return try JSONEncoder().encode(Report(preservedChoices:preserved,isolatedLaunches:isolated.count,
+            slow:simulate(ordinary,ms:40,count:330),fast:simulate(ordinary,ms:10,count:1100),
+            pinned:simulate(open(nil,isolated[2],false),ms:10,count:1100)))
+    }
+
     static func run()throws->Data {
         let fm=FileManager.default
         let support=fm.temporaryDirectory.resolvingSymlinksInPath()

@@ -44,6 +44,12 @@ public enum FlightQuality: String,CaseIterable,Sendable {
     public enum Preference:String,CaseIterable,Codable,Sendable {
         case auto,performance,balanced,high,ultra
         public var manual:FlightQuality? {FlightQuality(rawValue:rawValue)}
+        /// A fresh ordinary launch matches the browser's Auto/High entry.
+        /// Command-line setups keep the native fixture/default choice.
+        public static func controllerForLaunch(_ preference:Self?,supplied:[String],explicitHandling:Bool)->Controller {
+            if supplied.isEmpty && !explicitHandling {return controller(preference ?? .auto)}
+            return controller(preference)
+        }
         public static func controller(_ preference:Self?)->Controller {
             if let preference {return Controller(manual:preference.manual)}
             return Controller(manual:.balanced)

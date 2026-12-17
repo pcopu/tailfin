@@ -703,6 +703,13 @@ if ["--landmark-flyby-plan","--landmark-flyby-check"].contains(CommandLine.argum
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-launch-quality" {
+    do {
+        guard CommandLine.arguments.count==2 else {throw FlightHandling.Issue.invalid}
+        FileHandle.standardOutput.write(try FlightHandlingLaunchCheck.quality());exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-handling-launch" {
     do {
         guard CommandLine.arguments.count==2 else {throw FlightHandling.Issue.invalid}
@@ -10077,7 +10084,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let handlingLocation=FlightHandlingLocation.choose(supplied:supplied,explicit:handlingURL,applicationSupport:ordinarySupport)
             view.handlingLocation=handlingLocation
             view.handling=try handlingLocation.load()
-            view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)
+            view.renderQuality=FlightQuality.Preference.controllerForLaunch(view.handling.quality,
+                supplied:supplied,explicitHandling:handlingURL != nil)
             if let courseConfiguration {
                 guard terrain != nil,chosenPhoto == nil else {throw TimedCourse.Issue.invalid}
                 try view.startCourse(courseConfiguration)
