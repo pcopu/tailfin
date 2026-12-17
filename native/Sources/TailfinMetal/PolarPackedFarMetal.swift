@@ -18,9 +18,21 @@ struct PolarPackedFarMetal {
         kind=input.kind;source=input.source;self.texture=texture
     }
 
+    private init(holding old:Self,source:SurfaceStream.Snapshot) {
+        kind=old.kind;texture=old.texture;self.source=source
+    }
+
+    func carrying(_ kind:PolarSurface,seal:PolarPackedTranslation,gpu:MTLDevice)throws->Self {
+        let old=seal.old,held=seal.held
+        guard matches(kind,coverage:old,gpu:gpu) else {throw TerrainCascade.Issue.invalid}
+        let resource=Self(holding:self,source:held.rings.far.surface)
+        guard resource.matches(kind,coverage:held,gpu:gpu) else {throw TerrainCascade.Issue.invalid}
+        return resource
+    }
+
     func matches(_ kind:PolarSurface,coverage:PolarSurface.Wide,gpu:MTLDevice)->Bool {
         let n=PolarPackedFarBand.side,ring=coverage.rings.far
-        return kind==self.kind && PolarPackedFarBand.admits(ring,center:coverage.farCenter) &&
+        return kind==self.kind && PolarPackedMidBand.admits(ring,span:PolarSurface.Wide.farSpan) &&
             texture.device === gpu && texture.width==n && texture.height==n &&
             texture.pixelFormat == .rgba16Float && PolarBandReuse.matches(source,ring:ring)
     }

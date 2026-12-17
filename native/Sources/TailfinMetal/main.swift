@@ -37,11 +37,11 @@ if ["--check-polar-water-option","--check-polar-atmosphere-option"].contains(Com
         guard let polar=try PolarSurface.option(a) else {throw PolarSurface.Issue.launch}
         struct Report:Encodable {
             let kind:String;let wide,water,aerial,sky,normals,terrainSun,landMaterial,detailProfile,waterClouds:Bool
-            let history,cloudPhase,display,bloom,packedMid,packedDetail,packedFar:Bool?
+            let history,cloudPhase,display,bloom,packedMid,packedDetail,packedFar,rebase:Bool?
             let rendered=false;let provider=false
         }
         let value=Report(kind:polar.kind.rawValue,wide:polar.wide,water:polar.water,aerial:polar.aerial,sky:polar.sky,normals:polar.normals,terrainSun:polar.terrainSun,landMaterial:polar.landMaterial,detailProfile:polar.detailProfile,waterClouds:polar.waterClouds,history:polar.history ? true:nil,cloudPhase:polar.cloudPhase ? true:nil,
-                         display:polar.display ? true:nil,bloom:polar.bloom ? true:nil,packedMid:polar.packedMid ? true:nil,packedDetail:polar.packedDetail ? true:nil,packedFar:polar.packedFar ? true:nil)
+                         display:polar.display ? true:nil,bloom:polar.bloom ? true:nil,packedMid:polar.packedMid ? true:nil,packedDetail:polar.packedDetail ? true:nil,packedFar:polar.packedFar ? true:nil,rebase:polar.rebase ? true:nil)
         FileHandle.standardOutput.write(try JSONEncoder().encode(value));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -211,6 +211,66 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-detail-layout" {
         let canonical=[false,true].map {PolarSurface.invalidatesCloudHistory(rebuild:true,detail:true,original:$0)}
         let report=Report(rows:rows,rebuildRefused:rebuildRefused,signedZeroRefused:signedZeroRefused,
                           resetForCanonicalRebuild:canonical)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
+if CommandLine.arguments.dropFirst().first=="--check-polar-packed-rebase" {
+    do {
+        let a=CommandLine.arguments
+        guard a.count==6,let kind=PolarSurface(rawValue:a[2]),let x=Double(a[4]),let z=Double(a[5]),
+              abs(x)<=100_000,abs(z)<=100_000 else {throw PolarSurface.Issue.launch}
+        let chart=try kind.chart(a[3]),point=SIMD2<Double>(x,z),direction=SIMD2<Double>(0,-1)
+        let plane=FixedWing(tuning:FlightAirframe.light.tuning,position:SIMD3(x,5000,z),yaw:0.55,altitude:5000)
+        guard let intent=PolarSurface.DetailIntent(point:point,look:direction,altitude:5000),
+              let original=try kind.expanded(point:point,direction:direction,detailIntent:intent),
+              let mid=original.rings.mid,
+              let shift=try kind.shiftWide(chart:chart,flight:plane,holding:original),
+              let canonical=PolarSurface.DetailIntent(point:.zero,look:direction,altitude:5000),
+              let rebuilt=try kind.expanded(point:.zero,direction:direction,previous:shift.field,
+                                            rebuildChart:true,detailIntent:canonical),
+              let rebuiltMiddle=rebuilt.rings.mid else {throw TerrainCascade.Issue.invalid}
+        let old=try [PolarPackedFarBand(kind,wide:original).words,PolarPackedMidBand(kind,mid:mid).words,
+             PolarPackedDetailBand(kind,wide:original).words]
+        let transfer=try PolarPackedTranslation(from:original,to:shift.field,shift:shift.origin)
+        func rejects(_ candidate:PolarSurface.Wide,_ delta:SIMD2<Double>)->Bool {
+            (try? PolarPackedTranslation(from:original,to:candidate,shift:delta))==nil
+        }
+        guard rejects(shift.field,shift.origin+SIMD2(1,0)),rejects(rebuilt,shift.origin),
+              shift.field.rings.far.mesh.origin==original.rings.far.mesh.origin-shift.origin,
+              let near=shift.field.rings.detail
+        else {throw TerrainCascade.Issue.invalid}
+        var rgba=near.surface.rgba;rgba[0] ^= 1
+        let damaged=SurfaceStream.Snapshot(mesh:near.mesh,rgba:rgba,level:near.surface.level,
+                                           generation:near.surface.generation)
+        guard let bad=TerrainCascade.Ring(damaged) else {throw TerrainCascade.Issue.invalid}
+        let badRings=try TerrainCascade(far:shift.field.rings.far,mid:shift.field.rings.mid,detail:bad)
+        let stale=PolarSurface.Wide(rings:badRings,farCenter:shift.field.farCenter,midCenter:shift.field.midCenter,
+                                    nearCenter:shift.field.nearCenter,nearProfile:shift.field.nearProfile)
+        guard rejects(stale,shift.origin) else {throw TerrainCascade.Issue.invalid}
+        let new=try [PolarPackedFarBand(kind,wide:rebuilt).words,PolarPackedMidBand(kind,mid:rebuiltMiddle).words,
+                    PolarPackedDetailBand(kind,wide:rebuilt).words]
+        func bands(_ wide:PolarSurface.Wide)->[FlightCapture.Surface] {
+            [Optional(wide.rings.far),wide.rings.mid,wide.rings.detail].compactMap {$0.map {FlightCapture.Surface($0.surface)}}
+        }
+        func digests(_ values:[[UInt16]])->[String] {
+            values.map {$0.withUnsafeBytes {LocalDigest.sha256(Data($0))}}
+        }
+        let position=shift.flight.position
+        let motion=shift.flight.velocity==plane.velocity && shift.flight.yaw==plane.yaw &&
+            shift.flight.bank==plane.bank && shift.flight.engine.rpm==plane.engine.rpm
+        struct Report:Encodable {
+            let rendered=false;let provider=false
+            let heldCount:Int;let words:[Int];let before,after:[FlightCapture.Surface]
+            let oldPacked,newPacked:[String];let chart,position:[Double]
+            let groundError:Double;let motion:Bool
+        }
+        guard let h=original.rings.flightHeight(at:point),let q=shift.field.rings.flightHeight(at:.zero)
+        else {throw TerrainCascade.Issue.invalid}
+        let report=Report(heldCount:3,words:old.map(\.count),before:bands(transfer.old),after:bands(transfer.held),
+                          oldPacked:digests(old),newPacked:digests(new),
+                          chart:[shift.chart.origin.x,shift.chart.origin.y],position:[position.x,position.y,position.z],
+                          groundError:abs(h-q),motion:motion)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -3265,13 +3325,16 @@ private enum Scene {
         }
         #endif
         #ifdef TAILFIN_TERRAIN_CLIPMAP
+        #ifdef TAILFIN_POLAR_PACKED_FAR
+        xz=clipmapWorld(clipGrid[v],clipMeta[v],clipFocus.xy+polarShelfPhase)-polarShelfPhase;
+        float h=polarPackedFarHeight(xz,p.grid,polarPackedFarDEM,polarShelfPhase);
+        #else
         xz=clipmapWorld(clipGrid[v],clipMeta[v],clipFocus.xy);
-        #if defined(TAILFIN_POLAR_PACKED_FAR)
-        float h=polarPackedFarHeight(xz,p.grid,polarPackedFarDEM);
-        #elif defined(TAILFIN_OUTER_SKIRT)
+        #ifdef TAILFIN_OUTER_SKIRT
         float h=p.cloudOrigin.w>.5f ? skirtHeight(xz,p.grid.xy,outerDem) : clipmapFar(xz,p,samples);
         #else
         float h=clipmapFar(xz,p,samples);
+        #endif
         #endif
         #else
         float h=elevation(xz);
@@ -3563,7 +3626,7 @@ private enum Scene {
     #define PACKED_THERMAL_SHADING(col) (col)
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY CAPTURE_WATER_REFLECTIONS LIVE_PAIRED_REFLECTION_ARGS TERRAIN_AERIAL_ARGS PAIRED_WATER_SUN_ARGS PAIRED_PHOTO_ARGS PAIRED_TERRAIN_NORMAL_ARGS PAIRED_SHORE_ARGS LIVE_PHOTO_MIP_ARGS LIVE_WATER_FLASH_ARGS FIXED_PHOTO_MIP_ARGS PAIRED_LAND_FLASH_ARGS FIXED_NORMAL_ARGS POLAR_WATER_INPUTS POLAR_NORMAL_ARGS POLAR_LAND_ARGS POLAR_WATER_CLOUD_ARGS) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY CAPTURE_WATER_REFLECTIONS LIVE_PAIRED_REFLECTION_ARGS TERRAIN_AERIAL_ARGS PAIRED_WATER_SUN_ARGS PAIRED_PHOTO_ARGS PAIRED_TERRAIN_NORMAL_ARGS PAIRED_SHORE_ARGS LIVE_PHOTO_MIP_ARGS LIVE_WATER_FLASH_ARGS FIXED_PHOTO_MIP_ARGS PAIRED_LAND_FLASH_ARGS FIXED_NORMAL_ARGS POLAR_WATER_INPUTS POLAR_NORMAL_ARGS POLAR_LAND_ARGS POLAR_WATER_CLOUD_ARGS POLAR_PACKED_FAR_PHASE) {
         #ifdef TAILFIN_SCENERY_FAR
         // The existing 0.08 m reversed-Z near depth remains compatible with
         // cloud depth reconstruction. Only physical ground uses the far clip.
@@ -3651,7 +3714,7 @@ private enum Scene {
         const PolarLandInput polar=polarLandInput(farTap,midTap,nearTap,blendWeight,length(p.eye.xyz-s.world));
         #ifdef TAILFIN_POLAR_PACKED_FAR
         // Same original far shelf and bounds as the admitted vertex tuple.
-        const float farH=polarPackedFarHeight(mapXZ,p.grid,polarNormalFar);
+        const float farH=polarPackedFarHeight(mapXZ,p.grid,polarNormalFar,polarShelfPhase);
         #else
         const float farH=polarLandHeight(polarNormalFar,farUV);
         #endif
@@ -4232,6 +4295,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let initialPolarPackedDetail:PolarPackedDetailMetal?
     private var polarPackedFar:PolarPackedFarMetal?
     private let initialPolarPackedFar:PolarPackedFarMetal?
+    private var polarPackedShelfPhase=SIMD2<Double>.zero
     private let polarArcticWater,polarAerial,mapzenAerial,polarNormals,polarLandMaterial:Bool
     private var polarPatchChangedChart=false
     private let polarDetailProfile,polarWaterClouds:Bool
@@ -6004,7 +6068,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         if let initialPolarCoverage {
             polarCoverage=initialPolarCoverage;terrainCascade=initialTerrainCascade;polarPackedMid=initialPolarPackedMid
-            polarPackedFar=initialPolarPackedFar
+            polarPackedFar=initialPolarPackedFar;polarPackedShelfPhase = .zero
             polarPackedDetail=initialPolarPackedDetail
             polarLiveIntent=nil;polarDetailAircraft=nil;polarDetailWarp=0;polarAppliedDetailWarp=0
             worldStatus="\nWorld: procedural polar · 220 km coverage"
@@ -6108,7 +6172,21 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let shifted=stage.field,move=stage.origin
                     let heldFar=try surface.relocated(shifted.rings.far.surface,gpu:gpu)
                     let heldCascade=try TerrainCascadeMetal(relocatingPolar:prior,to:shifted.rings,gpu:gpu)
+                    let held:(PolarPackedFarMetal,PolarPackedMidMetal,PolarPackedDetailMetal)?
+                    if initialPolarPackedFar != nil {
+                        guard let far=polarPackedFar,let mid=polarPackedMid,let near=polarPackedDetail
+                        else {throw TerrainCascade.Issue.invalid}
+                        let seal=try PolarPackedTranslation(from:coverage,to:shifted,shift:move)
+                        held=(try far.carrying(kind,seal:seal,gpu:gpu),try mid.carrying(kind,seal:seal,gpu:gpu),
+                              try near.carrying(kind,seal:seal,gpu:gpu))
+                    } else {
+                        guard initialPolarPackedMid==nil,initialPolarPackedDetail==nil
+                        else {throw TerrainCascade.Issue.invalid}
+                        held=nil
+                    }
                     polarCoverage=shifted;terrainCascade=heldCascade;self.surface=heldFar
+                    polarPackedFar=held?.0;polarPackedMid=held?.1;polarPackedDetail=held?.2
+                    if held != nil {polarPackedShelfPhase+=move}
                     mesh=heldFar.snapshot.mesh;samples=heldFar.heights;flight=stage.flight;poleChart=stage.chart
                     polarPatchChangedChart=true;nextStreamRequest=0
                     surveySubject=surveySubject.map {.init(point:$0.point-move,elevation:$0.elevation,fov:$0.fov)}
@@ -6404,7 +6482,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 self.polarPackedFar=packedFar;self.polarPackedDetail=packedDetail
                 self.mesh=far.snapshot.mesh;self.samples=far.heights
                 self.polarAppliedDetailWarp=warp
-                if rebuild {self.polarPatchChangedChart=false}
+                if rebuild {self.polarPatchChangedChart=false;self.polarPackedShelfPhase = .zero}
                 if PolarSurface.invalidatesCloudHistory(rebuild:rebuild,detail:self.polarDetailProfile,
                                                         original:self.sourceCloudHistory) {
                     self.invalidateLayerHistory=true
@@ -7540,6 +7618,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       polarPackedFar.matches(kind,coverage:coverage,gpu:gpu)
                 else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
                 packedFarTexture=polarPackedFar.texture
+                var phase=SIMD2<Float>(polarPackedShelfPhase)
+                encoder.setVertexBytes(&phase,length:MemoryLayout<SIMD2<Float>>.stride,index:PolarPackedFarShader.phaseSlot)
+                encoder.setFragmentBytes(&phase,length:MemoryLayout<SIMD2<Float>>.stride,index:PolarPackedFarShader.phaseSlot)
             } else {packedFarTexture=nil}
             if initialPolarPackedDetail != nil {
                 guard let polarPackedDetail,let kind=proceduralPole,let coverage=polarCoverage,

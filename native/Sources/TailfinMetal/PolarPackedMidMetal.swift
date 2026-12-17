@@ -18,6 +18,19 @@ struct PolarPackedMidMetal {
         kind=input.kind;source=input.source;self.texture=texture
     }
 
+    private init(holding old:Self,source:SurfaceStream.Snapshot) {
+        kind=old.kind;texture=old.texture;self.source=source
+    }
+
+    func carrying(_ kind:PolarSurface,seal:PolarPackedTranslation,gpu:MTLDevice)throws->Self {
+        let old=seal.old,held=seal.held
+        guard let before=old.rings.mid,let after=held.rings.mid,matches(kind:kind,mid:before,gpu:gpu)
+        else {throw TerrainCascade.Issue.invalid}
+        let resource=Self(holding:self,source:after.surface)
+        guard resource.matches(kind:kind,mid:after,gpu:gpu) else {throw TerrainCascade.Issue.invalid}
+        return resource
+    }
+
     func matches(kind expected:PolarSurface,mid:TerrainCascade.Ring,gpu:MTLDevice)->Bool {
         let n=PolarPackedMidBand.side
         return kind==expected && texture.device === gpu && texture.width==n && texture.height==n &&

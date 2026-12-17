@@ -112,7 +112,7 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
    const r=spawnSync(cli,[flag,...invalid],{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');packedLandRefusals++;
  }
  for(const opts of [[...base,...far,...far],[...polar,...wide,...cloud,...far],[...polar,...wide,...cloud,...high,...profile,...far],
-  [...base,...far,'--polar-origin',latitude+',90','--polar-rebase','original-browser'],
+  [...base,...far,'--polar-rebase','original-browser'],
   [...base,...far,'--polar-arctic-water','original-browser']]){
    const r=spawnSync(cli,[flag,...opts],{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');farRefusals++;
  }
@@ -148,8 +148,8 @@ assert.match(demSampler,/const outerShelfH = mix\(float\(14\.0\), float\(18\.0\)
 assert.match(farShader,/uv\*\(1023\.f\/1024\.f\)\+\(\.5f\/1024\.f\)/);
 assert.match(farShader,/const float inland=smoothstep\(-12\.f,4\.f,min\(min\(q00,q10\),min\(q01,q11\)\)\);/);
 assert.match(farShader,/return mix\(mix\(-46\.f,outerShelf,inland\),base,inBase\);/);
-assert.match(host,/polarPackedFarHeight\(xz,p.grid,polarPackedFarDEM\)/);
-assert.match(host,/const float farH=polarPackedFarHeight\(mapXZ,p.grid,polarNormalFar\);/);
+assert.match(host,/polarPackedFarHeight\(xz,p.grid,polarPackedFarDEM,polarShelfPhase\)/);
+assert.match(host,/const float farH=polarPackedFarHeight\(mapXZ,p.grid,polarNormalFar,polarShelfPhase\);/);
 assert.match(host,/const float polarHeight=mix\(mix\(farH,midH,polarMidWeight\),nearH,polarNearWeight\);/);
 assert.match(host,/polarPackedFar && !polarLandMaterial \? TerrainBiomeMetal\.noise/);
 const landHeight=readFileSync('native/Sources/TailfinMetal/PolarLandMaterialMetal.swift','utf8');

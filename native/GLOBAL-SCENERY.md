@@ -501,8 +501,8 @@ packed for the exact admitted rectangle before the entire replacement
 commits; an unchanged middle keeps its texture. The physical flight
 grid and source photos still use the existing 256-sample rasters, and
 the 256² far and near inputs are not substituted. The option requires
-original-cloud HDR and refuses water, chart rebase, and land material
-on an incomplete packed tuple rather than mixing unverified bands. The separately opted-in
+original-cloud HDR and refuses water on the packed route. Chart rebase
+and land material separately require the complete packed tuple. The separately opted-in
 dry terrain-sun path may also use its red channel. The
 separate macro-normal opt-in can use the same admitted middle texture's
 green/blue slopes while far and near slopes stay at 256 square. With
@@ -549,7 +549,21 @@ sample the same far shelf and red height fields as the vertices, including
 the 1536² near texel centers. The existing 256² material and its raw
 photo inputs are unchanged; images, material appearance and GPU precision
 are still not validated against the browser. Partial high-resolution
-material, Arctic material, water and chart rebase remain refused.
+material, Arctic material and water remain refused.
+
+A named same-cap `--polar-rebase original-browser` can also use the
+complete dry packed tuple. At the original 30 km threshold the active
+three original-sized textures are re-expressed in the new chart without
+rewriting or lowering them. All old layout/RGBA/height identities and
+translated bounds are checked first, including the current profile. The
+held draw preserves the old shelf noise phase and snapped clipmap basis
+until the canonical new field replaces all three together. A
+new native chart field then stages all of its own resources before it
+can replace the complete held scene; a bad/canceled request leaves the
+previously committed set. A partial packed tuple cannot use this mode.
+The offline check crosses the date line in both hemispheres, checks the
+held physical flight and source digests, and refuses a wrong displacement
+or changed held pixels. This is not an observed Apple transition.
 
 Ordinary same-chart native cap refreshes now retain unchanged Metal
 band resources by exact generation, placement and payload bytes. The
