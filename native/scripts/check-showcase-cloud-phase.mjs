@@ -521,6 +521,8 @@ try {
  const mirrorPhoto=['--director-harbor-photo','original-browser'];
  const mirrorSolar=['--director-harbor-solar','original-browser'];
  const mirrorAerial=['--director-harbor-aerial','original-browser'];
+ const mirrorCloud=['--director-harbor-cloud-shadow','original-browser'];
+ const volumeKey=['--director-cloud-shadow','original-browser'];
  const mirrorSurvey=['--director-city-shadow-focus','original-browser','--director-city-shadow-cadence','original-browser'];
  const photoInputs=[...mirrorInputs,...mirrorLight,'--director-city-curvature','original-browser',
    '--director-city-roof-photo','original-browser','--director-city-street-reflection','original-browser'];
@@ -528,6 +530,7 @@ try {
  assert.notEqual(spawnSync(cli,[...photoInputs,...mirrorPhoto]).status,0);
  assert.notEqual(spawnSync(cli,[...photoInputs,...mirrorPhoto,...mirrorSurvey,...mirrorSolar]).status,0);
  assert.notEqual(spawnSync(cli,[...photoInputs,...mirrorPhoto,...cityOption,...mirrorAerial]).status,0);
+ assert.notEqual(spawnSync(cli,[...photoInputs,...mirrorPhoto,...mirrorSurvey,...mirrorSolar,...volumeKey,...mirrorCloud]).status,0);
  const {plannedHarborWetTiles:dryWet,...dryControl}=JSON.parse(execFileSync(cli,[...cityArgs,...wetGate]));
  assert.deepEqual(dryControl,cityControl);assert.deepEqual(dryWet,{0:0});
  rgba[4]=255;rgba[4*107]=127;rgba[4*107+1]=255;
@@ -545,6 +548,12 @@ try {
  const solarControl=JSON.parse(execFileSync(cli,[...photoInputs,...mirrorPhoto,...mirrorSurvey]));
  const {plannedHarborSolarVertices,...sameSolar}=JSON.parse(execFileSync(cli,[...photoInputs,...mirrorPhoto,...mirrorSurvey,...mirrorSolar]));
  assert.deepEqual(sameSolar,solarControl);assert.deepEqual(plannedHarborSolarVertices,{0:counts[3]});
+ const mirrorCloudControl=[...photoInputs,...mirrorPhoto,...mirrorSurvey,...mirrorSolar,...volumeKey];
+ const {plannedHarborCloudVertices,...sameHarborCloud}=JSON.parse(execFileSync(cli,[...mirrorCloudControl,...mirrorCloud]));
+ assert.deepEqual(sameHarborCloud,JSON.parse(execFileSync(cli,mirrorCloudControl)));
+ assert.deepEqual(plannedHarborCloudVertices,{0:counts[3]});
+ assert.notEqual(spawnSync(cli,[...photoInputs,...mirrorPhoto,...mirrorSurvey,...mirrorSolar,...mirrorCloud]).status,0);
+ assert.notEqual(spawnSync(cli,[...photoInputs,...mirrorPhoto,...mirrorSurvey,...volumeKey,...mirrorCloud]).status,0);
  const mirrorHazeControl=[...photoInputs,...mirrorPhoto,...cityOption];
  const {plannedHarborAerialVertices,...sameHarborHaze}=JSON.parse(execFileSync(cli,[...mirrorHazeControl,...mirrorAerial]));
  assert.deepEqual(sameHarborHaze,JSON.parse(execFileSync(cli,mirrorHazeControl)));

@@ -1,9 +1,14 @@
 #if os(macOS)
+import Foundation
 import Metal
 import simd
 import TailfinCore
 
 @MainActor final class HarborReflectionMetal {
+    enum Issue:LocalizedError {
+        case priorCloud
+        var errorDescription:String? {"The due covered harbor mirror has no completed earlier cloud-light cache. Supply a take with an admitted prior bake before this wet cloudy view."}
+    }
     struct Irradiance {
         var sun,sky,horizon,flash,thermal:SIMD4<Float>
         init(palette:SkyLighting,sunScale:Double,flash:Double) {
@@ -21,6 +26,11 @@ import TailfinCore
         var params:CityShadowMetal.Params
         let atlas:MTLTexture
     }
+    struct Cloud {
+        var params:CloudSurfaceShadowMetal.Uniforms
+        let near,far:MTLTexture
+        let hasPrior:Bool
+    }
     struct View {
         var matrix:simd_float4x4
         var state:SIMD4<Float>
@@ -35,7 +45,7 @@ import TailfinCore
     private let target,depth:MTLTexture
     private let vertices:MTLBuffer?
     private var previousGeometry:Geometry?
-    private let count:Int,sourceIrradiance,sourcePhotography,sourceSolar,sourceAerial:Bool
+    private let count:Int,sourceIrradiance,sourcePhotography,sourceSolar,sourceAerial,sourceCloud:Bool
     private let pipeline:MTLRenderPipelineState
     private let depthState:MTLDepthStencilState
     private var timing=LocalHarbor.Timing(),last=matrix_identity_float4x4
@@ -43,10 +53,10 @@ import TailfinCore
     private(set) var available=false
     var texture:MTLTexture {target}
 
-    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false,sourceSolar:Bool=false,sourceAerial:Bool=false)throws {
-        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance),(!(sourceSolar || sourceAerial) || sourcePhotography)
+    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false,sourceSolar:Bool=false,sourceAerial:Bool=false,sourceCloud:Bool=false)throws {
+        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance),(!(sourceSolar || sourceAerial) || sourcePhotography),(!sourceCloud || sourceSolar)
         else {throw CloudRenderGraph.Issue.layout}
-        self.sourceIrradiance=sourceIrradiance;self.sourcePhotography=sourcePhotography;self.sourceSolar=sourceSolar;self.sourceAerial=sourceAerial
+        self.sourceIrradiance=sourceIrradiance;self.sourcePhotography=sourcePhotography;self.sourceSolar=sourceSolar;self.sourceAerial=sourceAerial;self.sourceCloud=sourceCloud
         func texture(_ format:MTLPixelFormat, sampled:Bool)throws ->MTLTexture {
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:896,height:504,mipmapped:false)
             d.storageMode = .private;d.usage=sampled ? [.renderTarget,.shaderRead] : [.renderTarget]
@@ -69,7 +79,8 @@ import TailfinCore
             "\n#define TAILFIN_COVERED_HARBOR_SOLAR 1\n"+CityShadowMetal.receiver:""
         let aerialSource=sourceAerial ?
             "\n#define TAILFIN_COVERED_HARBOR_AERIAL 1\n"+TerrainAerialMetal.math+"\n":""
-        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+solarSource+aerialSource+VectorFacadeMetal.code+Self.citySource:""),options:nil)
+        let cloudSource=sourceCloud ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled
+        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+solarSource+aerialSource+"\n"+cloudSource+"\n"+VectorFacadeMetal.code+Self.citySource:""),options:nil)
         let p=MTLRenderPipelineDescriptor()
         p.vertexFunction=lib.makeFunction(name:scene==nil ? "cityHarborVertex":"harborVertex")
         p.fragmentFunction=lib.makeFunction(name:scene==nil ? "cityHarborFragment":"harborFragment")
@@ -85,9 +96,9 @@ import TailfinCore
     func invalidate() {serial &+= 1;timing.invalidate();available=false}
     func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
                 visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0),
-                irradiance:Irradiance?=nil,photos:Photos?=nil,solar:SunAtlas?=nil,aerial:SkyRadiance.Input?=nil)throws -> View {
+                irradiance:Irradiance?=nil,photos:Photos?=nil,solar:SunAtlas?=nil,aerial:SkyRadiance.Input?=nil,cloud:Cloud?=nil)throws -> View {
         let dynamic=vertices==nil
-        guard sourceIrradiance==(irradiance != nil),sourcePhotography==(photos != nil),sourceSolar==(solar != nil),sourceAerial==(aerial != nil),
+        guard sourceIrradiance==(irradiance != nil),sourcePhotography==(photos != nil),sourceSolar==(solar != nil),sourceAerial==(aerial != nil),sourceCloud==(cloud != nil),
               aerial.map({$0.camera==camera.eye}) ?? true,
               solar.map({$0.atlas.pixelFormat == .r16Float && $0.atlas.width==Int(CityShadowProjection.pixels) &&
                   $0.atlas.height==Int(CityShadowProjection.pixels) && $0.atlas.mipmapLevelCount==1}) ?? true,
@@ -104,6 +115,16 @@ import TailfinCore
         let fresh=timing.plan(elapsed:elapsed,height:camera.eye.y,fov:fov,aspect:aspect,visible:visible,geometry:vertexCount>0)
         if !active {invalidate();return View(matrix:last,state:.zero)}
         if !fresh {return View(matrix:last,state:SIMD4(available ? 1 : 0,0,0,0))}
+        if let cloud {
+            guard cloud.near.textureType == .type3D,cloud.far.textureType == .type3D,
+                  !cloud.hasPrior || (cloud.near.width==CloudCascade.Layout.near.side &&
+                      cloud.near.height==CloudCascade.Layout.near.side && cloud.near.depth==CloudCascade.Layout.near.layers &&
+                      cloud.far.width==CloudCascade.Layout.far.side && cloud.far.height==CloudCascade.Layout.far.side &&
+                      cloud.far.depth==CloudCascade.Layout.far.layers)
+            else {throw CloudRenderGraph.Issue.layout}
+            guard CloudSurfaceShadowMetal.admitsHarborRead(due:fresh,cloudy:cloud.params.solarActive.w>0.5,completedPrior:cloud.hasPrior)
+            else {throw Issue.priorCloud}
+        }
         let p=MTLRenderPassDescriptor()
         p.colorAttachments[0].texture=target;p.colorAttachments[0].loadAction = .clear
         p.colorAttachments[0].storeAction = .store;p.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0)
@@ -122,6 +143,11 @@ import TailfinCore
             e.setFragmentBytes(&light,length:MemoryLayout<SIMD4<Float>>.stride,index:0)
             if var irradiance {
                 e.setFragmentBytes(&irradiance,length:MemoryLayout<Irradiance>.stride,index:13)
+            }
+            if var cloud {
+                e.setFragmentBytes(&cloud.params,length:MemoryLayout<CloudSurfaceShadowMetal.Uniforms>.stride,index:11)
+                e.setFragmentTexture(cloud.near,index:16)
+                e.setFragmentTexture(cloud.far,index:17)
             }
             if let aerial {TerrainAerialMetal.bind(e,sky:aerial)}
             if var solar {
@@ -192,12 +218,13 @@ import TailfinCore
     #ifdef TAILFIN_COVERED_HARBOR_AERIAL
         ,constant TerrainAerial &mirrorAerial [[buffer(17)]]
     #endif
+      CLOUD_SURFACE_SHADOW_ARGS
     ) {
         const float3 n=normalize(p.normal);
         float3 light=float3(.35);
         if(p.paint.z==1) light=pow(city_paint(p.paint.x),float3(2.2f))*(.42f+.58f*max(0.f,dot(n,sun.xyz)));
     #ifdef TAILFIN_COVERED_HARBOR_SOLAR
-        const float directOcclusion=cityShadowAmount(p.world,mirrorSolar,mirrorCityAtlas);
+        const float directOcclusion=cityShadowAmount(p.world,mirrorSolar,mirrorCityAtlas)*clamp(CLOUD_DIRECT_SUN(p.world),.2f,1.f);
     #else
         const float directOcclusion=1.f;
     #endif

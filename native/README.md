@@ -745,6 +745,15 @@ draw. It requires the reflected photo and visible city aerial options;
 solar and aerial can be selected independently. The haze uses the
 actual unmirrored atmospheric eye, while glazing still uses the mirror
 eye. The A/B changes neither geometry nor cloud-cache scheduling.
+`--director-harbor-cloud-shadow original-browser` is a separate opt-in
+requiring reflected solar shading and the original mapped volume key.
+As in the browser, the mirror is encoded before the cloud bake and
+samples only the last successfully produced light-cache placement, using
+the current wind, light direction and vertical weather bounds. The
+visible scene continues to use its existing current-bake path. Disabled
+clouds remain unshadowed, and a due cloudy mirror without a known prior
+cache refuses rather than sampling new or uninitialized data. Actual
+Apple cache synchronization and appearance are not yet verified.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

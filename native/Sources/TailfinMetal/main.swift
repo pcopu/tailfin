@@ -802,14 +802,14 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             let flags:Set<String>=["--director-cloud-phase","--director-camera-cloud","--video-raster",
                                    "--director-display","--director-bloom","--director-sky","--director-terrain-aerial",
                                    "--director-terrain-sun","--director-land-climate","--director-ground-light",
-                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights","--director-exterior-precipitation","--director-spectral-water","--director-city-aerial","--director-city-curvature","--director-city-shadow-focus","--director-city-shadow-cadence","--director-city-shrink","--director-city-ground","--director-city-irradiance","--director-city-roof-photo","--director-city-street-reflection","--director-harbor-wet-gate","--director-harbor-irradiance","--director-harbor-photo","--director-harbor-solar","--director-harbor-aerial"]
+                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights","--director-exterior-precipitation","--director-spectral-water","--director-city-aerial","--director-city-curvature","--director-city-shadow-focus","--director-city-shadow-cadence","--director-city-shrink","--director-city-ground","--director-city-irradiance","--director-city-roof-photo","--director-city-street-reflection","--director-harbor-wet-gate","--director-harbor-irradiance","--director-harbor-photo","--director-harbor-solar","--director-harbor-aerial","--director-harbor-cloud-shadow"]
             guard !a[5].isEmpty,extras.count.isMultiple(of:2),
                   stride(from:0,to:extras.count,by:2).allSatisfy({flags.contains(extras[$0])})
             else {throw ShowcasePlan.Issue.plan}
             let rendering=try ShowcaseRendering(options:([archive.path]+extras)[...],director:true)
             guard rendering.raster != .originalUltra || rendering.sourceDisplay || rendering.sourceSky ||
                     rendering.sourceAerial || rendering.sourceTerrainSun || rendering.sourceLandClimate ||
-                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights || rendering.sourceExteriorPrecipitation || rendering.sourceSpectralWater || rendering.sourceCityAerial || rendering.sourceCityCurvature || rendering.sourceCityShadowFocus || rendering.sourceCityShadowCadence || rendering.sourceCityShrink || rendering.sourceCityGround || rendering.sourceCityIrradiance || rendering.sourceCityRoofPhoto || rendering.sourceCityStreet || rendering.sourceHarborWetGate || rendering.sourceHarborIrradiance || rendering.sourceHarborPhotography || rendering.sourceHarborSolar || rendering.sourceHarborAerial
+                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights || rendering.sourceExteriorPrecipitation || rendering.sourceSpectralWater || rendering.sourceCityAerial || rendering.sourceCityCurvature || rendering.sourceCityShadowFocus || rendering.sourceCityShadowCadence || rendering.sourceCityShrink || rendering.sourceCityGround || rendering.sourceCityIrradiance || rendering.sourceCityRoofPhoto || rendering.sourceCityStreet || rendering.sourceHarborWetGate || rendering.sourceHarborIrradiance || rendering.sourceHarborPhotography || rendering.sourceHarborSolar || rendering.sourceHarborAerial || rendering.sourceHarborCloud
             else {throw ShowcaseRendering.Issue.options}
             let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
             let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus,sourceCityShrink:rendering.sourceCityShrink,sourceCityGround:rendering.sourceCityGround,sourceHarborWetGate:rendering.sourceHarborWetGate)
@@ -831,6 +831,7 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             if rendering.sourceHarborPhotography {report.plannedHarborPhotoVertices=try take.harborPhotoVertices()}
             if rendering.sourceHarborSolar {report.plannedHarborSolarVertices=try take.harborSolarVertices()}
             if rendering.sourceHarborAerial {report.plannedHarborAerialVertices=try take.harborAerialVertices()}
+            if rendering.sourceHarborCloud {report.plannedHarborCloudVertices=try take.harborCloudVertices()}
             if rendering.sourceDisplay {report.plannedDisplayTransform = .originalBrowser}
             if rendering.sourceBloom {report.plannedSourceBloom=true}
             if rendering.sourceSky {report.plannedSourceSky=true}
@@ -1510,6 +1511,12 @@ if CommandLine.arguments == [CommandLine.arguments[0],"--check-terrain-horizon-s
         }}
     }}
     FileHandle.standardOutput.write(try JSONEncoder().encode(samples));exit(0)
+}
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-harbor-cloud-read"] {
+    let states=(0..<8).map { bits in
+        CloudSurfaceShadowMetal.admitsHarborRead(due:bits&1 != 0,cloudy:bits&2 != 0,completedPrior:bits&4 != 0)
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(states));exit(0)
 }
 if CommandLine.arguments == [CommandLine.arguments[0],"--check-cloud-shadow-schedule"] {
     struct Row:Encodable {let flags:Int,order:[String],preflight,refusedEarlyScene:Bool}
@@ -3486,7 +3493,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let skirtDem:MTLBuffer?
     private var cloudSurfaceShadows=false,terrainHorizonShadows=false,terrainBiome=false,hydrothermal=false
     private struct BiomeUniform {var sun,sky,horizon,flash,thermal:SIMD4<Float>}
-    private struct CloudReceiverUniform {var eyeBase,windTop,solarActive,nearPlacement,farPlacement:SIMD4<Float>}
+    private typealias CloudReceiverUniform=CloudSurfaceShadowMetal.Uniforms
     private var hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,hdrReflectionPSO,hdrHarborPSO:MTLRenderPipelineState?
     private var sceneryOuterPSO:MTLRenderPipelineState?
     private let sceneryOuter:SceneryOuterMetal?
@@ -3509,7 +3516,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let sourceCoveredPrecipitation,sourcePackedSpectralWater:Bool
     private let sourcePackedCityAerial,sourcePackedCityCurvature,sourcePackedCityIrradiance,sourcePackedCityRoof,sourcePackedCityStreet:[Int:Int]?
     private let sourcePackedCityFocus:[Int:SIMD3<Double>]?
-    private let sourcePackedHarborWet,sourcePackedHarborIrradiance,sourcePackedHarborPhoto,sourcePackedHarborSolar,sourcePackedHarborAerial:[Int:Int]?
+    private let sourcePackedHarborWet,sourcePackedHarborIrradiance,sourcePackedHarborPhoto,sourcePackedHarborSolar,sourcePackedHarborAerial,sourcePackedHarborCloud:[Int:Int]?
     private let sourcePackedCityShadowCadence:Bool
     private typealias CompletedCityShadow=(stamp:CityShadowCadence.Stamp,params:CityShadowMetal.Params)
     private var completedCityShadow:CompletedCityShadow?
@@ -3882,7 +3889,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityIrradiance:[Int:Int]?=nil,sourcePackedCityRoof:[Int:Int]?=nil,sourcePackedCityStreet:[Int:Int]?=nil,sourcePackedHarborWet:[Int:Int]?=nil,sourcePackedHarborIrradiance:[Int:Int]?=nil,sourcePackedHarborPhoto:[Int:Int]?=nil,sourcePackedHarborSolar:[Int:Int]?=nil,sourcePackedHarborAerial:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityIrradiance:[Int:Int]?=nil,sourcePackedCityRoof:[Int:Int]?=nil,sourcePackedCityStreet:[Int:Int]?=nil,sourcePackedHarborWet:[Int:Int]?=nil,sourcePackedHarborIrradiance:[Int:Int]?=nil,sourcePackedHarborPhoto:[Int:Int]?=nil,sourcePackedHarborSolar:[Int:Int]?=nil,sourcePackedHarborAerial:[Int:Int]?=nil,sourcePackedHarborCloud:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false) throws {
         guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
               !materialOptics && !controlRig && aircraft==nil && album==nil && worldInitial != nil &&
               worldInput==nil && terrainStream==nil && terrainCascade==nil && !clipmap &&
@@ -4008,7 +4015,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
               sourcePackedHarborPhoto != nil && sourcePackedCityAerial != nil && sourceTerrainAerial)
         else {throw CloudRenderGraph.Issue.layout}
         self.sourcePackedHarborPhoto=sourcePackedHarborPhoto;self.sourcePackedHarborSolar=sourcePackedHarborSolar
-        self.sourcePackedHarborAerial=sourcePackedHarborAerial
+        guard sourcePackedHarborCloud==nil || (sourcePackedHarborCloud==sourcePackedHarborSolar &&
+              sourcePackedHarborSolar != nil && sourcePackedLunarCloudShadow && sourcePackedMappedCloudKey)
+        else {throw CloudRenderGraph.Issue.layout}
+        self.sourcePackedHarborAerial=sourcePackedHarborAerial;self.sourcePackedHarborCloud=sourcePackedHarborCloud
         guard (sourcePackedCityCurvature==nil && sourcePackedCityFocus==nil) || (experimentalHDR && useOriginalClouds && startingAncillary != nil &&
               startingAtlas != nil && clipmap && rollingPackedDEM && terrainBiome && !localOcean && !distantOcean &&
               scenery==nil && worldInput==nil && rollingCascade==nil)
@@ -4358,7 +4368,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
                 if startingAncillary != nil && harborRenderer == nil {
                     // A missing optional reflection cache must not disable covered HDR.
-                    harborRenderer=try? HarborReflectionMetal(gpu:gpu,scene:nil,sourceIrradiance:sourcePackedHarborIrradiance != nil,sourcePhotography:sourcePackedHarborPhoto != nil,sourceSolar:sourcePackedHarborSolar != nil,sourceAerial:sourcePackedHarborAerial != nil)
+                    harborRenderer=try? HarborReflectionMetal(gpu:gpu,scene:nil,sourceIrradiance:sourcePackedHarborIrradiance != nil,sourcePhotography:sourcePackedHarborPhoto != nil,sourceSolar:sourcePackedHarborSolar != nil,sourceAerial:sourcePackedHarborAerial != nil,sourceCloud:sourcePackedHarborCloud != nil)
                 }
                 hdrSkyPSO=try pso("skyVertex","hdrSky")
                 hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
@@ -6031,17 +6041,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // Original city uses the unmirrored atmosphere uniform. This input
         // is distinct from the mirror-camera ray used by glazing.
         let sharedHarborAerial=sourcePackedHarborAerial==nil ? nil:cameraAerialSky()
-        func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
-                    _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
-                    _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil,
-                    prepareReflected:((HarborReflectionMetal.SunAtlas)throws->HarborReflectionMetal.View?)?=nil) throws {
-            // Reset on every invocation: an abandoned HDR encoder may already
-            // have emitted geometry before the legacy retry uses a new buffer.
-            encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
-            encodedSurface=nil;shadowProof=nil;aerialProof=nil;admittedFixedPhotoMips=false;admittedAerial=false;admittedCityAerial=false;admittedLiveNormals=false;admittedLiveWaterReflection=false;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;outerPhotoProof=nil;outerSeamProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil;shoreRasterProof=nil;shoreSurveyProof=nil;waterOpticsProof=nil;ridgeWaterProof=nil
-            goldenProof=nil;packedTerrainSunBound=false;packedLandClimateBound=false;packedGroundLightBound=false;packedCloudShadowActive=nil;packedMappedReflectionActive=nil;packedGeometricBumpBound=false;packedThermalBound=false;coveredRainEncoded=false;coveredVaporEncoded=false;packedSpectralBound=false;packedCityAerialVertices=0;packedCityCurvedVertices=0;packedCityLitVertices=0;packedCityRoofVertices=0;packedCityStreetVertices=0
+        func prepareCityAtlas(_ buffer:MTLCommandBuffer)throws->CityShadowMetal.Params {
             stagedCityShadow=nil
-            var goldenSunBound=false,goldenReflectionBound=false
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterCount:Int
             if let capture=directedAncillary {
@@ -6095,6 +6096,22 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       shadow.origin==SIMD4(SIMD3<Float>(projection.origin),1)
                 else {throw CloudRenderGraph.Issue.layout}
             }
+            return shadow
+        }
+        func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
+                    _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
+                    _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil,
+                    prepareReflected:((HarborReflectionMetal.SunAtlas)throws->HarborReflectionMetal.View?)?=nil,
+                    preparedAtlas:CityShadowMetal.Params?=nil) throws {
+            // Reset on every invocation: an abandoned HDR encoder may already
+            // have emitted geometry before the legacy retry uses a new buffer.
+            encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
+            encodedSurface=nil;shadowProof=nil;aerialProof=nil;admittedFixedPhotoMips=false;admittedAerial=false;admittedCityAerial=false;admittedLiveNormals=false;admittedLiveWaterReflection=false;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;outerPhotoProof=nil;outerSeamProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil;shoreRasterProof=nil;shoreSurveyProof=nil;waterOpticsProof=nil;ridgeWaterProof=nil
+            goldenProof=nil;packedTerrainSunBound=false;packedLandClimateBound=false;packedGroundLightBound=false;packedCloudShadowActive=nil;packedMappedReflectionActive=nil;packedGeometricBumpBound=false;packedThermalBound=false;coveredRainEncoded=false;coveredVaporEncoded=false;packedSpectralBound=false;packedCityAerialVertices=0;packedCityCurvedVertices=0;packedCityLitVertices=0;packedCityRoofVertices=0;packedCityStreetVertices=0
+            var goldenSunBound=false,goldenReflectionBound=false
+            var shadow:CityShadowMetal.Params
+            if let preparedAtlas {shadow=preparedAtlas}
+            else {shadow=try prepareCityAtlas(buffer)}
             let readyHarbor:HarborReflectionMetal.View?
             if let prepareReflected {
                 // Original city.render issues the current caster (or reuses its
@@ -6932,7 +6949,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 displayLocalCloud=0
             } else {displayLocalCloud=liveCameraDensity}
             do {
-                func prepareHarbor(palette:SkyLighting?,solar:HarborReflectionMetal.SunAtlas?=nil)throws->HarborReflectionMetal.View? {
+                func prepareHarbor(palette:SkyLighting?,solar:HarborReflectionMetal.SunAtlas?=nil,
+                                   cloud:HarborReflectionMetal.Cloud?=nil)throws->HarborReflectionMetal.View? {
                     let harborView:HarborReflectionMetal.View?
                     if let capture=directedAncillary {
                         let canReflect=layers.terrain && layers.ocean && blend==nil
@@ -6974,9 +6992,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                       planned[stagedShowcaseCut]==(expected>0 ? capture.count:0)
                                 else {throw CloudRenderGraph.Issue.layout}
                             }
+                            if let planned=sourcePackedHarborCloud {
+                                guard cloud != nil,planned[stagedShowcaseCut]==(expected>0 ? capture.count:0)
+                                else {throw CloudRenderGraph.Issue.layout}
+                            } else if cloud != nil {throw CloudRenderGraph.Issue.layout}
                             let view=try harborRenderer.encode(command,camera:bridge,elapsed:elapsed,
                                 fov:Double(fov),aspect:Double(aspect),visible:enabled,indexed:indexed,
-                                sun:SIMD3(sun.x,sun.y,sun.z),irradiance:irradiance,photos:photos,solar:solar,aerial:sharedHarborAerial)
+                                sun:SIMD3(sun.x,sun.y,sun.z),irradiance:irradiance,photos:photos,solar:solar,aerial:sharedHarborAerial,cloud:cloud)
                             guard (view.state.x>0.5)==(enabled && capture.count>0 && bridge.eye.y<9600)
                             else {throw CloudRenderGraph.Issue.layout}
                             harborView=view
@@ -7001,6 +7023,24 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     region:sourceHistoryRegion,cloudActive:visible.clouds,solar:solarAngles):nil
                 let wantsCloudSurface=LivePairedWaterSunMetal.needsCloudCache(receiver:cloudSurfaceShadows,
                     terrainVisible:visible.terrain,waterVisible:localOcean && layers.ocean,waterSun:livePairedWaterSun)
+                var beforeBakeHarbor:HarborReflectionMetal.View?,beforeBakeAtlas:CityShadowMetal.Params?
+                let beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?
+                if sourcePackedHarborCloud != nil {
+                    beforeBake={ [self] palette,active,key,prior in
+                        guard let cityShadow else {throw CloudRenderGraph.Issue.layout}
+                        let shadow=try prepareCityAtlas(command)
+                        let base=Float(style.cloudBase-400)
+                        var near=prior?.nearPlacement ?? .zero,far=prior?.farPlacement ?? .zero
+                        near.w=base;far.w=base
+                        let cloud=HarborReflectionMetal.Cloud(params:CloudReceiverUniform(
+                            eyeBase:SIMD4(eye.x,eye.z,Float(style.cloudBase),0),
+                            windTop:SIMD4(Float(weatherTravel.x),Float(weatherTravel.y),Float(style.cloudTop),0),
+                            solarActive:SIMD4(SIMD3<Float>(key),active ? 1:0),nearPlacement:near,farPlacement:far),
+                            near:prior?.nearLight ?? cloudTexture,far:prior?.farLight ?? cloudTexture,hasPrior:prior != nil)
+                        beforeBakeHarbor=try prepareHarbor(palette:palette,solar:.init(params:shadow,atlas:cityShadow.atlas),cloud:cloud)
+                        beforeBakeAtlas=shadow
+                    }
+                } else {beforeBake=nil}
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:weatherHero,quality:quality,flash:transient,
                                      waterReflection:(waterReflections || livePairedWaterReflection || goldenReflection || directedAncillary != nil) && layers.ocean,
@@ -7008,7 +7048,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil || directedCloudSample != nil,
                                      pairedVolumeWater:((sourceCloudVolumeKey && livePairedWaterReflection) || sourcePackedMappedCloudKey) && layers.ocean,
                                      pairedVolumeSurface:((sourceCloudVolumeKey && livePairedWaterSun) || sourcePackedLunarCloudShadow) && wantsCloudSurface,
-                                     sourceConditions:sourceConditions,renderScene:{ target,palette,cloudSurface in
+                                     sourceConditions:sourceConditions,beforeBake:beforeBake,renderScene:{ target,palette,cloudSurface in
                     if let writer=showcaseWriter,
                        !writer.admitsHDR(scene:target.colorAttachments[0].texture,depth:target.depthAttachment.texture,
                                          drawable:drawable.texture) {throw ShowcaseExportPolicy.Issue.sequence}
@@ -7022,7 +7062,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                             sceneWidth:color.width,sceneHeight:color.height,depthWidth:depth.width,depthHeight:depth.height,
                             quality:quality.rawValue,metalDevice:drawable.texture.device.name)
                     }
-                    if sourcePackedHarborSolar != nil {
+                    if sourcePackedHarborCloud != nil {
+                        guard let beforeBakeAtlas,let beforeBakeHarbor else {throw CloudRenderGraph.Issue.layout}
+                        try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,
+                            beforeBakeHarbor,preparedAtlas:beforeBakeAtlas)
+                    } else if sourcePackedHarborSolar != nil {
                         try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,
                             prepareReflected:{try prepareHarbor(palette:palette,solar:$0)})
                     } else {
@@ -8248,6 +8292,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let harborPhoto=try rendering.sourceHarborPhotography ? take.harborPhotoVertices():nil
         let harborSolar=try rendering.sourceHarborSolar ? take.harborSolarVertices():nil
         let harborAerial=try rendering.sourceHarborAerial ? take.harborAerialVertices():nil
+        let harborCloud=try rendering.sourceHarborCloud ? take.harborCloudVertices():nil
         let cityCurvature=try rendering.sourceCityCurvature ? take.cityCurvatureVertices():nil
         let cityFocus=try rendering.sourceCityShadowFocus ? take.cityShadowFocus():nil
         if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence()}
@@ -8285,7 +8330,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             sourcePackedMappedCloudKey:rendering.sourceLunarCloudShadow && !take.ancillary.isEmpty,
             sourcePackedGeometricBump:rendering.sourceGeometricBump,sourcePackedThermal:thermal,
             sourceCoveredPrecipitation:rendering.sourceExteriorPrecipitation,sourcePackedSpectralWater:rendering.sourceSpectralWater,
-            sourcePackedCityAerial:cityAerial,sourcePackedCityIrradiance:cityIrradiance,sourcePackedCityRoof:cityRoof,sourcePackedCityStreet:cityStreet,sourcePackedHarborWet:harborWet,sourcePackedHarborIrradiance:harborIrradiance,sourcePackedHarborPhoto:harborPhoto,sourcePackedHarborSolar:harborSolar,sourcePackedHarborAerial:harborAerial,sourcePackedCityCurvature:cityCurvature,sourcePackedCityFocus:cityFocus,sourcePackedCityShadowCadence:rendering.sourceCityShadowCadence)
+            sourcePackedCityAerial:cityAerial,sourcePackedCityIrradiance:cityIrradiance,sourcePackedCityRoof:cityRoof,sourcePackedCityStreet:cityStreet,sourcePackedHarborWet:harborWet,sourcePackedHarborIrradiance:harborIrradiance,sourcePackedHarborPhoto:harborPhoto,sourcePackedHarborSolar:harborSolar,sourcePackedHarborAerial:harborAerial,sourcePackedHarborCloud:harborCloud,sourcePackedCityCurvature:cityCurvature,sourcePackedCityFocus:cityFocus,sourcePackedCityShadowCadence:rendering.sourceCityShadowCadence)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
         let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder,

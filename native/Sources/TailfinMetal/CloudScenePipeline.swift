@@ -89,6 +89,7 @@ import TailfinCore
                 displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
                 pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,
+                beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -137,6 +138,10 @@ import TailfinCore
             return glow?.mipSizes
         }
         let light=env.palette
+        if let beforeBake {
+            let active=env.enabled && volumeDirection.y>0
+            try beforeBake(light,active,volumeDirection,active ? caches.priorSurface():nil)
+        }
         let sky=MTLClearColor(red:light.horizon.x,green:light.horizon.y,blue:light.horizon.z,alpha:1)
         if !env.enabled || !sceneNeedsCurrentCaches {
             try note(.scene)

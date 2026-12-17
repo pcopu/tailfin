@@ -13,6 +13,11 @@ import TailfinCore
         /// Nil retains the solar-only cache contract.
         let volumeKey:CloudVolumeKey?
     }
+    private struct CompletedPlacement:Sendable {
+        let near,far:SIMD4<Float>
+        let key:CloudVolumeKey?
+    }
+    private var committed:CompletedPlacement?
     private let near,far:CloudCacheBakeMetal
     private var history=CloudCacheSchedule(),awaiting:UInt64?
 
@@ -21,6 +26,14 @@ import TailfinCore
     init(gpu:MTLDevice) throws {
         near=try CloudCacheBakeMetal(device:gpu,side:CloudCascade.Layout.near.side,layers:CloudCascade.Layout.near.layers)
         far=try CloudCacheBakeMetal(device:gpu,side:CloudCascade.Layout.far.side,layers:CloudCascade.Layout.far.layers)
+    }
+
+    // Read before staging encode. The same textures may be overwritten
+    // later in this command, so the caller must enqueue the read first.
+    func priorSurface() -> View? {
+        guard awaiting==nil,let committed else {return nil}
+        return View(nearField:near.field,nearLight:near.light,farField:far.field,farLight:far.light,
+                    nearPlacement:committed.near,farPlacement:committed.far,ticket:nil,volumeKey:committed.key)
     }
 
     func encode(command:MTLCommandBuffer,focus:SIMD2<Double>,shape:CloudCacheSchedule.Shape,
@@ -50,12 +63,14 @@ import TailfinCore
                 throw error
             }
             awaiting=work.serial
+            let written=CompletedPlacement(near:n,far:f,key:volumeKey)
             command.addCompletedHandler { [weak self] command in
                 let success=command.status == .completed
                 Task { @MainActor [weak self] in
                     guard let self,self.awaiting==work.serial else {return}
                     self.awaiting=nil
-                    _=self.history.finish(serial:work.serial,succeeded:success)
+                    let admitted=self.history.finish(serial:work.serial,succeeded:success)
+                    self.committed=admitted ? written:nil
                 }
             }
         }

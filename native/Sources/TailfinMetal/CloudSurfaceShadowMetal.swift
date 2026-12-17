@@ -1,5 +1,9 @@
 // Direct-sun receiver of the original near/far light cache (MIT Tailfin cloud-volume.ts).
 enum CloudSurfaceShadowMetal {
+    struct Uniforms {var eyeBase,windTop,solarActive,nearPlacement,farPlacement:SIMD4<Float>}
+    static func admitsHarborRead(due:Bool,cloudy:Bool,completedPrior:Bool)->Bool {
+        !due || !cloudy || completedPrior
+    }
     static let source="""
     struct CloudSurfaceShadowUniforms {
         float4 eyeBase, windTop, solarActive, nearPlacement, farPlacement;
