@@ -19,14 +19,14 @@ const keys=[
  'atlas.all','atlas.saved','atlas.recent','atlas.results','atlas.copy','atlas.copied',
  'hangar.piston','hangar.widebody','hangar.current','studio.save',
  'sky.lighting','sky.onArrival','hud.title','hud.terrain','flight.manual','flyby.title','flyby.share','flyby.privacy','flyby.copied','flyby.manual','menu.title','menu.settings','menu.resume','menu.return','tabs.flight','tabs.conditions','tabs.audio','tabs.graphics',
- 'tabs.album','tabs.atlas','language.title','language.label','flight.controls','flight.auto','flight.flaps','flight.response',
+ 'tabs.album','tabs.atlas','language.title','language.label','flight.controls','flight.reset','flight.auto','flight.flaps','flight.response',
  'flight.level','flight.selected','flight.camera','flight.hud','response.gentle','response.standard','response.quick',
  'flaps.up','flaps.half','flaps.full','camera.chase','camera.cockpit','camera.wing','camera.window','camera.airToAir',
  'camera.valley','camera.survey','camera.formation','sky.weather','sky.time','sky.elevation','sky.direction','sky.cover',
  'sky.reduce','sky.soften','sky.clear','time.dawn','time.midday','time.sunset','time.dusk','time.night','weather.sky-clear',
  'weather.golden-cumulus','weather.clear-alpine','weather.overcast-rain','weather.thunderstorm','weather.imc-storm',
  'radio.effects','radio.music','radio.mix','graphics.rendering','tabs.hangar','hangar.span','hangar.speed',
- 'hangar.switch','studio.paint','studio.hide','studio.edit','studio.airline','studio.factory','studio.limit','studio.invalid','studio.cancel','flight.rate','graphics.layers','layers.aircraft','layers.clouds','layers.terrain','layers.weatherFx','layers.ocean','graphics.title','graphics.frame','quality.auto','quality.performance','quality.balanced','quality.high','quality.ultra',
+ 'hangar.switch','studio.paint','studio.hide','studio.edit','studio.airline','studio.factory','studio.limit','studio.invalid','studio.cancel','flight.rate','graphics.layers','layers.aircraft','layers.clouds','layers.terrain','layers.weatherFx','layers.ocean','graphics.title','graphics.frame','graphics.sampling','quality.auto','quality.performance','quality.balanced','quality.high','quality.ultra',
 ];
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=tag=>execFileSync('git',['show',pin+':src/i18n/messages/'+tag.toLowerCase()+'.ts'],{encoding:'utf8'});

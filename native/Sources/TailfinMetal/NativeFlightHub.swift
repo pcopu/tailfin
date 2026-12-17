@@ -37,6 +37,12 @@ import TailfinCore
         let settings:FlightHubSettings
         let action:Action
     }
+    struct Presentation {
+        let settings:FlightHubSettings
+        let instruments:FlightHUD
+        let place:String?
+        let terrainFloor:Double
+    }
     private let box=NSAlert(),tabs=FlightMenuTabs(),language=NSPopUpButton(frame:.zero,pullsDown:false)
     private let trim=NSPopUpButton(frame:.zero,pullsDown:false),flaps=NSPopUpButton(frame:.zero,pullsDown:false)
     private let rate=NSPopUpButton(frame:.zero,pullsDown:false)
@@ -66,9 +72,9 @@ import TailfinCore
     private(set) var chosenPage:FlightHubPage = .atlas
     private var localAction:Action?
     private let wasPaused:Bool
-    private let instruments:FlightHUD
-    private let place:String?
-    private let terrainFloor:Double
+    private var instruments:FlightHUD
+    private var place:String?
+    private var terrainFloor:Double
     private let rendering:String
     private var quality:FlightQuality.Controller?
     private var qualityMode:FlightQuality.Preference?
@@ -82,12 +88,14 @@ import TailfinCore
     private let onLayerVisibility:(FlightLayers.Layer,Bool)->Void
     private let onQuality:(FlightQuality.Preference)->FlightQuality.Controller
     private let onFlightControl:(LiveFlight)->Void
+    private let onReset:()->Presentation
     private var measuring=false
 
-    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,sceneryCredits:String?=nil,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void) {
-        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality;self.onFlightControl=onFlightControl
+    init(_ initial:Presentation,library:FlightLibraryStorage,wasPaused:Bool,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,sceneryCredits:String?=nil,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void,onReset:@escaping ()->Presentation) {
+        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality;self.onFlightControl=onFlightControl;self.onReset=onReset
+        let draft=initial.settings
         qualityMode=draft.flight.quality
-        self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
+        self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=initial.instruments;self.place=initial.place;self.terrainFloor=initial.terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.sceneryCredits=sceneryCredits;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
@@ -148,6 +156,21 @@ import TailfinCore
         } else if sender === effects {onFlightControl(.effects(sender.doubleValue));showValues()}
         else if sender === music {onFlightControl(.music(sender.doubleValue));showValues()}
         else {showValues()}
+    }
+    @objc private func resetLiveFlight(){
+        let reset=onReset()
+        instruments=reset.instruments;place=reset.place;terrainFloor=reset.terrainFloor
+        let latest=reset.settings
+        autopilot.state=latest.autopilot ? .on : .off
+        flaps.selectItem(at:Self.flapsValues.firstIndex(of:latest.flaps) ?? 0)
+        altitude.doubleValue=latest.altitude
+        rate.selectItem(at:FlightPlaybackRate.options.firstIndex(of:latest.rate) ?? 2)
+        camera.selectItem(at:latest.camera.rawValue-1)
+        hud.state=latest.hud ? .on : .off
+        if let value=latest.effects {effects.doubleValue=value}
+        if let value=latest.music {music.doubleValue=value}
+        displayConditions(.init(weather:latest.weather,sun:latest.sun,coverage:latest.coverage,automatic:latest.atlasWeather))
+        changedLanguage()
     }
     @objc private func changedFlightControl(_ sender:NSControl) {
         if sender === trim,let mode=FlightHandling.Response.allCases[safe:trim.indexOfSelectedItem] {
@@ -359,7 +382,8 @@ import TailfinCore
         if hasHangar {localTab(.hangar,action:#selector(openHangar))}
         tab("flight",[autopilot,row("flight.response",trim),level,row("flight.flaps",flaps),
                       row("flight.selected",altitude),row("flight.rate",rate),row("flight.camera",camera),
-                      button("keys.title",action:#selector(openKeyboard))])
+                      NSStackView(views:[button("keys.title",action:#selector(openKeyboard)),
+                                         button("flight.reset",action:#selector(resetLiveFlight))])])
         toggle(autoAtlasWeather,"sky.lighting",original.atlasWeather)
         autoAtlasWeather.toolTip=t("sky.onArrival")
         autoAtlasWeather.target=self;autoAtlasWeather.action=#selector(changedAutomatic)

@@ -3321,10 +3321,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
     private var openingFlyby:PreparedFlyby?
     private var atlasWeatherPolicy=AtlasWeatherPolicy()
-    private var navigationStatus=FlightNavigationStatus()
+    private var navigationStatus=FlightNavigationStatus(),initialNavigationStatus=FlightNavigationStatus()
     private let navigationBadge=NSTextField(labelWithString:"")
     fileprivate func setInitialLocation(_ label:String,destinationID:String?) {
-        navigationStatus.arrive(at:label,destinationID:destinationID)
+        initialNavigationStatus.arrive(at:label,destinationID:destinationID)
+        navigationStatus=initialNavigationStatus
     }
     private func updateNavigationBadge() {
         let pending=navigationStatus.pending
@@ -4054,13 +4055,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
 
-    private func openFlightMenu(_ page:FlightHubPage?) {
-        guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
-        if let page {hubPage=page}
-        quickMenuOpen=true;updateQuickControls()
-        defer {quickMenuOpen=false;updateQuickControls();focusFlight()}
-        let wasPaused=flightPaused;flightPaused=true;keys.clear()
-        defer {flightPaused=wasPaused;last=nil}
+    private func flightMenuPresentation()->NativeFlightHub.Presentation {
         var preferences=handling
         if let flashOverride {preferences.reduceFlashes=flashOverride}
         var draft=FlightHubSettings(flight:preferences,autopilot:flight.autopilot,flaps:flight.flapsTarget,
@@ -4072,10 +4067,29 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let current=FlightHUD(tasKnots:telemetry.tasKnots,headingDegrees:telemetry.headingDegrees,
             altitudeMeters:flight.position.y,verticalFeetPerMinute:telemetry.verticalFeetPerMinute,
             terrainFloor:flight.msaFloor,selectedAltitude:flight.selectedAltitude,autopilot:flight.autopilot)
+        return .init(settings:draft,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor)
+    }
+
+    private func resetForFlightMenu()->NativeFlightHub.Presentation {
+        resetFlight();course=courseStart
+        // Browser menu keeps the simulation paused until it is dismissed.
+        flightPaused=true
+        return flightMenuPresentation()
+    }
+
+    private func openFlightMenu(_ page:FlightHubPage?) {
+        guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
+        if let page {hubPage=page}
+        quickMenuOpen=true;updateQuickControls()
+        defer {quickMenuOpen=false;updateQuickControls();focusFlight()}
+        let wasPaused=flightPaused;flightPaused=true;keys.clear()
+        defer {flightPaused=wasPaused;last=nil}
+        let presentation=flightMenuPresentation()
+        let draft=presentation.settings
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
-        let menu=NativeFlightHub(draft,library:library,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
+        let menu=NativeFlightHub(presentation,library:library,wasPaused:wasPaused,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
-                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,sceneryCredits:surfaceInput?.sceneryCredits,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality,onFlightControl:changeLiveFlightControl)
+                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,sceneryCredits:surfaceInput?.sceneryCredits,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality,onFlightControl:changeLiveFlightControl,onReset:resetForFlightMenu)
         do {
             let result=menu.run();hubPage=menu.chosenPage
             guard let result else {return}
@@ -4670,7 +4684,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         flight=profile==initialProfile ? startingFlight : startingFlight.reattached(profile.tuning,preserveRPM:false)
         weather=startingWeather;daylight = .midday
-        resetGeneration+=1;atlasTask?.cancel();navigationStatus.cancel();airframeTask?.cancel();mesh=initialMesh;samples=initialSamples
+        resetGeneration+=1;atlasTask?.cancel();atlasTask=nil;atlasSequence+=1
+        navigationStatus=initialNavigationStatus;atlasWeatherPolicy=AtlasWeatherPolicy();updateNavigationBadge()
+        airframeTask?.cancel();mesh=initialMesh;samples=initialSamples
         worldTask?.cancel()
         if mapzenRolling != nil,let startingAnchor,let initialMesh {
             streamTask?.cancel();mapzenRolling?.reset(anchor:startingAnchor,mesh:initialMesh)

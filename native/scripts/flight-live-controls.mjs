@@ -12,6 +12,7 @@ for(const binding of [/onChange=\{h\.setAutopilot\}/,/onChange=\{h\.setFlaps\}/,
   /onChange=\{\(v\) => viewportControls\.setTimeScale\(v\)\}/,/if \(shot\) h\.setShot\(shot\.id\)/,
   /onChange=\{chrome\.setHudVisible\}/,/preferences\.turnResponse\.write\(response\);\s*h\.setTurnResponse\(response\)/,
   /preferences\.autoLevel\.write\(enabled\);\s*h\.setAutoLevel\(enabled\)/]) assert.match(flight,binding);
+assert.match(flight,/h\.reset\(\);\s*viewportControls\.setTimeScale\(1\);\s*\}\}\s*>[\s\S]+?t\('flight\.reset'\)/);
 const audio=source('ui/menu/AudioPanel.tsx');
 assert.match(audio,/onValue=\{handle\.setEffectsVolume\}/);
 assert.match(audio,/onValue=\{handle\.setRadioVolume\}/);
@@ -45,5 +46,13 @@ while let row=readLine() {
   assert.ok(/onFlightControl\(\.handling\(\.response\(mode\)\)\)/.test(ui)&&/onFlightControl\(\.handling\(\.autoLevel\(level\.state == \.on\)\)\)/.test(ui));
   assert.ok(/handling\.applyControl\(edit,savingAt:handlingURL\)/.test(app));
   assert.ok(!/onFlightControl\(|next\.(altitude|autopilot|flaps|rate|camera|hud)/.test(ui.slice(ui.indexOf('let result=box.runModal()'))));
-  console.log(`${result.length} exact pinned altitude choices/refusals and all ten original immediate controls (flights, handling preferences and audio gain).`);
+  assert.ok(/button\("flight.reset",action:#selector\(resetLiveFlight\)\)/.test(ui));
+  const reset=ui.slice(ui.indexOf('func resetLiveFlight('),ui.indexOf('func changedFlightControl('));
+  assert.ok(/let reset=onReset\(\)[\s\S]+?displayConditions/.test(reset) && !/stopModal\(|close\(/.test(reset));
+  assert.ok(/func resetForFlightMenu\(\)[\s\S]+?resetFlight\(\);course=courseStart[\s\S]+?flightPaused=true\s+return flightMenuPresentation\(\)/.test(app));
+  assert.ok(/onReset:resetForFlightMenu/.test(app));
+  const labels=readFileSync('native/Sources/TailfinCore/FlightHubStrings.swift','utf8');
+  assert.equal([...labels.matchAll(/"flight\.reset":/g)].length,13);
+  assert.equal([...labels.matchAll(/"graphics\.sampling":/g)].length,13);
+  console.log(`${result.length} exact pinned altitude choices/refusals, ten existing live bindings, and held native reset entry and labels verified.`);
 } finally {rmSync(temp,{force:true,recursive:true});}
