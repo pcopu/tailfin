@@ -1551,8 +1551,14 @@ sun, lightning and filtered bridge shadow. Outside the admitted map and paired
 terrain, the dry land-only arm is retained. A separate `--alpine-water-clouds original-browser` opt-in
 uses the completed HDR scene's already-baked near/far cloud field and light
 textures in the original three-band reflection function, only on admitted wet
-fragments in daylight. Clear sky, night, hidden water or terrain, missing map coverage,
-and the old base-only opt-in never use the reflection. No second scene render,
+fragments in daylight. Clear sky, hidden water or terrain, missing map coverage, and the old
+base-only opt-in never use the reflection. The existing option alone stays
+solar-only. Add `--cloud-volume-key original-browser` to that same Alpine
+water option to retain the stock cloudy reflections at twilight and use the
+stock moon color/direction below −4°. It requires the current HDR command's
+near/far field and light textures with the matching source key, including for
+the paired terrain's cloud transmission. The geometric sun for ocean glint,
+shore shadows, and sky remains separate. No second scene render,
 cached prior frame, or change to the photographed shoreline is involved.
 Harbor reflections, night lighting and the provider fallback remain separate.
 `--check-alpine-surface SEALED_TERRAIN SHELF` verifies local admission and
@@ -1608,5 +1614,5 @@ photo support contributes nothing; missing or daylight inputs do not generate
 a reflected lamp. The ground emitter and old source/night-disabled paths
 retain their behavior. Local night assemblies use the standard NASA/VIIRS
 credit label. No live requests are enabled by these flags. Harbor/skyline
-equipment, nighttime cloud reflection and actual GPU pixels are separate
+equipment, matched nighttime hardware comparison and actual GPU pixels are separate
 acceptance questions.

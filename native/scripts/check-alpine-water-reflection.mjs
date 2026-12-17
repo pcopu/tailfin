@@ -77,3 +77,58 @@ for(let i=0;i<128;i++) for(const enabled of [false,true]){
 }
 assert(changed>=80&&identity>=128);
 console.log(JSON.stringify({rows:pairs,flatClearIdentity:identity,visibleCloudColors:changed,maxDifference:max,rendered:false,provider:false}));
+{
+
+const rig=execFileSync('git',['show',pin+':src/atmosphere/atmosphere-rig.ts'],{encoding:'utf8'});
+const celestial=execFileSync('git',['show',pin+':src/config/celestial.ts'],{encoding:'utf8'});
+const moonRaw=celestial.match(/MOON_DIRECTION = new Vector3\(([^)]+)\)\.normalize\(\)/)[1].split(',').map(Number);
+const moon=moonRaw.map(v=>v/Math.hypot(...moonRaw));
+const direct=rig.match(/const moonlight = 1 - THREE\.MathUtils\.smoothstep\(input.sunElevation, -11, -4\)/)[0];
+const colors=rig.match(/uLightColor\.value\.setRGB\(([^)]+)\)\.multiplyScalar\(moonlight\)/)[1].split(',').map(Number);
+const originalLight=new Function('input','THREE',direct+';return moonlight');
+let night=0,twilight=0,changed=0,largest=0,delta=0;
+for (const angle of [-32,-18,-11,-8.5,-4.001,-4,-2.2,-0.05,0,12,61])for(let i=0;i<32;i++){
+ const enabled=i%5!==0,heading=i*(2*Math.PI/32),az=(angle*11+i*7)*Math.PI/180;
+ const yr=(i%8)*.077-.035,raw=[Math.cos(heading),yr,Math.sin(heading)],ray=raw.map(x=>x/Math.hypot(...raw));
+ const w=originalLight({sunElevation:angle},{MathUtils:{smoothstep:(q,a,b)=>sm(a,b,q)}});
+ const sun=[Math.cos(az)*Math.cos(angle*Math.PI/180),Math.sin(angle*Math.PI/180),Math.sin(az)*Math.cos(angle*Math.PI/180)];
+ const row={enabled,ray,wind:[1800+i*12,-2830],camera:[1959,7000,-4535],
+  origin:[(i%16-8)*620,509+i*.41,(i>>4)*430-6100],base:1540,top:4100,density:.78,sigma:.088,
+  fields:[.28,.37+(i%5)*.09,.72],lights:[[.4,.6,.33,.24],[.24,.19,.51,.7],[.39,.58,.8,.41]],
+  tint:[.011,.018,.029],lightColor:w>0?colors.map(x=>x*w):[.031,.022,.017],light:w>0?moon:sun,
+  clear:[.008,.015,.025],span:249600,placement:[1900,-4500]};
+ const a=original(row),b=translated(row);
+ const difference=Math.max(...a.sky.map((x,j)=>Math.abs(x-row.clear[j])));
+ largest=Math.max(largest,difference);delta=Math.max(delta,...a.sky.map((x,j)=>Math.abs(x-b.sky[j])));
+ if(angle<0){
+   if(w>0)night++;else twilight++;
+   if(difference>.0001)changed++;
+ }
+}
+assert(night===160&&twilight===96&&changed>120&&delta<1e-9);
+console.log(JSON.stringify({nightRays:night,twilightRays:twilight,nightOrTwilightChanged:changed,syntheticMaxFromCleared:largest,delta}));
+
+}
+
+assert.match(host,/let alpineLunarClouds=alpineWaterClouds && sourceCloudVolumeKey/);
+assert.match(host,/let alpineVolumeKey=alpineLunarClouds \? CloudVolumeKey.originalNight\(elevation:solarAngles.x\):nil/);
+assert.match(host,/let sourceReceiver=livePairedWaterSun \|\| sourcePackedLunarCloudShadow \|\| alpineLunarClouds/);
+assert.match(host,/if alpineLunarClouds,let admitted,admitted.volumeKey != alpineVolumeKey/);
+assert.match(host,/let gpu=device,let admitted,admitted.volumeKey==alpineVolumeKey/);
+assert.match(host,/let reflectedVolumeKey=[^\n]*?alpineLunarClouds && alpineReflection/);
+assert.match(host,/lightDir:v\(reflectedVolumeKey\?\.direction \?\? light\)/);
+assert.match(host,/pairedVolumeWater:[^]*?alpineLunarClouds && alpineReflection\)\) && layers.ocean/);
+assert.match(host,/pairedVolumeSurface:[^]*?alpineLunarClouds\) && wantsCloudSurface/);
+assert.match(host,/alpineWet.x,raw,ref,nearRef,survey,0.f,p.sun.xyz/);
+assert.match(host,/packedMidTerrainSun\(site,p.sun.xyz,rings.mid,alpineMidDEM\)/);
+const nativeSource=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
+assert.match(nativeSource,/sun>=0 \|\| \(lunar && sun > -90\)/);
+if(process.env.TAILFIN_CHECK_ALPINE_LUNAR_LINKED==='1') {
+ const check=process.env.TAILFIN_METAL??'native/.build/debug/TailfinMetal';
+ const run=(...args)=>JSON.parse(execFileSync(check,['--check-alpine-water-clouds',...args],{encoding:'utf8',timeout:15000}));
+ const solar=run(),lunar=run('lunar');
+ assert.deepEqual(solar,{rendered:false,provider:false,cases:160,active:[0,12,59,90]});
+ assert.deepEqual(lunar,{rendered:false,provider:false,cases:224,active:[-89.9,-18,-11,-4.001,-4,-.001,0,12,59,90],
+   moonKey:[-89.9,-18,-11,-4.001]});
+ console.log(JSON.stringify({linkedSolar:solar,linkedLunar:lunar}));
+}

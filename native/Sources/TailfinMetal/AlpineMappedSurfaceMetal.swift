@@ -1,8 +1,11 @@
 // Original relative 3x3 surface-map sampler, separated from the held capture path.
 enum AlpineMappedSurfaceMetal {
     static let clouds="#define TAILFIN_ALPINE_WATER_CLOUDS 1\n"
-    static func reflection(enabled:Bool,mapped:Bool,wetVisible:Bool,cloudy:Bool,sun:Double)->Bool {
-        enabled && mapped && wetVisible && cloudy && sun.isFinite && (0...90).contains(sun)
+    static func reflection(enabled:Bool,mapped:Bool,wetVisible:Bool,cloudy:Bool,sun:Double,lunar:Bool=false)->Bool {
+        // Only the explicitly shared source-key path may extend cloudy
+        // reflections past sunset. Preserve the solar-only preview.
+        enabled && mapped && wetVisible && cloudy && sun.isFinite && sun<=90 &&
+            (sun>=0 || (lunar && sun > -90))
     }
 
     static let disabled="#define ALPINE_WATER_ARGS"

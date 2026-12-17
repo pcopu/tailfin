@@ -74,20 +74,28 @@ enum AlpineCommands {
 
         if CommandLine.arguments.dropFirst().first=="--check-alpine-water-clouds" {
             do {
-                guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}
+                let args=CommandLine.arguments
+                let lunar=args.count==3 && args[2]=="lunar"
+                guard args.count==2 || lunar else {throw AlpineMappedSurface.Issue.invalid}
                 struct Report:Encodable {
                     let rendered=false,provider=false,cases:Int,active:[Double]
+                    let moonKey:[Double]?
                 }
-                let solar=[-90.0,-4,-0.001,0,12,59,90,90.001,Double.nan,Double.infinity]
-                var active=[Double]()
+                let solar=lunar ? [-90.0,-89.9,-18,-11,-4.001,-4,-0.001,0,12,59,90,90.001,Double.nan,Double.infinity]
+                    : [-90.0,-4,-0.001,0,12,59,90,90.001,Double.nan,Double.infinity]
+                let expected:[Double]=lunar ? [-89.9,-18,-11,-4.001,-4,-0.001,0,12,59,90]:[0,12,59,90]
+                var active=[Double](),moon=[Double]()
                 for mask in 0..<16 {for angle in solar {
-                    if AlpineMappedSurfaceMetal.reflection(enabled:mask&1 != 0,mapped:mask&2 != 0,
-                        wetVisible:mask&4 != 0,cloudy:mask&8 != 0,sun:angle) {
-                        guard mask==15 else {throw AlpineMappedSurface.Issue.invalid}
+                    let admitted=AlpineMappedSurfaceMetal.reflection(enabled:mask&1 != 0,mapped:mask&2 != 0,
+                        wetVisible:mask&4 != 0,cloudy:mask&8 != 0,sun:angle,lunar:lunar)
+                    guard admitted==(mask==15 && expected.contains(angle)) else {throw AlpineMappedSurface.Issue.invalid}
+                    if admitted {
                         active.append(angle)
+                        if lunar,let key=CloudVolumeKey.originalNight(elevation:angle),key.direction.y>0 {moon.append(angle)}
                     }
                 }}
-                let report=Report(cases:solar.count*16,active:active)
+                guard !lunar || moon==[-89.9,-18,-11,-4.001] else {throw AlpineMappedSurface.Issue.invalid}
+                let report=Report(cases:solar.count*16,active:active,moonKey:lunar ? moon:nil)
                 FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }

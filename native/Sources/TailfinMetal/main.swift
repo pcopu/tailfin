@@ -4849,7 +4849,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             AlpineMappedSurface.admits(land:sourceAlpineLand,localOcean:localOcean,reflection:waterReflections,harbor:cityReflections))
         else {throw AlpineMappedSurface.Issue.invalid}
         guard !alpineWaterClouds || (alpineMappedSurface != nil && !waterReflections && !livePairedWaterReflection &&
-            !polarWaterClouds && !sourceCloudVolumeKey)
+            !polarWaterClouds)
         else {throw AlpineMappedSurface.Issue.invalid}
         guard alpineNightLights==nil || (alpineMappedSurface != nil && !nasaNight && startingAncillary==nil)
         else {throw AlpineNightLights.Issue.local}
@@ -4880,7 +4880,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.liveCloudCamera=liveCloudCamera
         guard !sourceCloudVolumeKey || CloudVolumeKey.admits(hdr:experimentalHDR,originalClouds:useOriginalClouds,
             frozen:scenery != nil || openingFlyby != nil,
-            sharedPreviewCache:(cloudSurfaceShadows && !livePairedWaterSun) || waterReflections ||
+            sharedPreviewCache:(cloudSurfaceShadows && !livePairedWaterSun && !alpineWaterClouds) || waterReflections ||
                 startingAncillary != nil) else {throw CloudRenderGraph.Issue.layout}
         self.sourceCloudVolumeKey=sourceCloudVolumeKey
         self.liveCockpitWisps=liveCockpitWisps
@@ -7120,6 +7120,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let effectivePulse=reducedFlashes ? 0 : wing.pulse
         let solarAngles=flybySun ?? daylight.anglesDegrees
         let coveredVolumeKey=sourcePackedLunarCloudShadow ? CloudVolumeKey.originalNight(elevation:solarAngles.x):nil
+        let alpineLunarClouds=alpineWaterClouds && sourceCloudVolumeKey
+        let alpineVolumeKey=alpineLunarClouds ? CloudVolumeKey.originalNight(elevation:solarAngles.x):nil
         // Weather overlays and the HDR filter see the same actual camera
         // sample. Body motion/instruments retain their own input.
         let liveCameraDensity=liveCameraCloud(eye:SIMD3<Double>(eye),dt:dt,cockpit:cockpit,solar:solarAngles.x,style:style)
@@ -7197,7 +7199,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             alpineSurfaceCell=alpineMap?.center
         } else {alpineMap=nil}
         let alpineReflection=AlpineMappedSurfaceMetal.reflection(enabled:alpineWaterClouds,mapped:alpineMap != nil,
-            wetVisible:layers.ocean && visible.terrain,cloudy:visible.clouds,sun:solarAngles.x)
+            wetVisible:layers.ocean && visible.terrain,cloudy:visible.clouds,sun:solarAngles.x,lunar:alpineLunarClouds)
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)
         let light=flybySun.map(Daylight.direction(for:)) ?? daylight.direction
@@ -7560,7 +7562,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if cloudSurfaceShadows {
                 let admitted=palette == nil ? nil:cloudSurface
                 let daylightKey=SIMD3(sun.x,sun.y,sun.z)
-                let sourceReceiver=livePairedWaterSun || sourcePackedLunarCloudShadow
+                let sourceReceiver=livePairedWaterSun || sourcePackedLunarCloudShadow || alpineLunarClouds
                 let receiverKey=sourceReceiver ? (admitted?.volumeKey.map {SIMD3<Float>($0.direction)} ?? daylightKey):daylightKey
                 let active=admitted != nil && receiverKey.y>0
                 var receiver=CloudReceiverUniform(eyeBase:SIMD4(eye.x,eye.z,Float(style.cloudBase),0),
@@ -7571,6 +7573,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentTexture(admitted?.nearLight ?? cloudTexture,index:16)
                 encoder.setFragmentTexture(admitted?.farLight ?? cloudTexture,index:17)
                 goldenSunBound=active
+                if alpineLunarClouds,let admitted,admitted.volumeKey != alpineVolumeKey {
+                    encoder.endEncoding();throw CloudRenderGraph.Issue.layout
+                }
                 if sourcePackedCloudShadow {
                     let minimumSun:Double=sourcePackedLunarCloudShadow ? -90:-4
                     guard palette != nil,target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
@@ -7789,7 +7794,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if alpineReflection {
                     guard blend==nil,alpineMap != nil,pairAligned,terrainCascade?.mid != nil,terrainCascade?.detail != nil,
                           target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
-                          let gpu=device,let admitted,admitted.volumeKey==nil else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
+                          let gpu=device,let admitted,admitted.volumeKey==alpineVolumeKey else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
                     func aligned(_ t:MTLTexture,_ layout:CloudCascade.Layout)->Bool {
                         t.device === gpu && t.textureType == .type3D && t.pixelFormat == .rgba8Unorm &&
                             t.width==layout.side && t.height==layout.side && t.depth==layout.layers
@@ -7826,7 +7831,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 // Source ocean cloud reflection shares the actual volume key.
                 // Preserve the geometric solar direction and radiance in the
                 // rest of the water shader (including direct sun/glint).
-                let reflectedVolumeKey=(admittedLiveWaterReflection || mappedVolumeKey) ? admitted?.volumeKey:nil
+                let reflectedVolumeKey=(admittedLiveWaterReflection || mappedVolumeKey || (alpineLunarClouds && alpineReflection)) ? admitted?.volumeKey:nil
                 func v(_ rgb:SIMD3<Double>)->SIMD4<Float> {SIMD4(SIMD3<Float>(rgb),0)}
                 var reflected=WaterCloudUniform(camera:SIMD4(eye,admitted == nil ? 0:1),
                     layer:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(style.densityMultiplier),Float(style.extinctionSigma)),
@@ -8667,8 +8672,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      waterReflection:(waterReflections || livePairedWaterReflection || goldenReflection || directedAncillary != nil || polarWaterClouds || alpineReflection) && layers.ocean,
                                      cloudSurfaceShadow:wantsCloudSurface,glass:glass,elapsed:elapsed,
                                      displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil || directedCloudSample != nil,
-                                     pairedVolumeWater:((sourceCloudVolumeKey && livePairedWaterReflection) || sourcePackedMappedCloudKey) && layers.ocean,
-                                     pairedVolumeSurface:((sourceCloudVolumeKey && livePairedWaterSun) || sourcePackedLunarCloudShadow) && wantsCloudSurface,
+                                     pairedVolumeWater:((sourceCloudVolumeKey && livePairedWaterReflection) || sourcePackedMappedCloudKey ||
+                                         (alpineLunarClouds && alpineReflection)) && layers.ocean,
+                                     pairedVolumeSurface:((sourceCloudVolumeKey && livePairedWaterSun) || sourcePackedLunarCloudShadow ||
+                                         alpineLunarClouds) && wantsCloudSurface,
                                      sourceConditions:sourceConditions,beforeBake:beforeBake,renderScene:{ target,palette,cloudSurface in
                     if let writer=showcaseWriter,
                        !writer.admitsHDR(scene:target.colorAttachments[0].texture,depth:target.depthAttachment.texture,
@@ -9565,7 +9572,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 reflection:waterReflections,harbor:cityReflections)
             else {throw AlpineMappedSurface.Issue.invalid}
             guard !alpineWaterClouds || (alpineSurfaceDirectory != nil && !waterReflections && !livePairedWaterReflection &&
-                polarLaunch?.waterClouds != true && !sourceCloudVolumeKey)
+                polarLaunch?.waterClouds != true)
             else {throw AlpineMappedSurface.Issue.invalid}
             guard alpineNightDirectory==nil || (alpineSurfaceDirectory != nil && sourceAlpineLand && !nasaNight),
                   !alpineNightWater || alpineNightDirectory != nil
@@ -9914,7 +9921,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 throw NSError(domain:"Original rolling normals or filtering require complete sealed cohesive local terrain in original-cloud HDR with terrain biome.",code:3)
             }
             if sourceCloudVolumeKey && !CloudVolumeKey.admits(hdr:renderingRequested==true,originalClouds:originalClouds==true,
-                frozen:flyby != nil,sharedPreviewCache:(cloudSurfaceShadows && !livePairedWaterSun) || waterReflections) {
+                frozen:flyby != nil,sharedPreviewCache:(cloudSurfaceShadows && !livePairedWaterSun && !alpineWaterClouds) || waterReflections) {
                 throw NSError(domain:"Original cloud moon key requires live original-cloud HDR without the solar-only surface cache receivers.",code:3)
             }
             if sourceCloudHistory && !LiveCloudHistoryConditions.admits(hdr:renderingRequested==true,
