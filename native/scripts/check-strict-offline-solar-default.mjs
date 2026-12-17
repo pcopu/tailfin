@@ -1,3 +1,4 @@
+import {withoutVerifiedTurretReader} from './strict-survey-projection-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -47,7 +48,9 @@ assert.match(host,/Conditions\(weather:weather,daylight:daylight,solarOverride:f
 assert.match(host,/var current=FlightConditions\(weather:weather,sun:flybySun \?\? daylight.anglesDegrees,[\s\S]*?case \.sun:[\s\S]{0,500}flybySun=current.sun/);
 for(const p of [dir+'SourceAlpineEntry.swift',dir+'CloudScenePipeline.swift',core+'OfflineFlightLibrary.swift',
  core+'FlightConditions.swift',core+'WeatherStyle.swift',dir+'SceneryCapture.swift']){
- assert.deepEqual(readFileSync(p),git(baseline,p));
+ const actual=readFileSync(p);
+ assert.deepEqual(p.endsWith('CloudScenePipeline.swift')?Buffer.from(withoutVerifiedTurretReader(actual.toString())):actual,
+  git(baseline,p));
 }
 for(const [from,to] of [
  ['prepared:openingFlyby != nil || sourceAlpineEntry != nil','prepared:false'],

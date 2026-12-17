@@ -19,9 +19,11 @@ struct StrictRenderExposureProof {
         let effects:Bool
         let wind,hero:SIMD2<Double>
         let elapsed:Double
+        var columnTop:Double?=nil
 
         var admitted:Bool {
-            serial>0 && textures.distinct && settings.admitted && solarAzimuth.isFinite &&
+            serial>0 && textures.distinct && (columnTop.map {settings.admitsGoldenColumn($0)} ?? settings.admitted) &&
+                solarAzimuth.isFinite &&
                 elapsed.isFinite && elapsed>=0 && wind.x.isFinite && wind.y.isFinite &&
                 hero.x.isFinite && hero.y.isFinite
         }
@@ -39,7 +41,7 @@ struct StrictRenderExposureProof {
                frame:Witness.Frame,previous:Graph?,density:Witness.Density)->Candidate? {
         guard strict,graph.admitted,graph.command==command,graph.drawable==drawable,graph.textures==textures,
               graph != last,graph.camera==frame.camera,
-              graph.settings==frame.settings,graph.elapsed==frame.elapsed,
+              graph.settings==frame.settings,graph.elapsed==frame.elapsed,graph.columnTop==frame.columnTop,
               graph.wind==frame.after.sample.wind,graph.hero==frame.after.sample.hero,
               previous==last else {return nil}
         if let last {

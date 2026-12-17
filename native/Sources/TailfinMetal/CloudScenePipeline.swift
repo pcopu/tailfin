@@ -117,11 +117,13 @@ import TailfinCore
         guard let source=strictCameraSource,graph.encoder==ObjectIdentifier(self),
               graph.textures==source.ids else {return nil}
         return { camera,phase,settings in
+            let column=phase.certifiedTop.map {settings.weather.style.withCloudTop($0)}
+            let style=column ?? settings.weather.style
             let env=FlightAtmosphere(weather:settings.weather,cloudsVisible:settings.visible,
                 weatherEffects:false,cockpit:settings.cockpit,rawCoverage:settings.coverage,
-                altitude:camera.eye.y,sunElevation:settings.sun)
+                altitude:camera.eye.y,sunElevation:settings.sun,styleOverride:column)
             return source.field.flightDensity(at:camera.eye+SIMD3(phase.wind.x,0,phase.wind.y),
-                enabled:env.enabled,style:settings.weather.style,coverage:env.coverage,
+                enabled:env.enabled,style:style,coverage:env.coverage,
                 hero:phase.hero,heroStrength:env.heroClearance,moisture:source.moisture)
         }
     }
@@ -181,12 +183,21 @@ import TailfinCore
         }
         func strictExposureGraph(consume:Bool=true)->StrictRenderExposureProof.Graph? {
             guard let source=strictCameraSource,let view=StrictRenderCameraExposure.Camera(camera),
-                  c.styleOverride==nil,drawable.device === base.device,strictCameraSerial<UInt64.max else {return nil}
+                  drawable.device === base.device,strictCameraSerial<UInt64.max else {return nil}
+            let columnTop:Double?
+            if c.weather == .goldenCumulus,c.styleOverride != nil || c.coverage>0.72 {
+                guard targets.transform == .nativeLinear,bloom==nil,
+                      let top=StrictRenderCloudColumn.encodedGoldenTop(c.style) else {return nil}
+                columnTop=top
+            } else {
+                guard c.styleOverride==nil else {return nil}
+                columnTop=nil
+            }
             let graph=StrictRenderExposureProof.Graph(encoder:ObjectIdentifier(self),
                 command:ObjectIdentifier(command),drawable:ObjectIdentifier(drawable),
                 serial:strictCameraSerial+1,textures:source.ids,camera:view,
                 settings:.init(weather:c.weather,visible:c.visible,cockpit:c.cockpit,coverage:c.coverage,sun:solar.x),
-                solarAzimuth:solar.y,effects:c.weatherEffects,wind:c.wind,hero:hero,elapsed:elapsed)
+                solarAzimuth:solar.y,effects:c.weatherEffects,wind:c.wind,hero:hero,elapsed:elapsed,columnTop:columnTop)
             guard graph.admitted else {return nil}
             // For a preview the exact serial is proposed but never moved.
             // The unchanged completion witness gets its serial after encoding.

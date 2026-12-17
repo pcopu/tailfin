@@ -10,6 +10,8 @@ struct StrictRenderCloudPhase {
 
     struct Sample:Equatable,Sendable {
         let wind,hero:SIMD2<Double>
+        // Set only for a certified CPU measurement; never alters frame wind.
+        var certifiedTop:Double?=nil
     }
 
     enum Choice:Equatable {
@@ -108,6 +110,23 @@ extension StrictRenderCloudPhase {
         let revision:UInt64
         let arrivalWind:SIMD2<Double>
         fileprivate let coordinates:LiveCloudCoordinates
+        fileprivate let column:StrictRenderCloudColumn
+
+        func knownTop(for weather:Weather)->Double? {column.knownTop(for:weather)}
+
+        // Reuse the actual scheduled state machine on a copy. No state in
+        // the live cloud/flight phase is changed by an optical witness.
+        func replayTops(_ cue:StrictRenderCloudColumn.Cue,seconds:Double,wind:SIMD2<Double>,
+                        count:Int)->[Double]? {
+            guard count>0,count<=6,column.knownPreset != nil else {return nil}
+            var copy=column,tops=[Double]()
+            for _ in 0..<count {
+                copy.advance(cue,seconds:seconds,wind:wind)
+                guard let top=copy.knownTop(for:cue.weather) else {return nil}
+                tops.append(top)
+            }
+            return tops
+        }
 
         static func == (lhs:Self,rhs:Self)->Bool {
             lhs.chart==rhs.chart && lhs.origin==rhs.origin && lhs.sample==rhs.sample && lhs.revision==rhs.revision && lhs.arrivalWind==rhs.arrivalWind &&
@@ -120,7 +139,7 @@ extension StrictRenderCloudPhase {
             var state=coordinates
             state.advance(seconds:seconds,wind:wind)
             guard let offset=state.offset(renderOrigin:origin) else {return nil}
-            return .init(chart:chart,origin:origin,sample:.init(wind:offset,hero:state.hero),revision:revision,arrivalWind:arrivalWind,coordinates:state)
+            return .init(chart:chart,origin:origin,sample:.init(wind:offset,hero:state.hero),revision:revision,arrivalWind:arrivalWind,coordinates:state,column:column)
         }
 
         func weatherSettle(wind:SIMD2<Double>)->(samples:[Sample],after:Self)? {
@@ -130,7 +149,7 @@ extension StrictRenderCloudPhase {
             guard offsets.count==6,let offset=offsets.last else {return nil}
             let samples=offsets.map {Sample(wind:$0,hero:state.hero)}
             return (samples,.init(chart:chart,origin:origin,sample:.init(wind:offset,hero:state.hero),
-                                  revision:revision+1,arrivalWind:arrivalWind,coordinates:state))
+                                  revision:revision+1,arrivalWind:arrivalWind,coordinates:state,column:column))
         }
 
         /// Only the original sequence that ends at the installed arrival is
@@ -155,6 +174,6 @@ extension StrictRenderCloudPhase {
         guard let active=committed,!held(chart:chart,origin:origin),
               let offset=active.phase.offset(renderOrigin:origin) else {return nil}
         return .init(chart:active.chart,origin:origin,sample:.init(wind:offset,hero:active.phase.hero),
-                     revision:active.revision,arrivalWind:active.arrivalWind,coordinates:active.phase)
+                     revision:active.revision,arrivalWind:active.arrivalWind,coordinates:active.phase,column:active.column)
     }
 }

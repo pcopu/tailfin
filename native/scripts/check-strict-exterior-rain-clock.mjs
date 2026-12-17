@@ -1,4 +1,4 @@
-import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
+import {withoutVerifiedSurveyProjection,withoutVerifiedTurretReader} from './strict-survey-projection-source.mjs';
 import {withoutStrictRawDepth} from './strict-raw-depth-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -33,7 +33,9 @@ const paths=[
 for(const path of paths){
  const live=readFileSync(join(native,'../',path),'utf8');
  const now=path.endsWith('/CloudScenePipeline.swift') ? withoutStrictRawDepth(withoutVerifiedSurveyProjection(live,'reader')):
-   path.endsWith('/main.swift') ? withoutVerifiedSurveyProjection(live):live;
+   path.endsWith('/main.swift') ? withoutVerifiedSurveyProjection(live):
+   path.endsWith('/StrictRenderCloudPhase.swift') ? withoutVerifiedTurretReader(live,'phase'):
+   path.endsWith('/StrictRenderExposureObserver.swift') ? withoutVerifiedTurretReader(live,'observer'):live;
  const old=read(path,'2521e99b175e6c94a3fa760803b05aaa3a8237e9');
  if(path.endsWith('/main.swift')){
    for(const [a,b] of [

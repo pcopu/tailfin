@@ -24,8 +24,9 @@ assert.match(main,/styleOverride:renderCloudStyle,cockpitWispsForward/);
 assert.equal((main.match(/renderCloudStyle/g)||[]).length,3);
 assert.match(phase,/guard !held\(chart:chart,origin:origin\) else \{return \.hold\}/);
 assert.match(phase,/old.column.advance\(column,seconds:seconds,wind:wind\)/);
-assert.match(pipeline,/c.styleOverride==nil,drawable.device/);
-console.log(JSON.stringify({pinnedTop:observed,strictRenderOnly:true,sourceColumnProofRequiresActualUnmodifiedSettings:true,rendered:false}));
+assert.match(pipeline,/drawable.device === base.device,strictCameraSerial<UInt64.max/);
+assert.match(pipeline,/if c.weather == \.goldenCumulus,c.styleOverride != nil \|\| c.coverage>0.72 \{\s*guard targets.transform == \.nativeLinear,bloom==nil,\s*let top=StrictRenderCloudColumn\.encodedGoldenTop\(c.style\) else \{return nil\}\s*columnTop=top\s*\} else \{\s*guard c.styleOverride==nil else \{return nil\}/);
+console.log(JSON.stringify({pinnedTop:observed,strictRenderOnly:true,otherOverridesStillRefused:true,rendered:false}));
 if(process.argv.includes('--linked')){
   const build=resolve(process.env.TAILFIN_BUILD??join(native,'.build','debug')),objects=join(build,'TailfinCore.build');
   const temporary=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-strict-turret-')));

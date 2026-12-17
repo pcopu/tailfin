@@ -35,6 +35,11 @@ struct StrictRenderCameraExposure {
             (0...1).contains(coverage) && (-90...90).contains(sun) &&
                 !(weather == .goldenCumulus && coverage>0.72)
         }
+        func admitsGoldenColumn(_ top:Double)->Bool {
+            weather == .goldenCumulus && (0.05...0.95).contains(coverage) &&
+                (-90...90).contains(sun) && (weather.style.cloudTop...weather.style.cloudTop+3000).contains(top)
+        }
+        var columnCue:StrictRenderCloudColumn.Cue {.init(weather:weather,coverage:coverage)}
         var wind:SIMD2<Double> {SIMD2(weather.style.windX,weather.style.windZ)}
         var enabled:Bool {visible && weather != .skyClear && coverage>0.005}
     }
@@ -54,6 +59,7 @@ struct StrictRenderCameraExposure {
         let before,after:Phase
         let settings:Settings
         let prelude:Prelude
+        var columnTop:Double?=nil
     }
     struct Candidate: Sendable {
         let amount,exposure:Double
@@ -66,10 +72,19 @@ struct StrictRenderCameraExposure {
 
     func stage(_ frame:Frame,density:Density)->Candidate? {
         let previous=last?.frame.ordinal ?? -1
-        guard previous<Int.max,frame.ordinal==previous+1,frame.settings.admitted,
+        let settings=frame.settings,weather=settings.weather
+        guard previous<Int.max,frame.ordinal==previous+1,
+              frame.columnTop.map({settings.admitsGoldenColumn($0)}) ?? settings.admitted,
               frame.elapsed.isFinite,frame.seconds.isFinite,frame.seconds>=0,
-              let after=frame.before.next(seconds:frame.seconds,wind:frame.settings.wind),
+              let after=frame.before.next(seconds:frame.seconds,wind:settings.wind),
               after==frame.after else {return nil}
+        if let top=frame.columnTop {
+            guard frame.after.knownTop(for:weather)==top,
+                  frame.before.replayTops(settings.columnCue,seconds:frame.seconds,wind:settings.wind,count:1)==[top]
+            else {return nil}
+        } else if weather == .goldenCumulus,let top=frame.after.knownTop(for:weather),top != weather.style.cloudTop {
+            return nil // The current base-style graph cannot impersonate a moving column.
+        }
         var amount=last?.amount
         // Browser constructs the atmosphere with the initial selected preset.
         var latest=last?.lastWeather ?? frame.settings.weather
@@ -90,7 +105,12 @@ struct StrictRenderCameraExposure {
             guard let last,last.frame.after==frame.before,
                   last.frame.settings.weather==frame.settings.weather,
                   last.frame.elapsed+frame.seconds==frame.elapsed else {return nil}
+            if frame.columnTop != nil {
+                guard let prior=last.frame.after.knownTop(for:weather),frame.before.knownTop(for:weather)==prior
+                else {return nil}
+            }
         case .geographic:
+            guard frame.columnTop==nil else {return nil}
             // A new local chart can reproduce phase, but does not establish
             // the previous browser camera expressed in its new chart.
             if let last {
@@ -102,18 +122,32 @@ struct StrictRenderCameraExposure {
             amount=0;count=samples.count
             for sample in samples {measure(nil,phase:sample,settings:frame.settings,seconds:period)}
         case .weather(let settled):
-            guard let last,settled.admitted,settled.weather==frame.settings.weather,
+            guard let last,(frame.columnTop.map {settled.admitsGoldenColumn($0)} ?? settled.admitted),
+                  settled.weather==frame.settings.weather,
                   last.frame.after.chart==frame.before.chart,last.frame.after.origin==frame.before.origin,
                   last.frame.elapsed+frame.seconds==frame.elapsed else {return nil}
             let source=last.frame.after
             guard let settle=source.weatherSettle(wind:settled.wind),settle.after==frame.before else {return nil}
             count=settle.samples.count
-            for sample in settle.samples {measure(last.frame.camera,phase:sample,settings:settled,seconds:period)}
+            if frame.columnTop != nil {
+                guard let tops=source.replayTops(settled.columnCue,seconds:period,wind:settled.wind,count:count),
+                      let lastTop=tops.last,frame.before.knownTop(for:weather)==lastTop else {return nil}
+                for (position,top) in zip(settle.samples,tops) {
+                    var sample=position
+                    sample.certifiedTop=top
+                    measure(last.frame.camera,phase:sample,settings:settled,seconds:period)
+                }
+            } else {
+                for sample in settle.samples {measure(last.frame.camera,phase:sample,settings:settled,seconds:period)}
+            }
         }
-        measure(frame.camera,phase:frame.after.sample,settings:frame.settings,seconds:frame.seconds)
+        var finalSample=frame.after.sample
+        finalSample.certifiedTop=frame.columnTop
+        measure(frame.camera,phase:finalSample,settings:frame.settings,seconds:frame.seconds)
         let env=FlightAtmosphere(weather:frame.settings.weather,cloudsVisible:frame.settings.visible,
             weatherEffects:false,cockpit:frame.settings.cockpit,rawCoverage:frame.settings.coverage,
-            altitude:frame.camera.value.eye.y,sunElevation:frame.settings.sun)
+            altitude:frame.camera.value.eye.y,sunElevation:frame.settings.sun,
+            styleOverride:frame.columnTop.map {weather.style.withCloudTop($0)})
         guard let amount,let exposure=FlightDisplayTransform.originalBrowser.exposure(sunElevation:frame.settings.sun,
               cameraInCloud:amount,skyCover:env.skyCover,cockpit:frame.settings.cockpit) else {return nil}
         return .init(amount:amount,exposure:exposure,settleSamples:count,frame:frame,
@@ -125,6 +159,7 @@ struct StrictRenderCameraExposure {
     @discardableResult mutating func complete(_ candidate:Candidate,phase:Phase?,camera:Camera?,gpuCompleted:Bool)->Bool {
         guard gpuCompleted,candidate.previousOrdinal==(last?.frame.ordinal ?? -1),
               candidate.frame.after==phase,candidate.frame.camera==camera else {return false}
+        if let top=candidate.frame.columnTop,phase?.knownTop(for:candidate.frame.settings.weather) != top {return false}
         last=candidate
         return true
     }

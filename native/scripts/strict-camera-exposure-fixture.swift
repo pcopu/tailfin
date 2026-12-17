@@ -16,7 +16,138 @@ import TailfinCore
         let rows:[Row]
         let negatives,bindingRefusals,observerRefusals,observerCompletions,observerBytes,attemptBytes:Int
         let cloudPreviews,cloudPreviewRefusals,cloudBindingFallbacks:Int
+        let column:ColumnReport
         let rendered=false
+    }
+    struct ColumnStep:Encodable {
+        let kind:String
+        let coverage,seconds,top,local:Double
+        let samples,eyes:[Double]
+    }
+    struct ColumnReport:Encodable {
+        let rows:[ColumnStep]
+        let refusals,rawFallbacks,completions:Int
+    }
+    static func columnControls() -> ColumnReport {
+        let chart=GeoAnchor(latitude:0,longitude:0)!,wrongChart=GeoAnchor(latitude:0,longitude:0,center:.init(1,0))!
+        let origin=SIMD2<Double>.zero,local=SIMD2<Double>(23,-17)
+        func settings(_ coverage:Double)->W.Settings {
+            .init(weather:.goldenCumulus,visible:true,cockpit:false,coverage:coverage,sun:12)
+        }
+        func view(_ y:Double)->W.Camera {
+            W.Camera(.init(eye:.init(17,y,-61),right:.init(1,0,0),up:.init(0,1,0),forward:.init(0,0,-1),lens:.init(1.2,1.6)))!
+        }
+        let oldEye=view(8950),newEye=view(9650),dt=0.1,base=8400.0
+        let synthetic=(0..<32).map {_ in SyntheticIdentity()}
+        func id(_ i:Int)->ObjectIdentifier {ObjectIdentifier(synthetic[i])}
+        let textures=StrictRenderExposureProof.Textures(base:id(1),weather:id(2),detail:id(3),rank:id(4))
+        var phase=StrictRenderCloudPhase(),observer=StrictRenderExposureObserver()
+        var rows=[ColumnStep](),samples=[Double](),eyes=[Double]()
+        var refusals=0,rawFallbacks=0,completions=0,elapsed=0.0
+        let sampler:W.Density={ cam,p,s in
+            let top=p.certifiedTop ?? s.weather.style.cloudTop
+            samples.append(top);eyes.append(cam.eye.y)
+            // Deliberately distinct from the body proxy to show both raw/resolve use the witness.
+            return min(1,max(0,(top-cam.eye.y)/1800))
+        }
+        func require(_ value:Bool, _ note:String) {
+            precondition(value,note)
+        }
+        let low=settings(0.51),high=settings(0.95),returning=settings(0.72)
+        let stockStyle=Weather.goldenCumulus.style
+        require(StrictRenderCloudColumn.encodedGoldenTop(stockStyle.withCloudTop(10900))==10900,"known Golden style")
+        for s in [stockStyle.withCloudTop(11400.01),stockStyle.withCloudTop(.nan),stockStyle.withCloudTop(8399.99),
+                  Weather.overcastRain.style.withCloudTop(10900)] {
+            require(StrictRenderCloudColumn.encodedGoldenTop(s)==nil,"invalid style")
+            refusals+=1
+        }
+        require(phase.install(anchor:chart,installed:chart,local:local,origin:origin,wind:low.wind,arrival:.geographicOnly,column:low.columnCue),"install")
+        observer.geographic()
+        func step(_ cue:W.Settings,seconds:Double,kind:String,index:Int?,camera:W.Camera) {
+            let before=phase.cameraPhase(chart:chart,origin:origin)!
+            let previousPhase=phase
+            elapsed+=seconds
+            require(phase.advance(chart:chart,origin:origin,seconds:seconds,wind:cue.wind,column:cue.columnCue) != .hold,"tick")
+            let after=phase.cameraPhase(chart:chart,origin:origin)!,top=after.knownTop(for:cue.weather)!
+            let serial=UInt64(completions+1),command=id(completions+5),drawable=id(22),baseline=0.013
+            let graph=StrictRenderExposureProof.Graph(encoder:id(0),command:command,drawable:drawable,serial:serial,
+                textures:textures,camera:camera,settings:cue,solarAzimuth:318,effects:false,
+                wind:after.sample.wind,hero:after.sample.hero,elapsed:elapsed,columnTop:index==nil ? nil:top)
+            func preview(_ proposed:StrictRenderExposureProof.Graph,image:ObjectIdentifier?=nil,
+                         view override:W.Camera?=nil,before basis:W.Phase?=nil,after live:W.Phase?=nil)->StrictRenderExposureObserver.CloudPreview? {
+                observer.previewCloud(graph:proposed,command:command,drawable:image ?? drawable,camera:override ?? camera,
+                    before:basis ?? before,after:live ?? after,elapsed:elapsed,seconds:seconds,density:sampler)
+            }
+            samples=[];eyes=[]
+            let checked=preview(graph)!
+            if index != nil {require(samples.last==top,"bound exact current top")}
+            let firstCloud=checked.rawResolveAmount(for:graph,baseline:baseline)
+            rows.append(.init(kind:kind,coverage:cue.coverage,seconds:seconds,top:top,local:firstCloud,samples:samples,eyes:eyes))
+            if index != nil {
+                var forged=graph;forged.columnTop=top+0.001
+                var missing=graph;missing.columnTop=nil
+                var sameWindDifferentColumn=previousPhase
+                let wrongCue=cue.coverage==high.coverage ? returning:high
+                _=sameWindDifferentColumn.advance(chart:chart,origin:origin,seconds:seconds,wind:cue.wind,column:wrongCue.columnCue)
+                let wrongEnd=sameWindDifferentColumn.cameraPhase(chart:chart,origin:origin)!
+                require(wrongEnd==after && wrongEnd.knownTop(for:cue.weather) != top,"independent column equality")
+                require(preview(forged)==nil && preview(missing)==nil && preview(graph,image:id(23))==nil &&
+                    preview(graph,view:view(12))==nil && preview(graph,after:wrongEnd)==nil &&
+                    observer.previewCloud(graph:graph,command:command,drawable:drawable,camera:camera,
+                        before:before,after:phase.cameraPhase(chart:wrongChart,origin:origin),
+                        elapsed:elapsed,seconds:seconds,density:sampler)==nil,"atomic wrong inputs")
+                refusals+=6
+                for candidate in [nil,forged,missing] {
+                    require(checked.rawResolveAmount(for:candidate,baseline:baseline).bitPattern==baseline.bitPattern,"unmodified raw/resolve baseline")
+                    rawFallbacks+=1
+                }
+                let attempt=observer.stage(graph:graph,command:command,drawable:drawable,camera:camera,before:before,
+                    after:after,elapsed:elapsed,seconds:seconds,density:sampler)
+                var late=observer;late.geographic()
+                var stale=observer
+                var failure=observer
+                var absent=observer
+                let unbound=absent.stage(graph:nil,command:command,drawable:drawable,camera:camera,before:before,
+                    after:after,elapsed:elapsed,seconds:seconds,density:sampler)
+                require(!late.finish(attempt,command:command,drawable:drawable,phase:after,gpuCompleted:true) && !late.available &&
+                    !stale.finish(attempt,command:command,drawable:drawable,phase:wrongEnd,gpuCompleted:true) && !stale.available &&
+                    !failure.finish(attempt,command:command,drawable:drawable,phase:after,gpuCompleted:false) && !failure.available &&
+                    !absent.finish(unbound,command:command,drawable:drawable,phase:after,gpuCompleted:true) && !absent.available &&
+                    !absent.finish(attempt,command:command,drawable:drawable,phase:after,gpuCompleted:true),"failed/missing/late completion")
+                refusals+=5
+            }
+            let attempt=observer.stage(graph:graph,command:command,drawable:drawable,camera:camera,before:before,
+                after:after,elapsed:elapsed,seconds:seconds,density:sampler)
+            require(observer.finish(attempt,command:command,drawable:drawable,phase:after,gpuCompleted:true),"matching completion")
+            completions+=1
+        }
+        step(low,seconds:0,kind:"initial",index:nil,camera:oldEye)
+        for i in 0..<6 {step(high,seconds:dt,kind:"raising",index:i,camera:oldEye)}
+        observer.weather(high)
+        require(phase.settle(chart:chart,origin:origin,wind:high.wind,column:high.columnCue),"manual settle")
+        step(high,seconds:dt,kind:"settled",index:6,camera:newEye)
+        for i in 0..<4 {step(returning,seconds:dt,kind:"lowering",index:7+i,camera:newEye)}
+        require(rows.last!.top>base,"falling tail remains")
+        // Busy/held work did not call advance on the installed chart.
+        let held=phase.cameraPhase(chart:chart,origin:origin)
+        require(phase.advance(chart:wrongChart,origin:origin,seconds:dt,wind:high.wind,column:high.columnCue) == .hold &&
+                phase.cameraPhase(chart:chart,origin:origin)==held,"wrong-chart hold")
+        refusals+=1
+        require(phase.install(anchor:chart,installed:chart,local:local,origin:origin,wind:high.wind,arrival:.restoredWeather,column:high.columnCue),"prepared restore")
+        observer.geographic()
+        let prior=phase.cameraPhase(chart:chart,origin:origin)!
+        let top=prior.knownTop(for:high.weather)!
+        let graph=StrictRenderExposureProof.Graph(encoder:id(0),command:id(20),drawable:id(22),
+            serial:UInt64(completions+1),textures:textures,camera:newEye,settings:high,solarAzimuth:318,effects:false,
+            wind:prior.sample.wind,hero:prior.sample.hero,elapsed:elapsed,columnTop:top)
+        require(observer.previewCloud(graph:graph,command:id(20),drawable:id(22),camera:newEye,before:prior,after:prior,
+            elapsed:elapsed,seconds:0,density:sampler)==nil,"unknown prepared camera prehistory should never seed")
+        refusals+=1
+        var fresh=StrictRenderExposureObserver();fresh.geographic()
+        require(fresh.previewCloud(graph:graph,command:id(20),drawable:id(22),camera:newEye,before:prior,after:prior,
+            elapsed:0,seconds:0,density:sampler)==nil,"unknown initial camera prehistory")
+        refusals+=1
+        return .init(rows:rows,refusals:refusals,rawFallbacks:rawFallbacks,completions:completions)
     }
     static func main()throws {
         let chart=GeoAnchor(latitude:23.2,longitude:48.4)!
@@ -229,7 +360,8 @@ import TailfinCore
             observerRefusals:observerRefusals,observerCompletions:observerCompletions,
             observerBytes:MemoryLayout<StrictRenderExposureObserver>.stride,
             attemptBytes:MemoryLayout<StrictRenderExposureObserver.Attempt>.stride,
-            cloudPreviews:cloudPreviews,cloudPreviewRefusals:cloudPreviewRefusals,cloudBindingFallbacks:cloudBindingFallbacks)
+            cloudPreviews:cloudPreviews,cloudPreviewRefusals:cloudPreviewRefusals,cloudBindingFallbacks:cloudBindingFallbacks,
+            column:columnControls())
         FileHandle.standardOutput.write(try JSONEncoder().encode(report))
     }
 }

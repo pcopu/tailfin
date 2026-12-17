@@ -134,7 +134,7 @@ physical tick, not at the next drawable eye. A geographic restore does
 not by itself prove a previous camera in the newly committed chart;
 spatially varying restores therefore decline without that evidence.
 Clear and IMC permit their original position-independent cases.
-High-coverage Golden needs a separately bound turret timeline.
+High-coverage Golden requires an exact bound turret timeline.
 The witness is a portable checker, not a live exposure reader or GPU
 receipt and has not been used to alter an image. The independent renderer
 proof attachment can bind one already encoded HDR command and drawable to
@@ -158,9 +158,14 @@ their previous input. A preview creates no retained filter or receipt and
 cannot advance the existing exposure witness; the existing observer still
 accepts only its own completed draw. Camera density does not replace the
 aircraft's weather, sensors, rain, glass, or display settings. Golden
-Cumulus above .72 and other unbound styles keep the existing raw/resolve
-input. This is a portable admission and arithmetic check, not rendered
-evidence.
+Cumulus now uses its actual rising or settling column when the previous
+completed camera and strict wind/chart state prove each source-clock
+sample and the exact bound optical style. Weather settles use six
+clamped steps at the previous completed eye, before the current-eye
+tick. Prepared geographic restores with unobserved prior camera density,
+unknown or mismatched column inputs and other overrides keep the
+existing raw/resolve input. This is a portable admission and arithmetic
+check, not rendered evidence.
 
 The separate strict exterior-rain clock is only a portable source proof.
 It checks the original wrapped scroll, hidden weather updates and six-step

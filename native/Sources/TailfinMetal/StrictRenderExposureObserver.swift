@@ -51,7 +51,7 @@ struct StrictRenderExposureObserver {
             return .init(revision:revision,graph:nil,candidate:nil)
         }
         let frame=Witness.Frame(ordinal:nextOrdinal,elapsed:elapsed,seconds:seconds,camera:camera,before:before,
-                                after:after,settings:graph.settings,prelude:prelude)
+                                after:after,settings:graph.settings,prelude:prelude,columnTop:graph.columnTop)
         let candidate=proof.stage(strict:true,graph:graph,command:command,drawable:drawable,textures:graph.textures,
                                   frame:frame,previous:proof.last,density:density)
         return .init(revision:revision,graph:graph,candidate:candidate)
