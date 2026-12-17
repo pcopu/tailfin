@@ -47,22 +47,26 @@ const radiance=read('native/Sources/TailfinMetal/TerrainAerialMetal.swift').matc
   .replace(/\bconstant\b/g,'const');
 let inspected=read('native/Sources/TailfinMetal/main.swift');
 inspected=inspected.slice(inspected.indexOf('fragment half4 hdrHarborLandscape'),inspected.indexOf('fragment half4 landscape'));
-// Check every actual color return instead of counting the old eight total.
-// The optional live reflection/flash branch added a dry and a wet return.
-// A further return resolves the finite adapter's explicit wet/dry mix.
-const fragments=[['hdrHarborLandscape',2],['hdrReflectiveLandscape',2],['hdrLandscape',7]];
+// Account for all explicit fragment exits. The fixed Ridge experiment
+// adds a shaded interior and a retained-original receiver, both after fog.
+const fragments=[['hdrHarborLandscape',2],['hdrReflectiveLandscape',2],['hdrLandscape',9]];
 for(const [name,expected] of fragments) {
   const start=inspected.indexOf('fragment half4 '+name+'(');
   assert(start>=0,name);
   const next=inspected.indexOf('fragment half4 ',start+1);
   const part=inspected.slice(start,next<0?undefined:next);
   assert.match(part.slice(0,part.indexOf('{')),/TERRAIN_AERIAL_ARGS(?: [A-Z][A-Z_]+)*\)\s*$/);
-  const returns=[...part.matchAll(/\breturn\s+half4\([^;]*;/g)];
+  const returns=[...part.matchAll(/\breturn\s+[^;]+;/g)];
   assert.equal(returns.length,expected,name+' color exits');
   for(const [line] of returns)assert.match(line,/^return half4\(half3\(TERRAIN_AERIAL\(/,name);
 }
 assert.equal((inspected.match(/TERRAIN_AERIAL_ARGS(?: [A-Z][A-Z_]+)*\)/g)||[]).length,3);
 assert(!inspected.includes('skyFragment'));
+const ridge=inspected.split('#elif defined(TAILFIN_RIDGE_CLEAR_WATER)')[1]?.split('#else')[0];
+assert(ridge,'fixed Ridge branch');
+assert.match(ridge,/if\(ridgeMayReplaceWater\(sealed,observed,originalWeight,vote\.x,h\)\) \{[^]*?TERRAIN_AERIAL\(mix\(land,oceanComposite\(fromSource,fromSource\.sky\),originalWeight\),s\)/);
+assert.match(ridge,/TERRAIN_AERIAL\(originalWeight<=\.001f \? land\s*:\s*mix\(land,oceanComposite\(original,original\.sky\),originalWeight\),s\)/);
+
 
 const work=mkdtempSync(join(tmpdir(),'tailfin-terrain-aerial-'));
 const f=(...p)=>join(work,...p);
