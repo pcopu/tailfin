@@ -51,6 +51,7 @@ float pow(float a,float b){return std::pow(a,b);}
 `+color+`
 float3 lit(float3 albedo,float3 normal,float3 sun,float3 eye,TerrainBiomeUniform u,
  float h,float slope,float snow,float rough,float wet,float b,float shadow,float micro){
+ const float inland=0.f; // Same dry-material input as inlandWaterMask in the pinned TSL oracle.
  const float3 p(0);const float dist=1;
 `+body+`
 int main(){

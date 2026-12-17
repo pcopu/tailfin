@@ -87,6 +87,38 @@ the choice pending and does not resolve or validate the selected destination.
 It reports only the admitted level, grid dimensions and decoded formats,
 without paths, coordinates or source fingerprints. It does not read catalog
 or preference contents, download data, verify aircraft, or test the GPU.
+
+A strict library may already contain positive observed land classes for its
+opening pair. When present as `world/dry-land.json` and `world/dry-land.rg8`,
+the renderer can use the original dry-land material, microrelief and local
+DEM horizon only on positively classified interior land above the existing
+38 m material floor. A positive dry vote requires all four neighboring
+samples to be explicitly observed land. Wet, mixed, unknown, texture-edge
+or unaligned samples keep their current appearance. This does not change
+geometry, water, weather, launch, or strict fallback behavior. It does
+not infer land from the absence of water, acquire imagery or classify it.
+
+The optional descriptor has exactly these keys: `version` (1),
+`width` and `height` (1024), `scope` (`positive-known-local-scl-456`),
+`columns`, `spacing`, `origin` ([east, south] metres),
+`chart` (unwrapped Web Mercator zoom-zero northwest and southeast X/Y,
+using the opening grid's exact anchor), `demZoom`, `imageryZoom`,
+`heightSHA256` (row-major little-endian Float32), `rgbaSHA256` (unchanged
+row-major opening sRGBA8), and `maskSHA256`. The separate 2,097,152-byte
+row-major RG8 mask uses area-centred north-to-south rows over those bounds:
+R is observed water fraction and G is class validity (255 for observed
+4/5/6, 0 for unknown; unknown must be RG=0/0). The producer may write
+RG=0/255 only when **every** contributing observation is class 4 or 5.
+An observed positive water contribution must remain at least one code
+after quantization. Unknown is not a dry zero. The older rounded
+shoreline fixture is not a compatible source without a verified
+conversion from its underlying observations. The runtime cannot
+reconstruct those observations from RG bytes alone.
+The descriptor binds existing caller-supplied observations; it does not
+authenticate their provider or grant rights to them. Keep observations
+local, and do not add them to the repository or expose their hashes
+through preflight output. An absent, unsupported or mismatched supplement,
+or a different or transitioning pair, never selects the material.
 Use a canonical path with no symlinks. This shorthand cannot be mixed with
 other launch options; use the individual switches for experimental paths.
 No assets are bundled or fetched and no provider configuration is read.

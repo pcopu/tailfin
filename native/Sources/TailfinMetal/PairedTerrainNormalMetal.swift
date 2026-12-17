@@ -40,4 +40,11 @@ enum PairedTerrainNormalMetal {
     #define PAIRED_TERRAIN_NORMAL_ARGS ,device const float* pairedNormalElevations [[buffer(19)]]
     """
     static let disabled="#define PAIRED_TERRAIN_NORMAL_ARGS\n"
+
+    // A dry-only material reuses the arithmetic without changing the
+    // pre-existing fragment bindings or diffuse normal selection macros.
+    static var samplingOnly:String {
+        source.split(separator:"\n",omittingEmptySubsequences:false)
+            .prefix {!$0.hasPrefix("#define ")}.joined(separator:"\n")
+    }
 }
