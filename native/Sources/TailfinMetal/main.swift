@@ -722,6 +722,40 @@ if CommandLine.arguments.dropFirst()==["--check-city-building-height"] {
     } catch {exit(2)}
 }
 
+if CommandLine.arguments.dropFirst()==["--check-live-city-shadow-cadence"] {
+    struct Row:Decodable {
+        let geometry:UInt64?;let first,count:Int;let t:Double;let sun:[Double];let complete,reset:Int?;let success:Bool?
+    }
+    struct Result:Encodable {let action:String;let source:Int?;let accepted:Bool}
+    do {
+        var bytes=Data()
+        while let chunk=try FileHandle.standardInput.read(upToCount:8192),!chunk.isEmpty {
+            guard bytes.count+chunk.count<=262144 else {exit(2)}
+            bytes.append(chunk)
+        }
+        let rows=try JSONDecoder().decode([Row].self,from:bytes)
+        guard !rows.isEmpty,rows.count<=2048 else {exit(2)}
+        var history=LiveCityAtlasCadence(),tickets=[Int:LiveCityAtlasCadence.Ticket]()
+        let output=try rows.enumerated().map { i,row->Result in
+            var accepted=false
+            if let from=row.complete {
+                guard let ticket=tickets[from],let success=row.success else {throw VectorSurfaceTile.Issue.invalid}
+                accepted=history.finish(ticket,success:success)
+            } else if row.success != nil {throw VectorSurfaceTile.Issue.invalid}
+            guard row.sun.count==3,row.first>=0,row.count>=0,row.first<=240_000,row.count<=240_000-row.first
+            else {throw VectorSurfaceTile.Issue.invalid}
+            let key=row.geometry.map {LiveCityAtlasCadence.Geometry(buffer:$0,reset:row.reset ?? 0,draw:row.first..<(row.first+row.count))}
+            guard let action=history.action(geometry:key,elapsed:row.t,sun:SIMD3(row.sun[0],row.sun[1],row.sun[2]))
+            else {throw VectorSurfaceTile.Issue.invalid}
+            switch action {
+            case .dormant:return Result(action:"dormant",source:nil,accepted:accepted)
+            case .reuse(let ticket):return Result(action:"reuse",source:tickets.first{$0.value==ticket}?.key,accepted:accepted)
+            case .draw(let ticket):tickets[i]=ticket;return Result(action:"draw",source:i,accepted:accepted)
+            }
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(output));exit(0)
+    } catch {exit(2)}
+}
 if CommandLine.arguments.dropFirst()==["--check-city-shadow-cadence"] {
     struct Row:Decodable {let cut:Int;let time:Double;let sun:[Double];let visible,caster,completed:Bool}
     struct Result:Encodable {let action:String;let active:Bool;var atlas:Int?=nil}
@@ -3582,6 +3616,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let sourcePackedCityShadowCadence:Bool
     private typealias CompletedCityShadow=(stamp:CityShadowCadence.Stamp,params:CityShadowMetal.Params)
     private var completedCityShadow:CompletedCityShadow?
+    private var liveCityAtlasHistory=LiveCityAtlasCadence()
+    private var liveCityAtlasBuffer:MTLBuffer?
+    private var liveCityAtlasRevision:UInt64=0
+    private typealias LiveAtlasWrite=(token:LiveCityAtlasCadence.Ticket,params:CityShadowMetal.Params)
+    private var completedLiveCityAtlas:LiveAtlasWrite?
 
     private var rainWeather:Weather?,rainLocalCloud=0.0
     private var hdrPolicy=LiveHDRPolicy()
@@ -6096,6 +6135,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var coveredRainEncoded=false,coveredVaporEncoded=false,packedSpectralBound=false
         var packedCityAerialVertices=0,packedCityCurvedVertices=0,packedCityLitVertices=0,packedCityRoofVertices=0,packedCityStreetVertices=0
         var stagedCityShadow:CompletedCityShadow?
+        var stagedLiveCityAtlas:LiveAtlasWrite?
         let packedThermalTarget=sourcePackedThermal?[stagedShowcaseCut]
         func cameraAerialSky()->SkyRadiance.Input {
             AircraftEnvironment.Radiance(weather:weather,enabled:layers.clouds,effects:layers.weatherEffects,
@@ -6115,7 +6155,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             liveCityUpload=nil;liveCityDraw=nil
         }
         func prepareCityAtlas(_ buffer:MTLCommandBuffer)throws->CityShadowMetal.Params {
-            stagedCityShadow=nil
+            stagedCityShadow=nil;stagedLiveCityAtlas=nil
             var shadow=CityShadowMetal.Params()
             let caster:MTLBuffer?,casterFirst:Int,casterCount:Int
             if let capture=directedAncillary {
@@ -6127,7 +6167,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let cityFocus=sourcePackedCityFocus?[stagedShowcaseCut]
             if sourcePackedCityFocus != nil,
                (directedAncillary==nil || (casterCount>0) != (cityFocus != nil)) {throw CloudRenderGraph.Issue.layout}
-            let cityLight=sourcePackedCityShadowCadence ? light:SIMD3(Double(sun.x),Double(sun.y),Double(sun.z))
+            let liveRefresh=directedAncillary==nil && surfaceInput?.originalCityShadowCadence==true
+            if !liveRefresh && liveCityAtlasBuffer != nil {
+                liveCityAtlasHistory.reset();liveCityAtlasBuffer=nil;completedLiveCityAtlas=nil
+            }
+            let cityLight=sourcePackedCityShadowCadence || liveRefresh ? light:SIMD3(Double(sun.x),Double(sun.y),Double(sun.z))
             let shadowFocus:SIMD3<Double>?
             if let cityFocus {shadowFocus=cityFocus}
             else if directedAncillary==nil,surfaceInput?.originalCityShadowFocus==true {
@@ -6165,6 +6209,31 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     else {throw CloudRenderGraph.Issue.layout}
                     shadow=params
                     stagedCityShadow=(stamp,params)
+                }
+            } else if liveRefresh {
+                // The actual immutable buffer and admitted draw range own the
+                // lease, not merely the terrain request's generation number.
+                let admitted=projection != nil && visible.terrain && blend==nil && casterCount>0 ? caster:nil
+                if liveCityAtlasBuffer !== admitted {
+                    liveCityAtlasRevision &+= 1
+                    liveCityAtlasBuffer=admitted;completedLiveCityAtlas=nil
+                }
+                let key=admitted.map {_ in LiveCityAtlasCadence.Geometry(buffer:liveCityAtlasRevision,reset:resetGeneration,
+                    draw:casterFirst..<(casterFirst+casterCount))}
+                switch liveCityAtlasHistory.action(geometry:key,elapsed:elapsed,sun:cityLight) {
+                case .some(.reuse(let token)):
+                    if let complete=completedLiveCityAtlas,complete.token==token {shadow=complete.params}
+                    else {liveCityAtlasHistory.reset();completedLiveCityAtlas=nil}
+                case .some(.draw(let token)):
+                    completedLiveCityAtlas=nil
+                    if let cityShadow,let admitted,let projection,projection.active {
+                        let params=CityShadowMetal.Params(projection)
+                        if cityShadow.encode(command:buffer,positions:admitted,count:casterCount,first:casterFirst,params:params) {
+                            stagedLiveCityAtlas=(token,params);shadow=params
+                        } else {liveCityAtlasHistory.finish(token,success:false)}
+                    } else {liveCityAtlasHistory.finish(token,success:false)}
+                case .none,.some(.dormant):
+                    if key==nil {completedLiveCityAtlas=nil}
                 }
             } else if let cityShadow,let caster,casterCount>0,let projection,projection.active {
                 let curveEye=sourcePackedCityCurvature != nil ? SIMD2(eye.x,eye.z):nil
@@ -7479,6 +7548,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let writer=showcaseWriter,let captureIndex {
             do {try writer.readback(drawable.texture,command:submitted,frame:captureIndex)}
             catch {writer.fail(error);return}
+        }
+        if let stagedLiveCityAtlas {
+            submitted.addCompletedHandler { [weak self] result in
+                let ok=result.status == .completed
+                Task { @MainActor in
+                    guard let self,self.liveCityAtlasHistory.finish(stagedLiveCityAtlas.token,success:ok) else {return}
+                    self.completedLiveCityAtlas=stagedLiveCityAtlas
+                }
+            }
         }
         submitted.present(drawable)
         submitted.commit()

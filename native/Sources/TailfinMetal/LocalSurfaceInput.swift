@@ -18,6 +18,7 @@ struct LocalSurfaceInput:Sendable {
         let vectorCityExclusions:String?
         let vectorCityAltitude:String?
         let vectorCityShadowFocus:String?
+        let vectorCityShadowCadence:String?
         let waterCoverageZoom:Int?
     }
     let anchor:GeoAnchor
@@ -32,6 +33,7 @@ struct LocalSurfaceInput:Sendable {
     var wideFarCoverage=false
     var originalCityAltitude=false
     var originalCityShadowFocus=false
+    var originalCityShadowCadence=false
     var sceneryCredits:String?=nil
 
     static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false,allowWideFar:Bool=false)throws -> Self {
@@ -57,7 +59,8 @@ struct LocalSurfaceInput:Sendable {
               m.vectorCityBudget==nil || (m.vectorCityBudget=="original-browser" && m.vectorCityPriority=="original-browser"),
               m.vectorCityExclusions==nil || (m.vectorCityExclusions=="original-browser" && m.vectorCityPriority=="original-browser"),
               m.vectorCityAltitude==nil || (m.vectorCityAltitude=="original-browser" && m.vectorCityPriority=="original-browser"),
-              m.vectorCityShadowFocus==nil || (m.vectorCityShadowFocus=="original-browser" && m.vectorCityPriority=="original-browser")
+              m.vectorCityShadowFocus==nil || (m.vectorCityShadowFocus=="original-browser" && m.vectorCityPriority=="original-browser"),
+              m.vectorCityShadowCadence==nil || (m.vectorCityShadowCadence=="original-browser" && m.vectorCityShadowFocus=="original-browser")
         else {throw SurfaceStream.Issue.invalid}
         let overlay:SurfaceStream.Overlay?
         if let zoom=m.vectorSurfaceZoom {
@@ -96,7 +99,8 @@ struct LocalSurfaceInput:Sendable {
         })
         return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache,
                     hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom,acceptsFramingWindow:true,wideFarCoverage:wide,
-                    originalCityAltitude:m.vectorCityAltitude=="original-browser",originalCityShadowFocus:m.vectorCityShadowFocus=="original-browser",sceneryCredits:LocalSceneryCredits.read(from:root))
+                    originalCityAltitude:m.vectorCityAltitude=="original-browser",originalCityShadowFocus:m.vectorCityShadowFocus=="original-browser",
+                    originalCityShadowCadence:m.vectorCityShadowCadence=="original-browser",sceneryCredits:LocalSceneryCredits.read(from:root))
     }
 
     static func existingCache(_ folder:URL,parent:URL)throws ->LocalTileDiskCache {
@@ -125,7 +129,7 @@ struct LocalSurfaceInput:Sendable {
         let independent=try await stream.stagingFork()
         return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache,
                     hasLocalVectors:hasLocalVectors,waterCoverageZoom:waterCoverageZoom,acceptsFramingWindow:acceptsFramingWindow,wideFarCoverage:wideFarCoverage,
-                    originalCityAltitude:originalCityAltitude,originalCityShadowFocus:originalCityShadowFocus,sceneryCredits:sceneryCredits)
+                    originalCityAltitude:originalCityAltitude,originalCityShadowFocus:originalCityShadowFocus,originalCityShadowCadence:originalCityShadowCadence,sceneryCredits:sceneryCredits)
     }
 
     func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {

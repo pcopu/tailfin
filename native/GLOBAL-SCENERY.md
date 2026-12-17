@@ -105,6 +105,19 @@ materials or change the live default. The linked geometry proof checks
 coverage failures and the source sun threshold. Apple shadow pixels and
 camera-driven stock tile fetching remain unverified.
 
+## Original live city-shadow cadence
+
+Optional `"vectorCityShadowCadence":"original-browser"` requires the
+original local city-shadow focus. It retains the actual completed atlas
+and its mapping across draws until the original 0.42-second or solar
+change threshold. A replacement vertex buffer, different altitude draw
+range, geographic reset, hidden terrain or unknown focus invalidates that lease. The last
+success is never attributed to a superseded or failed command. The
+portable `node native/scripts/check-live-city-shadow-cadence.mjs` replay
+produces 14 caster requests and 346 reuses in 360 stable simulated
+frames at 60 Hz. This is a scheduler count, not measured GPU frame time,
+and the default, covered and static harbor paths are unchanged.
+
 ## Fly the procedural poles
 
 The browser creates its own ice and sea-ice colors beyond 85.05° rather than
