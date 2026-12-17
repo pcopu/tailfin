@@ -1,7 +1,7 @@
 /* Existing linked local-vector route against the exact source tile exclusion. */
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -17,6 +17,14 @@ const projection=(lat,lon)=>{
 };
 const module=get('landmarks/landmark-sites');
 const {SITES,footprintExclusions}=new Function('createGlobalGeoTransform',body(module)+';return {SITES,footprintExclusions};')(projection);
+const worker=get('streaming/surface.worker');
+const matchesUrban=worker.match(/urban: (\(transportation\?\.length \?\? 0\) > 68)/)?.[1];
+assert(matchesUrban);
+const sourceDeveloped=new Function('transportation','return '+matchesUrban);
+const stockSurface=get('streaming/surface-tiles');
+const stockProjection=new Function('createGlobalGeoTransform','isPolarLatitude',
+  body(stockSurface.slice(stockSurface.indexOf('export function surfaceProjection'),stockSurface.indexOf('export function surfaceTiles')))+
+  ';return surfaceProjection;')(projection,lat=>Math.abs(lat)>85.05);
 const city=get('city/city');
 const update=city.slice(city.indexOf('function update(x:'),city.indexOf('function dispose('));
 assert.match(update,/updateMonuments\(x, z\);[\s\S]{1,145}altitude > 9_500/);
@@ -50,6 +58,12 @@ function tile(points){
  });
  return field(3,b(field(1,'building'),num(5,extent),num(15,2),field(3,'render_height'),
                   ...points.map((_,i)=>field(4,num(5,32+i))),...shapes));
+}
+function roads(count){
+  const features=Array.from({length:count},(_,i)=>field(2,b(num(1,i+1),num(3,2),field(2,words(0,0)),
+    field(4,words(9,64,64,10,48,16)))));
+  return field(3,b(field(1,'transportation'),num(5,extent),num(15,2),field(3,'class'),
+    field(4,field(1,'primary')),...features));
 }
 function fixture(id,expected,missingAvailable=false){
  const root=mkdtempSync(join(tmpdir(),'tailfin-live-city-exclusion-'));
@@ -141,16 +155,40 @@ function fixture(id,expected,missingAvailable=false){
     // Terrarium source value -12 m must never sink the projection plane.
     const wet=Buffer.alloc(196608);
     for(let i=0;i<wet.length;i+=3)wet.set([127,244,0],i);
-    writeFileSync(join(root,'elevation','0','0-0.rgb'),wet);
-    const water=JSON.parse(execFileSync(cli,args,{input:JSON.stringify([{
-      aircraft:[0,800,0],eye:[0,811,0],direction:[0,-1,0],sun:[0,1,0]
-    }])}));
-    assert.deepEqual(water,[{point:[0,0],origin:[0,0,0],active:true}]);
+    const depthFile=join(root,'elevation','0','0-0.rgb'),dry=readFileSync(depthFile);
+    writeFileSync(depthFile,wet);
+    try {
+      const water=JSON.parse(execFileSync(cli,args,{input:JSON.stringify([{
+        aircraft:[0,800,0],eye:[0,811,0],direction:[0,-1,0],sun:[0,1,0]
+      }])}));
+      assert.deepEqual(water,[{point:[0,0],origin:[0,0,0],active:true}]);
+    } finally {writeFileSync(depthFile,dry);}
     console.log(got.length+' source live-city focus rows, '+lens+' optical targets, '+covered+' stage-bound + '+unknown+' outside neutral, max math delta '+max+' m; below-sea sample clamps to zero.');
+  }
+  if(id==='towerBridge' && !missingAvailable){
+    const stock=stockProjection(lat,lon),factor=(2**stock.zoom)/n;
+    const lowX=Math.floor((x+.5)*factor),lowY=Math.floor((y+.5)*factor),side=2**stock.zoom;
+    const coarse=join(root,'vectors',String(stock.zoom));mkdirSync(coarse,{recursive:true});
+    const shelf=join(coarse,lowX+'-'+lowY+'.pbf'),wrong=join(coarse,((lowX+1)%side)+'-'+lowY+'.pbf');
+    const options={...opt,vectorCityDeveloped:'original-browser'},neutral={...after,shells:{}};
+    assert.equal(sourceDeveloped(Array(68)),false);assert.equal(sourceDeveloped(Array(69)),true);
+    assert.deepEqual(measure(options),neutral); // unknown
+    writeFileSync(wrong,roads(90));
+    assert.deepEqual(measure(options),neutral); // never borrow the neighbor
+    writeFileSync(shelf,roads(68));
+    assert.deepEqual(measure(options),neutral);
+    writeFileSync(shelf,roads(69));
+    assert.deepEqual(measure(options),after);
+    writeFileSync(shelf,Buffer.from([0]));
+    assert.deepEqual(measure(options),neutral); // malformed, not developed
+    unlinkSync(shelf);unlinkSync(wrong);
+    assert.deepEqual(measure(opt),after); // no new source required by default
+    console.log('Coarse stock city development: missing, neighbor-only, 68 and malformed admit no ordinary shell; exact 69 preserves the admitted shell, bridge, DEM and RGB.');
   }
   for(const bad of [{...opt,vectorCityPriority:undefined},{vectorCityExclusions:'unmatched'},{...opt,vectorSurfaceZoom:13},
     {vectorCityAltitude:'wrong'},{vectorCityAltitude:'original-browser',vectorCityPriority:undefined},
-    {vectorCityShadowFocus:'wrong'},{vectorCityShadowFocus:'original-browser',vectorCityPriority:undefined}]){
+    {vectorCityShadowFocus:'wrong'},{vectorCityShadowFocus:'original-browser',vectorCityPriority:undefined},
+    {vectorCityDeveloped:'wrong'},{vectorCityDeveloped:'original-browser',vectorCityPriority:undefined}]){
     writeFileSync(config,JSON.stringify({...common,...bad}));
     const refusal=spawnSync(cli,['--check-world-base',root,at],{encoding:'utf8'});
     assert.equal(refusal.status,1);assert.equal(refusal.stdout,'');

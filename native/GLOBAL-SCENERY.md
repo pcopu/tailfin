@@ -118,6 +118,20 @@ produces 14 caster requests and 346 reuses in 360 stable simulated
 frames at 60 Hz. This is a scheduler count, not measured GPU frame time,
 and the default, covered and static harbor paths are unchanged.
 
+## Original developed-area filter for the local city shelf
+
+With source z14 city priority, `"vectorCityDeveloped":"original-browser"`
+admits ordinary shells only under a supplied lower-resolution surface
+tile whose raw transportation layer has **more than 68** features.
+The source-selected zoom and 3×3 local pair neighborhood select those
+additional PBFs in the same `vectors/ZOOM/X-Y.pbf` shelf. A missing,
+malformed or unrelated neighbor cannot supply the bit. These are
+additional local data inputs, never network requests. Authored landmark and
+bridge geometry, fine road/water masks, DEM/RGB and the default remain
+unchanged. The linked fixture distinguishes 68 from 69 and refuses
+unknowns. Camera-driven stock city tile scheduling and Apple appearance
+remain unverified.
+
 ## Fly the procedural poles
 
 The browser creates its own ice and sea-ice colors beyond 85.05° rather than

@@ -16,6 +16,7 @@ struct LocalSurfaceInput:Sendable {
         let vectorCityPriority:String?
         let vectorCityBudget:String?
         let vectorCityExclusions:String?
+        let vectorCityDeveloped:String?
         let vectorCityAltitude:String?
         let vectorCityShadowFocus:String?
         let vectorCityShadowCadence:String?
@@ -58,6 +59,7 @@ struct LocalSurfaceInput:Sendable {
         guard m.vectorCityPriority==nil || (m.vectorCityPriority=="original-browser" && m.vectorSurfaceZoom==CityFootprintPriority.zoom && !allowCascade),
               m.vectorCityBudget==nil || (m.vectorCityBudget=="original-browser" && m.vectorCityPriority=="original-browser"),
               m.vectorCityExclusions==nil || (m.vectorCityExclusions=="original-browser" && m.vectorCityPriority=="original-browser"),
+              m.vectorCityDeveloped==nil || (m.vectorCityDeveloped=="original-browser" && m.vectorCityPriority=="original-browser"),
               m.vectorCityAltitude==nil || (m.vectorCityAltitude=="original-browser" && m.vectorCityPriority=="original-browser"),
               m.vectorCityShadowFocus==nil || (m.vectorCityShadowFocus=="original-browser" && m.vectorCityPriority=="original-browser"),
               m.vectorCityShadowCadence==nil || (m.vectorCityShadowCadence=="original-browser" && m.vectorCityShadowFocus=="original-browser")
@@ -68,7 +70,8 @@ struct LocalSurfaceInput:Sendable {
             let source=try LocalVectorSurface(root:root.appendingPathComponent("vectors",isDirectory:true),zoom:zoom,
                                              originalCityLatitude:m.vectorCityPriority=="original-browser" ? m.latitude:nil,
                                              originalCityBudget:m.vectorCityBudget=="original-browser",
-                                             originalCityExclusions:m.vectorCityExclusions=="original-browser")
+                                             originalCityExclusions:m.vectorCityExclusions=="original-browser",
+                                             originalCityDeveloped:m.vectorCityDeveloped=="original-browser")
             overlay={anchor,mesh,rgba in try source.paint(anchor:anchor,mesh:mesh,rgba:rgba)}
         } else if let zoom=m.waterCoverageZoom {
             guard !allowCascade,(0...22).contains(zoom) else {throw SurfaceStream.Issue.invalid}

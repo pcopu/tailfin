@@ -6,8 +6,8 @@ public struct LocalVectorSurface: Sendable {
     public let root:URL
     public let zoom:Int
     private let sourceCityMeters:Double?
-    private let originalCityBudget,originalCityExclusions:Bool
-    public init(root:URL,zoom:Int,originalCityLatitude:Double?=nil,originalCityBudget:Bool=false,originalCityExclusions:Bool=false)throws {
+    private let originalCityBudget,originalCityExclusions,originalCityDeveloped:Bool
+    public init(root:URL,zoom:Int,originalCityLatitude:Double?=nil,originalCityBudget:Bool=false,originalCityExclusions:Bool=false,originalCityDeveloped:Bool=false)throws {
         guard (0...18).contains(zoom),root.isFileURL,
               root.resolvingSymlinksInPath().path==root.path,
               (try? root.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true
@@ -17,10 +17,51 @@ public struct LocalVectorSurface: Sendable {
             else {throw VectorSurfaceTile.Issue.invalid}
             sourceCityMeters=metres
         } else {sourceCityMeters=nil}
-        guard !(originalCityBudget || originalCityExclusions) || sourceCityMeters != nil else {throw VectorSurfaceTile.Issue.invalid}
-        self.root=root;self.zoom=zoom;self.originalCityBudget=originalCityBudget;self.originalCityExclusions=originalCityExclusions
+        guard !(originalCityBudget || originalCityExclusions || originalCityDeveloped) || sourceCityMeters != nil else {throw VectorSurfaceTile.Issue.invalid}
+        self.root=root;self.zoom=zoom;self.originalCityBudget=originalCityBudget;self.originalCityExclusions=originalCityExclusions;self.originalCityDeveloped=originalCityDeveloped
     }
 
+    // Read the same immutable georeferenced shelf for fine shapes and the
+    // explicitly supplied lower-resolution original developed classification.
+    private func tileData(zoom:Int,x:Int,y:Int)->Data? {
+        let folder=root.appendingPathComponent(String(zoom),isDirectory:true)
+        let path=folder.appendingPathComponent("\(x)-\(y).pbf")
+        guard folder.resolvingSymlinksInPath().path==folder.path,
+              path.resolvingSymlinksInPath().path==path.path,
+              FileManager.default.fileExists(atPath:path.path),
+              let info=try? path.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+              info.isRegularFile==true,info.isSymbolicLink != true,
+              let count=info.fileSize,(1..<VectorSurfaceTile.limit).contains(count) else {return nil}
+        do {
+            let handle=try FileHandle(forReadingFrom:path);defer {try? handle.close()}
+            let data=try handle.read(upToCount:count+1) ?? Data()
+            return data.count==count ? data:nil
+        } catch {return nil}
+    }
+    private struct Development {
+        let zoom:Int,keys:Set<String>,origin,center:SIMD2<Double>,scale:Double
+        func admits(_ world:SIMD2<Double>)->Bool {
+            let cell=origin+world*scale
+            let a=floor(cell.x),b=floor(cell.y)
+            guard abs(a-center.x)<=1,abs(b-center.y)<=1 else {return false}
+            let side=1<<zoom,x=(Int(a)%side+side)%side
+            return keys.contains("\(zoom)/\(x)/\(Int(b))")
+        }
+    }
+    private func admittedDevelopment(anchor:GeoAnchor,focus:SIMD2<Double>)throws->Development? {
+        let plan=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:focus,
+            altitude:0,sunY:1,land:false,transportation:[:])
+        guard let first=plan.surface.first?.key,let zoom=Int(first.split(separator:"/")[0]) else {return nil}
+        var ready=Set<String>()
+        for tile in plan.surface {
+            try Task.checkCancellation()
+            let key=tile.key.split(separator:"/").compactMap{Int($0)}
+            guard key.count==3,key[0]==zoom,let data=tileData(zoom:zoom,x:key[1],y:key[2]),
+                  let decoded=try? VectorSurfaceTile.decodeSurface(data),decoded.transportation>68 else {continue}
+            ready.insert(tile.key)
+        }
+        return Development(zoom:zoom,keys:ready,origin:plan.surfaceOrigin,center:plan.surfaceCenter,scale:plan.tileScale)
+    }
     public func paint(anchor:GeoAnchor,mesh:GroundMesh,rgba:[UInt8])throws->([UInt8],[VectorBuildingMesh.Vertex]) {
         let end=mesh.origin+SIMD2(repeating:Double(mesh.count-1)*mesh.spacing)
         guard rgba.count==mesh.count*mesh.count*4 else {throw VectorSurfaceTile.Issue.invalid}
@@ -49,25 +90,13 @@ public struct LocalVectorSurface: Sendable {
         } else {stockSites=[]}
         // The source keeps authored landmarks independent from the streamed city budget.
         guard bridge.count+landmarkVertices.count<=180_000 else {return (rgba,[])}
+        let development=originalCityDeveloped ? try admittedDevelopment(anchor:anchor,focus:(mesh.origin+end)/2):nil
         let buildingBudget=60_000
         var buildings=[VectorBuildingMesh.Vertex](),roofChecks=0
         var masks=[TerrainStream.Address:([UInt8],[UInt8])]()
         for address in needed {
             try Task.checkCancellation()
-            let folder=root.appendingPathComponent(String(zoom),isDirectory:true)
-            let path=folder.appendingPathComponent("\(address.x)-\(address.y).pbf")
-            guard folder.resolvingSymlinksInPath().path==folder.path,
-                  path.resolvingSymlinksInPath().path==path.path,
-                  FileManager.default.fileExists(atPath:path.path) else {return (rgba,[])}
-            guard let info=try? path.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),info.isRegularFile==true,info.isSymbolicLink != true,
-                  let count=info.fileSize,(1..<VectorSurfaceTile.limit).contains(count)
-            else {return (rgba,[])}
-            let data:Data
-            do {
-                let handle=try FileHandle(forReadingFrom:path);defer {try? handle.close()}
-                data=try handle.read(upToCount:count+1) ?? Data()
-            } catch {return (rgba,[])}
-            guard data.count==count else {return (rgba,[])}
+            guard let data=tileData(zoom:zoom,x:address.x,y:address.y) else {return (rgba,[])}
             let latitude=atan(sinh(Double.pi*(1-2*(Double(address.y)+0.5)/Double(1<<zoom))))
             let meters=40_075_016.68557849*cos(latitude)/Double(1<<zoom)
             guard let shapes=try? VectorSurfaceTile.decode(data),
@@ -80,6 +109,9 @@ public struct LocalVectorSurface: Sendable {
             guard let center=anchor.tileFraction(world:(mesh.origin+end)/2,zoom:zoom),
                   let bounds=anchor.worldBounds(tileX:address.x+Int(((center.x-Double(address.x))/Double(n)).rounded())*n,
                                                 tileY:address.y,zoom:zoom) else {return (rgba,[])}
+            // Missing, malformed or unresolved lower tiles never borrow
+            // an adjacent developed bit. The fine surface mask above stays.
+            if originalCityDeveloped && development?.admits((bounds.min+bounds.max)/2) != true {continue}
             var roofPlants=[VectorBuildingMesh.Vertex](),roofCount=0
             var logicalBudget=CityFootprintPriority.TileBudget()
             let buildingsInView=sourceCityMeters.map {CityFootprintPriority.order(shapes,meters:$0)} ?? shapes
