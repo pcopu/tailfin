@@ -122,6 +122,11 @@ public struct CloudField: Sendable {
 /// The browser feeds its smoothed camera probe to visible weather. The
 /// aircraft's separate probe still drives dynamics, audio and instruments.
 public enum CloudCameraResponse {
+    public static func admitsLive(camera:Bool,turrets:Bool,wisps:Bool,hdr:Bool,
+                                  originalClouds:Bool,geographic:Bool)->Bool {
+        (!wisps || camera) && (!(camera || turrets) || (hdr && originalClouds && geographic))
+    }
+
     public static func sample(camera:Double?,body:Double,original:Bool)->Double? {
         guard original else {return body}
         guard let camera,(0...1).contains(camera) else {return nil}

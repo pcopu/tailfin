@@ -16,7 +16,9 @@ const globals=read('src/world/world-constants.ts'),regions=read('src/config/regi
       driver=read('src/simulation/flight-dynamics.ts'),geom=read('src/world/geo-math.ts'),
       boot=read('src/app/create-flight.ts'),actor=read('src/app/flight-actors.ts'),
       fixedWing=read('src/simulation/fixed-wing.ts'),cascadeState=read('src/world/streaming/cascade-state.ts'),
-      buffers=read('src/world/streaming/atlas-buffers.ts'),lateral=read('src/simulation/lateral-control.ts');
+      buffers=read('src/world/streaming/atlas-buffers.ts'),lateral=read('src/simulation/lateral-control.ts'),
+      atmosphere=read('src/atmosphere/atmosphere-system.ts'),rig=read('src/atmosphere/atmosphere-rig.ts'),
+      uniforms=read('src/atmosphere/atmosphere-uniforms.ts'),presets=read('src/config/weather.presets.ts');
 const initial=new Function("DEFAULT_AIRCRAFT",strip(cut(options,"export const DEFAULT_FLIGHT_SETTINGS","\nexport {"))
  .replace('export const','const')+';return DEFAULT_FLIGHT_SETTINGS;')(
   catalog.match(/DEFAULT_AIRCRAFT: AircraftId = '([^']+)'/)[1]);
@@ -46,6 +48,30 @@ const sourceHeight=new Function('const OPEN_OCEAN_BED_Y=-4500; const mixCPU=(a,b
  cut(buffers,'export function sampleDemGridBilinear','/** Fast bounded-stride')+
  cut(cascadeState,'export function sampleElevationFromCascades','export function sampleMaxElevationFromCascades'))
  .replaceAll('export function','function')+';return sampleElevationFromCascades;')();
+const presetTable=new Function(strip(cut(presets,'export const SKY_CLEAR_STYLE','export function isSkyClearWeather'))
+ .replaceAll('export const','const')+";return {...WEATHER_STYLES,'sky-clear':SKY_CLEAR_STYLE};")();
+const sourceBlend=new Function(strip(cut(rig,'export function blendWeatherStyleInPlace','\n}').replace('export ','')+'\n}')+
+ ';return blendWeatherStyleInPlace;')();
+const dtSource=atmosphere.match(/const dt = Math.min\(Math.max\(input.dt, 0\), 0.1\);/)[0];
+const growSource=cut(atmosphere,'    const highCovTurretLift =','    blendWeatherStyleInPlace(');
+const eyeSource=cut(atmosphere,'    if (cloudsActive) {\n      const rawLocalInCloud',
+ '    uniforms.uLocalInCloud.value = localInCloudSmooth;');
+const sceneCloudResponse=new Function('rows','styles','blend',`
+ const THREE={MathUtils:{smoothstep(x,a,b){const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);}}};
+ let lastWeather="";let localInCloudSmooth=0,currentStyle;
+ return rows.map(c=>{
+  const weatherKey=c.weather,cloudsActive=c.active,input={dt:c.seconds,cloudCoverage:c.coverage,elapsed:0};
+  const targetStyle=styles[weatherKey],isImcStorm=weatherKey==="imc-storm";
+  if(lastWeather!==weatherKey){lastWeather=weatherKey;currentStyle={...targetStyle};localInCloudSmooth=isImcStorm?0.96:0;}
+  ${dtSource}
+  ${growSource}
+  blend(currentStyle,targetStyle,targetStyle.cloudTop+highCovTurretLift,dt);
+  const _camPos={x:0,y:0,z:0},sampleCloudDensityCPU=()=>c.measured;
+  ${eyeSource}
+  return [currentStyle.cloudTop,localInCloudSmooth];
+ });
+`);
+const imcShortcut=Number(uniforms.match(/if \(imcCore > 0\.85\) return ([\d.]+);/)[1]);
 const landmark=(driver.match(/\{ x: (-?\d+), z: (-?\d+), elevation: (\d+), fov: (\d+) \}/)??[]).slice(1).map(Number);
 assert.equal(landmark.length,4);
 const geoConstants='const DEG2RAD=Math.PI/180,EARTH_CIRCUMFERENCE_M=40075016.68557849,METERS_PER_LAT_DEG=EARTH_CIRCUMFERENCE_M/360,MAX_WEB_MERCATOR_LAT=85.05112878,POLAR_FALLBACK_LAT=85.05;';
@@ -132,6 +158,18 @@ try {
  assert.deepEqual(display.defaultStages,['scene','bake','depth','raw','resolve','composite','display']);
  assert.deepEqual(display.bloomStages,[...display.defaultStages.slice(0,-1),'bloom','display']);
  assert.deepEqual(display.mips,Array.from({length:5},(_,i)=>[2000,1300].map(x=>Math.floor(x/2**(i+1)))));
+ assert.deepEqual(passed.cloudOptions,Array.from({length:128},(_,i)=>
+   (!(i&4)||!!(i&1))&&(!(i&3)||(i&120)===120)));
+ assert(passed.refusesMissingEye);
+ const cloudRows=passed.cameraCloudRows, sourceCloud=sceneCloudResponse(cloudRows,presetTable,sourceBlend);
+ assert.equal(cloudRows.length,9);
+ assert.equal(cloudRows[4].measured,imcShortcut);assert.equal(cloudRows[4].bodyAlpha,0);
+ assert.equal(cloudRows[5].filtered,0);assert(cloudRows[6].filtered>0&&cloudRows[6].filtered<imcShortcut);
+ cloudRows.forEach((row,i)=>{
+   assert(Math.abs(row.cloudTop-sourceCloud[i][0])<1e-10);
+   assert(Math.abs(row.filtered-sourceCloud[i][1])<1e-11);
+   assert.equal(row.bound,row.filtered);assert.equal(row.control,row.bodyAlpha);
+ });
  assert(Math.abs(frame.ground-grounded(frame.position[0],frame.position[2]))<1e-7);
  rmSync(join(root,'detail','imagery','0','0-0.rgb'));fail();
  ring('detail',2,{size:13900});fail();
@@ -141,5 +179,7 @@ try {
    sourceWaypoint:passed.waypoint,sourceResetWind:passed.resetWind,
    openingSeconds:frame.seconds,openingElapsed:frame.elapsed,openingDensity:frame.density,
    openingWind:frame.wind,physicalHeights:frame.physicalHeights,blockedAhead:frame.blockedAhead,
-   colorChoices:display.options.length,colorSourceRefusals:display.rejectedSources.length,bloomMips:display.mips,refusals:refused}));
+   colorChoices:display.options.length,colorSourceRefusals:display.rejectedSources.length,bloomMips:display.mips,
+   cameraChoices:passed.cloudOptions.length,cloudCues:cloudRows.length,imcSensor:cloudRows[4].bound,
+   imcVisualAlpha:cloudRows[4].bodyAlpha,refusals:refused}));
 }finally{rmSync(root,{recursive:true,force:true});}

@@ -169,18 +169,56 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
         let rolling=try LocalTerrainCascade.rolling(URL(fileURLWithPath:args[2],isDirectory:true),initial:stage,cohesive:true)
         let bare=try TerrainCascade(far:rings.far,mid:rings.mid,detail:nil)
         let displayPaths=(0..<128).map { bits in
-            let alpine=SourceAlpineEntry.admitsDisplayPhase(entry:entry,rings:rings,surface:rings.far.surface,
+            let alpine=SourceAlpineEntry.admitsLivePhase(entry:entry,rings:rings,surface:rings.far.surface,
                          sealed:bits&32 != 0 && rolling.sealedCohesive,clipmap:bits&64 != 0)
             return FlightDisplayTransform.admitsLive(output:bits&1 != 0,bloom:bits&2 != 0,hdr:bits&4 != 0,
                 originalClouds:bits&8 != 0,localPair:false,geographicWeather:bits&16 != 0,alpinePhase:alpine)
         }
         let rejectedDisplaySources=[
-            SourceAlpineEntry.admitsDisplayPhase(entry:nil,rings:rings,surface:rings.far.surface,sealed:true,clipmap:true),
-            SourceAlpineEntry.admitsDisplayPhase(entry:entry,rings:bare,surface:rings.far.surface,sealed:true,clipmap:true),
-            SourceAlpineEntry.admitsDisplayPhase(entry:entry,rings:rings,surface:rings.mid?.surface,sealed:true,clipmap:true),
-            SourceAlpineEntry.admitsDisplayPhase(entry:entry,rings:rings,surface:nil,sealed:true,clipmap:true)
+            SourceAlpineEntry.admitsLivePhase(entry:nil,rings:rings,surface:rings.far.surface,sealed:true,clipmap:true),
+            SourceAlpineEntry.admitsLivePhase(entry:entry,rings:bare,surface:rings.far.surface,sealed:true,clipmap:true),
+            SourceAlpineEntry.admitsLivePhase(entry:entry,rings:rings,surface:rings.mid?.surface,sealed:true,clipmap:true),
+            SourceAlpineEntry.admitsLivePhase(entry:entry,rings:rings,surface:nil,sealed:true,clipmap:true)
         ]
         let bloom=FlightBloomPlan(width:2000,height:1300)
+        let cloudOptions=(0..<128).map { mask in
+            let alpine=SourceAlpineEntry.admitsLivePhase(entry:entry,rings:rings,surface:rings.far.surface,
+                sealed:mask&32 != 0 && rolling.sealedCohesive,clipmap:mask&64 != 0)
+            return CloudCameraResponse.admitsLive(camera:mask&1 != 0,turrets:mask&2 != 0,wisps:mask&4 != 0,
+                hdr:mask&8 != 0,originalClouds:mask&16 != 0,geographic:alpine)
+        }
+        struct CameraCloudRow:Encodable {
+            let weather:String
+            let seconds,coverage,cloudTop,measured,filtered,bodyAlpha,control:Double
+            let bound:Double?,active:Bool
+        }
+        var liveTurrets=LiveCloudTurrets(),cameraFilter=AircraftEnvironment.LocalCloud()
+        let cues:[(Weather,Double,Double,Bool,Double)]=[
+            (.goldenCumulus,0.51,tick,true,view.eye.y),
+            (.goldenCumulus,0.95,0.45,true,view.eye.y),
+            (.goldenCumulus,0.95,0.037,true,view.eye.y),
+            (.goldenCumulus,0.78,0,true,view.eye.y),
+            // A synthetic eye above the finite GPU march deliberately separates
+            // the source IMC CPU shortcut from the transparent visual field.
+            (.imcStorm,0.51,0.45,true,22_000),
+            (.imcStorm,0.51,0.03,false,22_000),
+            (.imcStorm,0.51,0.03,true,22_000),
+            (.skyClear,0.51,tick,true,view.eye.y),
+            (.goldenCumulus,0.89,tick,true,view.eye.y)]
+        let cameraCloudRows=cues.map { weather,raw,seconds,visible,altitude -> CameraCloudRow in
+            let column=liveTurrets.advance(weather:weather,rawCoverage:raw,seconds:seconds)
+            let env=FlightAtmosphere(weather:weather,cloudsVisible:visible,weatherEffects:true,cockpit:false,
+                rawCoverage:raw,altitude:altitude,sunElevation:SourceAlpineEntry.sun.x,styleOverride:column)
+            let eye=SIMD3(view.eye.x+firstWind.x,altitude,view.eye.z+firstWind.y)
+            let measured=field.flightDensity(at:eye,enabled:env.enabled,style:column,coverage:env.coverage,
+                                              hero:initial.hero,heroStrength:env.heroClearance,moisture:moisture)
+            let amount=cameraFilter.step(weather:weather,enabled:env.enabled,seconds:seconds,measured:measured)
+            let alpha=env.enabled ? field.sample(eye,style:column,coverage:env.coverage,hero:initial.hero).w:0
+            let bound=CloudCameraResponse.sample(camera:amount,body:alpha,original:true)
+            let control=CloudCameraResponse.sample(camera:amount,body:alpha,original:false) ?? -1
+            return CameraCloudRow(weather:weather.rawValue,seconds:seconds,coverage:raw,cloudTop:column.cloudTop,
+                measured:measured,filtered:amount,bodyAlpha:alpha,control:control,bound:bound,active:env.enabled)
+        }
         struct AlpineDisplay:Encodable {
             let options,rejectedSources:[Bool]
             let bloomStages,defaultStages:[String]
@@ -208,6 +246,9 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
             let rendered=false;let provider=false
             let firstFrame:FirstFrame
             let display:AlpineDisplay
+            let cloudOptions:[Bool]
+            let cameraCloudRows:[CameraCloudRow]
+            let refusesMissingEye:Bool
             let destination,airframe,weather,waypoint:String
             let position,geographic,sun,hero,initialWind,resetWind,eye,target,landmark:[Double]
             let resetSamples:[[Double]]
@@ -215,7 +256,9 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
             let yaw,selected,coverage,fov:Double;let autopilot:Bool
             let routeNames:[String]
         }
-        let report=Report(firstFrame:first,display:display,destination:SourceAlpineEntry.destination,airframe:"sr22t",weather:"golden-cumulus",
+        let report=Report(firstFrame:first,display:display,cloudOptions:cloudOptions,cameraCloudRows:cameraCloudRows,
+                          refusesMissingEye:CloudCameraResponse.sample(camera:nil,body:0.42,original:true)==nil,
+                          destination:SourceAlpineEntry.destination,airframe:"sr22t",weather:"golden-cumulus",
                           waypoint:plane.route?.current.name ?? "",position:point3(plane.position),geographic:point(geo),
                           sun:point(SourceAlpineEntry.sun),hero:point(initial.hero),
                           initialWind:point(originWind),resetWind:point(resetWind),eye:point3(view.eye),target:point3(view.target),
@@ -4818,13 +4861,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.sourceAlpineEntry=sourceAlpineEntry
         self.standalonePolarPhase=standalonePolarCloudChart != nil
         self.liveGeographicWeather=liveGeographicWeather || sourceAlpineEntry != nil || mapzenCloudBoundary != nil || standalonePolarCloudChart != nil
-        let alpineColor=liveSourceDisplay && SourceAlpineEntry.admitsDisplayPhase(entry:sourceAlpineEntry,
-            rings:terrainCascade,surface:worldInitial,sealed:rollingCascade?.sealedCohesive==true,clipmap:clipmap)
+        let alpineAtmosphere=(liveSourceDisplay || liveCloudCamera || liveCloudTurrets) &&
+            SourceAlpineEntry.admitsLivePhase(entry:sourceAlpineEntry,rings:terrainCascade,
+                surface:worldInitial,sealed:rollingCascade?.sealedCohesive==true,clipmap:clipmap)
         guard !liveSourceDisplay || (scenery==nil && outputTransform == .originalBrowser &&
               FlightDisplayTransform.admitsLive(output:true,bloom:sourceBloom,hdr:experimentalHDR,
                   originalClouds:useOriginalClouds,localPair:worldInitial != nil && worldInput?.acceptsFramingWindow==true,
-                  geographicWeather:liveGeographicWeather || alpineColor || mapzenCloudBoundary != nil || standalonePolarCloudChart != nil,
-                  mapzenPhase:mapzenCloudBoundary != nil,polarPhase:standalonePolarCloudChart != nil,alpinePhase:alpineColor))
+                  geographicWeather:liveGeographicWeather || alpineAtmosphere || mapzenCloudBoundary != nil || standalonePolarCloudChart != nil,
+                  mapzenPhase:mapzenCloudBoundary != nil,polarPhase:standalonePolarCloudChart != nil,alpinePhase:alpineAtmosphere))
         else {throw CloudRenderGraph.Issue.layout}
         self.liveSourceDisplay=liveSourceDisplay
         self.liveCloudCamera=liveCloudCamera
@@ -4834,8 +4878,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 startingAncillary != nil) else {throw CloudRenderGraph.Issue.layout}
         self.sourceCloudVolumeKey=sourceCloudVolumeKey
         self.liveCockpitWisps=liveCockpitWisps
-        guard !liveCockpitWisps || liveCloudCamera else {throw CloudRenderGraph.Issue.layout}
-        guard !(liveCloudTurrets || liveCloudCamera) || (scenery==nil && liveGeographicWeather && experimentalHDR && useOriginalClouds)
+        guard CloudCameraResponse.admitsLive(camera:liveCloudCamera,turrets:liveCloudTurrets,wisps:liveCockpitWisps,
+            hdr:experimentalHDR,originalClouds:useOriginalClouds,geographic:scenery==nil && (liveGeographicWeather || alpineAtmosphere))
         else {throw CloudRenderGraph.Issue.layout}
         liveTurrets=liveCloudTurrets ? LiveCloudTurrets():nil
         guard !liveSourceSky || (scenery==nil && FlightDaylightSkyMetal.admitsLive(hdr:experimentalHDR,originalClouds:useOriginalClouds))
@@ -9619,19 +9663,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                                         worldDirectory==nil || worldInitial==nil || worldInput?.acceptsFramingWindow != true) {
                 throw NSError(domain:"Original Flyby cloud phase requires HDR, the original cloud field and a local paired world.",code:3)
             }
-            if liveCockpitWisps && !liveCloudCamera {
-                throw NSError(domain:"Original cockpit wisps require original cloud camera response.",code:3)
+            let alpineAtmosphere=(liveSourceDisplay || liveCloudCamera || liveCloudTurrets) &&
+                SourceAlpineEntry.admitsLivePhase(entry:sourceAlpine,rings:cascades,
+                    surface:worldInitial,sealed:rollingCascade?.sealedCohesive==true,clipmap:clipmap)
+            guard CloudCameraResponse.admitsLive(camera:liveCloudCamera,turrets:liveCloudTurrets,wisps:liveCockpitWisps,
+                hdr:renderingRequested==true,originalClouds:originalClouds==true,geographic:liveGeographicWeather || alpineAtmosphere)
+            else {
+                throw NSError(domain:"Live original cloud response requires the admitted geographic cloud phase and HDR; cockpit wisps also require original camera response.",code:3)
             }
-            if (liveCloudTurrets || liveCloudCamera) && !liveGeographicWeather {
-                throw NSError(domain:"Live original cloud response requires the original geographic cloud phase and its local HDR setup.",code:3)
-            }
-            let alpineColor=liveSourceDisplay && SourceAlpineEntry.admitsDisplayPhase(entry:sourceAlpine,
-                rings:cascades,surface:worldInitial,sealed:rollingCascade?.sealedCohesive==true,clipmap:clipmap)
             if !FlightDisplayTransform.admitsLive(output:liveSourceDisplay,bloom:liveSourceBloom,hdr:renderingRequested==true,
                 originalClouds:originalClouds==true,localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,
-                geographicWeather:liveGeographicWeather || mapzenCloudPhase || polarLaunch?.cloudPhase==true || alpineColor,
+                geographicWeather:liveGeographicWeather || mapzenCloudPhase || polarLaunch?.cloudPhase==true || alpineAtmosphere,
                 mapzenPhase:mapzenCloudPhase && stream != nil && terrain != nil,
-                polarPhase:polarLaunch?.cloudPhase==true && polarLaunch?.chart != nil && worldInitial != nil,alpinePhase:alpineColor) {
+                polarPhase:polarLaunch?.cloudPhase==true && polarLaunch?.chart != nil && worldInitial != nil,alpinePhase:alpineAtmosphere) {
                 throw NSError(domain:"Live original color requires original-cloud HDR and an admitted local, Mapzen, Alpine or polar phase; bloom also requires original color.",code:3)
             }
             if liveTerrainAerial && !TerrainAerialMetal.admitsLive(hdr:renderingRequested==true,originalClouds:originalClouds==true,

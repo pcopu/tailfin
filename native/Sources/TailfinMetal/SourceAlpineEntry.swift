@@ -95,9 +95,9 @@ struct SourceAlpineEntry:Sendable {
         guard flight.position.y.isFinite,flight.position.y>max(0,h) else {throw Issue.localCoverage}
     }
 
-    /// Source color may use the named chart only with the same complete
+    /// Source atmosphere options may use the named chart only with the complete
     /// initial pair that owns flight, not an arbitrary local or partial scene.
-    static func admitsDisplayPhase(entry:Self?,rings:TerrainCascade?,surface:SurfaceStream.Snapshot?,
+    static func admitsLivePhase(entry:Self?,rings:TerrainCascade?,surface:SurfaceStream.Snapshot?,
                                    sealed:Bool,clipmap:Bool)->Bool {
         guard entry != nil,sealed,clipmap,let rings,let surface,
               let middle=rings.mid,let detail=rings.detail,middle.opacity==1,detail.opacity==1

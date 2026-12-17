@@ -55,6 +55,13 @@ the chart-bound camera cloud sample; it cannot use an aircraft-only sample as
 evidence of original exposure. The console check executes the same full-scene
 admission and stage planner; this is not an Apple GPU or visible match test.
 
+On the same held Alpine chart, optional `--cloud-camera-response original-browser`
+makes the original camera-local cloud sensor available to the live HDR graph.
+`--cloud-turrets original-browser` independently enables the source high-coverage
+Golden Cumulus top animation; `--cloud-cockpit-wisps original-browser` requires
+the camera response. None changes the native default or uses a measured cloud
+as evidence that a horizon, rain or cockpit view matched the browser.
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:
