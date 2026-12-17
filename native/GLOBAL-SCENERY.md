@@ -231,6 +231,25 @@ geography, byte-preserving relocation and distinct new source generations.
 native coverage to the pinned source and confirms the prior far field
 still provides terrain 98 km away.
 
+## Original Arctic open-lead shading on the analytic cap
+
+For the admitted wide Arctic cap, add `--polar-arctic-water original-browser`.
+The renderer uses the source packed-DEM land sign, optical image support,
+coast spectrum and non-tropical unsurveyed water partition on the actual
+three height bands. Wet parts enter the existing native temperate ocean
+receiver using the same scene's analytic colors and sky; dry parts keep
+the old terrain lighting. There is no invented survey, tropical reef,
+new provider, external imagery, or apron. Separately retained source
+buffers are rebound after a legitimate geographic shift. No effect on
+the default terrain, standalone narrow cap or Antarctic ice plateau.
+
+The candidate is a bounded native input/filter adaptation: it does not
+assert identical source high-resolution photo filters or reflected cloud
+pixels. `node native/scripts/check-polar-arctic-water.mjs` checks the
+literal Metal partition against the pinned source at exact generated
+Arctic probes, both sides of the coast, weight transitions and the live
+scope guards. Real Apple visual comparison is separate.
+
 ## Opt-in Mapzen raster edge at the poles
 
 Use `--terrain-mapzen LAT,LON --mapzen-polar-edge original-browser` for
