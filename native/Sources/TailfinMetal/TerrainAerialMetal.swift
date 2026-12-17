@@ -5,9 +5,12 @@ enum TerrainAerialMetal {
     static func admitsFixedCascade(farPair:Bool,midPair:Bool,detailPair:Bool,rolling:Bool,clipmap:Bool)->Bool {
         farPair && midPair && detailPair && !rolling && !clipmap
     }
+    static func admitsCohesiveCascade(farPair:Bool,midPair:Bool,detailPair:Bool,sealedRolling:Bool,clipmap:Bool)->Bool {
+        farPair && midPair && detailPair && sealedRolling && !clipmap
+    }
     static func admitsLive(hdr:Bool,originalClouds:Bool,localPair:Bool,proceduralHorizon:Bool,
-                           fixedCascade:Bool=false)->Bool {
-        hdr && originalClouds && (localPair || fixedCascade) && !proceduralHorizon
+                           fixedCascade:Bool=false,cohesiveCascade:Bool=false)->Bool {
+        hdr && originalClouds && (localPair || fixedCascade || cohesiveCascade) && !proceduralHorizon
     }
 
     static func admitsCity(liveAerial:Bool,localVectors:Bool,hasBuildings:Bool,drawsBuildings:Bool)->Bool {

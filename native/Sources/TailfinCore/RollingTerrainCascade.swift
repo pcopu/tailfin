@@ -41,6 +41,8 @@ public actor RollingTerrainCascade {
     public typealias WarmSource=@Sendable (TerrainTilePriority.Tier,SIMD2<Double>,SIMD2<Double>,Double,AdaptiveTerrainLayout,Int) async throws->(reads:Int,hits:Int)
     private let read:Source
     private let cohesive:Bool
+    /// True only for the all-or-nothing local path with an independent source seal.
+    public nonisolated let sealedCohesive:Bool
     private let validate:SourceSeal?
     private let adaptive:AdaptiveSource?
     private let warm:WarmSource?
@@ -52,6 +54,7 @@ public actor RollingTerrainCascade {
     public init(initial:TerrainCascade,adaptive:AdaptiveSource?=nil,cohesive:Bool=false,validate:SourceSeal?=nil,warm:WarmSource?=nil,
                 read:@escaping Source) {
         current=initial;self.read=read;self.adaptive=adaptive;self.cohesive=cohesive;self.validate=validate;self.warm=cohesive ? nil:warm
+        sealedCohesive=cohesive && validate != nil
     }
     private func complete(_ rings:TerrainCascade)->Bool {rings.mid?.opacity==1 && rings.detail?.opacity==1}
     public func snapshot()->TerrainCascade {current}

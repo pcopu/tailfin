@@ -24,6 +24,8 @@ assert.match(cityShader,/TerrainAerial &cityAerial \[\[buffer\(17\)\]\]/);
 assert.match(cityShader,/#ifdef TAILFIN_CITY_AERIAL\s+return half4\(half3\(terrainAerial\(rgb,p\.aerialPoint,cityAerial,0\.f\)\),1\);\s+#else\s+float fade=/);
 const cityHost=read('native/Sources/TailfinMetal/main.swift');
 assert.match(cityHost,/if hdrTarget,liveCityAerial \{[\s\S]+?guard admittedAerial,surface.heights === samples else/);
+assert.match(cityHost,/if liveTerrainAerial,actualHDR,rollingCascade != nil \{[\s\S]+?guard hasPairedBuffer,terrainCascade\?\.mid != nil,terrainCascade\?\.detail != nil,[\s\S]+?opacity==1,blend==nil else/);
+assert.match(cityHost,/sealedRolling:cascadeMotion && cascadeCohesion && rollingCascade\?\.sealedCohesive==true/);
 assert.match(original('src/world/city/city-shadows.ts'),/const curvature = dot\(offset, offset\)\.div\(2 \* 6_371_000\)/);
 const sky=original('src/atmosphere/sky-shader.ts');
 const graph=stripTypeScriptTypes(sky.slice(sky.indexOf('export function createSkyRadianceEval')),{mode:'strip'}).replaceAll('export ','');
@@ -86,12 +88,18 @@ for flags in 0..<32 {
     let rolling = (flags & 8) != 0, clip = (flags & 16) != 0
     let cascade=TerrainAerialMetal.admitsFixedCascade(farPair:far,midPair:mid,detailPair:detail,rolling:rolling,clipmap:clip)
     precondition(cascade==(flags==7))
+    let sealed = TerrainAerialMetal.admitsCohesiveCascade(farPair:far,midPair:mid,detailPair:detail,
+        sealedRolling:rolling,clipmap:clip)
+    precondition(sealed==(flags==15))
     for option in 0..<16 {
         let hdr = (option & 1) != 0, original = (option & 2) != 0
         let pair = (option & 4) != 0, horizon = (option & 8) != 0
         let use=TerrainAerialMetal.admitsLive(hdr:hdr,originalClouds:original,localPair:pair,
             proceduralHorizon:horizon,fixedCascade:cascade)
         precondition(use==(hdr && original && !horizon && (pair || flags==7)))
+        let rolled=TerrainAerialMetal.admitsLive(hdr:hdr,originalClouds:original,localPair:pair,
+            proceduralHorizon:horizon,fixedCascade:cascade,cohesiveCascade:sealed)
+        precondition(rolled==(hdr && original && !horizon && (pair || flags==7 || flags==15)))
     }
 }
 for flags in 0..<16 {
@@ -201,7 +209,7 @@ int main(){
     const p=probes[i],baseline=p.rgb.map(x=>x.toFixed(4)),next=result[i].map(x=>x.toFixed(4));
     console.log(label+' example 9.8 km dark land: '+baseline.join('/')+' → '+next.join('/')+' linear RGB; not observed imagery.');
   }
-  console.log(apronCases+' synthetic apron passthroughs unchanged; 512 conservative single-pair/fixed-tier and 16 city admission cases. No Apple shader or GPU pixel claims.');
+  console.log(apronCases+' synthetic apron passthroughs unchanged; 1,024 single-pair/fixed/cohesive-tier and 16 city admission cases. No Apple shader or GPU pixel claims.');
 } finally {
   rmSync(work,{recursive:true,force:true});
 }

@@ -460,10 +460,15 @@ loading a complete fixed local `--terrain-cascades-experimental` triplet
 with paired far, mid and detail, original clouds and HDR. This uses the
 same altitude-integrated fragment/eye path and existing paired far
 buffer, without modifying the tier composition, masks, source colors or
-camera. No procedural horizon is admitted. Rolling and clipmap cascades
-are outside this control; the ordinary single-pair and frozen paths keep
-their former checks. This is one source optical factor, not identical
-world coverage, provider data, Metal output or performance.
+camera. No procedural horizon is admitted. To carry the same effect across
+rolling local coverage, enable the existing cohesive source seal with
+`--terrain-cascade-cohesion experimental`. Each HDR draw still requires the
+currently committed far pair and both fully opaque mid/detail tiers; a
+stale, incomplete or unsealed window never changes the receiver. The
+coordinate rebase keeps the real view/fragment path together. Progressive
+unsealed and clipmap cascades remain outside this arm; ordinary single-pair
+and frozen paths keep their former checks. This is one source optical factor,
+not identical world coverage, provider data, Metal output or performance.
 
 ## Original final atmospheric transfer on local buildings
 

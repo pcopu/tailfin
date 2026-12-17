@@ -24,6 +24,9 @@ import TailfinCore
         let sourceGeo=initial.anchor.coordinates(at:movement.position)!
         precondition(sourceGeo.y < -178 && sourceGeo.x>77)
         let loader=try LocalTerrainCascade.rolling(future,initial:initial,cohesive:true)
+        precondition(loader.sealedCohesive)
+        let ordinary=try LocalTerrainCascade.rolling(future,initial:initial)
+        precondition(!ordinary.sealedCohesive)
         let queued=try await loader.prepare(movement)!
         same(await loader.snapshot(),initial.rings)
         let metadata=future.appendingPathComponent("mid/surface.json"),config=try Data(contentsOf:metadata)
@@ -52,6 +55,7 @@ import TailfinCore
         let adaptive=RollingTerrainCascade(initial:initial.rings,adaptive:{ i,p,_,span,levels in
             try await provider.read(tier:i,center:p,span:span,levels:levels)
         },cohesive:true,read:{_,_,_ in preconditionFailure("incorrect fixed reader")})
+        precondition(!adaptive.sealedCohesive)
         let unavailable=try await adaptive.prepare(movement,now:1)
         let attempt=await provider.calls
         precondition(unavailable==nil && attempt==[2,1])

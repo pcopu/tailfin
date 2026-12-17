@@ -3613,7 +3613,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
             TerrainAerialMetal.admitsLive(hdr:experimentalHDR,originalClouds:useOriginalClouds,
                 localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,proceduralHorizon:distantOcean,
                 fixedCascade:TerrainAerialMetal.admitsFixedCascade(farPair:terrainCascade != nil && worldInitial != nil,
-                    midPair:terrainCascade?.mid != nil,detailPair:terrainCascade?.detail != nil,rolling:rollingCascade != nil,clipmap:clipmap)))
+                    midPair:terrainCascade?.mid != nil,detailPair:terrainCascade?.detail != nil,rolling:rollingCascade != nil,clipmap:clipmap),
+                cohesiveCascade:TerrainAerialMetal.admitsCohesiveCascade(farPair:terrainCascade != nil && worldInitial != nil,
+                    midPair:terrainCascade?.mid?.opacity==1,detailPair:terrainCascade?.detail?.opacity==1,
+                    sealedRolling:rollingCascade?.sealedCohesive==true,clipmap:clipmap)))
         else {throw CloudRenderGraph.Issue.layout}
         self.sourceTerrainAerial=sourceTerrainAerial
         self.liveTerrainAerial=liveTerrainAerial
@@ -5673,6 +5676,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if sourceTerrainAerial {
                 let hasPairedBuffer=surface.map {$0.heights === samples}==true
                 let actualHDR=palette != nil && target.colorAttachments[0].texture?.pixelFormat == .rgba16Float
+                if liveTerrainAerial,actualHDR,rollingCascade != nil {
+                    // A prepared partial or stale tuple is never a valid HDR
+                    // receiver. Use only the currently committed complete pair.
+                    guard hasPairedBuffer,terrainCascade?.mid != nil,terrainCascade?.detail != nil,
+                          terrainCascade?.rings.mid?.opacity==1,terrainCascade?.rings.detail?.opacity==1,blend==nil else {
+                        encoder.endEncoding();throw CloudRenderGraph.Issue.layout
+                    }
+                }
                 switch TerrainAerialMetal.admission(live:liveTerrainAerial,hdr:actualHDR,paired:hasPairedBuffer,
                     visibleLand:visible.terrain,blending:blend != nil) {
                 case .inactive:break // Explicit live legacy fallback, shown in the HUD.
@@ -7087,8 +7098,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 localPair:worldDirectory != nil && worldInput?.acceptsFramingWindow==true && worldInitial != nil,
                 proceduralHorizon:distantOcean,
                 fixedCascade:TerrainAerialMetal.admitsFixedCascade(farPair:cascadeDirectory != nil && cascades != nil && worldInitial != nil,
-                    midPair:cascades?.mid != nil,detailPair:cascades?.detail != nil,rolling:cascadeMotion,clipmap:clipmap)) {
-                throw NSError(domain:"Original terrain haze requires original-cloud HDR and a local pair or complete fixed local cascade, without a procedural horizon.",code:3)
+                    midPair:cascades?.mid != nil,detailPair:cascades?.detail != nil,rolling:cascadeMotion,clipmap:clipmap),
+                cohesiveCascade:TerrainAerialMetal.admitsCohesiveCascade(farPair:cascadeDirectory != nil && cascades != nil && worldInitial != nil,
+                    midPair:cascades?.mid?.opacity==1,detailPair:cascades?.detail?.opacity==1,
+                    sealedRolling:cascadeMotion && cascadeCohesion && rollingCascade?.sealedCohesive==true,clipmap:clipmap)) {
+                throw NSError(domain:"Original terrain haze requires original-cloud HDR and a local pair, complete fixed tiers or sealed cohesive rolling tiers, without a procedural horizon.",code:3)
             }
             if liveCityAerial && !TerrainAerialMetal.admitsCity(liveAerial:liveTerrainAerial,
                 localVectors:worldInput?.hasLocalVectors==true,hasBuildings:worldInitial?.buildings.isEmpty==false,
