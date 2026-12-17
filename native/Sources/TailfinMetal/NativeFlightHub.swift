@@ -52,6 +52,10 @@ import TailfinCore
     private let autopilot=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let level=NSButton(checkboxWithTitle:"",target:nil,action:nil),hud=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let qualityMenu=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let stations=NSPopUpButton(frame:.zero,pullsDown:false)
+    private let radioReading=NSTextField(labelWithString:"")
+    private var radioMuteButton:NSButton?,radioRetryButton:NSButton?,radioStopButton:NSButton?
+    private var radioSnapshot:CabinRadio.MenuSnapshot?
     private let aircraft=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let clouds=NSButton(checkboxWithTitle:"",target:nil,action:nil)
     private let terrain=NSButton(checkboxWithTitle:"",target:nil,action:nil)
@@ -89,10 +93,11 @@ import TailfinCore
     private let onQuality:(FlightQuality.Preference)->FlightQuality.Controller
     private let onFlightControl:(LiveFlight)->Void
     private let onReset:()->Presentation
+    private let onRadio:(CabinRadio.MenuAction?)->CabinRadio.MenuSnapshot?
     private var measuring=false
 
-    init(_ initial:Presentation,library:FlightLibraryStorage,wasPaused:Bool,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,sceneryCredits:String?=nil,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void,onReset:@escaping ()->Presentation) {
-        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality;self.onFlightControl=onFlightControl;self.onReset=onReset
+    init(_ initial:Presentation,library:FlightLibraryStorage,wasPaused:Bool,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,sceneryCredits:String?=nil,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void,onReset:@escaping ()->Presentation,onRadio:@escaping (CabinRadio.MenuAction?)->CabinRadio.MenuSnapshot?) {
+        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality;self.onFlightControl=onFlightControl;self.onReset=onReset;self.onRadio=onRadio
         let draft=initial.settings
         qualityMode=draft.flight.quality
         self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=initial.instruments;self.place=initial.place;self.terrainFloor=initial.terrainFloor
@@ -157,6 +162,28 @@ import TailfinCore
         else if sender === music {onFlightControl(.music(sender.doubleValue));showValues()}
         else {showValues()}
     }
+    @objc private func selectRadio(){
+        guard let station=CabinRadio.Station.allCases[safe:stations.indexOfSelectedItem] else {return}
+        updateRadio(.choose(station))
+    }
+    @objc private func nextRadio(){updateRadio(.next)}
+    @objc private func stopRadio(){updateRadio(.stop)}
+    @objc private func toggleRadioMute(){updateRadio(.toggleMute)}
+    @objc private func retryRadio(){updateRadio(.retry)}
+    private func updateRadio(_ action:CabinRadio.MenuAction?=nil){
+        let latest=onRadio(action)
+        if latest != radioSnapshot {radioSnapshot=latest;showRadio()}
+    }
+    private func showRadio(){
+        guard let current=radioSnapshot else {return}
+        stations.item(at:0)?.title=t("radio.off")
+        if let index=CabinRadio.Station.allCases.firstIndex(of:current.station) {stations.selectItem(at:index)}
+        radioReading.stringValue=t(current.statusKey)
+        radioMuteButton?.title=t(current.muted ? "radio.unmute":"radio.mute")
+        radioStopButton?.isHidden=current.station == .off
+        radioRetryButton?.title=t(current.retryKey ?? "radio.retry")
+        radioRetryButton?.isHidden=current.retryKey == nil
+    }
     @objc private func resetLiveFlight(){
         let reset=onReset()
         instruments=reset.instruments;place=reset.place;terrainFloor=reset.terrainFloor
@@ -170,7 +197,7 @@ import TailfinCore
         if let value=latest.effects {effects.doubleValue=value}
         if let value=latest.music {music.doubleValue=value}
         displayConditions(.init(weather:latest.weather,sun:latest.sun,coverage:latest.coverage,automatic:latest.atlasWeather))
-        changedLanguage()
+        changedLanguage();updateRadio()
     }
     @objc private func changedFlightControl(_ sender:NSControl) {
         if sender === trim,let mode=FlightHandling.Response.allCases[safe:trim.indexOfSelectedItem] {
@@ -230,7 +257,7 @@ import TailfinCore
         rate.removeAllItems()
         rate.addItems(withTitles:FlightPlaybackRate.options.map {(number.string(from:NSNumber(value:$0)) ?? String($0))+"×"})
         rate.selectItem(at:index>=0 ? index : (FlightPlaybackRate.options.firstIndex(of:original.rate) ?? 2))
-        showQuality()
+        showQuality();showRadio()
         flashes.item(at:0)?.title="System Reduce Motion"
         flashes.item(at:2)?.title="Full lightning effects"
         for item in tabs.tabViewItems {
@@ -393,7 +420,16 @@ import TailfinCore
                            row("sky.direction",azimuth),row("sky.cover",coverage),row("sky.reduce",flashes)])
         if original.effects != nil {
             effects.isContinuous=true;music.isContinuous=true
-            tab("audio",[row("radio.effects",effects),row("radio.music",music)])
+            stations.addItems(withTitles:CabinRadio.Station.allCases.map {$0.metadata.label})
+            stations.target=self;stations.action=#selector(selectRadio)
+            let stop=button("radio.stop",action:#selector(stopRadio))
+            let mute=button("radio.mute",action:#selector(toggleRadioMute))
+            let retry=button("radio.retry",action:#selector(retryRadio))
+            radioStopButton=stop;radioMuteButton=mute;radioRetryButton=retry
+            tab("audio",[row("radio.stations",stations),radioReading,
+                         NSStackView(views:[stop,button("radio.next",action:#selector(nextRadio)),mute]),
+                         row("radio.effects",effects),row("radio.music",music),retry])
+            updateRadio()
         }
         toggle(aircraft,"layers.aircraft",original.layers.aircraft)
         toggle(clouds,"layers.clouds",original.layers.clouds)
@@ -442,7 +478,20 @@ import TailfinCore
         let opening=FlightHubPage.opening(previous:previousPage,available:pages)
         if let index=pages.firstIndex(of:opening) {tabs.selectTabViewItem(at:index)}
         box.window.initialFirstResponder=tabs
+        let radioStatusTimer:Timer?
+        if original.effects != nil {
+            let timer=Timer(timeInterval:0.25,repeats:true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self,NSApp.modalWindow === self.box.window,
+                          (self.tabs.selectedTabViewItem?.identifier as? String)=="audio" else {return}
+                    self.updateRadio()
+                }
+            }
+            RunLoop.main.add(timer,forMode:.modalPanel)
+            radioStatusTimer=timer
+        } else {radioStatusTimer=nil}
         let result=box.runModal()
+        radioStatusTimer?.invalidate()
         let slot=tabs.selectedTabViewItem.map {tabs.indexOfTabViewItem($0)}
         chosenPage=slot.flatMap {pages.indices.contains($0) ? pages[$0] : nil} ?? opening
         // Opening a second panel still commits the unrelated draft choices.

@@ -275,6 +275,24 @@ private func windSource(format:AVAudioFormat, channel:SlipstreamChannel)->AVAudi
         _=radio.select(station).map(startStation)
         return stationStatus
     }
+    func radioMenu(_ action:CabinRadio.MenuAction?)->CabinRadio.MenuSnapshot {
+        func snapshot()->CabinRadio.MenuSnapshot {
+            .init(station:radio.station,phase:radio.phase,muted:CabinRadio.MenuSnapshot.presentationMuted(
+                outputMuted:muted,effectsPlaying:playing,station:radio.phase))
+        }
+        let initial=snapshot()
+        guard let action else {return initial}
+        let request=initial.resolve(action)
+        if request.toggleMute {
+            let requested = !initial.muted
+            // Keyboard radio can play with the effects engine still stopped.
+            // Muting that radio must not accidentally start the engine.
+            if CabinRadio.MenuSnapshot.changesEnginePlaying(current:playing,requestedMute:requested) {try? toggle()}
+            else {muted=requested;applyRadioGain()}
+        }
+        if let station=request.station {_=selectStation(station)}
+        return snapshot()
+    }
     private var stationStatus:String {
         let label=radio.station.metadata.label
         switch radio.phase {

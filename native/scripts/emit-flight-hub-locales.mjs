@@ -25,7 +25,7 @@ const keys=[
  'camera.valley','camera.survey','camera.formation','sky.weather','sky.time','sky.elevation','sky.direction','sky.cover',
  'sky.reduce','sky.soften','sky.clear','time.dawn','time.midday','time.sunset','time.dusk','time.night','weather.sky-clear',
  'weather.golden-cumulus','weather.clear-alpine','weather.overcast-rain','weather.thunderstorm','weather.imc-storm',
- 'radio.effects','radio.music','radio.mix','graphics.rendering','tabs.hangar','hangar.span','hangar.speed',
+ 'radio.effects','radio.music','radio.mix','radio.stations','radio.stop','radio.next','radio.mute','radio.unmute','radio.off','radio.standby','radio.ready','radio.muted','radio.connecting','radio.playing','radio.error','radio.retry','radio.localFallback','graphics.rendering','tabs.hangar','hangar.span','hangar.speed',
  'hangar.switch','studio.paint','studio.hide','studio.edit','studio.airline','studio.factory','studio.limit','studio.invalid','studio.cancel','flight.rate','graphics.layers','layers.aircraft','layers.clouds','layers.terrain','layers.weatherFx','layers.ocean','graphics.title','graphics.frame','graphics.sampling','quality.auto','quality.performance','quality.balanced','quality.high','quality.ultra',
 ];
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';

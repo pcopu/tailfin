@@ -42,6 +42,41 @@ public struct CabinRadio:Sendable {
         }
     }
     public enum Phase:String,Sendable {case off,connecting,playing,error}
+
+    public enum MenuAction:Sendable {case choose(Station),next,stop,retry,toggleMute}
+    public struct MenuSnapshot:Sendable,Equatable {
+        public let station:Station
+        public let phase:Phase
+        public let muted:Bool
+        public init(station:Station,phase:Phase,muted:Bool) {
+            self.station=station;self.phase=phase;self.muted=muted
+        }
+        public static func presentationMuted(outputMuted:Bool,effectsPlaying:Bool,station:Phase)->Bool {
+            outputMuted || (!effectsPlaying && station != .playing)
+        }
+        public static func changesEnginePlaying(current:Bool,requestedMute:Bool)->Bool {
+            current == requestedMute
+        }
+        public var statusKey:String {
+            if station == .off {return "radio.standby"}
+            if muted {return "radio.muted"}
+            return "radio."+(phase == .off ? "ready":phase.rawValue)
+        }
+        public var retryKey:String? {phase == .error ? (station.isStudio ? "radio.retry":"radio.localFallback"):nil}
+        public func resolve(_ action:MenuAction)->(station:Station?,toggleMute:Bool) {
+            switch action {
+            case .choose(let selected):return (selected,selected != .off && muted)
+            case .next:
+                let all=Station.allCases,i=all.firstIndex(of:station)!
+                return (all[(i+1)%all.count],false)
+            case .stop:return (.off,false)
+            case .retry:
+                guard phase == .error else {return (nil,false)}
+                return (station.isStudio ? station:.firstLight,false)
+            case .toggleMute:return (nil,true)
+            }
+        }
+    }
     /// A fresh timeout for an initial connection or any later uninterrupted wait.
     /// Repeated waiting events never push the deadline out. A retry owns a new clock.
     public struct StreamClock:Sendable {
