@@ -112,6 +112,10 @@ try {
  } finally {writeFileSync(lastNight,originalNight);}
  // The same indexed capture cut must hold its mosaic through dusk or dawn.
  // The default retains the previous strict per-frame behavior.
+ const spectralOptions=['--director-spectral-water','original-browser','--video-raster','original-ultra',
+   '--director-cloud-phase','original-browser'];
+ const {plannedPackedSpectralWater,...spectralControl}=JSON.parse(execFileSync(exe,[...cmd,...spectralOptions],{maxBuffer:2*1024*1024}));
+ assert.equal(plannedPackedSpectralWater,true);assert.deepEqual(spectralControl,phase);
  const nightSwitch=['--director-night-lights','original-browser'];
  const nightPhase=['--director-cloud-phase','original-browser','--video-raster','original-ultra'];
  const originalNightOptions=[...nightPhase,...nightSwitch];

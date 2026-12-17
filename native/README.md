@@ -645,6 +645,12 @@ use the current admitted flight velocity and camera cloud density; the
 next state is kept only after the same HDR command completes. Original
 camera response and Ultra are required. This does not opt in cockpit glass,
 lightning, or any new weather asset.
+`--director-spectral-water original-browser` admits the original
+spectral water receiver when packed photographs and elevation are
+fully supported even beyond the contributing vector sheet or middle
+tier. It uses the same measured source color and DEM, not a new ocean
+apron. Incomplete or faded base data never qualifies. Original phase,
+Ultra and the complete mapped archive on every cut are required.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and

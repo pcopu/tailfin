@@ -41,6 +41,7 @@ enum ShowcasePreflight {
         var plannedThermalBasinCuts:[Int]?=nil
         var plannedMappedNightCuts:[Int]?=nil
         var plannedExteriorPrecipitation:Bool?=nil
+        var plannedPackedSpectralWater:Bool?=nil
     }
 
     struct Take {
@@ -90,6 +91,11 @@ enum ShowcasePreflight {
             }
             guard !admitted.isEmpty else {throw ShowcasePlan.Issue.detail}
             return admitted
+        }
+        func validateSpectralWater()throws {
+            guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),
+                  cutTerrain.values.allSatisfy({$0.rings.mid?.opacity==1 && $0.rings.detail?.opacity==1})
+            else {throw ShowcaseRendering.Issue.mappedSpectralWater}
         }
         func validateCameraStartup()throws {
             guard let phase=cloudPhase?.first,

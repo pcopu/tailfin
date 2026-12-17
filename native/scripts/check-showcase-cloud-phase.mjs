@@ -471,6 +471,8 @@ try {
     ...thermalPrerequisites,...thermalFlag]).status,0);
  assert.notEqual(spawnSync(cli,[...preflight,...thermalPrerequisites,...thermalFlag]).status,0);
  // The opt-in does not silently invent blackout tiles on an unmapped export.
+ assert.notEqual(spawnSync(cli,[...preflight,'--director-spectral-water','original-browser',
+    '--video-raster','original-ultra','--director-cloud-phase','original-browser']).status,0);
  assert.notEqual(spawnSync(cli,[...preflight,'--director-night-lights','original-browser',
     '--video-raster','original-ultra','--director-cloud-phase','original-browser']).status,0);
 

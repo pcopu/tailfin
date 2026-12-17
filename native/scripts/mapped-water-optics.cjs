@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),{execFileSync}=require('node:child_process'),{stripTypeScriptTypes}=require('node:module');
-const {mkdtempSync,rmSync}=require('node:fs'),{tmpdir}=require('node:os'),{join}=require('node:path');
+const {mkdtempSync,rmSync,readFileSync,writeFileSync}=require('node:fs'),{tmpdir}=require('node:os'),{join}=require('node:path');
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=p=>execFileSync('git',['show',pin+':src/world/terrain/'+p+'.ts'],{encoding:'utf8'});
 const cut=(s,a,b)=>s.slice(s.indexOf(a),b?s.indexOf(b):s.length), terrain=read('terrain-shader');
@@ -49,6 +49,35 @@ const reflection=new Function('o','expect',shim+lit+`
  expect([k],[4]);return got;`);
 const dir=mkdtempSync(join(tmpdir(),'tailfin-shore-optics-'));
 try {
+ const source=readFileSync('native/Sources/TailfinMetal/PackedSpectralWaterMetal.swift','utf8');
+ const body=source.match(/bool packedSpectralSupport[^]*?\n    \}/)[0];
+ const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+ assert.match(host,/hasFineAtlas && atlas && \(surveyedEnvelope \|\| heldSpectral\)/);
+ assert.match(host,/mappedBridgeReceiver=mapped\.a>\.001f/);
+ assert.match(host,/packedSpectralBound=sourcePackedSpectralWater && boundPackedGeometricBump/);
+ const cpp=join(dir,'spectral.cpp'),kernel=join(dir,'spectral');
+ writeFileSync(cpp,'#include <iostream>\nstruct float2 {float x,y;};struct yes {bool x,y;};\n'
+   +'bool all(yes a){return a.x&&a.y;} yes operator>=(float2 a,float b){return {a.x>=b,a.y>=b};}\n'
+   +'yes operator<=(float2 a,float b){return {a.x<=b,a.y<=b};}\n'+body+
+   '\nint main(){float w;float2 uv;while(std::cin>>w>>uv.x>>uv.y)std::cout<<packedSpectralSupport(w,uv)<<"\\n";}');
+ execFileSync(process.env.CXX||'c++',['-std=c++17','-O2',cpp,'-o',kernel]);
+ const rows=[];
+ for(const w of [0,.5,.9999,1])for(const u of [-.01,0,.00049,.0005,.15,.5,.9995,.99951,1.01])for(const v of [-.01,.0005,.5,.9995,1.01])rows.push([w,u,v]);
+ const admitted=execFileSync(kernel,[],{input:rows.map(o=>o.join(' ')).join('\n'),encoding:'utf8'}).trim().split('\n').map(Number);
+ assert.equal(admitted.length,rows.length);
+ for(const [i,[w,u,v]] of rows.entries())assert.equal(admitted[i],Number(w===1 && [u,v].every(x=>x>=.0005&&x<=.9995)));
+ let wet=0,dry=0;
+ for(let seed=0;seed<4096;seed++){
+   const [h,coverage,raw,reference]=[
+     [-82,0,[.03,.08,.11],[.012,.03,.056]],[-3,.21,[.041,.07,.085],[.02,.051,.089]],
+     [5,1,[.06,.1001,.112],[.015,.05,.07]],[460,1,[.16,.12,.059],[.082,.083,.065]]
+   ][seed%4];
+   const o={h:h+(seed%37)*.095,tropical:(seed%63)/62,slope:1-(seed%14)*.0002,
+     luma:.07+(seed%17)*.003,snow:0,raw,reference,coverage,base:1,water:0,trust:0,bridge:0,mid:(seed%18)/17};
+   if(classify(o)[3]>.001)wet++;else dry++;
+ }
+ assert.equal(wet,3072);assert.equal(dry,1024);
+ console.log(rows.length+' compiled packed boundaries; original classifier had '+wet+' wet and '+dry+' dry full-source cases without vector trust. No missing-data skirt or GPU claim.');
  const exe=join(dir,'fixture');
  execFileSync('swiftc',['native/Sources/TailfinCore/MappedWaterOptics.swift','native/scripts/mapped-water-optics-fixture.swift','-o',exe]);
  const {classify:records,shore}=JSON.parse(execFileSync(exe,{maxBuffer:2*1024*1024}));

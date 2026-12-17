@@ -153,6 +153,16 @@ for (options,director) in [(held+precip+raster+phase,true),(held+precip+eye+phas
                            (precipOptions+precip,true)] {
     do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered exterior precipitation accept")}catch{}
 }
+let spectral=["--director-spectral-water","original-browser"]
+let spectralOptions=held+spectral+raster+phase
+let originalSpectral=try ShowcaseRendering(options:spectralOptions[...],director:true)
+precondition(originalSpectral.sourceSpectralWater && !originalSpectral.sourceCloudShadow && !originalSpectral.sourceExteriorPrecipitation)
+precondition(originalSpectral.summary(displayPolicy).contains("spectral-water=original-supported-packed"))
+precondition(!originalNightMode.sourceSpectralWater)
+for (options,director) in [(held+spectral+raster,true),(held+spectral+phase,true),(spectralOptions,false),
+                           (spectralOptions+spectral,true)] {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered spectral water accept")}catch{}
+}
 let cloudRefusals:[([String],Bool)]=[(held+cloudShadow+raster,true),(held+cloudShadow+phase,true),(held+cloudShadow+raster+phase,false),
                                      (held+cloudShadow+cloudShadow+raster+phase,true),
                                      (held+lunar+cloudShadow+raster+phase,true),
