@@ -36,6 +36,7 @@ enum ShowcasePreflight {
         var plannedGroundIlluminant:Bool?=nil
         var plannedDaylightCloudShadow:Bool?=nil
         var plannedLunarCloudKey:Bool?=nil
+        var plannedMappedLunarReflection:Bool?=nil
     }
 
     struct Take {
@@ -50,7 +51,7 @@ enum ShowcasePreflight {
         var ancillary:[Int:LocalCaptureAncillary.Prepared]=[:]
         var cloudPhase:[ShowcaseCloudPhase.Frame]?=nil
         // Original atmosphere-rig.ts switches the volume key to the
-        // moon below -4°. Mapped reflection caches still use another path.
+        // moon below -4°. A mapped take must own all receivers before launch.
         func validateCloudShadow(_ mode:ShowcaseRendering.CloudShadow)throws {
             guard let cloudPhase,!cloudPhase.isEmpty,
                   cloudPhase.allSatisfy({(-90...90).contains($0.conditions.sun.x)})
@@ -58,7 +59,8 @@ enum ShowcasePreflight {
             if mode == .daylight,!cloudPhase.allSatisfy({$0.conditions.sun.x>=(-4)}) {
                 throw ShowcaseRendering.Issue.nightCloudShadow
             }
-            if !mode.admitsMappedScene,!ancillary.isEmpty {throw ShowcaseRendering.Issue.mappedCloudShadow}
+            guard mode.admitsMappedCuts(Set(ancillary.keys),packed:Set(cutTerrain.keys))
+            else {throw ShowcaseRendering.Issue.mappedCloudShadow}
         }
         func validateCameraStartup()throws {
             guard let phase=cloudPhase?.first,

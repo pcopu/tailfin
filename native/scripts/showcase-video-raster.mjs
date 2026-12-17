@@ -106,8 +106,12 @@ precondition(!originalGround.sourceCloudShadow && !originalGround.summary(displa
 let lunar=["--director-cloud-shadow","original-browser"]
 let originalLunar=try ShowcaseRendering(options:(held+lunar+raster+phase)[...],director:true)
 precondition(originalLunar.sourceCloudShadow && originalLunar.sourceLunarCloudShadow)
-precondition(originalLunar.cloudShadow?.admitsMappedScene==false &&
-             originalCloudShadow.cloudShadow?.admitsMappedScene==true)
+let cutSet:Set<Int>=[0,30,96]
+precondition(originalLunar.cloudShadow?.admitsMappedCuts(cutSet,packed:cutSet)==true)
+precondition(originalLunar.cloudShadow?.admitsMappedCuts([],packed:cutSet)==true)
+precondition(originalLunar.cloudShadow?.admitsMappedCuts([0,30],packed:cutSet)==false)
+precondition(originalLunar.cloudShadow?.admitsMappedCuts([0,30,102],packed:cutSet)==false)
+precondition(originalCloudShadow.cloudShadow?.admitsMappedCuts(cutSet,packed:cutSet)==true)
 precondition(originalLunar.summary(displayPolicy).contains("cloud-shadow=original-browser"))
 let cloudRefusals:[([String],Bool)]=[(held+cloudShadow+raster,true),(held+cloudShadow+phase,true),(held+cloudShadow+raster+phase,false),
                                      (held+cloudShadow+cloudShadow+raster+phase,true),

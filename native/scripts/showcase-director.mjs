@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,linkSync,openSync,closeSync,ftruncateSync,truncateSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -80,10 +80,36 @@ try {
  assert(Object.values(prepared.verifiedAncillary).every(r=>r[0]===9&&r[1]===0&&r[2]===0));
  const phase=JSON.parse(execFileSync(exe,[...cmd,'--director-cloud-phase','original-browser'],{maxBuffer:2*1024*1024}));
  assert.equal(phase.preparedCloudFrames,360);
- const mappedLunar=spawnSync(exe,[...cmd,'--director-cloud-phase','original-browser','--video-raster','original-ultra',
-                                   '--director-cloud-shadow','original-browser'],{encoding:'utf8'});
- assert.notEqual(mappedLunar.status,0);
- assert.match(mappedLunar.stderr,/does not yet share cache textures with optional mapped water/);
+ const mappedMoonPlan=join(dir,'mapped-moon.json');
+ writeFileSync(mappedMoonPlan,JSON.stringify({...preset,cues:[...preset.cues,
+   {at:12.4,call:'setTimeOfDay',args:[-12,120]},
+   {at:12.4,call:'setWeather',args:['golden-cumulus']},
+   {at:12.4,call:'setCloudCoverage',args:[.6]}]}));
+ const lastCut=captures.at(-1),moonPlace=catalog.destinations.find(d=>d.id===lastCut.location).launch;
+ const nightPlan=JSON.parse(execFileSync(exe,['--plan-capture-ancillary',String(moonPlace.lat),String(moonPlace.lon),
+   '0','0','0','0','12000',String(Math.sin(-12*Math.PI/180))]));
+ assert.equal(nightPlan.night.length,9);
+ let lastNight;
+ for(const tile of nightPlan.night){
+   const [z,x,y]=tile.key.split('/'),folder=join(dir,'stock','cut-'+lastCut.index,'ancillary','night',z,x);
+   mkdirSync(folder,{recursive:true});lastNight=join(folder,y+'.alpha');
+   writeFileSync(lastNight,Buffer.alloc(256*256,tile.layer+1),{flag:'wx'});
+ }
+ const mappedMoonCmd=[cmd[0],mappedMoonPlan,...cmd.slice(2),'--director-cloud-phase','original-browser',
+   '--video-raster','original-ultra','--director-cloud-shadow','original-browser'];
+ const mappedMoon=JSON.parse(execFileSync(exe,mappedMoonCmd,{maxBuffer:2*1024*1024}));
+ assert.equal(mappedMoon.plannedLunarCloudKey,true);assert.equal(mappedMoon.plannedMappedLunarReflection,true);
+ assert.deepEqual(mappedMoon.verifiedAncillary,{...prepared.verifiedAncillary,[lastCut.index]:[9,0,9]});
+ assert.equal(mappedMoon.poses.length,prepared.poses.length);
+ const originalNight=readFileSync(lastNight);
+ try {
+   truncateSync(lastNight,256*256-1);
+   assert.throws(()=>execFileSync(exe,mappedMoonCmd,{stdio:'pipe'}),'incomplete lunar ancillary archive must refuse');
+ } finally {writeFileSync(lastNight,originalNight);}
+ const mapMoonPhase=JSON.parse(execFileSync(exe,['--showcase-cloud-phase-plan',mappedMoonPlan,atlas,'24'],
+   {maxBuffer:2*1024*1024})).frames.at(-1).conditions;
+ assert.deepEqual(mapMoonPhase.sun,[-12,120]);assert.equal(mapMoonPhase.weather,'golden-cumulus');
+ assert.equal(mapMoonPhase.coverage,.6);
  const {preparedCloudFrames,poses:inCloudPoses,...sameTake}=phase;
  const {poses:dryPoses,...sameCoverage}=prepared;
  assert.deepEqual(sameTake,sameCoverage,'Atmosphere must leave terrain, raster and ancillary admission unchanged');
@@ -216,5 +242,5 @@ try {
  assert.deepEqual(captures.map(x=>x.location),['jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','lofoten-islands']);
  truncateSync(last,7);
  assert.throws(()=>execFileSync(exe,cmd,{stdio:'pipe'}));
- console.log('3060 stock director frames at 24/60/120 fps matched original action order, conditions, cuts, and output clock; six synthetic complete cut archives preflighted; broken last cut refused');
+ console.log('3060 stock director frames at 24/60/120 fps matched original action order, conditions, cuts, and output clock; six mapped synthetic cuts including a -12° cloudy lunar key; incomplete daylight and lunar archives refused');
 } finally{rmSync(dir,{recursive:true,force:true});}

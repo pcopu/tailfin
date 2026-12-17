@@ -611,12 +611,13 @@ mapped scene pack. It uses the current near/far cloud caches and actual
 packed height on the same draw, with a neutral receiver when clouds
 are disabled or the solar direction is not above the horizon. Original
 phase and Ultra are required; the daylight-only option refuses any
-cue below −4°. For a take without an optional mapped scene, use
-`--director-cloud-shadow original-browser` to share the original
-daylight/lunar key across the volume cache, resolve and packed ground.
-The selected key is checked against the same encoded command. The
-lunar option refuses mapped water/harbor caches until their shared
-light path is admitted.
+cue below −4°. Use `--director-cloud-shadow original-browser` to
+share the original daylight/lunar key across the volume cache, resolve
+and packed ground. If every packed cut includes the required mapped
+receivers, its cloud reflection can use those same field/light
+textures and key on the same draw. Mixed or stale mapped inputs are
+refused. Harbor geometry, ordinary sun/glint and film encoding are
+unchanged.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
@@ -639,8 +640,8 @@ and/or `--director-terrain-sun original-browser` and
 `--director-land-climate original-browser` or
 `--director-ground-light original-browser` for the planned ground effects.
 Add `--director-cloud-shadow original-daylight` for a daytime
-cloud-shadow plan, or `original-browser` for a supported unmapped
-lunar take using that same option. These graph options use the same admission as export and may be
+cloud-shadow plan, or `original-browser` for a supported lunar
+take with complete mapped cuts or no mapped cuts. These graph options use the same admission as export and may be
 reordered. Preflight writes no movie and
 does not admit a drawable.
 The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The

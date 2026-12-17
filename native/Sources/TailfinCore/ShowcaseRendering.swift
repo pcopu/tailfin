@@ -11,7 +11,9 @@ public enum ShowcaseSourceFrame:Equatable,Sendable {
 public struct ShowcaseRendering {
     public enum CloudShadow:String,Codable,Equatable,Sendable {
         case daylight="original-daylight", original="original-browser"
-        public var admitsMappedScene:Bool {self == .daylight}
+        public func admitsMappedCuts(_ mapped:Set<Int>,packed:Set<Int>)->Bool {
+            self == .daylight || mapped.isEmpty || mapped==packed
+        }
     }
     public enum Issue:LocalizedError {
         case options,archive,airframe,nightCloudShadow,mappedCloudShadow
@@ -20,8 +22,8 @@ public struct ShowcaseRendering {
             case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast] [--director-cloud-phase original-browser] [--director-camera-cloud original-browser] [--director-display original-browser] [--director-bloom original-browser] [--director-sky original-browser] [--director-terrain-aerial original-browser] [--director-terrain-sun original-browser] [--director-land-climate original-browser] [--director-ground-light original-browser] [--director-cloud-shadow original-daylight|original-browser]. Optics require the rig; draft requires local ffmpeg; camera response requires the covered original director phase; original display also requires that camera response and the full Ultra raster, and original bloom requires original display. Original sky, terrain aerial perspective, terrain sun, land climate, ground light and cloud shadow require covered original phase and the full Ultra raster."
             case .archive: "Director and experimental HDR recordings require a covered capture archive."
             case .airframe: "The local model does not have the complete rig and material bindings requested for this aircraft."
-            case .nightCloudShadow: "Original daylight cloud shadow requires sun elevation at or above -4° in every covered draw. Use original-browser for a take without mapped scene caches."
-            case .mappedCloudShadow: "Covered original lunar cloud lighting does not yet share cache textures with optional mapped water, skyline or harbor reflections."
+            case .nightCloudShadow: "Original daylight cloud shadow requires sun elevation at or above -4° in every covered draw. Use original-browser for an admitted lunar take."
+            case .mappedCloudShadow: "Covered original lunar cloud lighting requires mapped receivers on every admitted packed cut, or on none of them."
             }
         }
     }

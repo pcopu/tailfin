@@ -21,7 +21,9 @@ assert.match(bracket,/if\(livePairedReflectionReceiver\(mask,wet,liveWaterCloud.
 assert.match(bracket,/float3 litWater=oceanComposite\(water,reflectance\);/);
 assert.match(bracket,/mix\(land,litWater,mask\)/);
 assert.match(main,/if waterReflections,layers.ocean,cloudSurface != nil,let hdrReflectionPSO/);
-assert.match(main,/let paired=livePairedWaterReflection \|\| goldenReflection\s*let admitted=layers.ocean && palette != nil && \(!paired \|\| pairAligned\) \? cloudSurface:nil/);
+assert.match(main,/let paired=livePairedWaterReflection \|\| goldenReflection \|\| mappedVolumeKey\s*let admitted=layers.ocean && palette != nil && \(!paired \|\| pairAligned\) \? cloudSurface:nil/);
+assert.match(main,/let reflectedVolumeKey=\(admittedLiveWaterReflection \|\| mappedVolumeKey\) \? admitted\?\.volumeKey:nil/);
+assert.match(main,/cache.volumeKey==coveredVolumeKey &&\s*\[cache.nearField,cache.farField,cache.nearLight,cache.farLight\].allSatisfy/);
 assert.match(main,/goldenReflectionBound=goldenReflection && admitted != nil/);
 assert.match(main,/goldenSunBound==factor.directSun,goldenReflectionBound==factor.reflectedClouds/);
 const tmp=mkdtempSync(join(tmpdir(),'tailfin-regular-water-reflection-'));
