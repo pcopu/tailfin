@@ -126,6 +126,30 @@ compares the entire prepared elevation set to the pinned original sampler on
 synthetic gradients and tests the portable binding inputs and missing-window
 refusal. It does not make a Metal draw.
 
+The separate stock Canvas supply operator
+(`node native/scripts/prepare-alpine-color.mjs --plan`) measures the complete
+parent/neighbor cache for these same initial three rectangles, using the
+pinned browser compositor rather than stretching the 257² images. The
+complete-cache recipe needs **1,224 distinct predecoded RGB tiles** (240,648,192
+bytes) and produces 2048²/4096²/4096² opaque sRGB canvases (144 MiB total).
+These are not the previously counted 809 highest-zoom tile locations across
+all three layers and are not proof of what any particular live cache held.
+
+From a checkout with the pinned original source blobs and built local
+`TailfinMetal`, run `node native/scripts/prepare-alpine-color.mjs --stage NEW.html`.
+It writes a new, source-only local browser operator (no overwrite or upload).
+Open it in a local Chromium browser with secure-context hashing, select a
+caller-authorized directory with a matching one-line `source-revision` and
+`imagery/Z/X-Y.rgb` files listed by `--plan`, and save the three raw outputs,
+revision marker, and input/output-hash receipt into a new directory. A local
+authorized stock cache is required. No private data, real tile, or key is
+included or fetched. The operator refuses any missing tile before composition
+and pins the raw file sizes, chart and level order. It exports inputs for the
+existing packed color format; it does not activate stock Alpine full-resolution
+color in Metal or prove actual Canvas or rendered pixel parity.
+`--self-test` instruments the real pinned source draw calls and verifies that
+removing a fine tile changes the parent/edge path; it does not return pixels.
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:
