@@ -95,6 +95,15 @@ or ordinary/captured paths. The exposure observer declines a modified
 column rather than using a base-preset density for a different encoded
 height. No GPU output is verified by the portable comparison.
 
+For an admitted strict-only cloudy night below −4° solar elevation, the
+existing original lunar direction and color key the cloud volume and its
+own light caches. It never substitutes the geometric sun or uses a cloud
+cache shared with a shadow, water or harbor receiver. Unbound, held,
+incompatible, clear/daylight, or preview/capture paths do not opt in.
+Sky, shafts, terrain, sensors, and display policy are unchanged. The
+portable differential covers the light key and cache transitions, not a
+rendered nighttime view.
+
 The separate source comparison for camera-local exposure stages only a
 witness, without changing the display transform, bloom, default launch,
 simulator weather/sensors or the capture graph. A weather settle uses the

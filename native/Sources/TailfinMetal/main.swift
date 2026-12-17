@@ -8900,11 +8900,25 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let v=flight.velocity,speed=hypot(v.x,v.z)
                 mistForward=speed>1 ? SIMD3(Float(v.x/speed),0,Float(v.z/speed)) : SIMD3(-0.25,0,-0.968)
             } else {mistForward=nil}
+            let wantsWaterReflection=(waterReflections || livePairedWaterReflection || goldenReflection ||
+                directedAncillary != nil || polarWaterClouds || alpineReflection) && layers.ocean
+            let wantsCloudSurface=LivePairedWaterSunMetal.needsCloudCache(receiver:cloudSurfaceShadows,
+                terrainVisible:visible.terrain || alpineWetPass,waterVisible:localOcean && layers.ocean,waterSun:livePairedWaterSun)
+            let strictLunarKey:CloudVolumeKey?
+            if offlineRenderer == .strictHDR {
+                let chart=strictRenderCloudChart
+                strictLunarKey=StrictRenderLunarKey.select(renderer:offlineRenderer,hdr:hdrPolicy.enabled,
+                    originalClouds:detailField != nil,cloudy:visible.clouds,
+                    preview:scenery != nil || showcase != nil || framedWarmup != nil || framedMotion != nil,
+                    sharedCache:wantsWaterReflection || wantsCloudSurface || localOcean || harborRenderer != nil,
+                    chart:chart,origin:cloudOrigin,phase:strictRenderCloudPhase.cameraPhase(chart:chart,origin:cloudOrigin),
+                    wind:renderWeatherWind,hero:renderWeatherHero,solar:solarAngles)
+            } else {strictLunarKey=nil}
             let settings=CloudRenderGraph.Conditions(weather:weather,daylight:daylight,solarOverride:flybySun,
                 coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:visualCloud,
                 wind:renderWeatherWind,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
                 portPosition:wing.port,starboardPosition:wing.starboard,lightning:transient?.intensity ?? 0,strobe:effectivePulse,wingLights:wing.enabled ? 1 : 0,styleOverride:renderCloudStyle,cockpitWispsForward:mistForward,
-                sourceVolumeKey:sourceCloudVolumeKey || sourcePackedLunarCloudShadow)
+                sourceVolumeKey:sourceCloudVolumeKey || sourcePackedLunarCloudShadow || strictLunarKey != nil)
             let glass:WindshieldMetal.Frame?=rainFrame.flatMap { frame in
                 guard frame.windshield > 0.01,frame.wetness > 0.005 else {return nil}
                 let yaw=Float(flight.yaw),pitch=Float(flight.pitch),bank=Float(flight.bank)
@@ -9016,8 +9030,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let sourceConditions=sourceCloudHistory ? LiveCloudHistoryConditions.Key(
                     aircraft:profile.rawValue,weather:weather.rawValue,camera:camera.mode.rawValue,
                     region:sourceHistoryRegion,cloudActive:visible.clouds,solar:solarAngles):nil
-                let wantsCloudSurface=LivePairedWaterSunMetal.needsCloudCache(receiver:cloudSurfaceShadows,
-                    terrainVisible:visible.terrain || alpineWetPass,waterVisible:localOcean && layers.ocean,waterSun:livePairedWaterSun)
                 var beforeBakeHarbor:HarborReflectionMetal.View?,beforeBakeAtlas:CityShadowMetal.Params?
                 let beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?
                 if sourcePackedHarborCloud != nil {
@@ -9038,7 +9050,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 } else {beforeBake=nil}
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:renderWeatherHero,quality:quality,flash:transient,
-                                     waterReflection:(waterReflections || livePairedWaterReflection || goldenReflection || directedAncillary != nil || polarWaterClouds || alpineReflection) && layers.ocean,
+                                     waterReflection:wantsWaterReflection,
                                      cloudSurfaceShadow:wantsCloudSurface,glass:glass,elapsed:elapsed,
                                      displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil || directedCloudSample != nil,
                                      pairedVolumeWater:((sourceCloudVolumeKey && livePairedWaterReflection) || sourcePackedMappedCloudKey ||
@@ -9184,6 +9196,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
                 if offlineRenderer == .strictHDR {
                     guard detailField != nil,work.renderedClouds==visible.clouds,
+                          strictLunarKey==nil || strictLunarKey==work.volumeKey,
                           !visible.terrain || encodedSurface != nil
                     else {throw CloudRenderGraph.Issue.layout}
                 }

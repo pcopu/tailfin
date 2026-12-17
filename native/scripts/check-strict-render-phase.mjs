@@ -28,8 +28,13 @@ assert(/var renderWeatherWind=weatherTravel,renderWeatherHero=weatherHero/.test(
 assert(/if offlineRenderer != \.strictHDR && invalidateLayerHistory/.test(main));
 assert(/if offlineRenderer == \.strictHDR \{invalidateLayerHistory=true\}\s+else \{hdr\?\.resetHistory\(\)\}/.test(main));
 assert(/case \.hold:[\s\S]+?return[\s\S]+?if let hdr,let hdrScenePSO[\s\S]+?takeHistoryReset\(chart:strictWeatherChart/.test(main));
-assert.equal((main.match(/renderWeatherWind/g)||[]).length,5);
-assert.equal((main.match(/renderWeatherHero/g)||[]).length,3);
+// Only the isolated renderer's moon gate may inspect the new phase in
+// addition to the existing render draws. No new body/sensor consumer.
+const lunar=main.match(/strictLunarKey=StrictRenderLunarKey\.select\([\s\S]+?wind:renderWeatherWind,hero:renderWeatherHero,solar:solarAngles\)/);
+assert(lunar);
+const priorConsumers=main.replace(lunar[0],'');
+assert.equal((priorConsumers.match(/renderWeatherWind/g)||[]).length,5);
+assert.equal((priorConsumers.match(/renderWeatherHero/g)||[]).length,3);
 assert(/wind:renderWeatherWind,flashPosition:/.test(main));
 assert(/hero:renderWeatherHero,quality:quality/.test(main));
 assert(/strictArrival:\.restoredWeather/.test(main));
