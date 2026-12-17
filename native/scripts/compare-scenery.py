@@ -31,7 +31,7 @@ FINE_SHA="46364c32245bd0ec406055d8b679a44473c4751ec23c466e34f64668ad530a21"
 FINE_SIDE,FINE_TRIANGLES=769,355_716
 FINE_VERTICES=FINE_SIDE**2
 FINE_BYTES=16*FINE_VERTICES+12*FINE_TRIANGLES
-SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting","pairedWaterOptics","inletTransition","heldSurface","goldenLight"))
+SHADER_FACTORS=frozenset(("daylightSky","terrainAerial","terrainNormals","wetTerrainSun","terrainLandLighting","pairedWaterOptics","inletTransition","heldSurface","goldenLight","ridgeWaterReceiver"))
 NO_PLANE_CLASSES={2:"clearSky",3:"clouds",4:"pairedLand",5:"pairedWater"}
 
 
@@ -259,6 +259,14 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo
             len(set(selected))==len(selected) and set(selected)==present and
             all(row[k].get("transform")=="original-browser" for k in present),
             "Need actual explicitly declared independent Metal shader choices")
+    ridge_water="ridgeWaterReceiver" in present
+    if ridge_water:
+        require(name=="ridge-light" and fine and photo and present=={"daylightSky","ridgeWaterReceiver"},
+                "The isolated Ridge water arm needs original daylight and no other native factors")
+        require(row["ridgeWaterReceiver"]==dict(transform="original-browser",
+            scope="finite-refined-clear-ridge-wet-interiors",sampleGrid=257,geometryChanged=False,
+            classificationChanged=False,landChanged=False,aerialChanged=False,minimumFullWet=.9999),
+            "Unexpected isolated clear water transfer")
     ridge_material=photo and is_ridge_photo_material(row)
     if photo and ridge_material:
         require(name=="ridge-light" and fine and present=={"daylightSky","terrainLandLighting"},
@@ -271,7 +279,7 @@ def native_scene_receipt(meta,row,image,case,digest,fine=False,shore=False,photo
     else:
         require(not is_ridge_photo_material(row),"Refined photo land needs the exact actual authored texture")
         if name=="upward-daylight" or shore or photo:
-            require(present=={"daylightSky"},"Unexpected matched-reference treatment")
+            require(ridge_water or present=={"daylightSky"},"Unexpected matched-reference treatment")
     inlet_water={"pairedWaterOptics","daylightSky"}
     inlet_composition=inlet_water | {"terrainAerial","terrainLandLighting"}
     transition=row.get("inletTransition",{})
@@ -520,7 +528,7 @@ def main():
     nf,nr,ni,ncolor,nlog=S["dimensions"](root,n)
     bf,br,bi,bcolor,blog=S["dimensions"](root,o)
     build=verified_build(root,o,case)
-    if "pairedWaterOptics" in nr or (case["id"]=="inlet-shore" and "terrainLandLighting" in nr) or is_ridge_photo_material(nr):
+    if "pairedWaterOptics" in nr or "ridgeWaterReceiver" in nr or (case["id"]=="inlet-shore" and "terrainLandLighting" in nr) or is_ridge_photo_material(nr):
         require(build is not None,"The scoped native material experiment requires the verified WebGPU reference build")
     fine,shore,photo="fineGeometry" in m,"measuredShore" in m,"ridgePhoto" in m
     require(not (fine and shore) and (not photo or (fine and case["id"]=="ridge-light")),
@@ -558,6 +566,8 @@ def main():
                       geometryAndPhotoInputsMatched=True)
         if is_ridge_photo_material(nr):
             result["ridgeLandPigment"]=nr["terrainLandLighting"]["albedoInput"]
+        if "ridgeWaterReceiver" in nr:
+            result["ridgeWaterReceiver"]=nr["ridgeWaterReceiver"]
     if shore:
         result.update(measuredShoreSHA256=SHORE_SHA,completeSurveyCells=int(certified.sum()),
                       priorPairedPixelCenters=held_pair_pixels,excludedUncertainShoreCenters=held_pair_pixels-int(support.sum()))

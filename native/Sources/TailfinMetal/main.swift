@@ -2063,10 +2063,10 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false,shoreSurvey:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false,shoreSurvey:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,ridgeWaterReceiver:Bool=false)->String {
         let aerial=sourceTerrainAerial ? TerrainAerialMetal.enabled : TerrainAerialMetal.disabled
-        let waterSun=(sourceOceanTerrainSun || sourcePairedLand) ? PairedWaterSunMetal.source : PairedWaterSunMetal.disabled
-        let waterSwitch=sourcePairedLand && !sourceOceanTerrainSun ? "\n#undef TAILFIN_PAIRED_WATER_TERRAIN_SUN\n":""
+        let waterSun=(sourceOceanTerrainSun || sourcePairedLand || ridgeWaterReceiver) ? PairedWaterSunMetal.source : PairedWaterSunMetal.disabled
+        let waterSwitch=(sourcePairedLand || ridgeWaterReceiver) && !sourceOceanTerrainSun ? "\n#undef TAILFIN_PAIRED_WATER_TERRAIN_SUN\n":""
         let photo=pairedPhotoRaster ? PairedPhotoRaster.shader:PairedPhotoRaster.disabled
         let shore=sceneryShore ? PairedShoreRaster.shader+(shoreSurvey ? "\n"+PairedShoreRaster.trustedArithmetic:""):
                                                   PairedShoreRaster.disabled
@@ -2076,7 +2076,7 @@ private enum Scene {
                      livePairedNormals ? "" : "#define TAILFIN_LIVE_LAND_WITHOUT_NORMALS 1"].joined(separator:"\n")
         }
         else if sourceTerrainNormals {normals=PairedTerrainNormalMetal.source}
-        else if sourcePairedLand {
+        else if sourcePairedLand || ridgeWaterReceiver {
             normals=PairedTerrainNormalMetal.source+"\n#undef TAILFIN_PAIRED_TERRAIN_NORMALS\n#undef PAIRED_TERRAIN_NORMAL_ARGS\n"+PairedTerrainNormalMetal.disabled
         } else {normals=PairedTerrainNormalMetal.disabled}
         let bound=sceneryFar.map {"#define TAILFIN_SCENERY_FAR "+String($0)+"f\n"} ?? ""
@@ -2092,6 +2092,10 @@ private enum Scene {
             groundCode=["#define TAILFIN_PAIRED_LAND_LIGHT 1",biomeSource,"#undef TERRAIN_BIOME_ARGS",
                         TerrainBiomeMetal.disabled,PairedLandLightingMetal.source,
                         livePairedLand ? "#define TAILFIN_LIVE_PAIRED_LAND_LIGHT 1\n"+LivePairedLandLightingMetal.shader:""].joined(separator:"\n")
+        } else if ridgeWaterReceiver {
+            groundCode=[biomeSource,"#undef TERRAIN_BIOME_ARGS",TerrainBiomeMetal.disabled,
+                        PairedLandLightingMetal.source,RidgeWaterReceiverMetal.shader,
+                        PairedShoreRaster.trustedArithmetic,"#undef TAILFIN_SHORE_SURVEY_TRUST"].joined(separator:"\n")
         } else {groundCode=TerrainBiomeMetal.disabled}
         let photoMipCode=livePhotoMips ? TerrainImageTapsMetal.pairedMipSource : TerrainImageTapsMetal.pairedMipDisabled
         let shaderParts: [String] = [
@@ -3181,6 +3185,35 @@ private enum Scene {
         }
         #endif
         return half4(half3(TERRAIN_AERIAL(mix(land,litWater,mask),s)),1);
+        #elif defined(TAILFIN_RIDGE_CLEAR_WATER)
+        // Preserve the baseline partition and its depth. Both derivative
+        // footprints are evaluated before any varying water selection.
+        float originalWeight=0.f;
+        const OceanOptics original=coastalOptics(s,p,photo,normal.y,current,previous,originalWeight,coastalSun);
+        const float footprint=max(.001f,max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz))));
+        const float2 uv=((s.world.xz-p.grid.xy)/p.grid.z+.5f)/p.grid.w;
+        const TerrainImageTaps tap=terrainTaps(uv,p.grid.w,current,previous,p.surface.y);
+        const float distance=length(p.eye.xyz-s.world);
+        const float3 sharpened=tap.center*(1.f+tap.detail*pairedLandSharpWeight(distance));
+        const float3 raw=clamp(sharpened*float3(1.07f,1.035f,1.02f),0.f,1.f);
+        const float h=pairedWetHeight(s.world.xz,p.grid,pairedWetElevations);
+        const float3 macro=pairedTerrainMacroNormal(s.world.xz,p.grid,pairedWetElevations);
+        const float observed=admittedCoastalWet(s,p,current,previous);
+        const float spectral=oceanCoast(h,smoothstep(-1.f,1.f,h),raw,tap.center,0.f).x;
+        const float2 vote=pairedShoreSurvey(h,macro.y,spectral,observed);
+        const float2 edge=p.grid.xy+p.grid.z*(p.grid.w-1.f);
+        const bool sealed=p.surface.x>.5f && p.surface.w>.5f && p.ocean.y>.5f && s.coastal.z<.5f &&
+            all(s.world.xz>=p.grid.xy) && all(s.world.xz<=edge);
+        if(ridgeMayReplaceWater(sealed,observed,originalWeight,vote.x,h)) {
+            const float3 view=(p.eye.xyz-s.world)/max(distance,.001f);
+            const float direct=pairedWetTerrainSun(s.world.xz,p.sun.xyz,p.grid,pairedWetElevations);
+            const OceanOptics fromSource=oceanColor(s.world.xz,h,view,footprint,p.wind.z,p.ocean.z,p.ocean.w,
+                vote.y,raw,tap.center,tap.center,tap.center,0.f,p.sun.xyz,p.waterSun.xyz,p.waterHorizon.xyz,
+                p.waterWarm.xyz,p.waterSky.xyz,0.f,1.f,direct,true);
+            return half4(half3(TERRAIN_AERIAL(mix(land,oceanComposite(fromSource,fromSource.sky),originalWeight),s)),1);
+        }
+        return half4(half3(TERRAIN_AERIAL(originalWeight<=.001f ? land :
+            mix(land,oceanComposite(original,original.sky),originalWeight),s)),1);
         #else
         return half4(half3(TERRAIN_AERIAL(shadeCoastal(s,p,land,photo,normal.y,current,previous,coastalSun,PAIRED_SHORE_WET(s.world.xz,p.grid)),s)),1);
         #endif
@@ -3859,7 +3892,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let source=Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection || scenery?.goldenLight?.reflectedClouds==true,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection || scenery?.goldenLight?.reflectedClouds==true,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals,ridgeWaterReceiver:scenery?.ridgeWaterReceiver==true)
             let fineShader=sceneryFineTerrain == nil ? "":"\n"+SceneryFineTerrainMetal.source
             var inletPrefix=scenery?.pairedWaterOptics==true ?
                 "#define TAILFIN_INLET_MAPPED_WATER 1\n"+(scenery?.inletTransition?.prefix ?? ""):""
@@ -5607,6 +5640,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var shoreRasterProof:PairedShoreRaster.Evidence?
         var shoreSurveyProof:PairedShoreRaster.SurveyEvidence?
         var waterOpticsProof:SceneryCapture.WaterOpticsEvidence?
+        var ridgeWaterProof:RidgeWaterReceiverMetal.Evidence?
         var goldenProof:SceneryCapture.GoldenLightEvidence?
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
@@ -5614,7 +5648,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             // Reset on every invocation: an abandoned HDR encoder may already
             // have emitted geometry before the legacy retry uses a new buffer.
             encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
-            encodedSurface=nil;shadowProof=nil;aerialProof=nil;admittedFixedPhotoMips=false;admittedAerial=false;admittedCityAerial=false;admittedLiveNormals=false;admittedLiveWaterReflection=false;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;outerPhotoProof=nil;outerSeamProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil;shoreRasterProof=nil;shoreSurveyProof=nil;waterOpticsProof=nil
+            encodedSurface=nil;shadowProof=nil;aerialProof=nil;admittedFixedPhotoMips=false;admittedAerial=false;admittedCityAerial=false;admittedLiveNormals=false;admittedLiveWaterReflection=false;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;outerPhotoProof=nil;outerSeamProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil;shoreRasterProof=nil;shoreSurveyProof=nil;waterOpticsProof=nil;ridgeWaterProof=nil
             goldenProof=nil
             var goldenSunBound=false,goldenReflectionBound=false
             var shadow=CityShadowMetal.Params()
@@ -5796,7 +5830,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
                 encoder.setFragmentBuffer(samples,offset:0,index:19)
             }
-            if sourceOceanTerrainSun || scenery?.landLighting==true {
+            if sourceOceanTerrainSun || scenery?.landLighting==true || scenery?.ridgeWaterReceiver==true {
                 guard palette != nil,target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
                       framedDrawable != nil,framedWaterCoverage,layers.ocean,visible.terrain,
                       let surface,surface.heights === samples,blend==nil else {
@@ -6018,6 +6052,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     waterOpticsProof=scene.waterEvidence
                 }
                 photoRasterProof=pairedPhoto?.evidence
+                if let s=scenery,s.ridgeWaterReceiver {
+                    guard s.shot.id=="ridge-light",weather == .skyClear,s.daylightSky,
+                          target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
+                          framedDrawable != nil,framedWaterCoverage,uniform.surface.w>0,
+                          let surface,surface.heights === samples,surface.color.width==257,
+                          surface.color.height==257,surface.color.pixelFormat == .rgba8Unorm_srgb,
+                          fineTerrainProof != nil,photoRasterProof != nil,blend==nil,
+                          !s.haze,!s.landLighting,!s.pairedWaterOptics else {
+                        encoder.endEncoding();throw CloudRenderGraph.Issue.layout
+                    }
+                    ridgeWaterProof=s.ridgeWaterEvidence
+                }
                 shoreRasterProof=sceneryShore?.evidence
                 if shoreRasterProof != nil,scenery?.shoreSurvey==true {shoreSurveyProof = .init()}
                 if let scenery,scenery.landLighting {
@@ -6500,6 +6546,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       (scenery.photo==nil || photoRasterProof != nil),
                       (scenery.shoreRaster==nil || shoreRasterProof != nil),(!scenery.shoreSurvey || shoreSurveyProof != nil),
                       (!scenery.pairedWaterOptics || waterOpticsProof != nil),
+                      (!scenery.ridgeWaterReceiver || ridgeWaterProof != nil),
                       (scenery.goldenLight==nil || (goldenProof != nil && renderedClouds)),
                       let pose=framedDrawable,pose.matches(width:raster.sceneWidth,height:raster.sceneHeight) else {
                     abortCapture("The same-drawable scenery scene, history, water or output proof was incomplete.")
@@ -6510,7 +6557,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let temporal=motionTemporal,photo=photoRasterProof,outer=outerProof,outerPhoto=outerPhotoProof,outerSeam=outerSeamProof,aerial=aerialProof,sunlight=wetSunProof,normals=normalProof
                 let cloud=renderedClouds ? "original":"none"
                 let lightEvidence=landLightProof,skyEvidence=skyProof,fineEvidence=fineTerrainProof,shoreEvidence=shoreRasterProof,shoreSurvey=shoreSurveyProof
-                let waterOptics=waterOpticsProof,golden=goldenProof
+                let waterOptics=waterOpticsProof,golden=goldenProof,ridgeWater=ridgeWaterProof
                 let rowSun=[scenery.start.sun.x,scenery.start.sun.y]
                 let completeWarmups=sceneryCompletedWarmups
                 let optics=scenery.start.weather.style
@@ -6524,7 +6571,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                 up:[up.x,up.y,up.z],right:[right.x,right.y,right.z],sun:rowSun,
                                 cloudPhase:scenery.cloudPhase,cloudDensityMultiplier:optics.densityMultiplier,cirrusStrength:optics.cirrusStrength,
                                 zeroDeltaWarmupDraws:completeWarmups,raster:raster,surface:pair,bloomMipSizes:bloom,
-                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainOuterPhoto:outerPhoto,terrainOuterSeam:outerSeam,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,fineTerrain:fineEvidence,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,skyEnvelope:scenery.skyEnvelope,shoreRaster:shoreEvidence,shoreSurvey:shoreSurvey,pairedWaterOptics:waterOptics,inletTransition:scenery.inletEvidence,heldSurface:scenery.heldEvidence,goldenLight:golden,cloudTemporal:temporal)
+                                outputTransfer:transfer,terrainPhotoRaster:photo,terrainOuter:outer,terrainOuterPhoto:outerPhoto,terrainOuterSeam:outerSeam,terrainAerial:aerial,wetTerrainSun:sunlight,terrainNormals:normals,fineTerrain:fineEvidence,terrainLandLighting:lightEvidence,daylightSky:skyEvidence,skyEnvelope:scenery.skyEnvelope,shoreRaster:shoreEvidence,shoreSurvey:shoreSurvey,pairedWaterOptics:waterOptics,inletTransition:scenery.inletEvidence,heldSurface:scenery.heldEvidence,goldenLight:golden,ridgeWaterReceiver:ridgeWater,cloudTemporal:temporal)
                             try scenery.save(png:png,record:proof)
                             Task { @MainActor in print(scenery.output.path);exit(0) }
                         } catch {

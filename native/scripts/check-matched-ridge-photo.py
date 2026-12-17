@@ -50,6 +50,19 @@ def main():
                       (*fine,*raster,*daylight,"--ridge-photo-land-material","try")):
             native(*cases,pass_=False)
         native(*fine,*raster,*daylight,*material,case="golden-sky",pass_=False)
+        water=["--ridge-water-receiver","original-browser"]
+        wet=native(*fine,*raster,*daylight,*water)
+        witness=dict(transform="original-browser",scope="finite-refined-clear-ridge-wet-interiors",sampleGrid=257,
+                     geometryChanged=False,classificationChanged=False,landChanged=False,
+                     aerialChanged=False,minimumFullWet=.9999)
+        assert wet=={**sharp,"ridgeWaterReceiver":witness}
+        for settings in ((*fine,*daylight,*water),(*raster,*daylight,*water),(*fine,*raster,*water),
+                         (*fine,*raster,*daylight,*water,*material),
+                         (*fine,*raster,*daylight,*water,"--terrain-aerial","original-browser"),
+                         (*fine,*raster,*daylight,"--ridge-water-receiver","wet")):
+            native(*settings,pass_=False)
+        native(*fine,*raster,*daylight,*water,case="golden-sky",pass_=False)
+        native(*fine,*raster,*daylight,*water,case="inlet-shore",pass_=False)
         old=sharp["photo"]
         assert sharp["rendered"] is False and old==hold["photo"] and sharp["fineTerrain"]==control["fineTerrain"]
         assert {**control,"photo":old}==sharp
@@ -72,7 +85,7 @@ def main():
         truncated.write_bytes(photo.read_bytes()[:-1])
         refuse(lambda:N["ridge_photo_input"](truncated))
     print(json.dumps(dict(rendered=False,photoBytes=N["PHOTO_BYTES"],levels=12,
-      sameGeometryAndPose=True,ridgeMaterialOnly=True,nativeRefusals=9,receiptRefusals=9,payloadRefusals=1)))
+      sameGeometryAndPose=True,ridgeMaterialOnly=True,ridgeWaterOnly=True,nativeRefusals=17,receiptRefusals=9,payloadRefusals=1)))
 
 
 if __name__=="__main__":

@@ -1062,6 +1062,27 @@ branches. The scope is source/portable only until separately captured
 and independently labeled on Apple hardware. Do not promote the arm
 or infer a water, sky, stock scenery or motion improvement from it.
 
+### Isolate clear Ridge water without changing its classification
+
+The earlier coarse, combined receiver was promising on Ridge water but
+failed on Golden water. At exact high detail, use the independent
+`--ridge-water-receiver original-browser` arm with the refined Ridge,
+authored land photo, and original daylight **only**. It retains the
+original native land and photo, geometry, output and water mask. A
+fragment can consume the existing original-source water radiance only
+if the sealed coarse classified input, old mask and the source optical
+partition all independently agree it is fully wet, with admitted height
+at or below 9 m. The native water weight is still used in compositing.
+Unknown/ambiguous shoreline, atmosphere, and all dry cells use the
+same native branch as the exact high-detail control.
+
+The receipt declares `ridgeWaterReceiver`, not a new coastline survey.
+Use the paired high-detail browser reference, independently attest land
+unchanged on identical captures, and compare only held water interiors.
+Do not assume the earlier coarse and composed improvement transfers.
+No default, live weather, or Golden change is implied. The shader and
+portable proof can select this path; Apple GPU evidence is still needed.
+
 ### Opt-in live elevated terrain lighting
 
 Ordinary paired flight can select `--terrain-land-light original-browser`
