@@ -671,6 +671,14 @@ DEM, after the same coastal shelf adjustment; its value is clamped
 to sea level before the existing six-metre map snap. No outside-grid
 provider fallback or missing render binding is allowed. Original phase,
 Ultra and a complete mapped take with buildings are required.
+`--director-city-shadow-cadence original-browser` further requires the
+two preceding shadow shape/focus factors and an original geographic
+reset on every later cut. It refreshes the actual atlas at the source
+0.42-second or solar-vector threshold and holds its exact completed
+projection between refreshes. The visible geometry still uses this
+picture's eye. A failed or partial GPU command cannot seed the cache.
+The option refuses a same-origin secondary cut with no original
+cache-invalidation evidence.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

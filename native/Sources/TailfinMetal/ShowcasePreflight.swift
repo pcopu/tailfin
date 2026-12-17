@@ -45,6 +45,7 @@ enum ShowcasePreflight {
         var plannedCityAerialVertices:[Int:Int]?=nil
         var plannedCityCurvatureVertices:[Int:Int]?=nil
         var plannedCityShadowFocus:[Int:[Double]]?=nil
+        var plannedCityShadowCadence:Bool?=nil
     }
 
     struct Take {
@@ -112,6 +113,12 @@ enum ShowcasePreflight {
                 result[cut]=point
             }
             return result
+        }
+        func validateCityShadowCadence()throws {
+            _=try cityShadowFocus()
+            let closed=cutTerrain.keys.sorted()
+            guard closed.first==0,closed.dropFirst().allSatisfy({frames.indices.contains($0) && frames[$0].director?.relocate==true})
+            else {throw ShowcaseRendering.Issue.mappedCityShadowCadence}
         }
         private func admittedCityVertices(_ issue:ShowcaseRendering.Issue)throws->[Int:Int] {
             guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync,openSync,ftruncateSync,closeSync,linkSync,writeSync} from 'node:fs';
+import {readFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync,openSync,ftruncateSync,closeSync,linkSync,writeSync,readdirSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -441,10 +441,11 @@ try {
  const cityBaseOptions=[...aerialOptions,'--video-raster','original-ultra','--director-cloud-phase','original-browser'];
  assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...cityOption]).status,0);
  const publicCity={lat:40.76,lon:-73.98,label:'Synthetic urban fixture',recommendedAltM:4000,headingDeg:24};
- const cityPlan=make({duration:1,initialShot:1,cues:[
+ const cityRecipe={duration:1,initialShot:1,cues:[
    {at:0,call:'teleportToLocation',args:[publicCity],spanMeters:span},
    {at:0,call:'setWeather',args:['sky-clear']},{at:0,call:'setTimeOfDay',args:[23,140]}
- ]});
+ ]};
+ const cityPlan=make(cityRecipe);
  const cityRoot=join(dir,'city-haze'),cityCut=join(cityRoot,'cut-0'),cityAux=join(cityCut,'ancillary');
  const fineCityDEM=makeArchive(cityRoot,publicCity.lat,publicCity.lon);
  const n=1536;
@@ -523,6 +524,28 @@ try {
  const focusedCurvature=JSON.parse(execFileSync(cli,[...cityArgs,...curvature,...shadowFocus]));
  assert.deepEqual(focusedCurvature.plannedCityShadowFocus,plannedCityShadowFocus);
  assert.deepEqual(focusedCurvature.plannedCityCurvatureVertices,plannedCityCurvatureVertices);
+ const shadowCadence=['--director-city-shadow-cadence','original-browser'];
+ const {plannedCityShadowCadence,...oldCadence}=JSON.parse(execFileSync(cli,[...cityArgs,...curvature,...shadowFocus,...shadowCadence]));
+ assert.equal(plannedCityShadowCadence,true);assert.deepEqual(oldCadence,focusedCurvature);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...shadowCadence]).status,0);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...curvature,...shadowCadence]).status,0);
+ function linkedCityCut(from,to) {
+   mkdirSync(to,{recursive:true});
+   for(const ent of readdirSync(from,{withFileTypes:true})) {
+     const a=join(from,ent.name),b=join(to,ent.name);
+     if(ent.isDirectory())linkedCityCut(a,b);else{assert(ent.isFile());linkSync(a,b);}
+   }
+ }
+ linkedCityCut(cityCut,join(cityRoot,'cut-12'));
+ const secondArgs=cue=>['--showcase-director-preflight',make({...cityRecipe,duration:2,cues:[...cityRecipe.cues,cue]}),
+   atlas,'24',cityRoot,...cityBaseOptions,...curvature,...shadowFocus];
+ const same=secondArgs({at:.5,shot:2,spanMeters:span});
+ assert.equal(JSON.parse(execFileSync(cli,same)).poses.length,48);
+ const unsettled=spawnSync(cli,[...same,...shadowCadence],{encoding:'utf8'});
+ assert.equal(unsettled.status,1);assert.match(unsettled.stderr,/geographic reset/);assert.equal(unsettled.stdout,'');
+ const relocated=secondArgs({at:.5,call:'teleportToLocation',args:[publicCity],spanMeters:span});
+ const validCadence=JSON.parse(execFileSync(cli,[...relocated,...shadowCadence]));
+ assert.equal(validCadence.poses.length,48);assert.equal(validCadence.plannedCityShadowCadence,true);
  assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...shadowFocus]).status,0);
  writeFileSync(syntheticBuilding,empty);
  assert.notEqual(spawnSync(cli,[...cityArgs,...shadowFocus]).status,0);

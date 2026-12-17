@@ -4,7 +4,7 @@ import TailfinCore
 
 /// Shared source-form projection for height-atlas rasterization and receivers.
 final class CityShadowMetal {
-    struct Params {
+    struct Params:Sendable {
         var origin:SIMD4<Float>
         var incline,curvedEye:SIMD4<Float>
         init(_ state:CityShadowProjection?=nil,curvedEye:SIMD2<Float>?=nil) {
