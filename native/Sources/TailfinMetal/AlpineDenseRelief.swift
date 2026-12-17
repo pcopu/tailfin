@@ -7,16 +7,19 @@ enum AlpineDenseRelief {
         let source:RollingAtlasSource
         private let seal:Data?
         private let pins:[String:SourceAlpineDenseDEM.MovingSeal.Plane]
+        let materialNormals:Bool
         var moving:Bool {seal != nil}
 
-        init(_ source:RollingAtlasSource) {self.source=source;seal=nil;pins=[:]}
-        private init(_ source:RollingAtlasSource,pins:[String:SourceAlpineDenseDEM.MovingSeal.Plane],seal:Data) {
-            self.source=source;self.seal=seal;self.pins=pins
+        init(_ source:RollingAtlasSource,materialNormals:Bool=false) {
+            self.source=source;self.materialNormals=materialNormals;seal=nil;pins=[:]
+        }
+        private init(_ source:RollingAtlasSource,pins:[String:SourceAlpineDenseDEM.MovingSeal.Plane],seal:Data,materialNormals:Bool) {
+            self.source=source;self.seal=seal;self.pins=pins;self.materialNormals=materialNormals
         }
         private var sealURL:URL {source.root.appendingPathComponent(SourceAlpineDenseDEM.MovingSeal.filename)}
-        static func open(_ directory:URL,revision:String,initial:TerrainCascade,moving:Bool)async throws->Self {
+        static func open(_ directory:URL,revision:String,initial:TerrainCascade,moving:Bool,materialNormals:Bool=false)async throws->Self {
             let source=try RollingAtlasSource(directory,revision:revision)
-            guard moving else {return Self(source)}
+            guard moving else {return Self(source,materialNormals:materialNormals)}
             let url=source.root.appendingPathComponent(SourceAlpineDenseDEM.MovingSeal.filename)
             let seal=try HangarFinishes.read(url,cap:16384)
             let receipt=try JSONDecoder().decode(SourceAlpineDenseDEM.MovingSeal.self,from:seal)
@@ -36,7 +39,7 @@ enum AlpineDenseRelief {
                 else {throw TerrainBaseAtlas.Issue.layout}
                 pins[row.file]=row
             }
-            let archive=Self(source,pins:pins,seal:seal)
+            let archive=Self(source,pins:pins,seal:seal,materialNormals:materialNormals)
             try archive.validate()
             return archive
         }
@@ -46,11 +49,15 @@ enum AlpineDenseRelief {
         }
         func words(_ key:RollingAtlasSource.Key)throws->[UInt16] {
             let file=source.root.appendingPathComponent(key.demFilename)
-            guard moving else {return try TerrainPackedDEM.loadHeightWords(file,tier:key.tier,span:key.span)}
+            guard moving else {
+                if materialNormals {return try TerrainPackedDEM.load(file,tier:key.tier,span:key.span)}
+                return try TerrainPackedDEM.loadHeightWords(file,tier:key.tier,span:key.span)
+            }
             guard let pin=pins[key.demFilename] else {throw RollingAtlasSource.Issue.incomplete}
             let bytes=try HangarFinishes.read(file,cap:pin.bytes)
             guard bytes.count==pin.bytes,LocalDigest.sha256(bytes)==pin.sha256 else {throw RollingAtlasSource.Issue.stale}
             try Task.checkCancellation()
+            if materialNormals {return try TerrainPackedDEM.loadPackedWords(bytes,tier:key.tier,span:key.span)}
             return try TerrainPackedDEM.loadHeightWords(bytes,tier:key.tier,span:key.span)
         }
     }
@@ -110,6 +117,39 @@ enum AlpineDenseRelief {
         guard refused,reused.values==accepted.values,accepted.matches(rings),!reused.matches(missing)
         else {throw RollingAtlasSource.Issue.incomplete}
         return Admission(bands:accepted.values,reused:true,translatedPlacement:true,refusedMissing:refused)
+    }
+
+    struct MaterialAdmission:Encodable {
+        let rendered=false,provider=false
+        let sameVertexHeightWords:Int,nonzeroX:Int,nonzeroZ:Int,completeInputsCases:Int
+    }
+
+    static func checkMaterial(_ source:RollingAtlasSource,rings:TerrainCascade)async throws->MaterialAdmission {
+        let heights=Archive(source),normals=Archive(source,materialNormals:true)
+        let material=try await stage(normals,rings:rings) { key,rgba in
+            let prior=try heights.words(key),count=prior.count
+            guard rgba.count==count*4 else {throw TerrainBaseAtlas.Issue.layout}
+            var sx=0,sz=0
+            for i in 0..<count {
+                guard rgba[i*4]==prior[i] else {throw TerrainBaseAtlas.Issue.layout}
+                let x=Float(Float16(bitPattern:rgba[i*4+1])),z=Float(Float16(bitPattern:rgba[i*4+2]))
+                guard x.isFinite,z.isFinite,abs(x)<=1,abs(z)<=1 else {throw TerrainBaseAtlas.Issue.layout}
+                if x != 0 {sx+=1}
+                if z != 0 {sz+=1}
+            }
+            return SIMD3(count,sx,sz)
+        }
+        guard material.matches(rings) else {throw RollingAtlasSource.Issue.stale}
+        let totals=material.values.reduce(SIMD3<Int>.zero) {$0 &+ $1}
+        var admitted=0
+        for bits in 0..<128 {
+            func b(_ k:Int)->Bool {(bits & (1<<k)) != 0}
+            let effective=AlpineLandMaterialMetal.admits(hdr:b(0),originalClouds:b(1),sourceScene:b(2),
+                photo:b(3),macroNormals:b(4),cloudShadows:b(5),excluded:b(6))
+            guard effective==(bits==63) else {throw TerrainBaseAtlas.Issue.layout}
+            if effective {admitted+=1}
+        }
+        return MaterialAdmission(sameVertexHeightWords:totals.x,nonzeroX:totals.y,nonzeroZ:totals.z,completeInputsCases:admitted)
     }
 
     struct MovingAdmission:Encodable {
@@ -174,14 +214,14 @@ import Metal
 
 struct AlpineDenseTexture: @unchecked Sendable {
     let value:MTLTexture
-    private static func upload(_ words:[UInt16],tier:Int,device:MTLDevice)throws->Self {
-        let n=TerrainPackedDEM.sizes[tier]
-        guard words.count==n*n else {throw TerrainBaseAtlas.Issue.layout}
-        let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r16Float,width:n,height:n,mipmapped:false)
+    private static func upload(_ words:[UInt16],tier:Int,materialNormals:Bool,device:MTLDevice)throws->Self {
+        let n=TerrainPackedDEM.sizes[tier],width=materialNormals ? 4:1
+        guard words.count==n*n*width else {throw TerrainBaseAtlas.Issue.layout}
+        let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:materialNormals ? .rgba16Float:.r16Float,width:n,height:n,mipmapped:false)
         desc.storageMode = .shared;desc.usage = .shaderRead
         guard let texture=device.makeTexture(descriptor:desc) else {throw TerrainBaseAtlas.Issue.layout}
         words.withUnsafeBytes { bytes in
-            texture.replace(region:MTLRegionMake2D(0,0,n,n),mipmapLevel:0,withBytes:bytes.baseAddress!,bytesPerRow:n*2)
+            texture.replace(region:MTLRegionMake2D(0,0,n,n),mipmapLevel:0,withBytes:bytes.baseAddress!,bytesPerRow:n*width*2)
         }
         return Self(value:texture)
     }
@@ -190,7 +230,7 @@ struct AlpineDenseTexture: @unchecked Sendable {
         let gpu=TerrainBaseAtlasMetal.Device(value:device)
         let work=Task.detached(priority:.utility) {
             try await AlpineDenseRelief.stage(archive,rings:rings,previous:previous) { key,words in
-                try Self.upload(words,tier:key.tier,device:gpu.value)
+                try Self.upload(words,tier:key.tier,materialNormals:archive.materialNormals,device:gpu.value)
             }
         }
         return try await withTaskCancellationHandler(operation:{try await work.value},onCancel:{work.cancel()})

@@ -217,6 +217,22 @@ support, not worldwide imagery provenance or a GPU proof.
 drives the actual synthetic nine-buffer admission, rebase and missing/stale
 refusals through the linked portable code.
 
+A further independent `--alpine-land-material original-browser` arm
+requires the sealed Alpine startup, the admitted dense and full-size photo
+archives, HDR original clouds and `--cloud-surface-shadows experimental`.
+It binds the same dense height bits with signed packed X/Z macro slopes,
+keeps curvature in the vertex pose rather than the material height, and
+uses source photo gradients and pre-tint photographic color in the existing
+stock material equations. Eye-altitude sky, physical sun scale, cloud
+transmission, mid terrain sunlight, roughness and snow/wetness follow the
+source ground receiver. The coarse exterior, geometry, physics and original
+photo-only output stay unchanged when this arm is off. This does not add
+mapped water, buildings, or stock world coverage.
+`TAILFIN_CHECK_ALPINE_LAND=1 node native/scripts/check-alpine-entry.mjs`
+pins direct source coefficients and tests red-channel identity with the
+height-only input plus signed-slope and option admission. It makes no
+Apple draw or visual parity claim.
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:

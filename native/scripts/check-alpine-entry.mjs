@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -218,7 +218,7 @@ function supplyCase(){
      firstHeight:heightValues[i],firstColor:[...paint[i],255]})));
    const legacy=spawnSync(check,['--check-alpine-entry',local],{encoding:'utf8',timeout:50000});
    assert.equal(legacy.status,1);assert.equal(legacy.stdout,'');
-   if(process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'){
+   if(process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'){
      const encoded=x=>{const b=Buffer.alloc(8);b.writeDoubleBE(x);return b.toString('hex');};
      assert.deepEqual([world.normX0,world.normY0,world.normPerMeter].map(encoded),
        ['3fe0b596de8ca11c','3fd69e99bd4082c5','3e637d93fa633594']);
@@ -295,6 +295,29 @@ function supplyCase(){
      const saved=readFileSync(missingDense);rmSync(missingDense);
      const incomplete=readDense(dir);assert.equal(incomplete.status,1);assert.equal(incomplete.stdout,'');
      writeFileSync(missingDense,saved);
+     if(process.env.TAILFIN_CHECK_ALPINE_LAND==='1'){
+       const original=read('src/world/terrain/terrain-shader.ts'),photoSource=read('src/world/terrain/terrain-imagery.ts');
+       const sky=read('src/atmosphere/atmosphere-system.ts');
+       const material=readFileSync('native/Sources/TailfinMetal/AlpineLandMaterialMetal.swift','utf8');
+       const image=readFileSync('native/Sources/TailfinMetal/AlpinePhotoShader.swift','utf8');
+       const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+       assert.match(original,/const hC = dem\.x\.toVar\(\);[^]*?const nx = dem\.y;[^]*?const nz = dem\.z;[^]*?sqrt\(max\(float\(1\.0\)\.sub\(nx\.mul\(nx\)\)\.sub\(nz\.mul\(nz\)\), float\(0\.02\)\)\)/);
+       assert.match(material,/sqrt\(max\(1\.f-packed\.y\*packed\.y-packed\.z\*packed\.z,\.02f\)\)/);
+       assert.match(photoSource,/max\(wDetail, max\(wMid, float\(0\.45\)\.mul\(inBaseColor\)\)\)/);
+       assert.match(photoSource,/bRing\.gradX\.mul\(0\.65\)\.mul\(inBaseColor\), mRing\.gradX\.mul\(0\.82\), wMid/);
+       assert.match(image,/f\.grad\*\.65f\*farMask,m\.grad\*\.82f,midMask\),d\.grad,nearMask\)\*strength,-\.26f,\.26f/);
+       assert.match(original,/sampleCloudShadow\(xz, max\(hC, float\(0\)\)\),\s*float\(0\.24\),\s*float\(1\.0\),\s*\)/);
+       assert.match(sky,/\.copy\(palette\.sunColor\)\s*\.multiplyScalar\(\s*THREE\.MathUtils\.smoothstep\(input\.sunElevation, -0\.5, 3\) \* currentStyle\.sunIntensityScale,/);
+       assert.match(host,/biomeLand\(s\.world,authored\.x,inputs\.sharpened,macro,p\.eye\.xyz,p\.up\.xyz,p\.sun\.xyz,/);
+       assert.match(host,/pixelFormat == \(sourceAlpineLand \? \.rgba16Float:\.r16Float\)/);
+       const materialProof=JSON.parse(execFileSync(check,['--check-alpine-land-textures',local,dir],
+          {encoding:'utf8',timeout:160000}));
+       assert.equal(materialProof.rendered,false);assert.equal(materialProof.provider,false);
+       assert.equal(materialProof.sameVertexHeightWords,count);
+       assert(materialProof.nonzeroX>count/2);assert(materialProof.nonzeroZ>count/2);
+       assert.equal(materialProof.completeInputsCases,1);
+       console.log(JSON.stringify(materialProof));
+     }
      console.log(JSON.stringify({rendered:false,provider:false,denseVertexWords:count,
        rebaseRetainsPackedInputs:drawInput.translatedPlacement,missingWindowKeepsPrior:drawInput.refusedMissing}));
      const duplicate=prepare(local,dir);assert.equal(duplicate.status,1);assert.equal(duplicate.stdout,'');
@@ -315,8 +338,9 @@ function supplyCase(){
        .map(a=>a.slice(1).map(x=>Number(x.replaceAll('_','')))).reverse();
      assert.deepEqual(degree,stock);
      assert.match(reference,/sharpBlended.mul\(vec3\(1\.07, 1\.035, 1\.02\)\)/);
-     assert.match(ms,/nearSharp,nearMask\)\*float3\(1\.07f,1\.035f,1\.02f\)/);
-     assert.match(ms,/return mix\(coarse,stock,farMask\);/);
+     assert.match(ms,/const float3 sharpened=mix\(mix\(farSharp,midSharp,midMask\),nearSharp,nearMask\);/);
+     assert.match(ms,/photo\.sharpened\*float3\(1\.07f,1\.035f,1\.02f\)/);
+     assert.match(ms,/return mix\(coarse,stock,photo\.farMask\);/);
      assert.match(main,/s\.coastal\.z<\.5f \? resolvedPhoto:lowLandPhoto;/);
      assert.match(main,/encoder\.setFragmentTexture\(band\.value,index:slot\)/);
      assert.match(main,/stagedPhoto:[^]*?source\.stageGPU\([^]*?await rollingCascade\.admit\([^]*?self\.alpinePhoto=stagedPhoto/);

@@ -10,8 +10,9 @@ enum AlpinePhotoShader {
         const float2 q=2.f*abs(uv-.5f);
         return 1.f-smoothstep(inner,outer,mix(max(q.x,q.y),length(q),radial));
     }
-    float3 alpineLandPhoto(float3 coarse,float2 site,float distance,float4 base,float4 mid,float4 near,
-                           texture2d<float> farImage,texture2d<float> midImage,texture2d<float> nearImage) {
+    struct AlpinePhotoInputs {float3 sharpened;float2 gradient;float farMask,midMask;};
+    AlpinePhotoInputs alpineRawPhoto(float2 site,float distance,float4 base,float4 mid,float4 near,
+                                    texture2d<float> farImage,texture2d<float> midImage,texture2d<float> nearImage) {
         const float2 a=(site-base.xy)*base.z,b=(site-mid.xy)*mid.z,c=(site-near.xy)*near.z;
         // All derivative-dependent taps run on the same footprint before selection.
         const TerrainImageTaps f=terrainAtlasTaps(clamp(a,.0005f,.9995f),2048.f,farImage);
@@ -23,9 +24,20 @@ enum AlpinePhotoShader {
         const float3 farSharp=f.center*(1.f+f.detail*(1.f-smoothstep(42000.f,115000.f,distance))*.6f);
         const float3 midSharp=m.center*(1.f+m.detail*(1.f-smoothstep(24000.f,78000.f,distance))*.9f);
         const float3 nearSharp=d.center*(1.f+d.detail*(1.f-smoothstep(16000.f,48000.f,distance)));
-        const float3 raw=clamp(mix(mix(farSharp,midSharp,midMask),nearSharp,nearMask)*float3(1.07f,1.035f,1.02f),0.f,1.f);
+        const float3 sharpened=mix(mix(farSharp,midSharp,midMask),nearSharp,nearMask);
+        float2 gradient=float2(0.f);
+        #ifdef TAILFIN_ALPINE_MATERIAL
+        const float strength=clamp(max(nearMask,max(midMask,.45f*farMask)),0.f,1.f);
+        gradient=clamp(mix(mix(f.grad*.65f*farMask,m.grad*.82f,midMask),d.grad,nearMask)*strength,-.26f,.26f);
+        #endif
+        return {sharpened,gradient,farMask,midMask};
+    }
+    float3 alpineLandPhoto(float3 coarse,float2 site,float distance,float4 base,float4 mid,float4 near,
+                           texture2d<float> farImage,texture2d<float> midImage,texture2d<float> nearImage) {
+        const AlpinePhotoInputs photo=alpineRawPhoto(site,distance,base,mid,near,farImage,midImage,nearImage);
+        const float3 raw=clamp(photo.sharpened*float3(1.07f,1.035f,1.02f),0.f,1.f);
         const float3 stock=mix(raw,float3(dot(raw,float3(.2126f,.7152f,.0722f))),.26f);
-        return mix(coarse,stock,farMask);
+        return mix(coarse,stock,photo.farMask);
     }
     """
 }
