@@ -3972,7 +3972,11 @@ private enum Scene {
             if(wet.x<=.001f) return half4(half3(TERRAIN_AERIAL(land,s)),1);
             const float3 delta=p.eye.xyz-s.world,view=delta/max(length(delta),.001f);
             const float3 reference=terrainImage(plane,p,current,previous);
-            const float direct=clamp(CLOUD_DIRECT_SUN(float3(plane.x,max(0.f,ground.x),plane.y)),.24f,1.f);
+            const float direct=clamp(CLOUD_DIRECT_SUN(float3(plane.x,max(0.f,ground.x),plane.y)),.24f,1.f)
+            #ifdef TAILFIN_POLAR_TERRAIN_SUN
+                *polarLandSun
+            #endif
+            ;
             const OceanOptics lead=oceanColor(plane,ground.x,view,footprint,p.wind.z,p.ocean.z,p.ocean.w,wet.y,
                 raw,reference,photo,photo,0.f,p.sun.xyz,p.waterSun.xyz,p.waterHorizon.xyz,p.waterWarm.xyz,
                 p.waterSky.xyz,0.f,0.f,direct);
@@ -4949,7 +4953,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.polarLandMaterial=polarLandMaterial
         self.polarNormals=polarNormals
         guard !sourcePackedPolarWater || (startingPolarPackedFar?.kind == .arctic && localOcean && polarArcticWater &&
-                                          polarNormals && !polarTerrainSun && !polarLandMaterial)
+                                          polarNormals && !polarLandMaterial)
         else {throw PolarSurface.Issue.launch}
         if let startingPolarPackedMid {
             guard experimentalHDR,useOriginalClouds,clipmap,(!localOcean || sourcePackedPolarWater),(!polarArcticWater || sourcePackedPolarWater),

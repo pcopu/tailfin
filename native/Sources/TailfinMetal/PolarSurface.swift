@@ -75,7 +75,7 @@ enum PolarSurface: String, Sendable {
         guard !packedMid || (wide && (!water || packedWater) && ((!rebase && !landMaterial) || packedFar))
         else {throw Issue.launch}
         guard (!packedDetail || (packedMid && detailProfile)),(!packedFar || packedDetail) else {throw Issue.launch}
-        guard !packedWater || (packedFar && water && normals && !rebase && !terrainSun && !landMaterial)
+        guard !packedWater || (packedFar && water && normals && !rebase && !landMaterial)
         else {throw Issue.launch}
         let anchored=cloudPhase && chart != nil
         guard (!cloudPhase || anchored),FlightDisplayTransform.admitsLive(output:display,bloom:bloom,hdr:hdr,

@@ -572,10 +572,13 @@ and explicit Arctic-water option. The existing lead shader then receives
 the original per-fragment packed elevation, slopes and coverage (R/GB/A),
 including the original far shelf and both ring feather weights. It does
 not change imagery, waves, reflection or cloud shader rules. The prior
-256² water branch remains byte-identical; partial bands, Antarctic water,
-terrain sun and chart rebase cannot use this option. The linked check
-evaluates the original TSL using the exact stored analytic packs, not
-measured shore data or a Metal render.
+256² water branch remains byte-identical; partial bands, Antarctic water
+and chart rebase cannot use this option. The separate terrain-sun option
+may be combined on this packed route: the original eight middle-grid
+horizon probes multiply the wet receiver's direct transmittance, without
+changing the storm, reflection or wave inputs. The linked check evaluates
+original TSL against the exact stored analytic packs, not measured shore
+data or a Metal render.
 
 Ordinary same-chart native cap refreshes now retain unchanged Metal
 band resources by exact generation, placement and payload bytes. The
