@@ -1070,6 +1070,41 @@ if CommandLine.arguments.dropFirst()==["--check-brooklyn-bridge"] ||
     do {FileHandle.standardOutput.write(try JSONEncoder().encode(data));exit(0)}
     catch {exit(1)}
 }
+if CommandLine.arguments.dropFirst().first=="--check-world-city-focus" {
+    struct Row:Decodable {let aircraft,eye,direction,sun:[Double];let lens:Double?}
+    struct Result:Encodable {let point:[Double];let origin:[Double]?;let active:Bool}
+    do {
+        let args=CommandLine.arguments
+        guard args.count==4,let location=TerrainStart.parse(args[3]) else {throw VectorSurfaceTile.Issue.invalid}
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:args[2],isDirectory:true))
+        let surface=try await input.initial(location).surface
+        guard input.originalCityShadowFocus,!surface.buildings.isEmpty else {throw VectorSurfaceTile.Issue.invalid}
+        let file=FileHandle.standardInput
+        var bytes=Data()
+        while let chunk=try file.read(upToCount:8192),!chunk.isEmpty {
+            guard bytes.count+chunk.count<=262144 else {throw VectorSurfaceTile.Issue.invalid}
+            bytes.append(chunk)
+        }
+        let rows=try JSONDecoder().decode([Row].self,from:bytes)
+        guard !rows.isEmpty,rows.count<=768 else {throw VectorSurfaceTile.Issue.invalid}
+        func vector(_ values:[Double])throws->SIMD3<Double> {
+            guard values.count==3,values.allSatisfy(\.isFinite) else {throw VectorSurfaceTile.Issue.invalid}
+            return SIMD3(values[0],values[1],values[2])
+        }
+        let output=try rows.map { row->Result in
+            let body=try vector(row.aircraft),eye=try vector(row.eye),direction=try vector(row.direction),sun=try vector(row.sun)
+            let aim=row.lens.map {SIMD2(eye.x,eye.z)+SIMD2(direction.x,direction.z)*$0}
+            guard let point=LiveCityShadowFocus.point(aircraft:body,direction:direction,opticalAim:aim)
+            else {throw VectorSurfaceTile.Issue.invalid}
+            let projection=LiveCityShadowFocus.admit(point,mesh:surface.mesh).flatMap {
+                CityShadowProjection(focus:$0,sun:sun,terrainVisible:true,hasCaster:true)
+            }
+            return Result(point:[point.x,point.y],origin:projection.map {[$0.origin.x,$0.origin.y,$0.origin.z]},
+                          active:projection?.active==true)
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(output));exit(0)
+    } catch {FileHandle.standardError.write(Data("Local original city focus unavailable.\n".utf8));exit(1)}
+}
 if CommandLine.arguments.dropFirst().first=="--check-world-city-altitude" {
     struct Row:Encodable {let altitude:Double;let first,count:Int}
     struct Report:Encodable {let enabled:Bool;let ordinary,authored:Int;let rows:[Row]}
@@ -6093,9 +6128,19 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if sourcePackedCityFocus != nil,
                (directedAncillary==nil || (casterCount>0) != (cityFocus != nil)) {throw CloudRenderGraph.Issue.layout}
             let cityLight=sourcePackedCityShadowCadence ? light:SIMD3(Double(sun.x),Double(sun.y),Double(sun.z))
-            let projection=cityShadow != nil && caster != nil && casterCount>0 ?
-                CityShadowProjection(focus:cityFocus ?? SIMD3(flight.position.x,localHeight,flight.position.z),
-                    sun:cityLight,terrainVisible:visible.terrain && blend==nil,hasCaster:true):nil
+            let shadowFocus:SIMD3<Double>?
+            if let cityFocus {shadowFocus=cityFocus}
+            else if directedAncillary==nil,surfaceInput?.originalCityShadowFocus==true {
+                // Do not borrow the aircraft's height or an unknown atlas
+                // point when the camera look falls outside the admitted pair.
+                shadowFocus=LiveCityShadowFocus.point(aircraft:flight.position,direction:SIMD3<Double>(forward),
+                    opticalAim:terrainLens?.0).flatMap { target in
+                        surface.flatMap {LiveCityShadowFocus.admit(target,mesh:$0.snapshot.mesh)}
+                    }
+            } else {shadowFocus=SIMD3(flight.position.x,localHeight,flight.position.z)}
+            let projection=cityShadow != nil && caster != nil && casterCount>0 ? shadowFocus.flatMap {
+                CityShadowProjection(focus:$0,sun:cityLight,terrainVisible:visible.terrain && blend==nil,hasCaster:true)
+            }:nil
             if sourcePackedCityShadowCadence,cityFocus != nil {
                 // Stock advances the geometry eye each picture, but preserves
                 // its last successfully rendered atlas and mapping until due.

@@ -90,6 +90,21 @@ default live path are unchanged. The linked local fixture checks the
 exact threshold, crossing it in both directions and an empty authored
 suffix; this does not change provider caching or prove Apple pixels.
 
+## Original optical focus for live city shadows
+
+A z14 local source-priority setup can also select
+`"vectorCityShadowFocus":"original-browser"` for the existing experimental
+city-shadow renderer. The atlas follows the original optical target in
+survey/formation, or the original aircraft-centered look-ahead in the
+other views. It samples the completed local DEM at that target, clamps
+negative elevation to sea level, then uses the source six-metre atlas
+snap. Unknown points fall back to no city shadow, never terrain height
+under the aircraft. This option does not move city tiles, alter their
+materials or change the live default. The linked geometry proof checks
+360 source target calculations including shallow/vertical looks, lens,
+coverage failures and the source sun threshold. Apple shadow pixels and
+camera-driven stock tile fetching remain unverified.
+
 ## Fly the procedural poles
 
 The browser creates its own ice and sea-ice colors beyond 85.05° rather than

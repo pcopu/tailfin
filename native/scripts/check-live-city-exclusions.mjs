@@ -21,6 +21,21 @@ const city=get('city/city');
 const update=city.slice(city.indexOf('function update(x:'),city.indexOf('function dispose('));
 assert.match(update,/updateMonuments\(x, z\);[\s\S]{1,145}altitude > 9_500/);
 const cutoff=Number(update.match(/altitude > ([0-9_]+)/)[1].replaceAll('_',''));
+const world=get('terrain-world');
+const cameraAxes=world.slice(world.indexOf('const dir = input.cameraDirection;'),world.indexOf('if (refreshLights &&'));
+const lensTarget=world.slice(world.indexOf('const aim = input.lens'),world.indexOf('focusX = aim?.x'));
+const cityTarget=world.slice(world.indexOf('const y = input.aircraftPos.y;'),world.indexOf('atlas.updateStreaming(acX'));
+const originalCityFocus=new Function('row',`
+ const input={cameraDirection:{x:row.direction[0],y:row.direction[1],z:row.direction[2]},aircraftPos:{y:row.aircraft[1]},
+   lens:row.lens===undefined?undefined:{distance:row.lens,width:400}};
+ const [acX,,acZ]=row.aircraft,[camX,,camZ]=row.eye;
+ let point;
+ const city={update:(x,z)=>{point=[x,z];}};
+ ${cameraAxes}
+ ${lensTarget}
+ ${cityTarget}
+ return point;
+`);
 const cli='native/.build/debug/TailfinMetal';
 const v=n=>{const a=[];for(;n>=128;n=Math.floor(n/128))a.push(n%128+128);return Buffer.from([...a,n]);};
 const b=(...s)=>Buffer.concat(s);
@@ -94,8 +109,48 @@ function fixture(id,expected,missingAvailable=false){
     return {altitude,first,count:shells+expected-first};
   }));
   assert.equal(spawnSync(cli,['--check-world-city-altitude',root,at,'NaN'],{stdio:'ignore'}).status,1);
+  if(id==='towerBridge'&&!missingAvailable){
+    const rows=[];
+    for(const direction of [[0,-1,0],[.3,-.9,.3],[.98,-.1,.16],[.16,.04,.986],[-.7,-.55,-.45],[.2,-.4,-.89]])
+      for(const height of [0,350,800,9500,12000])
+        for(const [x,z] of [[0,0],[90,-60],[-450,275],[1070,600]])
+          for(const lens of [undefined,52,2620]){
+            const eye=[x+27,height+20,z-34],sun=rows.length%3?[0,.35,-Math.sqrt(1-.35*.35)]:[Math.sqrt(1-.035*.035),.035,0];
+            rows.push({direction,aircraft:[x,height,z],eye,lens,sun});
+          }
+    const args=['--check-world-city-focus',root,at],input=JSON.stringify(rows);
+    writeFileSync(config,JSON.stringify({...common,...opt}));
+    assert.equal(spawnSync(cli,args,{input,stdio:'pipe'}).status,1);
+    writeFileSync(config,JSON.stringify({...common,...opt,vectorCityShadowFocus:'original-browser'}));
+    const got=JSON.parse(execFileSync(cli,args,{input,maxBuffer:1024*1024}));
+    assert.equal(got.length,rows.length);
+    let covered=0,unknown=0,active=0,lens=0,max=0;
+    for(const [i,row] of rows.entries()){
+      const point=originalCityFocus(row),r=got[i];
+      max=Math.max(max,...point.map((p,j)=>Math.abs(p-r.point[j])));
+      const inside=point.every(p=>Math.abs(p)<=1664);
+      if(row.lens!==undefined)lens++;
+      if(inside){
+        covered++;
+        const snap=p=>Math.round(p/6)*6;
+        assert.deepEqual(r.origin.map(v=>v||0),[snap(point[0])||0,102,snap(point[1])||0]);
+        assert.equal(r.active,row.sun[1]>.035);if(r.active)active++;
+      } else {unknown++;assert.equal(r.origin,undefined);assert.equal(r.active,false);}
+    }
+    assert(covered>100&&unknown>100&&active>40&&max<1e-8);
+    // Terrarium source value -12 m must never sink the projection plane.
+    const wet=Buffer.alloc(196608);
+    for(let i=0;i<wet.length;i+=3)wet.set([127,244,0],i);
+    writeFileSync(join(root,'elevation','0','0-0.rgb'),wet);
+    const water=JSON.parse(execFileSync(cli,args,{input:JSON.stringify([{
+      aircraft:[0,800,0],eye:[0,811,0],direction:[0,-1,0],sun:[0,1,0]
+    }])}));
+    assert.deepEqual(water,[{point:[0,0],origin:[0,0,0],active:true}]);
+    console.log(got.length+' source live-city focus rows, '+lens+' optical targets, '+covered+' stage-bound + '+unknown+' outside neutral, max math delta '+max+' m; below-sea sample clamps to zero.');
+  }
   for(const bad of [{...opt,vectorCityPriority:undefined},{vectorCityExclusions:'unmatched'},{...opt,vectorSurfaceZoom:13},
-    {vectorCityAltitude:'wrong'},{vectorCityAltitude:'original-browser',vectorCityPriority:undefined}]){
+    {vectorCityAltitude:'wrong'},{vectorCityAltitude:'original-browser',vectorCityPriority:undefined},
+    {vectorCityShadowFocus:'wrong'},{vectorCityShadowFocus:'original-browser',vectorCityPriority:undefined}]){
     writeFileSync(config,JSON.stringify({...common,...bad}));
     const refusal=spawnSync(cli,['--check-world-base',root,at],{encoding:'utf8'});
     assert.equal(refusal.status,1);assert.equal(refusal.stdout,'');
