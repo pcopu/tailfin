@@ -41,7 +41,7 @@ enum PolarSurface: String, Sendable {
             else if args[index]=="--polar-coverage",args[index+1]=="original-browser",!wide {wide=true}
             else if !allowed.contains(args[index]) {throw Issue.launch}
         }
-        guard (!rebase || chart != nil),(!wide || !rebase) else {throw Issue.launch}
+        guard !rebase || chart != nil else {throw Issue.launch}
         return (mode,chart,rebase,wide)
     }
 
@@ -213,11 +213,31 @@ enum PolarSurface: String, Sendable {
         return ring
     }
 
-    func expanded(point:SIMD2<Double>,direction:SIMD2<Double>,previous:Wide?=nil)throws->Wide? {
+    struct WideShift {
+        let origin:SIMD2<Double>,chart:PolarChart,flight:FixedWing,field:Wide
+    }
+
+    func shiftWide(chart:PolarChart,flight:FixedWing,holding old:Wide)throws->WideShift? {
         try Task.checkCancellation()
-        guard let plan=Wide.next(point:point,direction:direction,previous:previous) else {throw TerrainCascade.Issue.invalid}
+        let point=SIMD2(flight.position.x,flight.position.z)
+        guard chart.north==(self == .arctic),let next=chart.rebase(at:point) else {return nil}
+        let translated=try TerrainOriginRebase.convert(old.rings,origin:point,scale:1)
+        guard let before=old.rings.flightHeight(at:point),let after=translated.flightHeight(at:.zero),
+              abs(after-before)<1e-7,flight.position.y>max(0,before,after)
+        else {return nil}
+        let field=Wide(rings:translated,farCenter:old.farCenter-point,midCenter:old.midCenter-point,
+                       nearCenter:old.nearCenter-point)
+        var shifted=flight;shifted.shiftOrigin(by:point)
+        return WideShift(origin:point,chart:next,flight:shifted,field:field)
+    }
+
+    func expanded(point:SIMD2<Double>,direction:SIMD2<Double>,previous:Wide?=nil,
+                  rebuildChart:Bool=false)throws->Wide? {
+        try Task.checkCancellation()
+        let basis=rebuildChart ? nil:previous
+        guard let plan=Wide.next(point:point,direction:direction,previous:basis) else {throw TerrainCascade.Issue.invalid}
         let old=previous?.rings
-        let farStable=plan.far==previous?.farCenter,midStable=plan.mid==previous?.midCenter,nearStable=plan.near==previous?.nearCenter
+        let farStable=plan.far==basis?.farCenter,midStable=plan.mid==basis?.midCenter,nearStable=plan.near==basis?.nearCenter
         if farStable && midStable && nearStable {return nil}
         let id=max(old?.far.surface.generation ?? 0,old?.mid?.surface.generation ?? 0,
                    old?.detail?.surface.generation ?? 0) &+ 1

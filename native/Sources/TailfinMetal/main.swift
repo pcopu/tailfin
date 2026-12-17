@@ -62,6 +62,40 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-coverage" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-polar-coverage-rebase" {
+    do {
+        let a=CommandLine.arguments
+        guard a.count==7,let kind=PolarSurface(rawValue:a[2]),let x=Double(a[4]),let z=Double(a[5]),
+              abs(x)<=120_000,abs(z)<=120_000,let altitude=Double(a[6]),(0...12_000).contains(altitude)
+        else {throw PolarSurface.Issue.launch}
+        let chart=try kind.chart(a[3]),point=SIMD2(x,z)
+        guard let source=try kind.expanded(point:point,direction:SIMD2(0,-1)) else {throw PolarSurface.Issue.launch}
+        let plane=FixedWing(tuning:FlightAirframe.light.tuning,position:SIMD3(x,altitude,z),yaw:0.55,altitude:altitude)
+        let stage=try kind.shiftWide(chart:chart,flight:plane,holding:source)
+        struct Report:Encodable {
+            let rendered=false;let provider=false;let shifted:Bool
+            let chart,position:[Double];let held:[FlightCapture.Surface];let before:[FlightCapture.Surface]
+            let rebuilt:[FlightCapture.Surface]?;let groundError:Double?;let unchangedMotion:Bool?
+        }
+        func surfaces(_ s:PolarSurface.Wide)->[FlightCapture.Surface] {
+            [Optional(s.rings.far),s.rings.mid,s.rings.detail].compactMap { $0.map {FlightCapture.Surface($0.surface)} }
+        }
+        let native=stage?.flight ?? plane,current=stage?.chart ?? chart
+        let rebuilt=try stage.flatMap {
+            try kind.expanded(point:.zero,direction:SIMD2(0,-1),previous:$0.field,rebuildChart:true)
+        }
+        let ground=stage.flatMap { shifted in
+            source.rings.flightHeight(at:point).flatMap { before in shifted.field.rings.flightHeight(at:.zero).map{abs($0-before)} }
+        }
+        let motion=stage.map {$0.flight.velocity==plane.velocity && $0.flight.yaw==plane.yaw &&
+            $0.flight.bank==plane.bank && $0.flight.autopilot==plane.autopilot && $0.flight.engine.rpm==plane.engine.rpm}
+        let report=Report(shifted:stage != nil,chart:[current.origin.x,current.origin.y],
+                          position:[native.position.x,native.position.y,native.position.z],held:surfaces(stage?.field ?? source),
+                          before:surfaces(source),rebuilt:rebuilt.map(surfaces),groundError:ground,unchangedMotion:motion)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-polar-rebase" {
     do {
         let a=CommandLine.arguments
@@ -3866,7 +3900,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var polarPatchChangedChart=false
 
     fileprivate func enablePolarCoverage(_ coverage:PolarSurface.Wide)throws {
-        guard proceduralPole != nil,!poleRebase,hdr != nil,let terrainCascade,let surface,
+        guard proceduralPole != nil,hdr != nil,let terrainCascade,let surface,
               terrainCascade.mid != nil,terrainCascade.detail != nil,
               surface.snapshot.mesh.origin==coverage.rings.far.mesh.origin
         else {throw PolarSurface.Issue.launch}
@@ -5609,6 +5643,25 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if poleRebase,let kind=proceduralPole,let chart=poleChart {
             guard worldTask==nil,!polarPatchChangedChart,let surface,let gpu=device else {return}
             do {
+                if let coverage=polarCoverage {
+                    guard let prior=terrainCascade,let stage=try kind.shiftWide(chart:chart,flight:flight,holding:coverage)
+                    else {return}
+                    let shifted=stage.field,move=stage.origin
+                    let heldFar=try surface.relocated(shifted.rings.far.surface,gpu:gpu)
+                    let heldCascade=try TerrainCascadeMetal(relocatingPolar:prior,to:shifted.rings,gpu:gpu)
+                    polarCoverage=shifted;terrainCascade=heldCascade;self.surface=heldFar
+                    mesh=heldFar.snapshot.mesh;samples=heldFar.heights;flight=stage.flight;poleChart=stage.chart
+                    polarPatchChangedChart=true;nextStreamRequest=0
+                    surveySubject=surveySubject.map {.init(point:$0.point-move,elevation:$0.elevation,fov:$0.fov)}
+                    cloudOrigin+=move;thunder.shiftOrigin(by:move);precipitation.shiftOrigin(move)
+                    if let center=lightningCell?.center {lightningCell?.center=center-SIMD3(move.x,0,move.y)}
+                    if !sourceCloudHistory || hdr?.rebaseTranslatedHistory(translation:move,scale:1,
+                                                                            resetPending:invalidateLayerHistory) != true {
+                        invalidateLayerHistory=true
+                    }
+                    worldStatus="\nWorld: procedural polar · retaining translated 220 km bands"
+                    return
+                }
                 guard let staged=try kind.shift(chart:chart,flight:flight,holding:surface.snapshot) else {return}
                 let old=try surface.relocated(staged.surface,gpu:gpu),shift=staged.origin
                 self.poleChart=staged.chart;self.surface=old;self.mesh=old.snapshot.mesh
@@ -5808,23 +5861,25 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func preparePolarCoverage(around point:SIMD2<Double>,direction:SIMD2<Double>,now:Double) {
         guard let kind=proceduralPole,let prior=polarCoverage,let surface,let gpu=device,
               worldTask==nil,now>=nextStreamRequest else {return}
-        let token=resetGeneration
+        let token=resetGeneration,rebuild=polarPatchChangedChart
         nextStreamRequest=now+1
         worldTask=Task { [weak self] in
             defer {self?.worldTask=nil}
             do {
                 let next=try await Task.detached(priority:.userInitiated) {
-                    try kind.expanded(point:point,direction:direction,previous:prior)
+                    try kind.expanded(point:point,direction:direction,previous:prior,rebuildChart:rebuild)
                 }.value
-                guard let self,let next,self.resetGeneration==token,!Task.isCancelled else {return}
+                guard let self,let next,self.resetGeneration==token,!Task.isCancelled,
+                      self.polarPatchChangedChart==rebuild else {return}
                 let here=SIMD2(self.flight.position.x,self.flight.position.z)
                 guard let ground=next.rings.flightHeight(at:here),self.flight.position.y>max(0,ground),
                       prior.rings.flightHeight(at:here) != nil else {return}
-                let far=next.farCenter==prior.farCenter ? surface:try SurfaceMetal(next.rings.far.surface,gpu:gpu)
+                let far=(!rebuild && next.farCenter==prior.farCenter) ? surface:try SurfaceMetal(next.rings.far.surface,gpu:gpu)
                 let cascade=try TerrainCascadeMetal(next.rings,gpu:gpu)
                 // The actual renderer sees one complete old or new tuple.
                 self.polarCoverage=next;self.terrainCascade=cascade;self.surface=far
                 self.mesh=far.snapshot.mesh;self.samples=far.heights
+                if rebuild {self.polarPatchChangedChart=false;self.invalidateLayerHistory=true}
                 self.worldStatus="\nWorld: procedural polar · 220 km coverage"
             } catch { /* preserve all three last admitted bands */ }
         }

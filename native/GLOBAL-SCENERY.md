@@ -217,8 +217,16 @@ the reset returns to the initial set.
 No map provider, satellite tile or water classification is used. This
 separate candidate does not claim the original 1024/1536-height textures,
 Canvas upsampling, full directional detail policy, or Apple/visual parity.
-It cannot be combined yet with the separate polar geographic rebase or
-Mapzen handoffs; the default polar drawing is unchanged.
+The existing optional `--polar-rebase original-browser` (with an in-cap
+`--polar-origin`) can recenter this complete three-ring field without
+rewriting the active height or texture bytes. Keep all translated bands
+until new chart-native bands cover the actual aircraft safely; new
+geometry invalidates history, rather than misregistering old depth.
+Pending launches, wrong hemisphere and out-of-coverage or below-DEM
+admissions retain the old field. Mapzen handoffs do not yet select this
+mode; the default polar drawing is unchanged.
+`node native/scripts/check-polar-coverage-rebase.mjs` verifies exact
+geography, byte-preserving relocation and distinct new source generations.
 `node native/scripts/check-polar-coverage.mjs` compares the actual linked
 native coverage to the pinned source and confirms the prior far field
 still provides terrain 98 km away.

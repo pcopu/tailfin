@@ -29,6 +29,19 @@ struct TerrainCascadeMetal {
         mid=try rings.mid.map {try SurfaceMetal($0.surface,gpu:gpu,sourcePhotography:sourcePhotography)}
         detail=try rings.detail.map {try SurfaceMetal($0.surface,gpu:gpu,sourcePhotography:sourcePhotography)}
     }
+    /// A native procedural cap only has paired RGB and elevation. Use
+    /// the retained, byte-validated resources for the translated holdover.
+    init(relocatingPolar old:TerrainCascadeMetal,to rings:TerrainCascade,gpu:MTLDevice)throws {
+        guard old.sourceNormalTextures==nil,let fromMid=old.mid,let fromDetail=old.detail,
+              fromMid.photography==nil,fromDetail.photography==nil,
+              let nextMid=rings.mid,let nextDetail=rings.detail,
+              [rings.far,nextMid,nextDetail].allSatisfy({$0.mesh.count==PolarSurface.side && $0.opacity==1})
+        else {throw TerrainCascade.Issue.invalid}
+        self.rings=rings;sourceNormalTextures=nil
+        mid=try fromMid.relocated(nextMid.surface,gpu:gpu)
+        detail=try fromDetail.relocated(nextDetail.surface,gpu:gpu)
+    }
+
     private static func normalTextures(_ packed:[TerrainCascadeNormals.Plane],gpu:MTLDevice)throws->[MTLTexture] {
         try packed.map { data in
             let n=data.side,bits=data.words
