@@ -483,6 +483,29 @@ vectors and projected/flat already-lit building RGB, including bright night
 emission, against executed original TSL. The proof is for the final source
 transform, not Apple pixels or general building/Manhattan parity.
 
+## Atlas language changes with local original catalogs
+
+The regular `--atlas FILE` remains a single-language catalog. For live
+language changes in search, saved/recent entries, Atlas/Flyby review and the
+active place name, add `--atlas-locales DIR`. Supply all 13 local variants
+from the existing pinned source exporter:
+
+```sh
+mkdir "$ATLAS_LOCALES"
+for lang in en zh-CN zh-TW ja ko fr de es pt-BR it nl pl ru; do
+  node native/scripts/export-local-atlas.mjs "$lang" "$ATLAS_LOCALES/$lang.json"
+done
+```
+
+Only labels, local aliases and filter text can vary. An absent or altered
+manifest, symlink, reordered route, changed ID, position, camera, weather or
+launch metadata refuses the whole extra directory before play. Bookmarks,
+recent IDs, currently loaded terrain/pose and typed-place captions are not
+rewritten. No terrain, model, image, or provider data is included by the
+exporter. `node native/scripts/atlas-language-catalogs.mjs` checks this
+against the portable built executable and all actual source catalogs;
+AppKit interactions still require hardware acceptance.
+
 ## Original water phase through paired local rebases
 
 The original browser carries ocean coordinates across an origin move.

@@ -3,6 +3,7 @@
 import Foundation
 
 public struct LocalAtlas:Sendable {
+    public static let locales=["en","zh-CN","zh-TW","ja","ko","fr","de","es","pt-BR","it","nl","pl","ru"]
     public struct Filter:Decodable,Encodable,Sendable {public let id,label:String}
     public enum Mode:String,CaseIterable,Sendable {
         case chase,survey,formation
@@ -25,8 +26,8 @@ public struct LocalAtlas:Sendable {
             return selected.frame(profile,mode:mode)
         }
     }
-    public struct Launch:Decodable,Encodable,Sendable {
-        public struct Target:Decodable,Encodable,Sendable {public let x,z,fov:Double;public let elevation:Double?}
+    public struct Launch:Decodable,Encodable,Equatable,Sendable {
+        public struct Target:Decodable,Encodable,Equatable,Sendable {public let x,z,fov:Double;public let elevation:Double?}
         public let lat,lon,altM,headingDeg,cloudCoverage,sunElevation,sunAzimuth:Double
         public let weather:String
         public let target:Target
@@ -52,6 +53,7 @@ public struct LocalAtlas:Sendable {
         let id,region,corpus:String
     }
     private let index:[Indexed]
+    private let labels:[String:String]
     public let locale:String
     public let destinations:[Destination]
     public let filters:[Filter]
@@ -73,7 +75,7 @@ public struct LocalAtlas:Sendable {
         guard data.count==bytes else {throw Issue.invalid}
         let m=try JSONDecoder().decode(Manifest.self,from:data)
         guard m.schema==1,m.source=="522c6550e0181cd64bef41434d4a724f6037a105",
-              ["en","zh-CN","zh-TW","ja","ko","fr","de","es","pt-BR","it","nl","pl","ru"].contains(m.locale),
+              Self.locales.contains(m.locale),
               (1...1000).contains(m.destinations.count),m.filters.count<=40,
               Set(m.destinations.map(\.id)).count==m.destinations.count,Set(m.filters.map(\.id)).count==m.filters.count,
               m.destinations.allSatisfy({ item in
@@ -83,6 +85,7 @@ public struct LocalAtlas:Sendable {
                     && (0...1000).contains(item.featuredRank)
               }) else {throw Issue.invalid}
         locale=m.locale;destinations=m.destinations;filters=m.filters
+        labels=Dictionary(uniqueKeysWithValues:m.destinations.map {($0.id,$0.label)})
         index=m.destinations.map { p in
             let primary=[p.name,p.label]+(p.icao.map {[$0]} ?? [])
             let aliases=p.aliases+[p.countryEN,p.countryZH]+(p.ocean.map {[$0+" ocean"]} ?? [])+p.localizedAliases
@@ -114,6 +117,23 @@ public struct LocalAtlas:Sendable {
         return Array(hits.sorted {$0.score==$1.score ? $0.ordinal<$1.ordinal : $0.score>$1.score}
             .prefix(max(0,min(1000,limit)))).map(\.item)
     }
+    public func label(for id:String?)->String? {id.flatMap {labels[$0]}}
+
+    /// Compare every route-bearing field, allowing only the original fields
+    /// emitted as locale-specific wording to vary. Never prepare a flight from
+    /// newly translated identities, positions, selections or weather.
+    fileprivate func sameRouteCatalog(as original:LocalAtlas)->Bool {
+        guard destinations.count==original.destinations.count,
+              filters.map(\.id)==original.filters.map(\.id) else {return false}
+        return zip(destinations,original.destinations).allSatisfy {a,b in
+            a.id==b.id && a.name==b.name && a.region==b.region && a.category==b.category &&
+            a.countryEN==b.countryEN && a.countryZH==b.countryZH && a.icao==b.icao &&
+            a.continent==b.continent && a.ocean==b.ocean && a.aliases==b.aliases &&
+            a.lat==b.lat && a.lon==b.lon && a.headingDeg==b.headingDeg && a.recommendedAltM==b.recommendedAltM &&
+            a.featuredRank==b.featuredRank && a.launch==b.launch && a.direct==b.direct
+        }
+    }
+
     public func linked(_ ids:[String])->[Destination] {
         let catalog=Dictionary(uniqueKeysWithValues:destinations.map {($0.id,$0)})
         return ids.compactMap {catalog[$0]}
@@ -128,4 +148,38 @@ public struct LocalAtlas:Sendable {
         for code in haystack.utf16 where code==next {next=it.next();if next==nil {return true}}
         return false
     }
+}
+
+/// A local, all-or-nothing language set. The ordinary single-file Atlas is
+/// unchanged; the opt-in directory takes no network or external asset action.
+public struct AtlasLocaleCatalogs:Sendable {
+    public let base:LocalAtlas
+    private let catalogs:[String:LocalAtlas]
+
+    public enum Issue:LocalizedError {
+        case directory,locale(String)
+        public var errorDescription:String? {
+            switch self {
+            case .directory:"Atlas translations require a regular local directory."
+            case .locale(let locale):"Atlas translations for \(locale) are missing, invalid or do not match the same routes."
+            }
+        }
+    }
+
+    public init(base:LocalAtlas,directory:URL?=nil)throws {
+        self.base=base
+        guard let directory else {catalogs=[:];return}
+        guard directory.isFileURL,
+              let info=try? directory.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
+              info.isDirectory==true,info.isSymbolicLink != true else {throw Issue.directory}
+        var admitted=[String:LocalAtlas]()
+        for locale in LocalAtlas.locales {
+            guard let draft=try? LocalAtlas(file:directory.appendingPathComponent(locale+".json")),
+                  draft.locale==locale,draft.sameRouteCatalog(as:base) else {throw Issue.locale(locale)}
+            admitted[locale]=draft
+        }
+        catalogs=admitted
+    }
+
+    public func catalog(for locale:String)->LocalAtlas {catalogs[locale] ?? base}
 }

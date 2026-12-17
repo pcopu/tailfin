@@ -740,6 +740,18 @@ if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="--atlas-preferen
     }
 }
 
+if CommandLine.arguments.count==7 && CommandLine.arguments[1]=="--atlas-language-search" {
+    let a=CommandLine.arguments
+    do {
+        let base=try LocalAtlas(file:URL(fileURLWithPath:a[2]))
+        let available=try AtlasLocaleCatalogs(base:base,directory:URL(fileURLWithPath:a[3],isDirectory:true))
+        guard LocalAtlas.locales.contains(a[4]) else {throw LocalAtlas.Issue.invalid}
+        let selected=available.catalog(for:a[4])
+        struct Result:Encodable {let locale:String;let filters:[LocalAtlas.Filter];let results:[LocalAtlas.Destination]}
+        let data=try JSONEncoder().encode(Result(locale:selected.locale,filters:selected.filters,results:selected.search(a[5],filter:a[6])))
+        FileHandle.standardOutput.write(data);exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(2)}
+}
 if CommandLine.arguments.count==5 && CommandLine.arguments[1]=="--atlas-search" {
     do {
         let a=try LocalAtlas(file:URL(fileURLWithPath:CommandLine.arguments[2]))
@@ -3332,11 +3344,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
         navigationBadge.isHidden = pending==nil || quickMenuOpen || showcase != nil
         if let pending {
             let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
-            let text=FlightLanguage.text("hud.loading",locale:locale).replacingOccurrences(of:"{{place}}",with:pending.label)
+            let label=visiblePlace(pending.label,id:pending.destinationID,locale:locale) ?? pending.label
+            let text=FlightLanguage.text("hud.loading",locale:locale).replacingOccurrences(of:"{{place}}",with:label)
             if navigationBadge.stringValue != text {navigationBadge.stringValue=text}
         }
     }
-    fileprivate var flightAtlas:LocalAtlas?,flightAtlasState:URL?
+    fileprivate var flightAtlas:LocalAtlas?,flightAtlasState:URL?,atlasCatalogs:AtlasLocaleCatalogs?
+    private func atlas(for locale:String)->LocalAtlas? {atlasCatalogs?.catalog(for:locale) ?? flightAtlas}
+    private func visiblePlace(_ label:String?,id:String?,locale:String)->String? {
+        atlasCatalogs?.catalog(for:locale).label(for:id) ?? label
+    }
     fileprivate func enablePairedRebase()throws {
         guard surfaceInput != nil,let geoAnchor,let surface else {throw PairedRollingFlight.Issue.configuration}
         pairedRolling=PairedRollingFlight(anchor:geoAnchor,initial:surface.snapshot)
@@ -4075,7 +4092,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let current=FlightHUD(tasKnots:telemetry.tasKnots,headingDegrees:telemetry.headingDegrees,
             altitudeMeters:flight.position.y,verticalFeetPerMinute:telemetry.verticalFeetPerMinute,
             terrainFloor:flight.msaFloor,selectedAltitude:flight.selectedAltitude,autopilot:flight.autopilot)
-        return .init(settings:draft,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor)
+        let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
+        let place=visiblePlace(navigationStatus.location,id:navigationStatus.destinationID,locale:locale)
+        return .init(settings:draft,instruments:current,place:place,terrainFloor:flight.msaFloor)
     }
 
     private func resetForFlightMenu()->NativeFlightHub.Presentation {
@@ -4478,12 +4497,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
     /// A current-window choice is immediate. Otherwise stage only the existing local source;
     /// keep the old flight running and swap terrain and pose together on success.
     private func openLiveAtlas(imported:AtlasFlyby.Preview?=nil)throws {
-        guard let flightAtlas,let anchor=surfaceInput?.anchor ?? geoAnchor else {throw LocalAtlas.Issue.terrain}
+        let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
+        guard let flightAtlas=atlas(for:locale),let anchor=surfaceInput?.anchor ?? geoAnchor else {throw LocalAtlas.Issue.terrain}
         let selection:AtlasSelection
         if let imported {selection = .flyby(imported)}
         else {
             let state=try flightAtlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
-            let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
             guard let choice=AtlasPicker.choose(flightAtlas,state:state,stateFile:flightAtlasState,deployment:flybyShareBase,
                                                profile:profile,allowAircraftChange:canImportDifferentAircraft,
                                                locale:locale,activeID:navigationStatus.destinationID) else {return}
@@ -4589,7 +4608,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let payload=try FlybyCaption.make(code:code,deployment:flybyShareBase)
         let locale=FlightLanguage.choose(handling.language,preferred:Locale.preferredLanguages)
         let panel=NativeFlybyShare(payload,locale:locale)
-        while panel.present(allowImport:flightAtlas != nil),let flightAtlas {
+        let catalog=atlas(for:locale)
+        while panel.present(allowImport:catalog != nil),let flightAtlas=catalog {
             guard let preview=AtlasFlybyReview.confirm("",editing:true,atlas:flightAtlas,profile:profile,
                                                        allowAircraftChange:canImportDifferentAircraft,locale:locale)
             else {continue}
@@ -6406,7 +6426,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         hud.setAccessibilityLabel(FlightLanguage.text("hud.title",locale:locale))
         let type=profile == .heavy ? "AIRBUS A350-1000" : "CIRRUS SR22T G7"
         updateQuickControls()
-        let lead=navigationStatus.location.map {$0+" · "} ?? ""
+        let lead=visiblePlace(navigationStatus.location,id:navigationStatus.destinationID,locale:locale).map {$0+" · "} ?? ""
         let skyStatus=liveSourceSky ? (useLegacy ? "\nOriginal sky inactive on legacy fallback":"\nOriginal sky radiance · native live display"):""
         let aerialStatus=liveTerrainAerial ? (useLegacy ? "\nOriginal terrain haze inactive on legacy fallback" :
             admittedAerial ? "\nOriginal terrain haze · admitted paired surface":""):""
@@ -6494,7 +6514,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var rollingCascade:RollingTerrainCascade?
             var cascadeCohesion=false,cascadeProgressive=false,cascadeRevision:String?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
-            var launchAtlas:LocalAtlas?
+            var launchAtlas:LocalAtlas?,atlasLocaleDirectory:URL?,launchAtlasCatalogs:AtlasLocaleCatalogs?
             var aircraft: AirframeMesh?,album:FlightAlbum?,photoID:UUID?,airframeClip:String?
             var airframeURL:URL?,finishURL:URL?,airbusPlate:URL?
             var paintDirectory:URL?,airlinerPaint:LocalAirlinerPaint?
@@ -6631,6 +6651,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     atlasState=url
                 case "--atlas" where atlasFile == nil:
                     atlasFile=url
+                case "--atlas-locales" where atlasLocaleDirectory == nil:
+                    atlasLocaleDirectory=URL(fileURLWithPath:args[i+1],isDirectory:true)
                 case "--atlas-place" where atlasPlace == nil:
                     atlasPlace=args[i+1]
                 case "--flight-hub" where hubRoot == nil:
@@ -6740,8 +6762,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if let atlasFile {
                 guard streamDirectory != nil || worldDirectory != nil || mapzenOrigin != nil,terrain==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       geographicStart==nil,photoID==nil else {throw LocalAtlas.Issue.invalid}
-                let atlas=try LocalAtlas(file:atlasFile)
-                launchAtlas=atlas
+                let base=try LocalAtlas(file:atlasFile)
+                launchAtlas=base
+                if let atlasLocaleDirectory {launchAtlasCatalogs=try AtlasLocaleCatalogs(base:base,directory:atlasLocaleDirectory)}
+                let language=try handlingURL.map(FlightHandling.load)?.language
+                let locale=FlightLanguage.choose(language,preferred:Locale.preferredLanguages)
+                let atlas=launchAtlasCatalogs?.catalog(for:locale) ?? base
                 let preferences=try atlasState.map(AtlasPreferences.load) ?? AtlasPreferences()
                 let selection:AtlasSelection
                 if let landmarkInput {
@@ -6754,8 +6780,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     selection = .destination(value,atlasMode ?? .formation)
                 } else {
                     guard atlasMode==nil else {throw LocalAtlas.Issue.invalid}
-                    let language=try handlingURL.map(FlightHandling.load)?.language
-                    let locale=FlightLanguage.choose(language,preferred:Locale.preferredLanguages)
                     guard let value=AtlasPicker.choose(atlas,state:preferences,stateFile:atlasState,deployment:flybyShareBase,
                                                        profile:profile ?? .light,allowAircraftChange:profile==nil,
                                                        locale:locale) else {NSApp.terminate(nil);return}
@@ -6772,7 +6796,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     frame=preview.frame;initialAtlasLabel=preview.label;initialAtlasID=preview.destinationID
                 }
                 framed=frame;geographicStart=SIMD2(frame.lat,frame.lon)
-            } else if atlasPlace != nil || atlasState != nil || atlasMode != nil || landmarkInput != nil {throw LocalAtlas.Issue.invalid}
+            } else if atlasPlace != nil || atlasState != nil || atlasMode != nil || landmarkInput != nil || atlasLocaleDirectory != nil {throw LocalAtlas.Issue.invalid}
             if let hubRoot {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,
                       geographicStart==nil,photoID==nil else {throw LocalDestinations.Issue.layout}
@@ -7074,7 +7098,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if mapzenRebase {try view.enableMapzenRebase()}
             if mapzenPolarEdge {view.enableMapzenPolarEdge(samples:initialPolarSamples)}
             if pairedRebase {try view.enablePairedRebase()}
-            view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState
+            view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState;view.atlasCatalogs=launchAtlasCatalogs
             if let initialAtlasLabel {view.setInitialLocation(initialAtlasLabel,destinationID:initialAtlasID)}
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}
