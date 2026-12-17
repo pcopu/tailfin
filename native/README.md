@@ -637,6 +637,14 @@ within one cut: the planned source y < 0.064 load guard does not change
 the terrain shader's existing y < 0.025 display guard. It rejects missing,
 wrong or stale indexed tiles rather than filling them. A daylight-only cut
 does not read extra night tiles. Original phase and Ultra are required.
+`--director-exterior-precipitation original-browser` applies the available rain
+and vapor meshes using the original covered camera response and independent
+wrapped motions. Geographic resets and clamped weather settles advance
+the source particle boxes even when not visible. Current exterior draws
+use the current admitted flight velocity and camera cloud density; the
+next state is kept only after the same HDR command completes. Original
+camera response and Ultra are required. This does not opt in cockpit glass,
+lightning, or any new weather asset.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and

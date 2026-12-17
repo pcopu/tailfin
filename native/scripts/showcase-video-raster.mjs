@@ -143,6 +143,16 @@ for (options,director) in [(held+thermal+lunar+raster+phase,true),
                            (thermalOptions+thermal,true),(thermalOptions,false)] {
     do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected basin option accept")}catch{}
 }
+let precip=["--director-exterior-precipitation","original-browser"]
+let precipOptions=held+precip+eye+raster+phase
+let originalPrecip=try ShowcaseRendering(options:precipOptions[...],director:true)
+precondition(originalPrecip.sourceExteriorPrecipitation && originalPrecip.sourceCamera && !originalPrecip.sourceDisplay)
+precondition(originalPrecip.summary(displayPolicy).contains("precipitation=original-exterior-motion"))
+precondition(!originalThermal.sourceExteriorPrecipitation)
+for (options,director) in [(held+precip+raster+phase,true),(held+precip+eye+phase,true), (precipOptions,false),
+                           (precipOptions+precip,true)] {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered exterior precipitation accept")}catch{}
+}
 let cloudRefusals:[([String],Bool)]=[(held+cloudShadow+raster,true),(held+cloudShadow+phase,true),(held+cloudShadow+raster+phase,false),
                                      (held+cloudShadow+cloudShadow+raster+phase,true),
                                      (held+lunar+cloudShadow+raster+phase,true),

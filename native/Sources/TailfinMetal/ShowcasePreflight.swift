@@ -40,6 +40,7 @@ enum ShowcasePreflight {
         var plannedPackedGeometricBump:Bool?=nil
         var plannedThermalBasinCuts:[Int]?=nil
         var plannedMappedNightCuts:[Int]?=nil
+        var plannedExteriorPrecipitation:Bool?=nil
     }
 
     struct Take {

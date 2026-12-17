@@ -345,6 +345,11 @@ try {
  const cameraPreflight=[...preflight,'--director-cloud-phase','original-browser','--director-camera-cloud','original-browser'];
  const camera=JSON.parse(execFileSync(cli,cameraPreflight));
  assert.equal(camera.cameraStartupAdmitted,true);
+ const {plannedExteriorPrecipitation,...exteriorControl}=JSON.parse(execFileSync(cli,[...cameraPreflight,
+   '--video-raster','original-ultra','--director-exterior-precipitation','original-browser']));
+ assert.equal(plannedExteriorPrecipitation,true);assert.deepEqual(exteriorControl,camera);
+ assert.notEqual(spawnSync(cli,[...preflight,'--video-raster','original-ultra','--director-cloud-phase','original-browser',
+   '--director-exterior-precipitation','original-browser']).status,0);
  assert.equal(control.cameraStartupAdmitted,undefined);
  assert.equal(result.cameraStartupAdmitted,undefined);
  const displayOptions=['--video-raster','original-ultra','--director-display','original-browser'];

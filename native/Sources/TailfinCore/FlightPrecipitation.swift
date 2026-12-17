@@ -33,8 +33,7 @@ public struct FlightPrecipitation:Sendable {
         let local=imc ? 1 : 1+(OceanSurface.smooth(0,0.48,localCloud)-1)*height
         return style.rainIntensity*layer*local
     }
-    public mutating func step(seconds:Double,velocity:SIMD3<Double>,wind:SIMD2<Double>,localCloud:Double,rain:Double,
-                              clouds:Bool,imc:Bool,effects:Bool,cockpit:Bool,weatherJump:Bool,fov:Double,height:Double)->Frame {
+    private mutating func advanceMotion(seconds:Double,wind:SIMD2<Double>)->(rain:SIMD3<Double>,vapor:SIMD3<Double>) {
         let world=SIMD3(-wind.x,-9,-wind.y),span=Self.rainBox*8
         rainScroll+=world*seconds
         let vaporWind=SIMD3(-wind.x*0.45,-2.4,-wind.y*0.45)
@@ -44,6 +43,31 @@ public struct FlightPrecipitation:Sendable {
             let wrap=span[axis]
             rainScroll[axis]=((rainScroll[axis].truncatingRemainder(dividingBy:wrap)+wrap).truncatingRemainder(dividingBy:wrap))
         }
+        return (world,vaporWind)
+    }
+
+    public enum CoveredMotion:Sendable {
+        case geographicReset,settle(seconds:Double,wind:SIMD2<Double>)
+    }
+    public enum Issue:Error {case motion}
+    // The original settle also advances the hidden particle boxes. This
+    // scoped path does not claim cockpit wetness or lightning parity.
+    public mutating func replayCoveredMotion(_ cues:[CoveredMotion])throws {
+        var staged=self
+        for item in cues {
+            switch item {
+            case .geographicReset:staged.resetMotion()
+            case .settle(let seconds,let wind):
+                guard seconds==0.1,wind.x.isFinite,wind.y.isFinite else {throw Issue.motion}
+                _=staged.advanceMotion(seconds:seconds,wind:wind)
+            }
+        }
+        self=staged
+    }
+
+    public mutating func step(seconds:Double,velocity:SIMD3<Double>,wind:SIMD2<Double>,localCloud:Double,rain:Double,
+                              clouds:Bool,imc:Bool,effects:Bool,cockpit:Bool,weatherJump:Bool,fov:Double,height:Double)->Frame {
+        let (world,vaporWind)=advanceMotion(seconds:seconds,wind:wind)
         let effective=rain*(imc ? 1 : 0.8+(1-0.8)*min(1,max(0,localCloud*1.85)))
         let active=effects ? max(rain,localCloud*0.85) : 0
         let target=active>0.02 ? min(1,active*1.15) : 0

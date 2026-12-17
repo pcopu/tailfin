@@ -19,7 +19,7 @@ public struct ShowcaseRendering {
         case options,archive,airframe,nightCloudShadow,mappedCloudShadow,mappedNightLights
         public var errorDescription:String? {
             switch self {
-            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast] [--director-cloud-phase original-browser] [--director-camera-cloud original-browser] [--director-display original-browser] [--director-bloom original-browser] [--director-sky original-browser] [--director-terrain-aerial original-browser] [--director-terrain-sun original-browser] [--director-land-climate original-browser] [--director-ground-light original-browser] [--director-cloud-shadow original-daylight|original-browser] [--director-geometric-bump original-browser] [--director-thermal-basin original-browser] [--director-night-lights original-browser]. Optics require the rig; draft requires local ffmpeg; camera response requires the covered original director phase; original display also requires that camera response and the full Ultra raster, and original bloom requires original display. Original sky, terrain aerial perspective, terrain sun, land climate, ground light, cloud shadow and geometric bump require covered original phase and the full Ultra raster. The covered thermal basin requires those inputs plus original terrain sun, ground light and cloud shadow."
+            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast] [--director-cloud-phase original-browser] [--director-camera-cloud original-browser] [--director-display original-browser] [--director-bloom original-browser] [--director-sky original-browser] [--director-terrain-aerial original-browser] [--director-terrain-sun original-browser] [--director-land-climate original-browser] [--director-ground-light original-browser] [--director-cloud-shadow original-daylight|original-browser] [--director-geometric-bump original-browser] [--director-thermal-basin original-browser] [--director-night-lights original-browser] [--director-exterior-precipitation original-browser]. Optics require the rig; draft requires local ffmpeg; camera response requires the covered original director phase; original display also requires that camera response and the full Ultra raster, and original bloom requires original display. Covered exterior precipitation requires original camera response and Ultra. Original sky, terrain aerial perspective, terrain sun, land climate, ground light, cloud shadow and geometric bump require covered original phase and the full Ultra raster. The covered thermal basin requires those inputs plus original terrain sun, ground light and cloud shadow."
             case .archive: "Director and experimental HDR recordings require a covered capture archive."
             case .airframe: "The local model does not have the complete rig and material bindings requested for this aircraft."
             case .nightCloudShadow: "Original daylight cloud shadow requires sun elevation at or above -4° in every covered draw. Use original-browser for an admitted lunar take."
@@ -33,7 +33,7 @@ public struct ShowcaseRendering {
     public let raster:ShowcaseExportPolicy.Raster
     public let sourceEncoder:URL?
     public let sourceFrame:ShowcaseSourceFrame
-    public let sourcePhase,sourceCamera,sourceDisplay,sourceBloom,sourceSky,sourceAerial,sourceTerrainSun,sourceLandClimate,sourceGroundLight,sourceGeometricBump,sourceThermalBasin,sourceNightLights:Bool
+    public let sourcePhase,sourceCamera,sourceDisplay,sourceBloom,sourceSky,sourceAerial,sourceTerrainSun,sourceLandClimate,sourceGroundLight,sourceGeometricBump,sourceThermalBasin,sourceNightLights,sourceExteriorPrecipitation:Bool
     public let cloudShadow:CloudShadow?
     public var sourceCloudShadow:Bool {cloudShadow != nil}
     public var sourceLunarCloudShadow:Bool {cloudShadow == .original}
@@ -44,7 +44,7 @@ public struct ShowcaseRendering {
         if let first=remaining.first,!first.hasPrefix("--"),!first.isEmpty {
             archive=URL(fileURLWithPath:remaining.removeFirst(),isDirectory:true)
         } else {archive=nil}
-        var requireHDR=false,rig=false,optics=false,sourcePhase=false,sourceCamera=false,sourceDisplay=false,sourceBloom=false,sourceSky=false,sourceAerial=false,sourceTerrainSun=false,sourceLandClimate=false,sourceGroundLight=false,sourceGeometricBump=false,sourceThermalBasin=false,sourceNightLights=false
+        var requireHDR=false,rig=false,optics=false,sourcePhase=false,sourceCamera=false,sourceDisplay=false,sourceBloom=false,sourceSky=false,sourceAerial=false,sourceTerrainSun=false,sourceLandClimate=false,sourceGroundLight=false,sourceGeometricBump=false,sourceThermalBasin=false,sourceNightLights=false,sourceExteriorPrecipitation=false
         var cloudShadow:CloudShadow?
         var raster=ShowcaseExportPolicy.Raster.nativeDefault
         var sourceEncoder:URL?
@@ -70,6 +70,7 @@ public struct ShowcaseRendering {
             case ("--director-terrain-sun","original-browser") where director && !sourceTerrainSun: sourceTerrainSun=true
             case ("--director-land-climate","original-browser") where director && !sourceLandClimate: sourceLandClimate=true
             case ("--director-ground-light","original-browser") where director && !sourceGroundLight: sourceGroundLight=true
+            case ("--director-exterior-precipitation","original-browser") where director && !sourceExteriorPrecipitation: sourceExteriorPrecipitation=true
             case ("--director-night-lights","original-browser") where director && !sourceNightLights: sourceNightLights=true
             case ("--director-thermal-basin","original-browser") where director && !sourceThermalBasin: sourceThermalBasin=true
             case ("--director-geometric-bump","original-browser") where director && !sourceGeometricBump: sourceGeometricBump=true
@@ -85,10 +86,11 @@ public struct ShowcaseRendering {
         guard (!optics || rig),(!sourceCamera || sourcePhase),
               (!sourceDisplay || (sourceCamera && raster == .originalUltra)),(!sourceBloom || sourceDisplay),
               (!(sourceSky || sourceAerial || sourceTerrainSun || sourceLandClimate || sourceGroundLight || sourceGeometricBump || sourceNightLights || cloudShadow != nil) || (sourcePhase && raster == .originalUltra)),
+              (!sourceExteriorPrecipitation || (sourceCamera && raster == .originalUltra)),
               (!sourceThermalBasin || (sourceTerrainSun && sourceGroundLight && cloudShadow == .original)),
               sourceFrame == .losslessPNG || sourceEncoder != nil else {throw Issue.options}
         guard archive != nil || !(director || requireHDR || raster == .originalUltra || sourceEncoder != nil) else {throw Issue.archive}
-        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame;self.sourcePhase=sourcePhase;self.sourceCamera=sourceCamera;self.sourceDisplay=sourceDisplay;self.sourceBloom=sourceBloom;self.sourceSky=sourceSky;self.sourceAerial=sourceAerial;self.sourceTerrainSun=sourceTerrainSun;self.sourceLandClimate=sourceLandClimate;self.sourceGroundLight=sourceGroundLight;self.sourceGeometricBump=sourceGeometricBump;self.sourceThermalBasin=sourceThermalBasin;self.sourceNightLights=sourceNightLights;self.cloudShadow=cloudShadow
+        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame;self.sourcePhase=sourcePhase;self.sourceCamera=sourceCamera;self.sourceDisplay=sourceDisplay;self.sourceBloom=sourceBloom;self.sourceSky=sourceSky;self.sourceAerial=sourceAerial;self.sourceTerrainSun=sourceTerrainSun;self.sourceLandClimate=sourceLandClimate;self.sourceGroundLight=sourceGroundLight;self.sourceGeometricBump=sourceGeometricBump;self.sourceThermalBasin=sourceThermalBasin;self.sourceNightLights=sourceNightLights;self.sourceExteriorPrecipitation=sourceExteriorPrecipitation;self.cloudShadow=cloudShadow
     }
 
     public func validateBindings(model:AirframeMesh,profile:FlightAirframe)throws {
@@ -112,7 +114,8 @@ public struct ShowcaseRendering {
         let bumpNote=sourceGeometricBump ? " geometric-bump=original-triangle-normal":""
         let thermalNote=sourceThermalBasin ? " thermal-basin=original-resolved-surface":""
         let nightNote=sourceNightLights ? " night-lights=original-cut-schedule":""
+        let precipitationNote=sourceExteriorPrecipitation ? " precipitation=original-exterior-motion":""
         let cloudShadowNote=cloudShadow.map {" cloud-shadow="+$0.rawValue} ?? ""
-        return "Showcase: \(policy.frames) frames at \(policy.fps) fps; renderer=\(path) rig=\(rig) optics=\(optics) output=H.264/Rec.709 SDR, silent"+fullRaster+encoderNote+phaseNote+cameraNote+displayNote+bloomNote+skyNote+aerialNote+terrainSunNote+landNote+groundLightNote+cloudShadowNote+bumpNote+thermalNote+nightNote
+        return "Showcase: \(policy.frames) frames at \(policy.fps) fps; renderer=\(path) rig=\(rig) optics=\(optics) output=H.264/Rec.709 SDR, silent"+fullRaster+encoderNote+phaseNote+cameraNote+displayNote+bloomNote+skyNote+aerialNote+terrainSunNote+landNote+groundLightNote+cloudShadowNote+bumpNote+thermalNote+nightNote+precipitationNote
     }
 }

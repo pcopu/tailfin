@@ -142,10 +142,50 @@ state.resetMotion()
 precondition(state.particleOrigin == .zero && state.rainScroll == .zero && state.vaporScroll == .zero)
 precondition(state.wetness==wet && state.flowTime==flow)
 print(String(decoding:try JSONEncoder().encode(out),as:UTF8.self))
+var traces=[[Double]]()
+for i in 0..<96 {
+ let count=i%7,reset=i%13==0
+ let wind=SIMD2(Double(i%27)-13,Double(i%17)-8)
+ let cues=(reset ? [FlightPrecipitation.CoveredMotion.geographicReset] : []) +
+     Array(repeating: .settle(seconds:0.1,wind:wind),count:count)
+ let beforeWet=state.wetness,beforeFlow=state.flowTime
+ try state.replayCoveredMotion(cues)
+ precondition(state.wetness==beforeWet && state.flowTime==beforeFlow)
+ let dt=i%2==0 ? 1.0/60:1.0/24
+ let frame=state.step(seconds:dt,velocity:SIMD3(2,3,-4),wind:wind,localCloud:0.9,
+   rain:0.7,clouds:true,imc:true,effects:true,cockpit:false,weatherJump:false,fov:38,height:2160)
+ traces.append([reset ? 1:0,Double(count),wind.x,wind.y,dt,
+   frame.scroll.x,frame.scroll.y,frame.scroll.z,frame.vaporScroll.x,frame.vaporScroll.y,frame.vaporScroll.z])
+}
+let beforeBad=state.rainScroll,beforeVapor=state.vaporScroll
+do {
+ try state.replayCoveredMotion([.geographicReset,.settle(seconds:0.45,wind:SIMD2(12,-7))])
+ fatalError("Unclamped timer leaked into covered clock")
+} catch FlightPrecipitation.Issue.motion {}
+precondition(state.rainScroll==beforeBad && state.vaporScroll==beforeVapor)
+print(String(decoding:try JSONEncoder().encode(traces),as:UTF8.self))
 `);
  execFileSync(process.env.SWIFTC??'swiftc',['native/Sources/TailfinCore/Atmosphere.swift','native/Sources/TailfinCore/WeatherStyle.swift',
     'native/Sources/TailfinCore/OceanSurface.swift','native/Sources/TailfinCore/FlightPrecipitation.swift',m,'-o',r]);
- const native=JSON.parse(execFileSync(r,[],{input:JSON.stringify(tests)}));
+ const atmo=get('src/atmosphere/atmosphere-system.ts');
+ assert.match(atmo,/const dt = Math\.min\(Math\.max\(input\.dt, 0\), 0\.1\)/);
+ assert.match(a,/let rainStep=sourceCoveredPrecipitation \? min\(max\(dt,0\),0\.1\):dt/);
+ const lines=execFileSync(r,[],{input:JSON.stringify(tests),encoding:'utf8'}).trim().split('\n');
+ assert.equal(lines.length,2);
+ const native=JSON.parse(lines[0]),covered=JSON.parse(lines[1]);
+ const motionStart=p.indexOf('    const vapor = uniforms.uVaporScroll.value;'),motionEnd=p.indexOf('    const exteriorPrecipMask');
+ assert(motionStart>=0&&motionEnd>motionStart);
+ const actualSource=strip(p.slice(motionStart,motionEnd));
+ const pinnedMotion=new Function('rows',constants+
+ 'const RAIN_SCROLL_WRAP_MULT=8;'+
+ 'function v(){return {x:0,y:0,z:0,set(x,y,z){Object.assign(this,{x,y,z})},addScaledVector(v,dt){this.x+=v.x*dt;this.y+=v.y*dt;this.z+=v.z*dt}}}'+
+ 'const vapor=v(),_rainScroll=v(),_rainWorldVel=v(), uniforms={uVaporScroll:{value:vapor}};'+
+ 'const step=(curWindSpeedX,curWindSpeedZ,dt)=>{'+actualSource+'};'+
+ 'return rows.map(([reset,count,wx,wz,dt])=>{if(reset){vapor.set(0,0,0);_rainScroll.set(0,0,0)} for(let i=0;i<count;i++)step(wx,wz,.1);step(wx,wz,dt);return [_rainScroll.x,_rainScroll.y,_rainScroll.z,vapor.x,vapor.y,vapor.z]});');
+ const originalMotion=pinnedMotion(covered);
+ assert.equal(covered.length,96);
+ covered.forEach((row,i)=>row.slice(5).forEach((value,k)=>close(value,originalMotion[i][k])));
+ console.log('Covered exterior precipitation: 96 actual original reset/settle/step motions and both periodic boxes; atomic unclamped cue refusal.');
  const originals=shiftOriginal(0,0,tests.flat());
  native.flat().forEach(([x,z],i)=>{assert.equal(x,originals[i][0]);assert.equal(z,originals[i][1]);});
  function position(seed,scroll,eye,d,phase,k,fl){
