@@ -252,14 +252,16 @@ original eight-horizon probe distances on the red channel of the
 current admitted 64 km mid band, with endpoint-centered UVs and the
 source mid feather/softening. Its direct diffuse term changes; ambient,
 wet optical inputs, classification, geometry and physics do not.
-The native analytic band is 256², not the browser mid band's 1024²,
-so this verifies source math at a shared finite precision and does not
-claim stock-resolution or Metal pixel parity. No new asset or provider
-request is involved.
+The default analytic band is 256². Also opting into `--polar-packed-mid
+original-browser` uses the original 1024² resolution for both the
+receiver and every occluder, from the same admitted texture as the middle
+slope and vertex height. This dry experiment still requires macro normals;
+it does not change wet optics or claim Metal pixel parity. No new asset or
+provider request is involved.
 
 `node native/scripts/check-polar-terrain-sun.mjs` compares actual
-linked polar packed planes in both hemispheres, original pinned TSL,
-and emitted MSL arithmetic on a portable CPU shim. It rejects missing
+linked 256² and 1024² polar packed planes in both hemispheres, original
+pinned TSL, and emitted MSL arithmetic on a portable CPU shim. It rejects missing
 wide/high/normal prerequisites and overlapping generic terrain shadow,
 and confirms outside-mid and high-sun controls.
 
@@ -499,8 +501,9 @@ packed for the exact admitted rectangle before the entire replacement
 commits; an unchanged middle keeps its texture. The physical flight
 grid and source photos still use the existing 256-sample rasters, and
 the 256² far and near inputs are not substituted. The option requires
-original-cloud HDR and refuses water, terrain-sun, land-material and
-chart-rebase experiments rather than mixing unverified bands. The
+original-cloud HDR and refuses water, land-material and chart-rebase
+experiments rather than mixing unverified bands. The separately opted-in
+dry terrain-sun path may also use its red channel. The
 separate macro-normal opt-in can use the same admitted middle texture's
 green/blue slopes while far and near slopes stay at 256 square. With
 normals off, the higher middle height does not enable the normal

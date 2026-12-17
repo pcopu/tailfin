@@ -28,8 +28,8 @@ enum PolarMacroNormalMetal {
     """
     static let sunShader="""
     // The same packed red plane supplies receiver and all occluders.
-    // Unlike the browser 1024-square source texture, the admitted analytic
-    // band has 256 samples per side. Preserve its own texel centers.
+    // Preserve the actual texel centers of the admitted 256² analytic
+    // band or the separately opted-in stock-resolution 1024² band.
     float polarPackedTerrainSun(float2 xz,float3 sun,float4 mid,float weight,texture2d<float> height) {
         if(weight<=0.f) return 1.f;
         constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);

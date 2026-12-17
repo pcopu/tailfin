@@ -4780,7 +4780,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.polarNormals=polarNormals
         if let startingPolarPackedMid {
             guard experimentalHDR,useOriginalClouds,clipmap,!localOcean,!polarArcticWater,
-                  !polarTerrainSun,!polarLandMaterial,!terrainBiome,!rollingPackedDEM,mapzenCloudBoundary==nil,
+                  !polarLandMaterial,!terrainBiome,!rollingPackedDEM,mapzenCloudBoundary==nil,
                   scenery==nil,worldInput==nil,terrainStream==nil,startingAncillary==nil,
                   let mid=terrainCascade?.mid,startingPolarPackedMid.matches(startingPolarPackedMid.kind,mid:mid)
             else {throw PolarSurface.Issue.launch}
@@ -7425,8 +7425,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         guard let polarPackedMid,let kind=proceduralPole,let mid=terrainCascade.rings.mid,
                               let gpu=device,polarPackedMid.matches(kind:kind,mid:mid,gpu:gpu)
                         else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
-                        // Color and vertices use the same admitted middle
-                        // payload; the texture's G/B supply the source slopes.
+                        // Share the admitted vertex texture: G/B supply the
+                        // source slopes and R supplies the optional sun probes.
                         middleNormal=polarPackedMid.texture
                     }
                     for (texture,slot) in zip([textures[0],middleNormal,textures[2]],PolarMacroNormalMetal.slots) {

@@ -26,7 +26,7 @@ const shot=geo.slice(geo.indexOf('export function clampCPU'),geo.indexOf('export
 const elevation=new Function(strip(shot).replaceAll('export ','')+'\nreturn evaluatePolarElevation;')();
 const cli='native/.build/debug/TailfinMetal',n=256,words=n*n*4;
 let verified=0,normalWords=0,highMidWords=0,maxHeightDelta=0,highLaunches=0,highRefusals=0;
-let highNormalLaunches=0,midSlopeSites=0,maxSlopeAngle=0;
+let highNormalLaunches=0,highSunLaunches=0,midSlopeSites=0,maxSlopeAngle=0;
 for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  const output=execFileSync(cli,['--check-polar-normal-bands',mode],{maxBuffer:4*1024*1024});
  assert.equal(output.length,words*3*2);
@@ -72,14 +72,17 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...option])).normals,true);
  assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide])).normals,false);
  assert.equal(spawnSync(cli,[flag,...polar,...option]).status,1);
- const high=['--polar-packed-mid','original-browser'],cloud=['--cloud-field','original'];
+ const high=['--polar-packed-mid','original-browser'],cloud=['--cloud-field','original'],sun=['--polar-terrain-sun','original-browser'];
  assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud])).packedMid,undefined);
  const highOnly=JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud,...high]));
  assert.equal(highOnly.packedMid,true);assert.equal(highOnly.normals,false);highLaunches++;
  assert.deepEqual(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud,...high,...option])),{...highOnly,normals:true});
  highNormalLaunches++;
+ assert.deepEqual(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud,...high,...option,...sun])),{...highOnly,normals:true,terrainSun:true});
+ highSunLaunches++;
  for(const invalid of [[...polar,...wide,...high],[...polar,...cloud,...high],
-   [...polar,...wide,...cloud,...high,...high],[...polar,...wide,...cloud,...high,...option,'--polar-terrain-sun','original-browser'],
+   [...polar,...wide,...cloud,...high,...high],[...polar,...wide,...cloud,...high,...sun],
+   [...polar,...wide,...cloud,...high,...option,...sun,'--polar-land-material','original-browser'],
    [...polar,...wide,...cloud,...high,'--polar-origin',(latitude>0?'88':'-88')+',90','--polar-rebase','original-browser'],
    [...polar,...wide,...cloud,...high,'--polar-arctic-water','original-browser']]){
    const r=spawnSync(cli,[flag,...invalid],{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');highRefusals++;
@@ -103,4 +106,4 @@ assert.match(host,/var middleNormal=textures\[1\][^]*polarPackedMid\.matches\(ki
 assert.match(host,/zip\(\[textures\[0\],middleNormal,textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
 assert(maxHeightDelta>1);assert(maxSlopeAngle>.1);assert.equal(midSlopeSites,4608);
 console.log(JSON.stringify({rendered:false,provider:false,originalPackedWords:verified,originalSlopeWords:normalWords,
-  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals,highNormalLaunches,midSlopeSites,maxMiddleSlopeDifferenceDegrees:maxSlopeAngle}));
+  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals,highNormalLaunches,highSunLaunches,midSlopeSites,maxMiddleSlopeDifferenceDegrees:maxSlopeAngle}));
