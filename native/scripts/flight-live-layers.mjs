@@ -35,6 +35,48 @@ function reference([hasOcean,events]) {
       changes!==changesBefore,resets!==resetBefore,weatherWas&&!state.weatherFxVisible];
   });
 }
+if(process.argv[2]==='--alpine-linked') {
+  const bin=process.env.TAILFIN_METAL??'native/.build/debug/TailfinMetal';
+  const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+  assert.match(host,/guard layer != \.ocean \|\| exposesOceanLayer else \{return\}/);
+  assert.match(host,/localOcean:exposesOceanLayer,sceneryCredits:/);
+  assert.match(host,/if visible.terrain \|\| \(palette != nil && alpineWetPass\)/);
+  assert.match(host,/if \(visible.terrain \|\| alpineWetPass\),let surface,surface.heights === samples/);
+  assert.match(host,/terrainVisible:visible.terrain \|\| alpineWetPass/);
+  assert.match(host,/landVisible:visible.terrain \|\| \(alpineWetPass && alpineNightWater\)/);
+  assert.match(host,/wetVisible:layers.ocean && \(visible.terrain \|\| alpineWetPass\)/);
+  const terrain=get('world/terrain/terrain-shader.ts');
+  const cut=terrain.match(/If\(mix\(uLandVisible, uWaterVisible, waterMask\)\.lessThan\(0.5\), \(\) => \{\s*Discard\(\);\s*\}\);/)[0];
+  const allows=Function('land','water','mask',`let keep=true;
+    const uLandVisible=Number(land),uWaterVisible=Number(water),waterMask=mask;
+    const mix=(a,b,t)=>({lessThan:x=>a*(1-t)+b*t<x});
+    const If=(flag,f)=>{if(flag)f();};const Discard=()=>{keep=false;};
+    ${cut}
+    return keep;`);
+  const parts=host.slice(host.indexOf('if(mappedPair) {'),host.indexOf('#ifdef TAILFIN_POLAR_LAND_MATERIAL',host.indexOf('if(mappedPair) {')));
+  assert.match(parts,/if\(mix\(p.ocean.x,p.ocean.y,alpineWet.z\)<.5f\) discard_fragment\(\)/);
+  assert.match(parts,/else if\(p.ocean.x<.5f\)[^]*?discard_fragment\(\)/);
+  const rows=JSON.parse(execFileSync(bin,['--check-alpine-water-layers'],{encoding:'utf8',timeout:15000}));
+  assert.equal(rows.length,32);let transferred=0,shadeCases=0;
+  for(const [mask,row] of rows.entries()) {
+    const [local,shelf,map,land,water]=Array.from({length:5},(_,k)=>Boolean(mask&(1<<k)));
+    const [state]=reference([local||shelf,[['terrain',land]]]);
+    const [,both]=reference([local||shelf,[['terrain',land],['ocean',water]]]);
+    assert.equal(state[2],land);
+    assert.deepEqual(row,{local,shelf,map,land,water:both[3],control:local||shelf,
+      wetPass:shelf&&map&&!land&&both[3]});
+    if(row.wetPass)transferred++;
+    for(const wet of [0,.01,.499,.5,.501,.92,1]){
+      const admitted=allows(row.land,row.water,wet);
+      assert.equal(admitted,row.land&&row.water || row.land&&wet<=.5 || row.water&&wet>=.5);
+      shadeCases++;
+    }
+  }
+  assert.equal(transferred,2);
+  console.log(JSON.stringify({alpineLayerOptions:rows.length,wetOnlyAdmissions:transferred,waterMaskChecks:shadeCases,
+    rendered:false,provider:false}));
+  process.exit(0);
+}
 const temp=mkdtempSync(join(tmpdir(),'tailfin-live-layers-'));
 try {
   const swift=join(temp,'main.swift'),exe=join(temp,'probe');
@@ -64,7 +106,9 @@ print(String(decoding:try JSONSerialization.data(withJSONObject:output),as:UTF8.
   const app=readFileSync(metal+'main.swift','utf8');
   const menu=readFileSync(metal+'NativeFlightHub.swift','utf8');
   assert.ok(/onLayerVisibility:changeFlightLayer/.test(app),'Layer changes must reach the live view');
-  assert.ok(/guard layer != \.ocean \|\| localOcean else \{return\}/.test(app));
+  assert.ok(/guard layer != \.ocean \|\| exposesOceanLayer else \{return\}/.test(app));
+  assert.match(app,/oceanControl\(local:localOcean,alpineShelf:alpineMappedSurface != nil\)/);
+  assert.match(app,/localOcean:exposesOceanLayer,sceneryCredits:/);
   assert.ok(/if edit\.resetCloudHistory \{invalidateLayerHistory=true\}/.test(app));
   assert.ok(/if edit\.stopWeatherEffects \{flightSound\?\.clearThunder\(stop:true\)\}/.test(app));
   assert.ok(/button\.action=#selector\(changedLayer\(_:\)\)/.test(menu));

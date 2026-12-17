@@ -116,6 +116,26 @@ enum AlpineCommands {
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
 
+        if CommandLine.arguments.dropFirst().first=="--check-alpine-water-layers" {
+            do {
+                guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}
+                struct Row:Encodable {let local,shelf,map,land,water,control,wetPass:Bool}
+                var rows=[Row]()
+                for mask in 0..<32 {
+                    func bit(_ i:Int)->Bool {mask & (1<<i) != 0}
+                    var layers=FlightLayers()
+                    let control=AlpineMappedSurfaceMetal.oceanControl(local:bit(0),alpineShelf:bit(1))
+                    _=layers.set(.terrain,visible:bit(3))
+                    if control {_=layers.set(.ocean,visible:bit(4))}
+                    let wetPass=AlpineMappedSurfaceMetal.wetPass(mapReady:bit(1) && bit(2),
+                        land:layers.terrain,water:layers.ocean)
+                    rows.append(Row(local:bit(0),shelf:bit(1),map:bit(2),land:layers.terrain,water:layers.ocean,
+                        control:control,wetPass:wetPass))
+                }
+                FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
+
         if CommandLine.arguments.dropFirst().first=="--check-alpine-water-clouds" {
             do {
                 let args=CommandLine.arguments

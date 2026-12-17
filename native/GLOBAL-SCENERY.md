@@ -1542,7 +1542,16 @@ the sealed source-land arm above. It requires `--alpine-land-material
 original-browser` and the same three complete dense/photographic HDR bands;
 it cannot be combined with another ocean, harbor or capture surface path.
 The existing Alpine land-only, photo-only and legacy render paths do not read
-this shelf.
+this shelf. With a shelf configured, the Flight Menu exposes the original “Endless ocean”
+switch independently of Land. With Land hidden, only an admitted mapped
+neighborhood can draw water; unclassified/out-of-scope fragments write neither
+color nor depth. The current paired geometry/photo tuple, cloud key and optional
+night shoreline data still have to qualify. The switch remains editable outside the
+loaded neighborhood, but does not generate substitute water. This does not alter
+body motion, data admission, defaults or an elevation-only session.
+`node native/scripts/flight-live-layers.mjs --alpine-linked` drives the native
+policy and the pinned browser layer reducer and wet-weight convention, not an
+actual AppKit or Metal render.
 
 Use `--plan-alpine-surface` to get the exact nine 3×3 source keys for the
 initial nominal route focus. The directory must contain `source-revision`

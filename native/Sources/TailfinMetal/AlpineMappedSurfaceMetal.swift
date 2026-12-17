@@ -1,5 +1,7 @@
 // Original relative 3x3 surface-map sampler, separated from the held capture path.
 enum AlpineMappedSurfaceMetal {
+    static func oceanControl(local:Bool,alpineShelf:Bool)->Bool {local || alpineShelf}
+    static func wetPass(mapReady:Bool,land:Bool,water:Bool)->Bool {mapReady && !land && water}
     static let clouds="#define TAILFIN_ALPINE_WATER_CLOUDS 1\n"
     static func reflection(enabled:Bool,mapped:Bool,wetVisible:Bool,cloudy:Bool,sun:Double,lunar:Bool=false)->Bool {
         // Only the explicitly shared source-key path may extend cloudy

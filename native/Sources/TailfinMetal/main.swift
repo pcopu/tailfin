@@ -3804,6 +3804,9 @@ private enum Scene {
                 #endif
                 land=mix(land,waterColor,alpineWet.z);
             }
+        } else if(p.ocean.x<.5f) {
+            // Unclassified fragments cannot write apparent wet-only color or depth.
+            discard_fragment();
         }
         #endif
         #endif
@@ -5587,8 +5590,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         updateQuickControls()
     }
 
+    private var exposesOceanLayer:Bool {AlpineMappedSurfaceMetal.oceanControl(local:localOcean,alpineShelf:alpineMappedSurface != nil)}
     private func changeFlightLayer(_ layer:FlightLayers.Layer,_ visible:Bool) {
-        guard layer != .ocean || localOcean else {return}
+        guard layer != .ocean || exposesOceanLayer else {return}
         guard let edit=layers.set(layer,visible:visible) else {return}
         if edit.resetCloudHistory {invalidateLayerHistory=true}
         if edit.stopWeatherEffects {flightSound?.clearThunder(stop:true)}
@@ -5669,7 +5673,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
         let menu=NativeFlightHub(presentation,library:library,wasPaused:wasPaused,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
-                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,sceneryCredits:surfaceInput?.sceneryCredits,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil || poleChart != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality,onFlightControl:changeLiveFlightControl,onReset:resetForFlightMenu,
+                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:exposesOceanLayer,sceneryCredits:surfaceInput?.sceneryCredits,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil || poleChart != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality,onFlightControl:changeLiveFlightControl,onReset:resetForFlightMenu,
                                  onRadio:{[weak self] action in self?.flightSound?.radioMenu(action)},onLanguage:changeFlightLanguage)
         do {
             let next=menu.run();hubPage=menu.chosenPage
@@ -7203,8 +7207,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             alpineMap=surface.shelf.active(renderBasis.source(focus),old:alpineSurfaceCell,basis:renderBasis)
             alpineSurfaceCell=alpineMap?.center
         } else {alpineMap=nil}
+        let alpineWetPass=AlpineMappedSurfaceMetal.wetPass(mapReady:alpineMap != nil,land:visible.terrain,water:layers.ocean)
         let alpineReflection=AlpineMappedSurfaceMetal.reflection(enabled:alpineWaterClouds,mapped:alpineMap != nil,
-            wetVisible:layers.ocean && visible.terrain,cloudy:visible.clouds,sun:solarAngles.x,lunar:alpineLunarClouds)
+            wetVisible:layers.ocean && (visible.terrain || alpineWetPass),cloudy:visible.clouds,sun:solarAngles.x,lunar:alpineLunarClouds)
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)
         let light=flybySun.map(Daylight.direction(for:)) ?? daylight.direction
@@ -7683,7 +7688,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
             }
             let drawCapWater=capWaterReady && palette != nil
-            if visible.terrain || ((localOcean || drawCapWater) && layers.ocean) {
+            if visible.terrain || (palette != nil && alpineWetPass) || ((localOcean || drawCapWater) && layers.ocean) {
             if waterReflections,layers.ocean,cloudSurface != nil,let hdrReflectionPSO,palette != nil {
                 encoder.setRenderPipelineState(hdrReflectionPSO)
             } else if harborView != nil,let hdrHarborPSO {encoder.setRenderPipelineState(hdrHarborPSO)}
@@ -7876,7 +7881,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentTexture(cityShadow.atlas,index:15)
                 encoder.setFragmentBytes(&shadow,length:MemoryLayout<CityShadowMetal.Params>.stride,index:10)
             }
-            if visible.terrain,let surface,surface.heights === samples {
+            if (visible.terrain || alpineWetPass),let surface,surface.heights === samples {
                 encodedSurface=surface.snapshot
             }
             encoder.setFragmentTexture(surface?.color ?? terrainPlaceholder,index:5)
@@ -7901,7 +7906,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       t.width==768,t.height==768,t.mipmapLevelCount==1,
                       target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,palette != nil,blend==nil
                 else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
-                let gate=AlpineNightLights.active(Double(sun.y),landVisible:visible.terrain,mapValid:alpineMap != nil)
+                let gate=AlpineNightLights.active(Double(sun.y),
+                    landVisible:visible.terrain || (alpineWetPass && alpineNightWater),mapValid:alpineMap != nil)
                 var placement=gate ? local.scene.transform(renderBasis):SIMD4<Float>.zero
                 encoder.setFragmentBytes(&placement,length:MemoryLayout<SIMD4<Float>>.stride,index:9)
                 encoder.setFragmentTexture(t,index:14)
@@ -8658,7 +8664,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     aircraft:profile.rawValue,weather:weather.rawValue,camera:camera.mode.rawValue,
                     region:sourceHistoryRegion,cloudActive:visible.clouds,solar:solarAngles):nil
                 let wantsCloudSurface=LivePairedWaterSunMetal.needsCloudCache(receiver:cloudSurfaceShadows,
-                    terrainVisible:visible.terrain,waterVisible:localOcean && layers.ocean,waterSun:livePairedWaterSun)
+                    terrainVisible:visible.terrain || alpineWetPass,waterVisible:localOcean && layers.ocean,waterSun:livePairedWaterSun)
                 var beforeBakeHarbor:HarborReflectionMetal.View?,beforeBakeAtlas:CityShadowMetal.Params?
                 let beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?
                 if sourcePackedHarborCloud != nil {
