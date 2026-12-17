@@ -325,6 +325,17 @@ as appropriate. The default native action on detail replacement is
 unchanged. The moving detail test verifies the policy, not Apple cloud
 pixels or ghosting.
 
+The separate `--polar-cloud-phase original-browser` opt-in requires an
+explicit matching `--polar-origin LAT,LON` and original-cloud HDR.
+It seeds only clouds and the hero anchor with the original geographic
+reset on launch/Reset, without Flyby's six automatic weather steps.
+The original shader's weather clamp is separate from the true cap
+position; translated charts retain the sampled cloud-space points.
+It neither enables a raster source nor moves the elevation, ocean or
+camera and is off by default. The linked source comparison for
+`check-mapzen-cloud-phase.mjs` covers both caps and zeros/advects
+without rendering them.
+
 `node native/scripts/check-polar-detail-layout.mjs` executes the pinned
 profile and recenter source, compares the resulting source-generated
 height and RGB hashes to the built native path under both caps, and

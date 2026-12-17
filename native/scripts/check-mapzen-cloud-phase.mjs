@@ -1,6 +1,7 @@
 /* Pinned original atmospheric relocation on the separate Mapzen geometry lane. */
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes as strip} from 'node:module';
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=path=>execFileSync('git',['show',pin+':'+path],{encoding:'utf8'});
@@ -75,5 +76,45 @@ for(const args of [['85.04,180','86,-180','off'],['-85.04,-180','-86,180','origi
  const r=spawnSync(cli,[flag,...args],{encoding:'utf8'});
  assert.equal(r.status,1);assert.equal(r.stdout,'');
 }
+let polarSamples=0,polarLaunches=0,polarRefusals=0;
+const option='--check-polar-atmosphere-option',phase=['--polar-cloud-phase','original-browser'],
+  hdr=['--renderer','experimental-hdr','--cloud-field','original'];
+const geo=read('src/world/geo-math.ts');
+const section=(a,b)=>{const i=geo.indexOf(a),j=geo.indexOf(b,i+1);assert(i>=0&&j>i);return geo.slice(i,j);};
+const {chart,where}=new Function('const DEG2RAD=Math.PI/180,EARTH_CIRCUMFERENCE_M=40075016.68557849,'+
+ 'METERS_PER_LAT_DEG=EARTH_CIRCUMFERENCE_M/360,MAX_WEB_MERCATOR_LAT=85.05112878,POLAR_FALLBACK_LAT=85.05;'+
+ strip(section('export function clampCPU','export interface ArchipelagoMasks')+
+ section('export function wrapLongitudeDeg','export function evaluatePolarElevation')).replaceAll('export function ','function ')+
+ '\nreturn {chart:createGlobalGeoTransform,where:worldToGeo};')();
+for(const [kind,lat,lon] of [['arctic',85.42,179.9],['arctic',88.5,-179.9],['arctic',89.95,155],
+                              ['antarctic',-85.41,-179.9],['antarctic',-88.5,179.9],['antarctic',-89.95,-155]]){
+ const a=['--polar-surface',kind,'--polar-origin',[lat,lon].join(',')],sign=lat>0?-1:1;
+ const got=JSON.parse(execFileSync(cli,['--check-polar-cloud-phase',kind,[lat,lon].join(',')],{encoding:'utf8'}));
+ const steps=[[[0,0],0],[[32001,4001*sign],.45],[[-33017,2840*sign],.003],[[15.031,-29.92],0]];
+ assert.equal(got.provider,false);assert.equal(got.rendered,false);
+ assert.equal(Math.sign(got.location[0]),Math.sign(lat));assert(Math.abs(got.location[0])>85.05);
+ const location=where(chart(lat,lon),280,-360);
+ same(got.location,[location.lat,location.lon]);
+ assert.deepEqual(got.reset,got.samples[0]);
+ const expected=reference(...got.location,steps,got.wind),base=got.samples[0].aircraft;
+ for (const [i,row] of got.samples.entries()){
+   same(row.hero,expected[i].hero);same(row.offset,expected[i].offset.map((v,j)=>v-base[j]));
+   same(row.aircraft.map((v,j)=>v+row.offset[j]),expected[i].offset.map((v,j)=>v-row.origin[j]));polarSamples++;
+ }
+ assert.equal(JSON.parse(execFileSync(cli,[option,...a,...hdr])).cloudPhase,undefined);
+ assert.equal(JSON.parse(execFileSync(cli,[option,...a,...hdr,...phase])).cloudPhase,true);polarLaunches++;
+}
+for(const args of [
+ ['--polar-surface','arctic',...hdr,...phase],
+ ['--polar-surface','arctic','--polar-origin','88,20',...phase],
+ ['--polar-surface','arctic','--polar-origin','88,20','--renderer','experimental-hdr','--cloud-field','development',...phase],
+ ['--polar-surface','arctic','--polar-origin','-88,20',...hdr,...phase],
+ ['--polar-surface','arctic','--polar-origin','88,20',...hdr,...phase,...phase],
+ ['--polar-surface','arctic','--polar-origin','88,20',...hdr,'--polar-cloud-phase','legacy']]){
+ const bad=spawnSync(cli,[option,...args],{encoding:'utf8'});assert.equal(bad.status,1);assert.equal(bad.stdout,'');polarRefusals++;
+}
+const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+assert.match(host,/poleChart=standalonePolarCloudChart[^]*restartLiveCloudCoordinates\(anchor:surfaceViewAnchor,arrival:\.geographicOnly\)/);
+assert.match(host,/standalonePolarPhase \{location=PolarSurface\.cloudLocation\(poleChart,at:position\)\}/);
 console.log(JSON.stringify({rendered:false,provider:false,originalWindAndHeroMatches:count,maxErrorMetres:max,
-  unavailableInputsRejected:4,configurationPermutations:16,displayPermutations:128}));
+  unavailableInputsRejected:4,configurationPermutations:16,displayPermutations:128,polarSamples,polarLaunches,polarRefusals}));
