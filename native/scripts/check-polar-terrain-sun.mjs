@@ -152,7 +152,7 @@ try{
   results.push({mode,...low});
  }
  const host=readFileSync(swift+'main.swift','utf8'),wet=execFileSync('git',['show','11109cd4dae5226466a55ad25256e1c7f736a002:'+swift+'main.swift'],{encoding:'utf8'});
- const water=s=>cut(s,'#ifdef TAILFIN_POLAR_WATER\n        const float2 plane=','#elif defined(TAILFIN_LOCAL_OCEAN)');
+ const water=s=>cut(s,'#ifdef TAILFIN_POLAR_WATER\n        const float2 plane=','#elif defined(TAILFIN_LOCAL_OCEAN)').replace(/        #ifdef TAILFIN_POLAR_WATER_CLOUDS\n[^]*?        #else\n([^]*?)        #endif\n/,'$1');
  assert.equal(water(host),water(wet));
  assert.match(host,/polarTerrainSun \|\| \(polarNormals && !terrainHorizonShadows/);
  assert.match(host,/polarLandSun=polarPackedTerrainSun\(s\.world\.xz,p\.sun\.xyz,rings\.mid,[\s\S]*ringWeight\(s\.world\.xz,rings\.mid\),polarNormalMid\);/);

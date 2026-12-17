@@ -2,6 +2,11 @@
 // The source has no surveying or tropical masks in this analytic pilot.
 enum PolarWaterMetal {
     static let slot = 20
+    static let clouds="""
+    #define TAILFIN_POLAR_WATER_CLOUDS 1
+    #define POLAR_WATER_CLOUD_ARGS , constant WaterCloudUniforms &polarWaterCloud [[buffer(3)]], texture3d<float> polarNearField [[texture(7)]], texture3d<float> polarFarField [[texture(8)]], texture3d<float> polarNearLight [[texture(9)]], texture3d<float> polarFarLight [[texture(10)]]
+    """
+    static let noClouds="#define POLAR_WATER_CLOUD_ARGS\n"
     static let source = """
     #define POLAR_WATER_INPUTS , device const float* polarFarDEM [[buffer(20)]], device const float* polarMidDEM [[buffer(21)]], device const float* polarNearDEM [[buffer(22)]]
     float polarLandCoverage(float2 xz,float4 bounds,device const float* values) {

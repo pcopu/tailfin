@@ -124,7 +124,7 @@ try{
    const failed=spawnSync(cli,[flag,...bad,...opt]);assert.equal(failed.status,1);assert.equal(failed.stdout.length,0);
  }
  const host=readFileSync(swift+'main.swift','utf8'), old=execFileSync('git',['show',BEFORE+':'+swift+'main.swift'],{encoding:'utf8'});
- const wet=x=>cut(x,'#ifdef TAILFIN_POLAR_WATER\n        const float2 plane=','#elif defined(TAILFIN_LOCAL_OCEAN)');
+ const wet=x=>cut(x,'#ifdef TAILFIN_POLAR_WATER\n        const float2 plane=','#elif defined(TAILFIN_LOCAL_OCEAN)').replace(/        #ifdef TAILFIN_POLAR_WATER_CLOUDS\n[^]*?        #else\n([^]*?)        #endif\n/,'$1');
  assert.equal(wet(host),wet(old));
  assert.match(host,/if polarLandMaterial,let palette \{[^]*proceduralPole == \.antarctic[^]*surface\.heights === samples,blend==nil[^]*\.rgba16Float[^]*OceanReef\.sunScale[^]*PolarLandMaterialMetal\.slot/);
  assert.match(host,/const float3 originalLand=biomeLand\([^]*polarLandSky,tierGeometryNormal\);[^]*land=mix\(land,originalLand,baseWeight\);/);

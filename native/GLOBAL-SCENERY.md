@@ -280,6 +280,25 @@ finite interior with real original polar scratch colors and boundary
 scalar controls. Preview still requires an Apple GPU and matched original
 conditions. The deliberately shared land shader is not rewritten here.
 
+The independent `--polar-water-clouds original-browser` option requires
+the admitted Arctic HDR wet receiver. It applies the existing original
+three-band cloud reflection to only the wet result, after dry terrain
+and the local ice/lead partition have been resolved. It uses the same
+physical field/light cache and solar key available to that HDR draw,
+never an older or alternate scene. In clear/hidden clouds the cache is
+not baked for this receiver and the clear reflection remains identical.
+Dry light, float geometry, wet classification, direct sunlight, waves,
+Antarctica, ordinary linked water, and defaults remain separate. The
+source lunar volume-key mode, actual rendered color, and live GPU
+performance require independent proof.
+
+`node native/scripts/check-polar-water-clouds.mjs` executes the pinned
+cloud field on the identical procedural texture bytes; quantizes and
+samples matching sparse near/far cache texels on admitted deep-water
+sites in the actual Arctic bands. It reports the Fresnel-weighted cloud
+replacement, not output color or rendered pixel similarity. Three
+clear poses preserve exactly zero cloud contribution.
+
 An independent `--polar-detail-profile original-browser` option gives
 the complete standalone polar scene the pinned original camera/altitude
 near layouts. It selects 28, 14 or 9.2 km at the original inclusive

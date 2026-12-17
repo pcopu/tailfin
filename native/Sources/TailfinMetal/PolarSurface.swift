@@ -24,7 +24,7 @@ enum PolarSurface: String, Sendable {
         return region
     }
 
-    static func option(_ args: [String]) throws -> (kind:PolarSurface,chart:PolarChart?,rebase:Bool,wide:Bool,water:Bool,aerial:Bool,sky:Bool,normals:Bool,terrainSun:Bool,landMaterial:Bool,detailProfile:Bool)? {
+    static func option(_ args: [String]) throws -> (kind:PolarSurface,chart:PolarChart?,rebase:Bool,wide:Bool,water:Bool,aerial:Bool,sky:Bool,normals:Bool,terrainSun:Bool,landMaterial:Bool,detailProfile:Bool,waterClouds:Bool)? {
         guard args.contains("--polar-surface") else { return nil }
         guard args.count >= 2, args.count.isMultiple(of: 2), args[0] == "--polar-surface",
               let mode = PolarSurface(rawValue: args[1]) else { throw Issue.launch }
@@ -34,7 +34,7 @@ enum PolarSurface: String, Sendable {
             "--flight-handling", "--flight-audio", "--audio-directory", "--wing-light-spill",
             "--storm-precipitation", "--storm-lightning", "--reduce-flashes", "--cloud-surface-shadows"
         ]
-        var chart:PolarChart?,rebase=false,wide=false,water=false,aerial=false,sky=false,normals=false,terrainSun=false,landMaterial=false,detailProfile=false
+        var chart:PolarChart?,rebase=false,wide=false,water=false,aerial=false,sky=false,normals=false,terrainSun=false,landMaterial=false,detailProfile=false,waterClouds=false
         for index in stride(from: 2, to: args.count, by: 2) {
             if args[index]=="--polar-origin",chart==nil {chart=try mode.chart(args[index+1])}
             else if args[index]=="--polar-rebase",args[index+1]=="original-browser",!rebase {rebase=true}
@@ -46,6 +46,7 @@ enum PolarSurface: String, Sendable {
             else if args[index]=="--polar-terrain-sun",args[index+1]=="original-browser",!terrainSun {terrainSun=true}
             else if args[index]=="--polar-land-material",args[index+1]=="original-browser",!landMaterial {landMaterial=true}
             else if args[index]=="--polar-detail-profile",args[index+1]=="original-browser",!detailProfile {detailProfile=true}
+            else if args[index]=="--polar-water-clouds",args[index+1]=="original-browser",!waterClouds {waterClouds=true}
             else if !allowed.contains(args[index]) {throw Issue.launch}
         }
         let hdr=stride(from:2,to:args.count,by:2).contains {
@@ -56,7 +57,8 @@ enum PolarSurface: String, Sendable {
         guard !terrainSun || normals else {throw Issue.launch}
         guard !landMaterial || (mode == .antarctic && terrainSun && !water) else {throw Issue.launch}
         guard !detailProfile || (wide && hdr) else {throw Issue.launch}
-        return (mode,chart,rebase,wide,water,aerial,sky,normals,terrainSun,landMaterial,detailProfile)
+        guard !waterClouds || (water && hdr) else {throw Issue.launch}
+        return (mode,chart,rebase,wide,water,aerial,sky,normals,terrainSun,landMaterial,detailProfile,waterClouds)
     }
 
     struct Shift {
