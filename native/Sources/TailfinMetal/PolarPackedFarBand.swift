@@ -32,7 +32,7 @@ struct PolarPackedFarBand:Sendable {
 
 enum PolarPackedFarShader {
     static let slot=21
-    static let source=TerrainBiomeMetal.noise+"\n"+"""
+    static let source="""
     #define TAILFIN_POLAR_PACKED_FAR 1
     #define POLAR_PACKED_FAR_VT ,texture2d<float> polarPackedFarDEM [[texture(21)]]
     float polarPackedFarHeight(float2 xz,float4 grid,texture2d<float> dem) {

@@ -2776,9 +2776,10 @@ private enum Scene {
             "\n#ifdef TAILFIN_POLAR_WATER\n",PolarWaterMetal.source,"\n#else\n#define POLAR_WATER_INPUTS\n#endif\n",
             (polarPackedMid ? PolarPackedMidShader.source:PolarPackedMidShader.disabled), "\n",
             (polarPackedDetail ? PolarPackedDetailShader.source:PolarPackedDetailShader.disabled), "\n",
-            (polarPackedFar ? PolarPackedFarShader.source:PolarPackedFarShader.disabled), "\n",
             "\n#ifdef TAILFIN_INLET_GRID_VOTE\n",PairedShoreRaster.trustedArithmetic,"\n#endif\n",
             groundCode, "\n",
+            (polarPackedFar && !polarLandMaterial ? TerrainBiomeMetal.noise:""), "\n",
+            (polarPackedFar ? PolarPackedFarShader.source:PolarPackedFarShader.disabled), "\n",
             (polarLandMaterial ? "" : "#undef POLAR_LAND_ARGS\n"+PolarLandMaterialMetal.disabled), "\n",
             photoMipCode, "\n",
             (fixedPhotoMips ? TerrainImageTapsMetal.fixedMipSource:TerrainImageTapsMetal.fixedMipDisabled), "\n",
@@ -3648,7 +3649,13 @@ private enum Scene {
         const TerrainImageTaps midTap=terrainTaps(midUV,float(middleColor.get_width()),middleColor,middleColor,1.f);
         const TerrainImageTaps nearTap=terrainTaps(nearUV,float(fineColor.get_width()),fineColor,fineColor,1.f);
         const PolarLandInput polar=polarLandInput(farTap,midTap,nearTap,blendWeight,length(p.eye.xyz-s.world));
-        const float farH=polarLandHeight(polarNormalFar,farUV),midH=polarLandHeight(polarNormalMid,midUV);
+        #ifdef TAILFIN_POLAR_PACKED_FAR
+        // Same original far shelf and bounds as the admitted vertex tuple.
+        const float farH=polarPackedFarHeight(mapXZ,p.grid,polarNormalFar);
+        #else
+        const float farH=polarLandHeight(polarNormalFar,farUV);
+        #endif
+        const float midH=polarLandHeight(polarNormalMid,midUV);
         const float nearH=polarLandHeight(polarNormalNear,nearUV);
         const float polarHeight=mix(mix(farH,midH,polarMidWeight),nearH,polarNearWeight);
         const float polarTransmission=clamp(CLOUD_DIRECT_SUN(float3(mapXZ.x,max(polarHeight,0.f),mapXZ.y)),.24f,1.f)*polarLandSun;
@@ -4848,7 +4855,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.polarNormals=polarNormals
         if let startingPolarPackedMid {
             guard experimentalHDR,useOriginalClouds,clipmap,!localOcean,!polarArcticWater,
-                  !polarLandMaterial,!terrainBiome,!rollingPackedDEM,mapzenCloudBoundary==nil,
+                  (!polarLandMaterial || startingPolarPackedFar != nil),!terrainBiome,!rollingPackedDEM,mapzenCloudBoundary==nil,
                   scenery==nil,worldInput==nil,terrainStream==nil,startingAncillary==nil,
                   let mid=terrainCascade?.mid,startingPolarPackedMid.matches(startingPolarPackedMid.kind,mid:mid)
             else {throw PolarSurface.Issue.launch}
@@ -4864,7 +4871,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         polarPackedDetail=initialPolarPackedDetail
         if let startingPolarPackedFar {
             guard let startingPolarPackedDetail,startingPolarPackedFar.kind==startingPolarPackedDetail.kind,
-                  !livePairedLand,let far=terrainCascade?.far,PolarBandReuse.matches(startingPolarPackedFar.source,ring:far)
+                  (!polarLandMaterial || startingPolarPackedFar.kind == .antarctic),!livePairedLand,let far=terrainCascade?.far,PolarBandReuse.matches(startingPolarPackedFar.source,ring:far)
             else {throw PolarSurface.Issue.launch}
             initialPolarPackedFar=try PolarPackedFarMetal(startingPolarPackedFar,gpu:gpu)
         } else {initialPolarPackedFar=nil}

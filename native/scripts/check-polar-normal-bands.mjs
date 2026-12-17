@@ -30,7 +30,7 @@ const elevation=new Function(strip(shot).replaceAll('export ','')+'\nreturn eval
 const cli='native/.build/debug/TailfinMetal',n=256,words=n*n*4;
 let verified=0,normalWords=0,highMidWords=0,maxHeightDelta=0,highLaunches=0,highRefusals=0;
 let highNormalLaunches=0,highSunLaunches=0,midSlopeSites=0,maxSlopeAngle=0;
-let farWords=0,farLaunches=0,farRefusals=0;const farQuadrants=[];
+let farWords=0,farLaunches=0,farRefusals=0,packedLandLaunches=0,packedLandRefusals=0;const farQuadrants=[];
 for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  const output=execFileSync(cli,['--check-polar-normal-bands',mode],{maxBuffer:4*1024*1024});
  assert.equal(output.length,words*3*2);
@@ -98,7 +98,19 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  highSunLaunches++;
  const profile=['--polar-detail-profile','original-browser'],detail=['--polar-packed-detail','original-browser'],far=['--polar-packed-far','original-browser'];
  const base=[...polar,...wide,...cloud,...high,...profile,...detail,...option];
- assert.deepEqual(JSON.parse(execFileSync(cli,[flag,...base,...far])),{...highOnly,normals:true,detailProfile:true,packedDetail:true,packedFar:true});farLaunches++;
+ const res={...highOnly,normals:true,detailProfile:true,packedDetail:true,packedFar:true};
+ assert.deepEqual(JSON.parse(execFileSync(cli,[flag,...base,...far])),res);farLaunches++;
+ const land=['--polar-land-material','original-browser'];
+ if(mode==='antarctic') {
+   assert.deepEqual(JSON.parse(execFileSync(cli,[flag,...base,...far,...sun,...land])),{...res,terrainSun:true,landMaterial:true});
+   packedLandLaunches++;
+ } else {
+   const r=spawnSync(cli,[flag,...base,...far,...sun,...land],{encoding:'utf8'});
+   assert.equal(r.status,1);assert.equal(r.stdout,'');packedLandRefusals++;
+ }
+ for(const invalid of [[...base,...far,...land],[...base,...far,...sun,...land,...land],[...base,...sun,...land]]) {
+   const r=spawnSync(cli,[flag,...invalid],{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');packedLandRefusals++;
+ }
  for(const opts of [[...base,...far,...far],[...polar,...wide,...cloud,...far],[...polar,...wide,...cloud,...high,...profile,...far],
   [...base,...far,'--polar-origin',latitude+',90','--polar-rebase','original-browser'],
   [...base,...far,'--polar-arctic-water','original-browser']]){
@@ -137,9 +149,14 @@ assert.match(farShader,/uv\*\(1023\.f\/1024\.f\)\+\(\.5f\/1024\.f\)/);
 assert.match(farShader,/const float inland=smoothstep\(-12\.f,4\.f,min\(min\(q00,q10\),min\(q01,q11\)\)\);/);
 assert.match(farShader,/return mix\(mix\(-46\.f,outerShelf,inland\),base,inBase\);/);
 assert.match(host,/polarPackedFarHeight\(xz,p.grid,polarPackedFarDEM\)/);
+assert.match(host,/const float farH=polarPackedFarHeight\(mapXZ,p.grid,polarNormalFar\);/);
+assert.match(host,/const float polarHeight=mix\(mix\(farH,midH,polarMidWeight\),nearH,polarNearWeight\);/);
+assert.match(host,/polarPackedFar && !polarLandMaterial \? TerrainBiomeMetal\.noise/);
+const landHeight=readFileSync('native/Sources/TailfinMetal/PolarLandMaterialMetal.swift','utf8');
+assert.match(landHeight,/n==1536\.f \? uv\*\(1535\.f\/1536\.f\)\+\(\.5f\/1536\.f\):\(uv\*\(n-1\.f\)\+\.5f\)\/n/);
 assert.match(host,/guard let staged,staged.matches\(kind,coverage:next,gpu:gpu\)[^]*self.polarPackedFar=packedFar/);
 assert.match(host,/encoder\.setVertexTexture\(packedFarTexture,index:PolarPackedFarShader\.slot\)/);
 assert.equal(farWords,8388608);assert(farQuadrants[0].minElevation<0);assert(farQuadrants[1].minElevation>4);
 assert(maxHeightDelta>1);assert(maxSlopeAngle>.1);assert.equal(midSlopeSites,4608);
 console.log(JSON.stringify({rendered:false,provider:false,originalPackedWords:verified,originalSlopeWords:normalWords,
-  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals,highNormalLaunches,highSunLaunches,midSlopeSites,maxMiddleSlopeDifferenceDegrees:maxSlopeAngle,farWords,farLaunches,farRefusals,farQuadrants}));
+  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals,highNormalLaunches,highSunLaunches,midSlopeSites,maxMiddleSlopeDifferenceDegrees:maxSlopeAngle,farWords,farLaunches,farRefusals,packedLandLaunches,packedLandRefusals,farQuadrants}));

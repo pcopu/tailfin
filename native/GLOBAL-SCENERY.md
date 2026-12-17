@@ -501,8 +501,8 @@ packed for the exact admitted rectangle before the entire replacement
 commits; an unchanged middle keeps its texture. The physical flight
 grid and source photos still use the existing 256-sample rasters, and
 the 256² far and near inputs are not substituted. The option requires
-original-cloud HDR and refuses water, land-material and chart-rebase
-experiments rather than mixing unverified bands. The separately opted-in
+original-cloud HDR and refuses water, chart rebase, and land material
+on an incomplete packed tuple rather than mixing unverified bands. The separately opted-in
 dry terrain-sun path may also use its red channel. The
 separate macro-normal opt-in can use the same admitted middle texture's
 green/blue slopes while far and near slopes stay at 256 square. With
@@ -541,6 +541,15 @@ existing admitted clipmap extent and water, photo, physical flight and
 default paths remain unchanged. This is not a grant of farther map
 coverage or a rendered result. The offline packed-band check verifies
 both exact far payloads, source branch and option controls.
+
+The separate Antarctic `--polar-land-material original-browser` and
+source terrain-sun options may be combined with the **complete** packed
+far, middle and moving detail set. This lets the original dry material
+sample the same far shelf and red height fields as the vertices, including
+the 1536² near texel centers. The existing 256² material and its raw
+photo inputs are unchanged; images, material appearance and GPU precision
+are still not validated against the browser. Partial high-resolution
+material, Arctic material, water and chart rebase remain refused.
 
 Ordinary same-chart native cap refreshes now retain unchanged Metal
 band resources by exact generation, placement and payload bytes. The

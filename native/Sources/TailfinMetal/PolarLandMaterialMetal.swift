@@ -23,7 +23,8 @@ enum PolarLandMaterialMetal {
     float polarLandHeight(texture2d<float> packed,float2 uv) {
         constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
         const float n=float(packed.get_width());
-        return packed.sample(linear,(uv*(n-1.f)+.5f)/n,level(0)).r;
+        const float2 centered=n==1536.f ? uv*(1535.f/1536.f)+(.5f/1536.f):(uv*(n-1.f)+.5f)/n;
+        return packed.sample(linear,centered,level(0)).r;
     }
     """
 }
