@@ -213,7 +213,7 @@ if CommandLine.arguments.dropFirst().first=="--check-mapzen-cloud-phase" {
         else {throw TerrainStream.Issue.configuration}
         struct Sample:Encodable {let renderOrigin,aircraft,offset,hero:[Double]}
         struct Report:Encodable {let rendered=false;let provider=false;let location,wind:[Double]
-            let arrival:LiveCloudCoordinates.Arrival;let samples:[Sample];let admissions:[Bool]}
+            let arrival:LiveCloudCoordinates.Arrival;let samples:[Sample];let admissions,displayAdmissions:[Bool]}
         func arr(_ p:SIMD2<Double>)->[Double] { [p.x,p.y] }
         var renderOrigin=SIMD2<Double>.zero,samples=[Sample]()
         func witness()->Sample? {
@@ -231,8 +231,12 @@ if CommandLine.arguments.dropFirst().first=="--check-mapzen-cloud-phase" {
             LiveCloudCoordinates.admitsMapzen(hdr:mask&1 != 0,sourceClouds:mask&2 != 0,measuredStream:mask&4 != 0,
                                                otherScene:mask&8 != 0)
         }
+        let displayAdmissions=(0..<128).map { mask in
+            FlightDisplayTransform.admitsLive(output:mask&1 != 0,bloom:mask&2 != 0,hdr:mask&4 != 0,
+                originalClouds:mask&8 != 0,localPair:mask&16 != 0,geographicWeather:mask&32 != 0,mapzenPhase:mask&64 != 0)
+        }
         FileHandle.standardOutput.write(try JSONEncoder().encode(Report(location:arr(ground),wind:arr(wind),
-                arrival:phase.arrival,samples:samples,admissions:admissions)));exit(0)
+            arrival:phase.arrival,samples:samples,admissions:admissions,displayAdmissions:displayAdmissions)));exit(0)
     } catch {FileHandle.standardError.write(Data(("Mapzen cloud phase unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
 }
 
@@ -4267,7 +4271,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard !liveSourceDisplay || (scenery==nil && outputTransform == .originalBrowser &&
               FlightDisplayTransform.admitsLive(output:true,bloom:sourceBloom,hdr:experimentalHDR,
                   originalClouds:useOriginalClouds,localPair:worldInitial != nil && worldInput?.acceptsFramingWindow==true,
-                  geographicWeather:liveGeographicWeather)) else {throw CloudRenderGraph.Issue.layout}
+                  geographicWeather:liveGeographicWeather || mapzenCloudBoundary != nil,
+                  mapzenPhase:mapzenCloudBoundary != nil)) else {throw CloudRenderGraph.Issue.layout}
         self.liveSourceDisplay=liveSourceDisplay
         self.liveCloudCamera=liveCloudCamera
         guard !sourceCloudVolumeKey || CloudVolumeKey.admits(hdr:experimentalHDR,originalClouds:useOriginalClouds,
@@ -4752,7 +4757,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 hdrStatus="\nExperimental HDR unavailable · using legacy renderer"
             }
         }
-        if mapzenCloudBoundary != nil && (hdr == nil || originalCloudField == nil) {
+        if mapzenCloudBoundary != nil && (hdr == nil || originalCloudField == nil ||
+                                          (liveSourceDisplay && aircraftMoisture == nil)) {
             throw NSError(domain:"Original Mapzen cloud phase requires available original-cloud HDR.",code:3)
         }
         if sourceCloudVolumeKey && hdr == nil {
@@ -8671,8 +8677,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             if !FlightDisplayTransform.admitsLive(output:liveSourceDisplay,bloom:liveSourceBloom,hdr:renderingRequested==true,
                 originalClouds:originalClouds==true,localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,
-                geographicWeather:liveGeographicWeather) {
-                throw NSError(domain:"Live original color requires HDR, original cloud field and geographic Flyby weather on a local pair; bloom also requires original color.",code:3)
+                geographicWeather:liveGeographicWeather || mapzenCloudPhase,mapzenPhase:mapzenCloudPhase && stream != nil && terrain != nil) {
+                throw NSError(domain:"Live original color requires original-cloud HDR and admitted geographic phase on the local pair or elevation-only Mapzen; bloom also requires original color.",code:3)
             }
             if liveTerrainAerial && !TerrainAerialMetal.admitsLive(hdr:renderingRequested==true,originalClouds:originalClouds==true,
                 localPair:worldDirectory != nil && worldInput?.acceptsFramingWindow==true && worldInitial != nil,

@@ -55,6 +55,11 @@ for(const [start,location,mode] of [
  same(observed.location,location);assert.equal(observed.rendered,false);assert.equal(observed.provider,false);
  assert.equal(observed.arrival,'geographicOnly');assert.deepEqual(observed.wind,[20,-14]);
  assert.deepEqual(observed.admissions,Array.from({length:16},(_,i)=>i===7));
+ const accepted=Array.from({length:128},(_,mask)=>{
+   const yes=bit=>(mask&bit)!==0;
+   return (!yes(2)||yes(1)) && (!yes(1)||(yes(4)&&yes(8)&&(yes(16)||yes(64))&&yes(32)));
+ });
+ assert.deepEqual(observed.displayAdmissions,accepted);
  const expected=reference(...observed.location,ops,observed.wind);
  const base=observed.samples[0].aircraft;
  assert.equal(observed.samples.length,ops.length);
@@ -71,4 +76,4 @@ for(const args of [['85.04,180','86,-180','off'],['-85.04,-180','-86,180','origi
  assert.equal(r.status,1);assert.equal(r.stdout,'');
 }
 console.log(JSON.stringify({rendered:false,provider:false,originalWindAndHeroMatches:count,maxErrorMetres:max,
-  unavailableInputsRejected:4,configurationPermutations:16}));
+  unavailableInputsRejected:4,configurationPermutations:16,displayPermutations:128}));

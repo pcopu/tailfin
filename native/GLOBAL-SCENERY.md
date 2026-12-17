@@ -511,6 +511,15 @@ changes move the weather frame without restarting it. The inverse
 polar handoff uses the aircraft's actual completed translation, not the
 earlier request position, when moving cloud, rain and thunder coordinates.
 
+With that admitted geographic phase active, the existing
+`--output-transform original-browser` applies the original camera
+density, ACES and sRGB transfer to the completed HDR frame. Optional
+`--source-bloom original-browser` still requires the original color
+path. Phase alone leaves the default display untouched. An absent
+cloud field, missing camera sample, conflicting world or legacy
+startup cannot be presented as original color. Local paired
+display flags and mapped scenery remain unchanged.
+
 `node native/scripts/check-mapzen-cloud-phase.mjs` replays exact pinned
 original geographic reset, chart-shift wind and stable hero through
 measured/collar/polar coordinates (no tile requests or Apple proof).

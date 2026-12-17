@@ -8,8 +8,8 @@ public enum FlightDisplayTransform: String, Codable, Sendable {
     /// Ordinary original-color rendering must have the source cloud field and
     /// a chart-bound geo phase, not a body density, literal zero, or fallback.
     public static func admitsLive(output:Bool,bloom:Bool,hdr:Bool,originalClouds:Bool,
-                                  localPair:Bool,geographicWeather:Bool)->Bool {
-        (!bloom || output) && (!output || (hdr && originalClouds && localPair && geographicWeather))
+                                  localPair:Bool,geographicWeather:Bool,mapzenPhase:Bool=false)->Bool {
+        (!bloom || output) && (!output || (hdr && originalClouds && (localPair || mapzenPhase) && geographicWeather))
     }
 
     /// localCloud is the settled, camera-local density, not aircraft density or render alpha.
