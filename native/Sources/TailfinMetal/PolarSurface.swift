@@ -77,6 +77,36 @@ enum PolarSurface: String, Sendable {
         return flight.position.y>max(0,b)
     }
 
+    struct Handoff {
+        let origin:SIMD2<Double>,chart:PolarChart,flight:FixedWing,surface:SurfaceStream.Snapshot
+        func reproject(_ point:SIMD2<Double>,from previous:GeoAnchor)->SIMD2<Double>? {
+            guard let place=previous.originalPolarContinuation(at:point) else {return nil}
+            return chart.world(latitude:place.x,longitude:place.y)
+        }
+    }
+
+    /// Same source chart threshold and origin shift. This controlled path
+    /// only leaves an entirely analytic prior window: no measured cell may
+    /// be replaced by a synthesized cap. The new cap must be ready first.
+    func handoff(anchor:GeoAnchor,flight:FixedWing,holding old:GroundMesh,
+                 proceduralSamples:Int,seed:SurfaceStream.Snapshot)throws->Handoff? {
+        try Task.checkCancellation()
+        let at=SIMD2(flight.position.x,flight.position.z)
+        guard proceduralSamples==old.heights.count,hypot(at.x-anchor.center.x,at.y-anchor.center.y)>30_000,
+              old.height(at:at) != nil,let point=anchor.originalPolarContinuation(at:at),
+              let chart=PolarChart(latitude:point.x,longitude:point.y),
+              chart.north==(self == .arctic) else {return nil}
+        guard seed.mesh.count==Self.side,seed.mesh.spacing==Self.step,
+              seed.mesh.origin == -SIMD2(repeating:Double(Self.side-1)*Self.step/2),
+              seed.level.dem==0,seed.level.color==0,seed.buildings.isEmpty,
+              seed.rgba.count==Self.side*Self.side*4,
+              let height=seed.mesh.height(at:.zero),height.isFinite,flight.position.y>max(0,height)
+        else {return nil}
+        var shifted=flight
+        shifted.shiftOrigin(by:at)
+        return .init(origin:at,chart:chart,flight:shifted,surface:seed)
+    }
+
     static func center(near point: SIMD2<Double>) -> SIMD2<Double> {
         let unit = strideMeters
         return SIMD2((point.x/unit).rounded(), (point.y/unit).rounded()) * unit

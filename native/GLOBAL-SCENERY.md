@@ -237,10 +237,18 @@ all-analytic window is labeled separately in the app and checker; it is
 not measured elevation. The portable probe now also checks eight truly
 tile-free windows, empty-cache headless launch, cancellation, and exact
 geographic continuation on both antimeridian sides. It still refuses to
-advance an unrecentered chart through the physical pole. Original dynamic
-transition into its separately rebased polar chart, live Apple rendering,
-color/imagery, polar navigation and authorized global coverage are not
-proven by this source-only elevation experiment.
+advance an unrecentered chart through the physical pole. The explicit companion `--mapzen-polar-chart original-browser` upgrades
+an entirely analytic continuation to the original dedicated polar chart
+after the source 30 km threshold. The complete local analytic cap and its
+GPU buffers are staged before shifting the aircraft and chart together.
+No measured window is replaced by this arm. Failed, near-origin or
+too-low candidates retain the prior chart; returning to the measured
+chart in flight remains open (Reset restores the launch). The cache-only
+checker accepts the same flag and reports a concrete handoff only when
+it can prove both complete inputs. Linked `check-mapzen-polar-handoff.mjs`
+compares the original shifts and both procedural texture hashes across
+both hemispheres and both date-line sides. This is portable evidence;
+Apple rendering, stock imagery and global map parity remain open.
 
 ## Optional Mapzen elevation cache
 
