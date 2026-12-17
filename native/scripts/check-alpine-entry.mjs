@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -356,7 +356,7 @@ function supplyCase(){
      console.log(JSON.stringify({rendered:false,provider:false,photoBytes:outputs.reduce((a,b)=>a+b.bytes,0),
        inputTiles:recipe.tiles.length,verifiedAlignedRebase:true,keptLastComplete:true,sourcePinsAndRefusals:3}));
    }
-   if(process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'){
+   if(process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'){
      const ref=new Function('geo','altitude','width',settingLines+'\n'+levelConstants+'\n'+imageryZoom+'\n'+snap+'\n'+
        strip(read('src/world/streaming/tile-layout.ts').split('const CLOSE =').slice(1).map(x=>'const CLOSE ='+x).join(''))
         .replaceAll('export ','')+'\nconst p=detailProfile(altitude,width);return {p,layout:tileLayout(geo,p),snapCoord};');
@@ -407,6 +407,70 @@ function supplyCase(){
      const blocked=inspect('expect-missing-macro');assert.equal(blocked.status,0,blocked.stderr);
      const refused=JSON.parse(blocked.stdout);assert(refused.previousHeld&&refused.coarseUnchanged&&refused.fixedControl);
      assert.deepEqual(refused.spans,kept.spans.slice(0,-1));writeFileSync(file,sample);
+     if(process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'){
+       const stock=read('src/world/streaming/dem-stitcher.ts');
+       const js=strip(cut(stock,'function samplePixel','export function hasWater')).replaceAll('export function','function');
+       const sampler=new Function('const TILE_PX=256,HEIGHT_LUT_MIN=-450,HEIGHT_LUT_MAX=9200;'+
+         'const mixCPU=(a,b,t)=>a+(b-a)*t,clampCPU=(x,a,b)=>Math.max(a,Math.min(b,x));'+
+         'const worldToTileFrac=(g,x,z,zoom)=>({tx:(g.normX0+x*g.normPerMeter)*2**zoom,ty:(g.normY0+z*g.normPerMeter)*2**zoom});'+
+         'const isPolarLatitude=()=>false,isValidTileY=(y,z)=>y>=0&&y<2**z;'+
+         'const fallbackGeoElevation=()=>{throw Error("missing full original DEM tile");};'+js+';return createDemGridSampler;')();
+       const raster=new Float32Array(256*256),raw=Buffer.alloc(tileBytes);
+       for(let j=0;j<raster.length;j++){
+         const x=j%256,z=Math.floor(j/256),value=(600+((x*43+z*17)%1800))*256+(x*31+z*11)%256;
+         const enc=value+32768*256;raw[j*3]=enc>>16;raw[j*3+1]=(enc>>8)&255;raw[j*3+2]=enc&255;
+         raster[j]=value/256;
+       }
+       const shared=join(root,'dense-moving-gradient.rgb');
+       writeFileSync(shared,raw);
+       for(const name of new Set(plan.windows.flatMap(x=>x.elevation))){
+         const path=join(local,name);rmSync(path);linkSync(shared,path);
+       }
+       const pending=join(root,'dense-moving-source');
+       const output=spawnSync(check,['--prepare-alpine-moving-dense-dem',local,pending],{encoding:'utf8',timeout:320000});
+       assert.equal(output.status,0,output.stderr);
+       const rawSeal=JSON.parse(readFileSync(join(pending,'moving-detail-seal.json'),'utf8'));
+       const emitted=JSON.parse(output.stdout),bands=emitted.bands;
+       const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+       assert(!emitted.rendered&&!emitted.provider&&!emitted.hasColor);
+       assert.equal(bands.length,9);assert.equal(rawSeal.revision,'size-only-test');assert.equal(rawSeal.version,1);
+       assert.deepEqual(rawSeal.planes,bands.map(b=>({file:b.file,sha256:b.sha256,bytes:b.bytes})));
+       assert.deepEqual(readdirSync(pending).sort(),
+        [...bands.map(b=>b.file),'moving-detail-seal.json','source-revision'].sort());
+       let matched=0;
+       for(const [i,w] of plan.windows.entries()){
+         const b=bands[2+i],n=1536,out=new Float32Array(n*n),[x,z]=w.center,r=w.span/2;
+         const allowed=new Set(w.elevation);
+         sampler({peekDemCached:(m,x,y)=>allowed.has('detail/elevation/'+m+'/'+x+'-'+y+'.rgb')?raster:null},
+            world,{minX:x-r,minZ:z-r,maxX:x+r,maxZ:z+r},n,[w.dem])(out,0,n);
+         const received=readFileSync(join(pending,b.file));
+         assert.equal(received.length,n*n*4);
+         assert.equal(sha(received),b.sha256);
+         assert.equal(sha(Buffer.from(out.buffer)),b.sha256,'span '+w.span);
+         matched+=n*n;
+       }
+       const verify=(...more)=>spawnSync(check,['--check-alpine-moving-dense-relief',local,pending,...more],
+           {encoding:'utf8',timeout:320000});
+       const admitted=verify();assert.equal(admitted.status,0,admitted.stderr);
+       assert.deepEqual(JSON.parse(admitted.stdout),{rendered:false,provider:false,spans:kept.spans,
+         vertexWordCounts:Array(7).fill(1536*1536),verified:true,keptPriorOnCorrupt:false});
+       const fail=join(pending,bands[3].file),bits=readFileSync(fail);
+       bits[0]^=1;writeFileSync(fail,bits);
+       const invalid=verify('expect-corrupt-first-detail');assert.equal(invalid.status,0,invalid.stderr);
+       assert.deepEqual(JSON.parse(invalid.stdout),{rendered:false,provider:false,spans:[28000],
+         vertexWordCounts:[1536*1536],verified:false,keptPriorOnCorrupt:true});
+       const overwrite=spawnSync(check,['--prepare-alpine-moving-dense-dem',local,pending],{encoding:'utf8',timeout:50000});
+       assert.equal(overwrite.status,1);assert.equal(overwrite.stdout,'');
+       const startupDEM=new Set(plan.windows[0].elevation);
+       const extraDEM=join(local,plan.windows[3].elevation.find(name=>!startupDEM.has(name)));
+       rmSync(extraDEM);const refusedDir=join(root,'moving-dense-refused');
+       const missing=spawnSync(check,['--prepare-alpine-moving-dense-dem',local,refusedDir],{encoding:'utf8',timeout:320000});
+       assert.equal(missing.status,1);assert.equal(missing.stdout,'');assert(!existsSync(refusedDir));
+       assert.equal(readdirSync(root).filter(name=>name.startsWith('.tailfin-alpine-dem-')).length,0);
+       linkSync(shared,extraDEM);
+       console.log(JSON.stringify({rendered:false,provider:false,movingDenseWords:matched,hashSealedWindows:9,
+         corruptedNextWindowRetainedPrior:true,outputDirectoryNotReplaced:true,noPartialOutputOnMissing:true}));
+     }
      console.log(JSON.stringify({rendered:false,provider:false,stockDetailSpans:kept.spans,
         exactSourceZooms:kept.pairs,keptPriorOnMissing:true,fixedLegacyUnchanged:true,
         pairsRead:plan.windows.reduce((n,w)=>n+w.elevation.length+w.imagery.length,0)}));

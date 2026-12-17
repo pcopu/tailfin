@@ -3,6 +3,57 @@ import Foundation
 import TailfinCore
 
 enum AlpineDenseRelief {
+    struct Archive:Sendable {
+        let source:RollingAtlasSource
+        private let seal:Data?
+        private let pins:[String:SourceAlpineDenseDEM.MovingSeal.Plane]
+        var moving:Bool {seal != nil}
+
+        init(_ source:RollingAtlasSource) {self.source=source;seal=nil;pins=[:]}
+        private init(_ source:RollingAtlasSource,pins:[String:SourceAlpineDenseDEM.MovingSeal.Plane],seal:Data) {
+            self.source=source;self.seal=seal;self.pins=pins
+        }
+        private var sealURL:URL {source.root.appendingPathComponent(SourceAlpineDenseDEM.MovingSeal.filename)}
+        static func open(_ directory:URL,revision:String,initial:TerrainCascade,moving:Bool)async throws->Self {
+            let source=try RollingAtlasSource(directory,revision:revision)
+            guard moving else {return Self(source)}
+            let url=source.root.appendingPathComponent(SourceAlpineDenseDEM.MovingSeal.filename)
+            let seal=try HangarFinishes.read(url,cap:16384)
+            let receipt=try JSONDecoder().decode(SourceAlpineDenseDEM.MovingSeal.self,from:seal)
+            let initialKeys=try RollingAtlasSource.keys(initial)
+            let extra=try await AlpineMovingDetail.plan().windows.dropFirst().map { row in
+                let window=CaptureTerrainPlan.Window(center:SIMD2(row.center[0],row.center[1]),span:Double(row.span))
+                return try RollingAtlasSource.Key(captureTier:2,window:window,level:.init(dem:row.dem,color:row.rgb))
+            }
+            let expected=initialKeys+extra
+            guard receipt.version==1,receipt.revision==revision,expected.count==9,receipt.planes.count==expected.count,
+                  Set(receipt.planes.map(\.file)).count==expected.count else {throw TerrainBaseAtlas.Issue.layout}
+            var pins=[String:SourceAlpineDenseDEM.MovingSeal.Plane]()
+            for (row,key) in zip(receipt.planes,expected) {
+                let n=TerrainPackedDEM.sizes[key.tier]
+                guard row.file==key.demFilename,row.bytes==n*n*4,row.sha256.utf8.count==64,
+                      row.sha256.utf8.allSatisfy({(48...57).contains($0)||(97...102).contains($0)})
+                else {throw TerrainBaseAtlas.Issue.layout}
+                pins[row.file]=row
+            }
+            let archive=Self(source,pins:pins,seal:seal)
+            try archive.validate()
+            return archive
+        }
+        func validate()throws {
+            try source.validateRevision()
+            if let seal,try HangarFinishes.read(sealURL,cap:16384) != seal {throw RollingAtlasSource.Issue.stale}
+        }
+        func words(_ key:RollingAtlasSource.Key)throws->[UInt16] {
+            let file=source.root.appendingPathComponent(key.demFilename)
+            guard moving else {return try TerrainPackedDEM.loadHeightWords(file,tier:key.tier,span:key.span)}
+            guard let pin=pins[key.demFilename] else {throw RollingAtlasSource.Issue.incomplete}
+            let bytes=try HangarFinishes.read(file,cap:pin.bytes)
+            guard bytes.count==pin.bytes,LocalDigest.sha256(bytes)==pin.sha256 else {throw RollingAtlasSource.Issue.stale}
+            try Task.checkCancellation()
+            return try TerrainPackedDEM.loadHeightWords(bytes,tier:key.tier,span:key.span)
+        }
+    }
     static func matchesView<Value>(_ staged:RollingAtlasSource.Staged<Value>,rings:TerrainCascade,basis:TerrainRenderBasis)->Bool {
         guard staged.keys.count==3,staged.values.count==3,let mid=rings.mid,let near=rings.detail
         else {return false}
@@ -22,7 +73,7 @@ enum AlpineDenseRelief {
     }
 
     static func check(_ source:RollingAtlasSource,rings:TerrainCascade)async throws->Admission {
-        let accepted=try await stage(source,rings:rings) { key,words in
+        let accepted=try await stage(Archive(source),rings:rings) { key,words in
             let n=TerrainPackedDEM.sizes[key.tier]
             guard words.count==n*n else {throw TerrainBaseAtlas.Issue.layout}
             let taps=[n+13,2*n+33,(n/2)*n+n/2]
@@ -36,7 +87,7 @@ enum AlpineDenseRelief {
         guard matchesView(accepted,rings:translated,basis:basis),
               !matchesView(accepted,rings:translated,basis:TerrainRenderBasis())
         else {throw RollingAtlasSource.Issue.stale}
-        let reused=try await stage(source,rings:rings,previous:accepted) { _,_ in
+        let reused=try await stage(Archive(source),rings:rings,previous:accepted) { _,_ in
             throw RollingAtlasSource.Issue.stale
         }
         let missing=try TerrainOriginRebase.convert(rings,origin:SIMD2(135_000,42_000),scale:1)
@@ -45,7 +96,7 @@ enum AlpineDenseRelief {
         else {throw RollingAtlasSource.Issue.stale}
         let refused:Bool
         do {
-            _ = try await stage(source,rings:missing,previous:accepted) { _,_ in
+            _ = try await stage(Archive(source),rings:missing,previous:accepted) { _,_ in
                 throw RollingAtlasSource.Issue.stale
             }
             refused=false
@@ -61,17 +112,59 @@ enum AlpineDenseRelief {
         return Admission(bands:accepted.values,reused:true,translatedPlacement:true,refusedMissing:refused)
     }
 
-    static func stage<Value:Sendable>(_ source:RollingAtlasSource,rings:TerrainCascade,
+    struct MovingAdmission:Encodable {
+        let rendered=false,provider=false
+        let spans:[Int],vertexWordCounts:[Int]
+        let verified:Bool,keptPriorOnCorrupt:Bool
+    }
+
+    static func checkMoving(_ archive:Archive,initial:LocalTerrainCascade.Prepared,folder:URL,
+                            expectCorrupt:Bool)async throws->MovingAdmission {
+        let rolling=try LocalTerrainCascade.rolling(folder,initial:initial,cohesive:true,movingAlpineDetail:true)
+        let capture:(RollingAtlasSource.Key,[UInt16])async throws->Int={_,words in words.count}
+        var accepted=try await stage(archive,rings:initial.rings,make:capture)
+        var spans=[Int(initial.rings.detail?.span ?? 0)],words=[accepted.values[2]]
+        guard archive.moving,accepted.matches(initial.rings,adaptive:true),spans==[28000]
+        else {throw RollingAtlasSource.Issue.stale}
+        var kept=false
+        for cue in AlpineMovingDetail.cues.dropFirst() {
+            let before=await rolling.snapshot(),movement=cue.movement
+            guard let candidate=try await rolling.prepare(movement),let detail=candidate.rings.detail
+            else {throw RollingAtlasSource.Issue.incomplete}
+            let next:RollingAtlasSource.Staged<Int>
+            do {next=try await stage(archive,rings:candidate.rings,previous:accepted,make:capture)}
+            catch RollingAtlasSource.Issue.stale where expectCorrupt {
+                let held=await rolling.snapshot()
+                guard accepted.matches(held,adaptive:true),accepted.matches(before,adaptive:true),
+                      !accepted.matches(candidate.rings,adaptive:true),spans==[28000],
+                      held.detail?.mesh.heights==before.detail?.mesh.heights,held.detail?.surface.rgba==before.detail?.surface.rgba
+                else {throw RollingAtlasSource.Issue.stale}
+                kept=true;break
+            }
+            guard next.matches(candidate.rings,adaptive:true),next.keys.prefix(2)==accepted.keys.prefix(2),
+                  next.values.prefix(2)==accepted.values.prefix(2),
+                  await rolling.admit(candidate,at:movement.position)
+            else {throw RollingAtlasSource.Issue.stale}
+            accepted=next;spans.append(Int(detail.span.rounded()));words.append(next.values[2])
+        }
+        guard kept==expectCorrupt,!expectCorrupt || spans==[28_000],
+              expectCorrupt || spans==[28_000,14_000,9_200,6_650,3_850,1_860,920],
+              words.allSatisfy({$0==1536*1536})
+        else {throw RollingAtlasSource.Issue.incomplete}
+        return MovingAdmission(spans:spans,vertexWordCounts:words,verified:!expectCorrupt,keptPriorOnCorrupt:kept)
+    }
+
+    static func stage<Value:Sendable>(_ archive:Archive,rings:TerrainCascade,
                     previous:RollingAtlasSource.Staged<Value>?=nil,
                     make:(RollingAtlasSource.Key,[UInt16])async throws->Value)async throws->RollingAtlasSource.Staged<Value> {
-        try source.validateRevision()
-        let next=try await RollingAtlasSource.stage(rings,reusing:previous) { key in
+        try archive.validate()
+        let next=try await RollingAtlasSource.stage(rings,adaptive:archive.moving,reusing:previous) { key in
             try Task.checkCancellation()
-            let bytes=try TerrainPackedDEM.loadHeightWords(source.root.appendingPathComponent(key.demFilename),tier:key.tier,span:key.span)
+            let words=try archive.words(key)
             try Task.checkCancellation()
-            return try await make(key,bytes)
+            return try await make(key,words)
         }
-        try source.validateRevision()
+        try archive.validate()
         return next
     }
 }
@@ -92,7 +185,7 @@ struct AlpineDenseTexture: @unchecked Sendable {
         }
         return Self(value:texture)
     }
-    static func stage(_ archive:RollingAtlasSource,rings:TerrainCascade,device:MTLDevice,
+    static func stage(_ archive:AlpineDenseRelief.Archive,rings:TerrainCascade,device:MTLDevice,
                       previous:RollingAtlasSource.Staged<Self>?=nil)async throws->RollingAtlasSource.Staged<Self> {
         let gpu=TerrainBaseAtlasMetal.Device(value:device)
         let work=Task.detached(priority:.utility) {

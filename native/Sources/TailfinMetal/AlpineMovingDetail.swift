@@ -12,7 +12,7 @@ enum AlpineMovingDetail {
                lens:width.map {(SourceAlpineEntry.landmark,$0)},latitude:nil)
         }
     }
-    private static let cues=[Cue(altitude:7000,width:nil),Cue(altitude:6500,width:nil),
+    static let cues=[Cue(altitude:7000,width:nil),Cue(altitude:6500,width:nil),
       Cue(altitude:4500,width:nil),Cue(altitude:4500,width:3970),Cue(altitude:4500,width:2120),
       Cue(altitude:4500,width:1070),Cue(altitude:4500,width:520)]
 

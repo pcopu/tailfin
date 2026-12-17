@@ -174,14 +174,30 @@ Alpine chart. Far/mid keep their current source rules; an incomplete new
 pair leaves the admitted tuple unchanged. Only the sealed moving reader permits at most 24 tiles per axis: the 9.2 km
 stock footprint needs 529 z16 RGB tiles after exact alignment and bilinear
 borders, not a 512-file estimate. Ordinary paired, originally fixed Alpine
-and adaptive stream budgets stay unchanged. This experimental route does not combine with
-the initial-only dense relief or full-size photo receipts, or introduce a
-new imagery source. `--plan-alpine-moving-detail` lists exact local input
+and adaptive stream budgets stay unchanged. This route does not introduce a
+new imagery source or let the initial-only full-size photo receipts carry into
+a different view. `--plan-alpine-moving-detail` lists exact local input
 tiles for the seven stock-profile check poses before reading any tile.
 `TAILFIN_CHECK_ALPINE_MOVING=1 node native/scripts/check-alpine-entry.mjs`
 compares all seven plans with the pinned browser, uses synthetic bytes to
 exercise each actual paired width, and removes one macro imagery file to
-verify previous-scene retention. This does not establish rendered motion.
+verify previous-scene retention.
+
+To combine the moving-detail route with the independent vertex-only relief,
+run `TailfinMetal --prepare-alpine-moving-dense-dem LOCAL_CASCADE NEW_DIRECTORY`
+on the same sealed revision, then pass the result to `--alpine-dense-relief`.
+The cold export needs 128 MiB free at the destination. It writes the initial
+far and middle DEMs plus seven exact 1536² detail windows, with a hash seal for
+all nine planes and no imagery. The first three retain the fixed-format names.
+A normal startup-only dense archive cannot masquerade as a moving archive.
+Admit only the prepared stock view keys; a different window or corrupted
+payload leaves the previous coarse/dense tuple intact. The full-size photo
+option remains initial-only.
+`TAILFIN_CHECK_ALPINE_MOVING_DENSE=1 node native/scripts/check-alpine-entry.mjs`
+compares every moving Float32 word to the original sampler, exercises the
+actual staged height-only words and a deliberately corrupted next plane,
+and refuses replacement of completed exports. These portable checks do
+not establish rendered motion or Apple output.
 
 ## Reproduce without network
 

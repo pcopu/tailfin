@@ -13,7 +13,15 @@ public enum TerrainPackedDEM {
     public static func loadHeightWords(_ file:URL,tier:Int,span:Double)throws->[UInt16] {
         guard sizes.indices.contains(tier),span.isFinite,span>=2,span<=220001
         else {throw TerrainBaseAtlas.Issue.layout}
-        let n=sizes[tier],input=try readGrid(file,size:n)
+        let n=sizes[tier],bytes=n*n*4
+        let raw=try HangarFinishes.read(file.standardizedFileURL,cap:bytes)
+        return try loadHeightWords(raw,tier:tier,span:span)
+    }
+
+    public static func loadHeightWords(_ raw:Data,tier:Int,span:Double)throws->[UInt16] {
+        guard sizes.indices.contains(tier),span.isFinite,span>=2,span<=220001
+        else {throw TerrainBaseAtlas.Issue.layout}
+        let n=sizes[tier],input=try decodeGrid(raw,size:n)
         guard input.allSatisfy({(-12000...12000).contains($0)}) else {throw TerrainBaseAtlas.Issue.layout}
         let heights=try shelfAdjusted(input,size:n,cell:span/Double(n-1))
         try Task.checkCancellation()
@@ -21,7 +29,10 @@ public enum TerrainPackedDEM {
     }
     private static func readGrid(_ file:URL,size n:Int)throws->[Float] {
         let bytes=n*n*4,raw=try HangarFinishes.read(file.standardizedFileURL,cap:bytes)
-        guard raw.count==bytes else {throw TerrainBaseAtlas.Issue.layout}
+        return try decodeGrid(raw,size:n)
+    }
+    private static func decodeGrid(_ raw:Data,size n:Int)throws->[Float] {
+        guard raw.count==n*n*4 else {throw TerrainBaseAtlas.Issue.layout}
         return raw.withUnsafeBytes { data in
             (0..<(n*n)).map {Float(bitPattern:UInt32(littleEndian:data.loadUnaligned(fromByteOffset:$0*4,as:UInt32.self)))}
         }

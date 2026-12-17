@@ -118,12 +118,13 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-packed-far" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
-if CommandLine.arguments.dropFirst().first=="--prepare-alpine-dense-dem" {
+if ["--prepare-alpine-dense-dem","--prepare-alpine-moving-dense-dem"].contains(CommandLine.arguments.dropFirst().first ?? "") {
     do {
         let args=CommandLine.arguments
         guard args.count==4 else {throw SourceAlpineDenseDEM.Issue.unsafeOutput}
         let input=URL(fileURLWithPath:args[2],isDirectory:true),output=URL(fileURLWithPath:args[3],isDirectory:true)
-        let result=try SourceAlpineDenseDEM.prepare(input:input,output:output)
+        let moving=args[1]=="--prepare-alpine-moving-dense-dem" ? try await AlpineMovingDetail.plan().windows:[]
+        let result=try SourceAlpineDenseDEM.prepare(input:input,output:output,moving:moving)
         FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -153,6 +154,21 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-source-color" {
         guard let revision=local.revision else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
         let source=try AlpinePhotoAtlas(URL(fileURLWithPath:args[3],isDirectory:true),revision:revision,rings:local.rings)
         let proof=try await source.check(rings:local.rings)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(proof));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
+if CommandLine.arguments.dropFirst().first=="--check-alpine-moving-dense-relief" {
+    do {
+        let a=CommandLine.arguments
+        guard a.count==4 || (a.count==5 && a[4]=="expect-corrupt-first-detail")
+        else {throw SourceAlpineEntry.Issue.localCoverage}
+        let folder=URL(fileURLWithPath:a[2],isDirectory:true)
+        let local=try await LocalTerrainCascade.load(folder,cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
+        guard let revision=local.revision else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
+        let source=try await AlpineDenseRelief.Archive.open(URL(fileURLWithPath:a[3],isDirectory:true),
+            revision:revision,initial:local.rings,moving:true)
+        let proof=try await AlpineDenseRelief.checkMoving(source,initial:local,folder:folder,expectCorrupt:a.count==5)
         FileHandle.standardOutput.write(try JSONEncoder().encode(proof));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -4941,7 +4957,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var photoStatus=""
     private let startingFlight:FixedWing
     private let startingWeather:Weather
-    private let alpineDenseSource:RollingAtlasSource?
+    private let alpineDenseSource:AlpineDenseRelief.Archive?
     private let initialAlpineDense:RollingAtlasSource.Staged<AlpineDenseTexture>?
     private var alpineDense:RollingAtlasSource.Staged<AlpineDenseTexture>?
     private let alpinePhotoSource:AlpinePhotoAtlas?
@@ -4969,7 +4985,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
          startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,sourceAlpineEntry:SourceAlpineEntry?=nil,
-         alpineDenseSource:RollingAtlasSource?=nil,initialAlpineDense:RollingAtlasSource.Staged<AlpineDenseTexture>?=nil,
+         alpineDenseSource:AlpineDenseRelief.Archive?=nil,initialAlpineDense:RollingAtlasSource.Staged<AlpineDenseTexture>?=nil,
          alpinePhotoSource:AlpinePhotoAtlas?=nil,initialAlpinePhoto:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,
          airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,polarArcticWater:Bool=false,polarAerial:Bool=false,polarNormals:Bool=false,polarTerrainSun:Bool=false,polarLandMaterial:Bool=false,polarDetailProfile:Bool=false,polarWaterClouds:Bool=false,startingPolarPackedMid:PolarPackedMidBand?=nil,startingPolarPackedDetail:PolarPackedDetailBand?=nil,startingPolarPackedFar:PolarPackedFarBand?=nil,sourcePackedPolarWater:Bool=false,liveGeographicWeather:Bool=false,standalonePolarCloudChart:PolarChart?=nil,mapzenCloudBoundary:TerrainStream.PolarBoundary?=nil,mapzenCurvature:Bool=false,mapzenWidePolar:Bool=false,mapzenCapWater:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityIrradiance:[Int:Int]?=nil,sourcePackedCityRoof:[Int:Int]?=nil,sourcePackedCityStreet:[Int:Int]?=nil,sourcePackedCityCustomMaterial:Bool=false,sourcePackedHarborWet:[Int:Int]?=nil,sourcePackedHarborIrradiance:[Int:Int]?=nil,sourcePackedHarborPhoto:[Int:Int]?=nil,sourcePackedHarborSolar:[Int:Int]?=nil,sourcePackedHarborAerial:[Int:Int]?=nil,sourcePackedHarborCloud:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false) throws {
         guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
@@ -6707,7 +6723,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let stagedDense:RollingAtlasSource.Staged<AlpineDenseTexture>?
                 if let source=self.alpineDenseSource {
                     let next=try await AlpineDenseTexture.stage(source,rings:candidate.rings,device:gpu,previous:self.alpineDense)
-                    guard self.resetGeneration==token,!Task.isCancelled,next.matches(candidate.rings) else {return}
+                    guard self.resetGeneration==token,!Task.isCancelled,next.matches(candidate.rings,adaptive:source.moving) else {return}
                     stagedDense=next
                 } else {stagedDense=nil}
                 let stagedPhoto:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
@@ -9660,7 +9676,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                   !waterReflections && rollingAtlasFolder==nil && baseAtlasFile==nil && midAtlasFile==nil &&
                   detailAtlasFile==nil && outerDEMFile==nil && !fixedPhotoMips && !rollingPhotoMips && tropicalOverride==nil)
             else {throw TerrainCascade.Issue.invalid}
-            guard !movingAlpineDetail || (sealedAlpineSource && alpineDenseDirectory==nil && alpinePhotoDirectory==nil)
+            guard !movingAlpineDetail || (sealedAlpineSource && alpinePhotoDirectory==nil)
             else {throw SourceAlpineEntry.Issue.localCoverage}
             if alpineRequested {
                 guard profile==nil || profile == .light else {throw SourceAlpineEntry.Issue.localCoverage}
@@ -9872,11 +9888,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 sourcePhoto=try await input.stageGPU(cascades,device:gpu)
                 photoSource=input
             } else {photoSource=nil;sourcePhoto=nil}
-            let denseSource:RollingAtlasSource?,denseRelief:RollingAtlasSource.Staged<AlpineDenseTexture>?
+            let denseSource:AlpineDenseRelief.Archive?,denseRelief:RollingAtlasSource.Staged<AlpineDenseTexture>?
             if let alpineDenseDirectory {
                 guard let cascades,let revision=cascadeRevision,rollingCascade?.sealedCohesive==true
                 else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
-                let input=try RollingAtlasSource(alpineDenseDirectory,revision:revision)
+                let input=try await AlpineDenseRelief.Archive.open(alpineDenseDirectory,revision:revision,
+                    initial:cascades,moving:movingAlpineDetail)
                 denseRelief=try await AlpineDenseTexture.stage(input,rings:cascades,device:gpu)
                 denseSource=input
             } else {denseSource=nil;denseRelief=nil}
