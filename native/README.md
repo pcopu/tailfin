@@ -523,15 +523,20 @@ original and native local JPEG-pipe plans on the same synthetic inputs.
 The covered multicut path separately supports
 `--director-cloud-phase original-browser` for plans with explicit
 Atlas overflights, original region destinations or covered
-`teleportToLocation` coordinates; exactly one geographic reset per relocation frame and
-the same final weather, cloud coverage and solar settings in both
-directors. The native phase uses the source's geographic reset and
-preserves all six original settle steps on an eligible Atlas arrival
-or each explicit weather edit, then follows the original clamped
-warmup and picture clock. Geographic wind/hero state is isolated from
-terrain, water, and airframe motion. Unknown or unported region
-cuts and mismatched conditions fail before export. Leave the option
-off to reproduce the previous native phase.
+`teleportToLocation` coordinates and Alpine resets, with exactly one
+geographic reset per relocation frame. A single tuple of effective
+weather, cloud coverage and solar settings feeds native flight, lighting,
+and cloud sampling. The optional original `setAtlasWeather(true|false)`
+cue changes only whether the next Atlas overflight selects its catalog
+conditions. Manually setting weather, light or coverage disables
+automatic arrivals until it is opted back in or the recorder resets.
+The native phase uses the source's geographic reset and preserves all
+six original settle steps on an eligible Atlas arrival or each explicit
+weather edit, then follows the original clamped warmup and picture clock. Geographic wind/hero state is isolated from
+terrain, water, and kinematic coordinate origins. Unknown region cuts or
+missing local archives fail before export. Leave the option off to
+reproduce the prior native weather behavior; the legacy path does not
+accept the new Atlas policy cue silently.
 
 `TailfinMetal --showcase-cloud-phase-plan PLAN ATLAS FPS` reports
 planned wind/hero states without loading terrain imagery or rendering. It reads the

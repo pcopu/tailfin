@@ -71,7 +71,7 @@ public struct ShowcasePlan {
             case "setCloudCoverage","setFlaps": ok=numbers([0...1])
             case "setTargetAltitude": ok=numbers([4000...12000])
             case "setCockpitLook": ok=numbers([-360...360,-360...360])
-            case "setAutopilot": if p.count==1,case .boolean=p[0] {ok=true}
+            case "setAutopilot","setAtlasWeather": if p.count==1,case .boolean=p[0] {ok=true}
             case "teleportToLocation":
                 if p.count==1,case .object(let m)=p[0],Set(m.keys).isSubset(of:["label","lat","lon","headingDeg","recommendedAltM"]) {
                     func within(_ k:String,_ r:ClosedRange<Double>,required:Bool=false)->Bool {

@@ -696,7 +696,7 @@ if CommandLine.arguments.dropFirst().first=="--showcase-cloud-phase-plan" {
         guard a.count==5,let fps=Double(a[4]) else {throw ShowcasePlan.Issue.plan}
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
         let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
-        let sequence=try ShowcaseDirector.compile(plan)
+        let sequence=try ShowcaseDirector.compile(plan,sourceAtmosphere:true)
         struct Proof:Encodable {let rendered=false;let frames:[ShowcaseCloudPhase.Frame]}
         let frames=try DirectedShowcase.cloudPhase(plan:plan,catalog:atlas,sequence:sequence)
         FileHandle.standardOutput.write(try JSONEncoder().encode(Proof(frames:frames)))

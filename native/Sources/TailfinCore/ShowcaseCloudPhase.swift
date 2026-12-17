@@ -12,15 +12,23 @@ public enum ShowcaseCloudPhase {
         public let automaticSettles,manualSettles:Int
         public let resetSettles:Int?
         public let reset:Bool
+        public let conditions:Landmark.Conditions
     }
     public struct Landmark:Sendable {
         public let geographic:SIMD2<Double>
-        public struct Conditions:Sendable {
+        public struct Conditions:Encodable,Sendable,Equatable {
             public let weather:Weather
             public let coverage:Double
             public let sun:SIMD2<Double>
             public init(weather:Weather,coverage:Double,sun:SIMD2<Double>) {
                 self.weather=weather;self.coverage=coverage;self.sun=sun
+            }
+            enum CodingKeys:String,CodingKey {case weather,coverage,sun}
+            public func encode(to encoder:any Encoder)throws {
+                var c=encoder.container(keyedBy:CodingKeys.self)
+                try c.encode(weather.rawValue,forKey:.weather)
+                try c.encode(coverage,forKey:.coverage)
+                try c.encode([sun.x,sun.y],forKey:.sun)
             }
         }
         public let automatic:Conditions?
@@ -29,7 +37,7 @@ public enum ShowcaseCloudPhase {
         }
     }
     // One explicit geographic command per covering cut. Never guess the
-    // startup origin, an unsupported region or overwritten Atlas conditions.
+    // startup origin or an unsupported region. Bind conditions in cue order.
     public static func prepare(_ plan:ShowcasePlan, sequence:[ShowcaseDirector.Step],
                                landmark:(ShowcaseDirector.Location)throws->Landmark)throws->[Frame] {
         guard sequence.count==plan.total else {throw ShowcasePlan.Issue.plan}
@@ -61,6 +69,10 @@ public enum ShowcaseCloudPhase {
                                                                arrival:automatic ? .restoredWeather:.geographicOnly)
                     else {throw ShowcasePlan.Issue.detail}
                     axis=coordinate;heroSpawn = .zero;reset=true
+                case "setAtlasWeather":
+                    guard let value=cue.args?.first,case .boolean(let on)=value
+                    else {throw ShowcasePlan.Issue.unsupported}
+                    policy.chooseAutomatically(on)
                 case "setWeather":
                     guard let value=cue.args?.first?.string,let preset=Weather(rawValue:value)
                     else {throw ShowcasePlan.Issue.unsupported}
@@ -106,10 +118,7 @@ public enum ShowcaseCloudPhase {
                     break
                 }
             }
-            // Conditions are already bound to a covered native flight. If
-            // automatic arrival would change them, do not mix the proofs.
-            guard weather==step.weather,coverage==step.coverage,sun==step.sun,
-                  reset==step.frame.relocate,var current=axis
+            guard reset==step.frame.relocate,var current=axis
             else {throw ShowcasePlan.Issue.unsupported}
             func tick(_ seconds:Double)throws->Sample {
                 current.advance(seconds:seconds,wind:wind(weather))
@@ -121,7 +130,8 @@ public enum ShowcaseCloudPhase {
             let picture=try tick(step.frame.dt)
             axis=current
             results.append(Frame(warmup:warmup,picture:picture,automaticSettles:automaticSettles,
-                                 manualSettles:manualSettles,resetSettles:resetSettles,reset:reset))
+                                 manualSettles:manualSettles,resetSettles:resetSettles,reset:reset,
+                                 conditions:.init(weather:weather,coverage:coverage,sun:sun)))
         }
         return results
     }

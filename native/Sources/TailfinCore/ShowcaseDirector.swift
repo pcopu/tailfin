@@ -52,6 +52,15 @@ public struct ShowcaseDirector {
         public let sample:Int
         public let timeScale:Double
         public let cameraReset,absoluteCockpitLook:Bool
+
+        public func resolvingAtmosphere(_ bound:ShowcaseCloudPhase.Landmark.Conditions?)->Self {
+            guard let bound else {return self}
+            return .init(index:index,shot:shot,cut:cut,relocate:relocate,span:span,location:location,
+                         heading:[bound.sun.x,bound.sun.y],weather:bound.weather.rawValue,aircraft:aircraft,
+                         coverage:bound.coverage,elapsed:elapsed,dt:dt,warmupStart:warmupStart,warmupDt:warmupDt,
+                         warmup:warmup,actions:actions,sample:sample,timeScale:timeScale,
+                         cameraReset:cameraReset,absoluteCockpitLook:absoluteCockpitLook)
+        }
     }
     public enum Command {
         case shot(FlightCameraMode), relocation(FlightCameraMode?), resetAlpine
@@ -69,7 +78,7 @@ public struct ShowcaseDirector {
         public let commands:[Command]
     }
 
-    public static func compile(_ plan:ShowcasePlan)throws->[Step] {
+    public static func compile(_ plan:ShowcasePlan,sourceAtmosphere:Bool=false)throws->[Step] {
         guard plan.total<=7200,var shot=FlightCameraMode(rawValue:plan.initialShot) else {throw ShowcasePlan.Issue.plan}
         var profile=FlightAirframe.light,weather=Weather.goldenCumulus
         var location=Location.region(.swissAlps),coverage=0.51,sun=SIMD2(12.0,318.0)
@@ -113,6 +122,10 @@ public struct ShowcaseDirector {
                     case "setAircraft":
                         guard index==0,let id=args.first?.string else {throw ShowcasePlan.Issue.unsupported}
                         if id=="sr22t" {profile = .light} else if id=="a350-1000" {profile = .heavy} else {throw ShowcasePlan.Issue.unsupported}
+                    case "setAtlasWeather":
+                        // This authored cue has meaning only for the covered
+                        // original atmosphere/timeline, never the legacy mode.
+                        guard sourceAtmosphere else {throw ShowcasePlan.Issue.unsupported}
                     case "setWeather":
                         guard let id=args.first?.string,let next=Weather(rawValue:id) else {throw ShowcasePlan.Issue.unsupported}
                         weather=next

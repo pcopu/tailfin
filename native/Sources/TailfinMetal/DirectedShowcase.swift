@@ -23,7 +23,7 @@ enum DirectedShowcase {
         }
     }
     static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL,sourcePhase:Bool=false)async throws->ShowcasePreflight.Take {
-        let sequence=try ShowcaseDirector.compile(plan)
+        let sequence=try ShowcaseDirector.compile(plan,sourceAtmosphere:sourcePhase)
         let phases=sourcePhase ? try cloudPhase(plan:plan,catalog:catalog,sequence:sequence):nil
         guard let first=sequence.first,sequence.filter({$0.frame.cut}).count<=12 else {throw ShowcasePlan.Issue.plan}
         var start:PreparedFlyby?,flight:FixedWing?,boot:LocalCaptureTerrain.Result?,current:LocalCaptureTerrain.Result?
@@ -41,7 +41,9 @@ enum DirectedShowcase {
         let epoch=CaptureTerrainEpoch(),token=await epoch.begin()
         for step in sequence {
             try Task.checkCancellation()
-            let f=step.frame
+            let bound=phases?[step.frame.index].conditions
+            let f=step.frame.resolvingAtmosphere(bound),weather=bound?.weather ?? step.weather
+            let sun=bound?.sun ?? step.sun,coverage=bound?.coverage ?? step.coverage
             let destination=catalog.destinations.first(where:{$0.id==step.location.id})
             let fix=step.location.fix,alpineReset=step.location == .alpineReset
             guard fix != nil || destination != nil || alpineReset else {throw ShowcasePlan.Issue.detail}
@@ -71,7 +73,7 @@ enum DirectedShowcase {
                 cuts[f.index]=packed;current=packed;cutIndex=f.index
                 if boot==nil {boot=packed}
                 if f.relocate {
-                    let launched:PreparedFlyby
+                    var launched:PreparedFlyby
                     if let flyby {
                         launched=try PreparedFlyby.make(flyby,anchor:anchor,mesh:packed.rings.far.mesh)
                     } else if alpineReset {
@@ -113,6 +115,7 @@ enum DirectedShowcase {
                         launched=PreparedFlyby(anchor:anchor,position:position,yaw:yaw,
                             weather:step.weather,sun:step.sun,coverage:step.coverage,camera:step.shot,orbit:nil,subject:nil)
                     }
+                    if bound != nil {launched=launched.retainingConditions(weather:weather,sun:sun,coverage:coverage)}
                     if sourcePhase && !alpineReset {
                         guard abs(launched.position.x)<1e-6,abs(launched.position.z)<1e-6
                         else {throw ShowcasePlan.Issue.detail}
@@ -179,7 +182,7 @@ enum DirectedShowcase {
                 }
             }
             func advance(_ dt:Double,_ t:Double) {
-                state.step(FlightStep(dt:dt,elapsed:t,weather:step.weather),
+                state.step(FlightStep(dt:dt,elapsed:t,weather:weather),
                     ground:{x,z in covered.rings.height(at:SIMD2(x,z)) ?? .nan},
                     surroundingPeak:{x,z,y in TerrainLookahead.peak(at:SIMD2(x,z),yaw:y,
                         elevation:{covered.rings.height(at:$0) ?? .nan},
@@ -197,7 +200,7 @@ enum DirectedShowcase {
             guard p.x.isFinite,p.y.isFinite,p.z.isFinite,covered.rings.far.contains(SIMD2(p.x,p.z))
             else {throw ShowcasePlan.Issue.detail}
             if withAncillary {
-                let sunY=Daylight.direction(for:step.sun).y
+                let sunY=Daylight.direction(for:sun).y
                 if f.cut {ancillary[cutIndex]=try LocalCaptureAncillary.prepare(covered,altitude:p.y,sunY:sunY)}
                 guard let ready=ancillary[cutIndex] else {throw ShowcasePlan.Issue.detail}
                 try ready.validate(CaptureAncillaryPlan(anchor:covered.anchor,focus:covered.plan.windows[2].center,
@@ -210,13 +213,13 @@ enum DirectedShowcase {
                                controls:.init(autopilot:state.autopilot,flaps:state.flapsTarget,actualFlaps:state.flapsActual,
                                               selectedAltitude:state.selectedAltitude,simulationTime:f.elapsed)))
         }
-        guard let start,let boot,let initial=boot.rings.detail else {throw ShowcasePlan.Issue.detail}
+        guard let start,let boot,let initial=boot.rings.detail,let state=frames.first?.director else {throw ShowcasePlan.Issue.detail}
         for snapshot in cuts.values {try await snapshot.ensure()}
         for item in ancillary.values {try item.ensure()}
         let p=start.subject?.point ?? SIMD2(start.position.x,start.position.z)
-        let report=ShowcasePreflight.Report(destination:first.location.id,aircraft:first.frame.aircraft,weather:first.frame.weather,
+        let report=ShowcasePreflight.Report(destination:first.location.id,aircraft:first.frame.aircraft,weather:state.weather,
             shot:first.frame.shot,elevationZoom:initial.surface.level.dem,imageryZoom:initial.surface.level.color,
-            spanMeters:boot.plan.profile.window,sun:first.frame.heading,subject:[p.x,start.subject?.elevation ?? 0,p.y,start.subject?.fov ?? 0],
+            spanMeters:boot.plan.profile.window,sun:state.heading,subject:[p.x,start.subject?.elevation ?? 0,p.y,start.subject?.fov ?? 0],
             poses:poses,verifiedTiles:[boot.plan.dem.count,boot.plan.imagery.count],
             verifiedAncillary:withAncillary ? ancillary.mapValues(\.counts):nil,preparedCloudFrames:phases?.count)
         return .init(report:report,start:start,surface:boot.rings.far.surface,aircraft:first.profile,clock:plan.fps,
