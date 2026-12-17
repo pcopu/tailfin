@@ -11,6 +11,22 @@ public enum CityFootprintPriority {
         return 1/(normPerMeter*Double(1<<zoom))
     }
 
+    /// Original logical budget counts indexed roof/wall vertices, not the
+    /// expanded triangles used by Native. Roof ornaments are a later pass.
+    public struct TileBudget:Sendable {
+        private static let limit=22_000
+        public private(set) var indexedVertices=0
+        public init() {}
+        public func fits(ringVertices:Int)->Bool {
+            (3...512).contains(ringVertices) && ringVertices*5<=Self.limit-indexedVertices
+        }
+        @discardableResult public mutating func include(ringVertices:Int)->Bool {
+            guard fits(ringVertices:ringVertices) else {return false}
+            indexedVertices+=ringVertices*5
+            return true
+        }
+    }
+
     /// Return high silhouettes first, stably. This is original tile-space
     /// priority only; terrain/no-data, native seam ownership and output limits
     /// remain with the existing renderer.

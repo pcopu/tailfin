@@ -48,6 +48,18 @@ for i in stride(from:1,to:CommandLine.arguments.count,by:2) {
 }
 let latitudes:[Double]=[-85,-75,-74,-66,-23.5,0,23.5,46.58,67.98178,74,74.01,89]
 print(String(decoding:try JSONEncoder().encode(latitudes.map(CityFootprintPriority.tileMeters)),as:UTF8.self))
+let budgets=(0..<90).map { lane in
+    var budget=CityFootprintPriority.TileBudget()
+    var accepted=0
+    for i in 0..<1200 {
+        let count=3+(lane*47+i*199)%510
+        guard budget.include(ringVertices:count) else {break}
+        accepted+=1
+    }
+    return [accepted,budget.indexedVertices]
+}
+print(String(decoding:try JSONEncoder().encode(budgets),as:UTF8.self))
+
 `);
   execFileSync('swiftc',[swift,'native/Sources/TailfinCore/VectorSurfaceTile.swift','native/Sources/TailfinCore/CityFootprintPriority.swift','-o',exe]);
   const requests=[],expected=[];
@@ -72,7 +84,21 @@ print(String(decoding:try JSONEncoder().encode(latitudes.map(CityFootprintPriori
     requests.push(file,String(m));expected.push(want);
   }
   const got=execFileSync(exe,requests,{encoding:'utf8'}).trim().split('\n').map(JSON.parse);
-  const actualMeters=got.pop();
+  const actualBudgets=got.pop(),actualMeters=got.pop();
+  const cap=Number(src.match(/const MAX_VERTICES = ([\d_]+);/)[1].replaceAll('_',''));
+  const stride=Number(src.match(/export const CITY_STRIDE = (\d+);/)[1]);
+  const stockLimit=src.match(/if \((mesh\.vertices\.length \/ CITY_STRIDE \+ count \* 5 > MAX_VERTICES)\) break buildings/)[1];
+  const blocked=Function('mesh','CITY_STRIDE','count','MAX_VERTICES','return '+stockLimit);
+  const expectedBudgets=Array.from({length:90},(_,lane)=>{
+    let included=0,indexed=0;
+    for(let i=0;i<1200;i++){
+      const count=3+(lane*47+i*199)%510;
+      if(blocked({vertices:{length:indexed*stride}},stride,count,cap))break;
+      included++;indexed+=count*5;
+    }
+    return [included,indexed];
+  });
+  assert.deepEqual(actualBudgets,expectedBudgets);
   assert.deepEqual(got,expected);
   const city=execFileSync('git',['show',pin+':src/world/city/city-tiles.ts'],{encoding:'utf8'});
   const projection=Function('createGlobalGeoTransform','isPolarLatitude',stripTypeScriptTypes(
@@ -92,7 +118,7 @@ print(String(decoding:try JSONEncoder().encode(latitudes.map(CityFootprintPriori
   const local=readFileSync('native/Sources/TailfinCore/LocalVectorSurface.swift','utf8');
   assert.ok(/sourceCityMeters\.map \{CityFootprintPriority\.order\(shapes,meters:\$0\)\} \?\? shapes/.test(local));
   assert.ok(/CityTileSeams\.owner/.test(local)&&/buildingBudget=60_000/.test(local));
-  console.log(`${got.flat().length} exact source-ranked PBF building candidates in ${got.length} dense tiles, ${inversions} reordered vs file order; no real city or render asserted.`);
+  console.log(`${got.flat().length} exact source-ranked PBF building candidates in ${got.length} dense tiles, ${inversions} reordered vs file order, ${actualBudgets.length} original first-overflow cuts. No real city or render asserted.`);
   const mode=process.argv[2];
   if(mode==='--local-scene') {
     const binary=resolve(process.argv[3]??'native/.build/debug/TailfinMetal');
@@ -124,14 +150,17 @@ print(String(decoding:try JSONEncoder().encode(latitudes.map(CityFootprintPriori
       return {land:pair.surface.heightSHA256,photo:pair.surface.rgbaSHA256,vertices:materials.length/4,tall};
     }
     const base=measure({}),ranked=measure({vectorCityPriority:'original-browser'});
+    const bounded=measure({vectorCityPriority:'original-browser',vectorCityBudget:'original-browser'});
     assert.deepEqual(base,{...ranked,tall:0});
     assert.equal(ranked.vertices,60_000);
     assert.equal(ranked.tall,260*30);
+    assert.deepEqual(bounded,{...ranked,vertices:33_000});
     for(const bad of [{vectorCityPriority:'unknown'},{vectorCityPriority:'original-browser',vectorSurfaceZoom:13},
-      {vectorCityPriority:'original-browser',vectorSurfaceZoom:null}]) {
+      {vectorCityPriority:'original-browser',vectorSurfaceZoom:null},{vectorCityBudget:'original-browser'},
+      {vectorCityPriority:'original-browser',vectorCityBudget:'unknown'}]) {
       writeFileSync(manifest,JSON.stringify({...common,...bad}));
       assert.throws(()=>execFileSync(binary,['--check-world-base',world,xyz],{stdio:'pipe'}),{status:1});
     }
-    console.log('Actual native local CLI: same terrain/imagery and 60,000 vertices, all 260 tall structures retained with priority versus none in PBF order; three invalid admissions refused. No GPU or provider call.');
+    console.log('Actual native local CLI: identical terrain/imagery. Ranked cap retains all 260 tall structures where PBF order retains none; optional source budget draws 33,000 shell vertices vs 60,000, still retaining all tall structures. Five invalid admissions refused. No GPU or provider call.');
   } else assert.equal(mode,undefined,'Unknown fixture lane');
 }finally{rmSync(temp,{recursive:true,force:true});}

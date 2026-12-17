@@ -6,7 +6,8 @@ public struct LocalVectorSurface: Sendable {
     public let root:URL
     public let zoom:Int
     private let sourceCityMeters:Double?
-    public init(root:URL,zoom:Int,originalCityLatitude:Double?=nil)throws {
+    private let originalCityBudget:Bool
+    public init(root:URL,zoom:Int,originalCityLatitude:Double?=nil,originalCityBudget:Bool=false)throws {
         guard (0...18).contains(zoom),root.isFileURL,
               root.resolvingSymlinksInPath().path==root.path,
               (try? root.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true
@@ -16,7 +17,8 @@ public struct LocalVectorSurface: Sendable {
             else {throw VectorSurfaceTile.Issue.invalid}
             sourceCityMeters=metres
         } else {sourceCityMeters=nil}
-        self.root=root;self.zoom=zoom
+        guard !originalCityBudget || sourceCityMeters != nil else {throw VectorSurfaceTile.Issue.invalid}
+        self.root=root;self.zoom=zoom;self.originalCityBudget=originalCityBudget
     }
 
     public func paint(anchor:GeoAnchor,mesh:GroundMesh,rgba:[UInt8])throws->([UInt8],[VectorBuildingMesh.Vertex]) {
@@ -71,8 +73,9 @@ public struct LocalVectorSurface: Sendable {
                   let bounds=anchor.worldBounds(tileX:address.x+Int(((center.x-Double(address.x))/Double(n)).rounded())*n,
                                                 tileY:address.y,zoom:zoom) else {return (rgba,[])}
             var roofPlants=[VectorBuildingMesh.Vertex](),roofCount=0
+            var logicalBudget=CityFootprintPriority.TileBudget()
             let buildingsInView=sourceCityMeters.map {CityFootprintPriority.order(shapes,meters:$0)} ?? shapes
-            for shape in buildingsInView {
+            tileBuildings: for shape in buildingsInView {
                 guard let height=shape.buildingHeight,let base=shape.buildingBase else {continue}
                 let count=shape.points.reduce(0) {$0+$1.count}
                 guard CityTileSeams.owner(shape.points)
@@ -89,11 +92,13 @@ public struct LocalVectorSurface: Sendable {
                 for polygon in polygons {
                     let points=polygon.flatMap {$0}
                     let point=points.reduce(.zero,+)/Double(points.count)
+                    if originalCityBudget && !logicalBudget.fits(ringVertices:points.count) {break tileBuildings}
                     guard points.allSatisfy({mesh.height(at:$0) != nil}),
                           let ground=mesh.height(at:point),
                           let triangles=VectorBuildingMesh.extrude(rings:polygon,bottom:base,height:height,
                                                                   ground:ground,maxVertices:buildingBudget-buildings.count)
                     else {continue}
+                    if originalCityBudget {logicalBudget.include(ringVertices:points.count)}
                     let seed=VectorRoofPlant.seed(featureID:shape.featureID,height:height)
                     let style=VectorFacade.style(shape.facadeColor,seed:seed)
                     let site=SIMD4(Float(bounds.min.x),Float(bounds.min.y),Float(point.x-bounds.min.x),Float(point.y-bounds.min.y))

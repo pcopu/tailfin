@@ -51,8 +51,13 @@ The offline synthetic `city-footprint-priority.mjs --local-scene` probe
 actually drives the native paired terrain and vector CLI: under the same
 60,000-vertex ceiling it retains all 260 tall synthetic structures rather
 than none in PBF order, with identical sampled elevation and image hashes.
-This is the verified original admitted-footprint ranking only, not the
-original 22,000-indexed-vertex renderer, stock skyline or city motion.
+To also stop a tile at the original logical shell budget, add
+`"vectorCityBudget":"original-browser"` beside the priority. It counts five
+indexed roof/wall vertices per accepted footprint point and stops the tile
+at the first overflowing polygon, before adding separate rooftop details.
+The native expanded-vertex safety limit, geometry validation and tile
+queries do not change. These are bounded source-selection contracts, not
+proof of the original city renderer, stock skyline or city motion.
 
 ## Fly the procedural poles
 
