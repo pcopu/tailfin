@@ -1882,17 +1882,19 @@ if [3,4].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--insp
 if CommandLine.arguments.dropFirst().first=="--inspect-showcase-rendering" {
     do {
         let args=CommandLine.arguments
-        guard (4...11).contains(args.count),let profile=FlightAirframe(rawValue:args[3])
+        guard (4...16).contains(args.count),let profile=FlightAirframe(rawValue:args[3])
         else {throw ShowcaseRendering.Issue.options}
         let rendering=try ShowcaseRendering(options:args.dropFirst(4),director:false)
         let model=try AirframeMesh.read(file:URL(fileURLWithPath:args[2]),optics:rendering.optics)
         try rendering.validateBindings(model:model,profile:profile)
         struct Admission:Encodable {
             let requestedPath:String,rig:Bool,optics:Bool,coverage:AirframeMesh.RigCoverage
+            let sourceFrame:String?
             let archiveChecked=false,rendered=false
         }
         let result=Admission(requestedPath:rendering.hdr ? "archive/experimental-hdr":"paired/legacy",
-                             rig:rendering.rig,optics:rendering.optics,coverage:model.rigCoverage(profile))
+                             rig:rendering.rig,optics:rendering.optics,coverage:model.rigCoverage(profile),
+                             sourceFrame:rendering.sourceEncoder == nil ? nil:rendering.sourceFrame.report)
         FileHandle.standardOutput.write(try JSONEncoder().encode(result));print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -7524,7 +7526,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard (9...20).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...21).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
@@ -7564,7 +7566,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
-        let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder) { [weak self] result in
+        let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder,sourceFrame:rendering.sourceFrame) { [weak self] result in
             self?.showcaseView=nil
             switch result {
             case .success(let file):

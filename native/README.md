@@ -509,7 +509,16 @@ x264 push, silent Rec.709 profile, rate cap, GOP, and fast-start settings.
 The temporary file is linked at an unused destination only after verifying
 its actual video dimensions, duration and every frame timestamp. The option
 never installs anything, contacts a provider, uses custom shell arguments,
-or changes the default writer. No JPEG/watermark is implied.
+or changes the default writer. On that same covered path, add `--fast`
+to opt into the original JPEG draft pipe. The native file uses ImageIO
+at nominal 0.98 quality to encode one completed drawable as JPEG, and
+uses the original MJPEG pipe with the same x264 output options. It
+refuses wrong-dimension, invalid and concatenated input frames and
+cannot silently fall back to PNG or AVFoundation. This does not claim
+byte-identical Chromium JPEG compression, matching speed, an Apple
+capture, or watermark support. Without `--fast` the source pipe is still
+lossless PNG. `node native/scripts/showcase-draft-jpeg.mjs` runs the
+original and native local JPEG-pipe plans on the same synthetic inputs.
 
 On a machine that already has FFmpeg and ffprobe, run
 `node native/scripts/showcase-x264-pipe.mjs` (set `TAILFIN_FFMPEG` and

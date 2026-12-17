@@ -9,6 +9,7 @@ import TailfinCore
 @MainActor final class ShowcaseVideoMetal {
     private let writer:AVAssetWriter?,input:AVAssetWriterInput?,adaptor:AVAssetWriterInputPixelBufferAdaptor?
     private let source:ShowcaseX264Pipe?
+    private let sourceFrame:ShowcaseSourceFrame
     private let buffer:MTLBuffer,stage:URL,temporary:URL,destination:URL
     private var policy:ShowcaseExportPolicy
     private var ending=false,terminated=false,sourcePending=false
@@ -26,8 +27,10 @@ import TailfinCore
                                drawable:SIMD2(drawable.width,drawable.height))
     }
 
-    init(gpu:MTLDevice,policy:ShowcaseExportPolicy,destination:URL,sourceExecutable:URL?=nil,
+    init(gpu:MTLDevice,policy:ShowcaseExportPolicy,destination:URL,sourceExecutable:URL?=nil,sourceFrame:ShowcaseSourceFrame = .losslessPNG,
          finish:@escaping @MainActor (Result<URL,Error>)->Void)throws {
+        guard sourceFrame == .losslessPNG || sourceExecutable != nil else {throw ShowcaseExportPolicy.Issue.invalid}
+        self.sourceFrame=sourceFrame
         let manager=FileManager.default,url=destination.standardizedFileURL
         let parent=url.deletingLastPathComponent()
         let properties=try parent.resourceValues(forKeys:[.isDirectoryKey,.volumeAvailableCapacityKey])
@@ -45,7 +48,7 @@ import TailfinCore
         let partial=stage.appendingPathComponent("output.mp4")
         do {
             if let sourceExecutable {
-                self.source=try ShowcaseX264Pipe(executable:sourceExecutable,policy:policy,stage:stage)
+                self.source=try ShowcaseX264Pipe(executable:sourceExecutable,policy:policy,stage:stage,frame:sourceFrame)
                 self.writer=nil;self.input=nil;self.adaptor=nil;self.buffer=buffer
                 self.policy=policy;self.stage=stage;temporary=partial;self.destination=url;self.finish=finish
                 return
@@ -102,18 +105,20 @@ import TailfinCore
             guard command.status == .completed else {throw command.error ?? ShowcaseExportPolicy.Issue.incomplete}
             if let source {
                 guard source.ready,!sourcePending else {throw ShowcaseExportPolicy.Issue.sequence}
-                // Hold this exact completed frame until its one lossless PNG
-                // has reached the subprocess. The next draw cannot overwrite it.
+                // Hold the completed drawable until its selected source
+                // frame reaches the subprocess. The next draw cannot overwrite it.
                 sourcePending=true
-                let width=policy.width,height=policy.height,stride=policy.stride
+                let width=policy.width,height=policy.height,stride=policy.stride,format=sourceFrame
                 let pixels=Data(bytes:buffer.contents(),count:policy.byteCount)
                 let finished:@Sendable (Result<Void,Error>)->Void = { [weak self] result in
                     Task { @MainActor in self?.sourceFrame(frame,result:result) }
                 }
                 DispatchQueue.global(qos:.utility).async {
                     do {
-                        let png=try FlightPhotoMetal.losslessPNG(pixels,width:width,height:height,stride:stride)
-                        try source.append(png,finished:finished)
+                        let bytes = format == .draftJPEG
+                            ? try FlightPhotoMetal.showcaseJPEG(pixels,width:width,height:height,stride:stride)
+                            : try FlightPhotoMetal.losslessPNG(pixels,width:width,height:height,stride:stride)
+                        try source.append(bytes,finished:finished)
                     } catch {finished(.failure(error))}
                 }
                 return

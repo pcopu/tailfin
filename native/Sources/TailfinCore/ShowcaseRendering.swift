@@ -1,5 +1,11 @@
 import Foundation
 
+public enum ShowcaseSourceFrame:Equatable,Sendable {
+    case losslessPNG, draftJPEG
+    public var ffmpegDecoder:String {self == .draftJPEG ? "mjpeg":"png"}
+    public var report:String {self == .draftJPEG ? "source-x264-mjpeg-q98":"source-x264-png"}
+}
+
 /// The optional capture archive chooses the render path. An explicit HDR
 /// request is an assertion, never permission to silently record a legacy take.
 public struct ShowcaseRendering {
@@ -7,7 +13,7 @@ public struct ShowcaseRendering {
         case options,archive,airframe
         public var errorDescription:String? {
             switch self {
-            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg]. Optics require the rig."
+            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast]. Optics require the rig; draft requires local ffmpeg."
             case .archive: "Director and experimental HDR recordings require a covered capture archive."
             case .airframe: "The local model does not have the complete rig and material bindings requested for this aircraft."
             }
@@ -17,6 +23,7 @@ public struct ShowcaseRendering {
     public let rig,optics:Bool
     public let raster:ShowcaseExportPolicy.Raster
     public let sourceEncoder:URL?
+    public let sourceFrame:ShowcaseSourceFrame
     public var hdr:Bool {archive != nil}
 
     public init(options:ArraySlice<String>,director:Bool)throws {
@@ -27,9 +34,15 @@ public struct ShowcaseRendering {
         var requireHDR=false,rig=false,optics=false
         var raster=ShowcaseExportPolicy.Raster.nativeDefault
         var sourceEncoder:URL?
-        while !remaining.isEmpty {
-            guard remaining.count>=2 else {throw Issue.options}
-            switch (remaining.removeFirst(),remaining.removeFirst()) {
+        var sourceFrame=ShowcaseSourceFrame.losslessPNG
+        while let option=remaining.popFirst() {
+            if option=="--fast" {
+                guard sourceFrame == .losslessPNG else {throw Issue.options}
+                sourceFrame = .draftJPEG
+                continue
+            }
+            guard let value=remaining.popFirst() else {throw Issue.options}
+            switch (option,value) {
             case ("--renderer","experimental-hdr") where !requireHDR: requireHDR=true
             case ("--airframe-rig","enabled") where !rig: rig=true
             case ("--airframe-optics","experimental") where !optics: optics=true
@@ -40,9 +53,9 @@ public struct ShowcaseRendering {
             default: throw Issue.options
             }
         }
-        guard !optics || rig else {throw Issue.options}
+        guard (!optics || rig), sourceFrame == .losslessPNG || sourceEncoder != nil else {throw Issue.options}
         guard archive != nil || !(director || requireHDR || raster == .originalUltra || sourceEncoder != nil) else {throw Issue.archive}
-        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder
+        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame
     }
 
     public func validateBindings(model:AirframeMesh,profile:FlightAirframe)throws {
@@ -53,7 +66,7 @@ public struct ShowcaseRendering {
     public func summary(_ policy:ShowcaseExportPolicy)->String {
         let path=hdr ? "archive/experimental-hdr" : "paired/legacy"
         let fullRaster=policy.raster == .originalUltra ? " \(policy.width)×\(policy.height) full HDR scene/depth=Ultra":""
-        let encoderNote=sourceEncoder == nil ? "":" encoder=source-x264-png"
+        let encoderNote=sourceEncoder == nil ? "":" encoder="+sourceFrame.report
         return "Showcase: \(policy.frames) frames at \(policy.fps) fps; renderer=\(path) rig=\(rig) optics=\(optics) output=H.264/Rec.709 SDR, silent"+fullRaster+encoderNote
     }
 }

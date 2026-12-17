@@ -98,6 +98,17 @@ enum FlightPhotoMetal {
               stride<=32768,bytes.count==stride*height else {throw Issue.encoding}
         return try png(makeImage(bytes,width,height,stride))
     }
+    static func showcaseJPEG(_ bytes:Data,width:Int,height:Int,stride:Int)throws -> Data {
+        guard (1...8192).contains(width),(1...8192).contains(height),width*4<=stride,
+              stride<=32768,bytes.count==stride*height else {throw Issue.encoding}
+        let data=NSMutableData()
+        guard let encoder=CGImageDestinationCreateWithData(data,UTType.jpeg.identifier as CFString,1,nil)
+        else {throw Issue.encoding}
+        let image=try makeImage(bytes,width,height,stride)
+        CGImageDestinationAddImage(encoder,image,[kCGImageDestinationLossyCompressionQuality as String:0.98] as CFDictionary)
+        guard CGImageDestinationFinalize(encoder) else {throw Issue.encoding}
+        return data as Data
+    }
     private static func makeImage(_ bytes:Data,_ w:Int,_ h:Int,_ stride:Int)throws -> CGImage {
         let color=CGColorSpace(name:CGColorSpace.sRGB)!
         let info=CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue:CGImageAlphaInfo.noneSkipFirst.rawValue))
