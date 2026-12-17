@@ -6,8 +6,8 @@ public struct LocalVectorSurface: Sendable {
     public let root:URL
     public let zoom:Int
     private let sourceCityMeters:Double?
-    private let originalCityBudget:Bool
-    public init(root:URL,zoom:Int,originalCityLatitude:Double?=nil,originalCityBudget:Bool=false)throws {
+    private let originalCityBudget,originalCityExclusions:Bool
+    public init(root:URL,zoom:Int,originalCityLatitude:Double?=nil,originalCityBudget:Bool=false,originalCityExclusions:Bool=false)throws {
         guard (0...18).contains(zoom),root.isFileURL,
               root.resolvingSymlinksInPath().path==root.path,
               (try? root.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true
@@ -17,8 +17,8 @@ public struct LocalVectorSurface: Sendable {
             else {throw VectorSurfaceTile.Issue.invalid}
             sourceCityMeters=metres
         } else {sourceCityMeters=nil}
-        guard !originalCityBudget || sourceCityMeters != nil else {throw VectorSurfaceTile.Issue.invalid}
-        self.root=root;self.zoom=zoom;self.originalCityBudget=originalCityBudget
+        guard !(originalCityBudget || originalCityExclusions) || sourceCityMeters != nil else {throw VectorSurfaceTile.Issue.invalid}
+        self.root=root;self.zoom=zoom;self.originalCityBudget=originalCityBudget;self.originalCityExclusions=originalCityExclusions
     }
 
     public func paint(anchor:GeoAnchor,mesh:GroundMesh,rgba:[UInt8])throws->([UInt8],[VectorBuildingMesh.Vertex]) {
@@ -34,11 +34,19 @@ public struct LocalVectorSurface: Sendable {
             return (bridge,site)
         }
         let bridge=admittedBridges.flatMap {$0.0.mesh(origin:$0.1)}
-        let sites=CityLandmark.allCases.compactMap { landmark -> (SIMD2<Double>,Double,[VectorBuildingMesh.Vertex])? in
+        let sites=CityLandmark.allCases.compactMap { landmark -> (SIMD2<Double>,Double,[VectorBuildingMesh.Vertex],String)? in
             guard let (point,vertices)=landmark.stage(anchor:anchor,mesh:mesh) else {return nil}
-            return (point,landmark.exclusionRadius,vertices)
+            return (point,landmark.exclusionRadius,vertices,landmark.rawValue)
         }
         let landmarkVertices=sites.flatMap {$0.2}
+        let stockSites:[CoveredManhattanSites.Site]
+        if originalCityExclusions {
+            var installed=Dictionary(uniqueKeysWithValues:sites.map {($0.3,$0.0)})
+            for (bridge,center) in admittedBridges {installed[bridge.rawValue]=center}
+            stockSites=CoveredManhattanSites.Model.allCases.compactMap { model in
+                installed[model.rawValue].map {CoveredManhattanSites.Site(model:model,position:$0)}
+            }
+        } else {stockSites=[]}
         // The source keeps authored landmarks independent from the streamed city budget.
         guard bridge.count+landmarkVertices.count<=180_000 else {return (rgba,[])}
         let buildingBudget=60_000
@@ -75,8 +83,13 @@ public struct LocalVectorSurface: Sendable {
             var roofPlants=[VectorBuildingMesh.Vertex](),roofCount=0
             var logicalBudget=CityFootprintPriority.TileBudget()
             let buildingsInView=sourceCityMeters.map {CityFootprintPriority.order(shapes,meters:$0)} ?? shapes
+            let exclusionMeters=sourceCityMeters ?? 0
+            let excludes=originalCityExclusions && exclusionMeters>0 ?
+                CoveredManhattanSites.footprintExclusions(tile:.init(key:"\(zoom)/\(address.x)/\(address.y)",origin:bounds.min,meters:exclusionMeters),sites:stockSites):[]
             tileBuildings: for shape in buildingsInView {
                 guard let height=shape.buildingHeight,let base=shape.buildingBase else {continue}
+                if originalCityExclusions,
+                   CoveredManhattanSites.excludedSite(shape,metres:exclusionMeters,circles:excludes) != nil {continue}
                 let count=shape.points.reduce(0) {$0+$1.count}
                 guard CityTileSeams.owner(shape.points)
                 else {continue}
@@ -87,7 +100,7 @@ public struct LocalVectorSurface: Sendable {
                 let points=rings.flatMap {$0}
                 let centre=SIMD2((points.map(\.x).min()!+points.map(\.x).max()!)*0.5,
                                  (points.map(\.y).min()!+points.map(\.y).max()!)*0.5)
-                if sites.contains(where:{hypot(centre.x-$0.0.x,centre.y-$0.0.y)<$0.1}) {continue}
+                if !originalCityExclusions && sites.contains(where:{hypot(centre.x-$0.0.x,centre.y-$0.0.y)<$0.1}) {continue}
                 guard let polygons=VectorBuildingMesh.polygons(rings) else {continue}
                 for polygon in polygons {
                     let points=polygon.flatMap {$0}

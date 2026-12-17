@@ -59,6 +59,22 @@ The native expanded-vertex safety limit, geometry validation and tile
 queries do not change. These are bounded source-selection contracts, not
 proof of the original city renderer, stock skyline or city motion.
 
+## Source overlap protection for local city geometry
+
+In the same opt-in z14 local setup, add
+`"vectorCityExclusions":"original-browser"` alongside original city priority.
+Ordinary building footprints use the original tile-local midpoint and
+authored site radius rather than distance in the live flight mesh.
+This includes actually installed bridges and landmarks; Golden Gate's
+radius remains zero. If the local mesh does not admit the authored
+model, its nearby ordinary footprint is kept rather than opening a hole.
+It never changes terrain/imagery, water/road masks, defaults or requests.
+`node native/scripts/check-live-city-exclusions.mjs` uses real linked local
+inputs to prove Tower Bridge overlap, untouched Golden Gate, and the
+control where Tower Bridge is outside the admitted local pad. This is
+portable geometry evidence, not proof of live stock map coverage or GPU
+appearance.
+
 ## Fly the procedural poles
 
 The browser creates its own ice and sea-ice colors beyond 85.05° rather than

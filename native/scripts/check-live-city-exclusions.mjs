@@ -1,0 +1,88 @@
+/* Existing linked local-vector route against the exact source tile exclusion. */
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {stripTypeScriptTypes as strip} from 'node:module';
+const upstream='522c6550e0181cd64bef41434d4a724f6037a105';
+const get=f=>execFileSync('git',['show',upstream+':src/world/'+f+'.ts'],{encoding:'utf8'});
+const body=s=>strip(s.replace(/^import .*$/gm,''),{mode:'strip'}).replaceAll('export ','');
+const n=16384,earth=40_075_016.68557849,extent=4096;
+const m=lat=>earth*Math.cos(lat*Math.PI/180);
+const norm=(lat,lon)=>[(lon+180)/360,(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)*.5];
+const projection=(lat,lon)=>{
+  const [normX0,normY0]=norm(lat,lon);
+  return {normX0,normY0,normPerMeter:1/m(lat)};
+};
+const module=get('landmarks/landmark-sites');
+const {SITES,footprintExclusions}=new Function('createGlobalGeoTransform',body(module)+';return {SITES,footprintExclusions};')(projection);
+const cli='native/.build/debug/TailfinMetal';
+const v=n=>{const a=[];for(;n>=128;n=Math.floor(n/128))a.push(n%128+128);return Buffer.from([...a,n]);};
+const b=(...s)=>Buffer.concat(s);
+const num=(n,x)=>b(v(n*8),v(x));
+const field=(n,x)=>{const data=Buffer.from(x);return b(v(n*8+2),v(data.length),data);};
+const z=x=>x<0?-2*x-1:2*x;
+const words=(...a)=>b(...a.map(v));
+function tile(points){
+ const shapes=points.map(([cx,cy],i)=>{
+   const r=20,d=2*r;
+   return field(2,b(num(1,i+1),num(3,3),field(2,words(0,i)),field(4,words(9,z(cx-r),z(cy-r),26,z(d),0,0,z(d),z(-d),0,15))));
+ });
+ return field(3,b(field(1,'building'),num(5,extent),num(15,2),field(3,'render_height'),
+                  ...points.map((_,i)=>field(4,num(5,32+i))),...shapes));
+}
+function fixture(id,expected,missingAvailable=false){
+ const root=mkdtempSync(join(tmpdir(),'tailfin-live-city-exclusion-'));
+ try {
+  const [lat,lon,radius]=SITES[id];
+  const [wx,wy]=norm(lat,lon);
+  const x=Math.floor(wx*n),y=Math.floor(wy*n),key='14/'+x+'/'+y,cityMeters=m(lat)/n;
+  const tileLat=Math.atan(Math.sinh(Math.PI*(1-2*y/n)))*180/Math.PI;
+  const cx=Math.round((wx-x/n)*m(tileLat)/cityMeters*extent)+(missingAvailable?80:0),cy=Math.round((wy-y/n)*m(tileLat)/cityMeters*extent);
+  assert(cx>40 && cx<extent-40 && cy>40&&cy<extent-40);
+  const delta=260,plain=cx+delta<extent-40?cx+delta:cx-delta;
+  const points=[[cx,cy],[plain,cy]],circles=footprintExclusions(key,cityMeters);
+  const discard=points.map(([px,py])=>circles.some(c=>Math.hypot(c.x-px*cityMeters/extent,c.z-py*cityMeters/extent)<c.radius));
+  assert.deepEqual(discard,[radius>0,false]);
+  for(const [layer,rgb] of [['elevation',[128,100,0]],['imagery',[100,110,120]]]){
+    const path=join(root,layer,'0');mkdirSync(path,{recursive:true});
+    const cell=Buffer.alloc(196608);
+    for(let i=0;i<cell.length;i+=3)cell.set(rgb,i);
+    writeFileSync(join(path,'0-0.rgb'),cell);
+  }
+  const vector=join(root,'vectors','14');mkdirSync(vector,{recursive:true});
+  for(let a=x-2;a<=x+2;a++)for(let c=y-2;c<=y+2;c++)writeFileSync(join(vector,a+'-'+c+'.pbf'),tile(a===x&&c===y?points:[]));
+  const common={latitude:lat,longitude:lon,spacing:missingAvailable?20:26,baseDEM:0,baseColor:0,vectorSurfaceZoom:14,
+                vectorCityPriority:'original-browser'};
+  const config=join(root,'surface.json');
+  const stagedLon=missingAvailable?lon+Math.sign(plain-cx)*1200*360/m(lat):lon;
+  const at=lat+','+stagedLon;
+  function read(flag){return JSON.parse(execFileSync(cli,[flag,root,at],{maxBuffer:24*1024*1024}));}
+  function measure(extra){
+    writeFileSync(config,JSON.stringify({...common,...extra}));
+    const pair=read('--check-world-base').surface,mats=read('--check-vector-building-materials').materials;
+    const shells={},authored=[];
+    for(let i=0;i<mats.length;i+=4){
+      const mat=mats.slice(i,i+4);
+      if(mat[2]===2)shells[mat[3]]=(shells[mat[3]]??0)+1;else authored.push(mat);
+    }
+    return {height:pair.heightSHA256,photo:pair.rgbaSHA256,shells,authored};
+  }
+  const opt={vectorCityExclusions:'original-browser'};
+  const before=measure({}),after=measure(opt);
+  assert.deepEqual(before.shells,{32:30,33:30});
+  assert.equal(before.authored.length,expected);
+  if(!expected || radius===0)assert.deepEqual(after,before);
+  else assert.deepEqual(after,{...before,shells:{33:30}});
+  for(const bad of [{...opt,vectorCityPriority:undefined},{vectorCityExclusions:'unmatched'},{...opt,vectorSurfaceZoom:13}]){
+    writeFileSync(config,JSON.stringify({...common,...bad}));
+    const refusal=spawnSync(cli,['--check-world-base',root,at],{encoding:'utf8'});
+    assert.equal(refusal.status,1);assert.equal(refusal.stdout,'');
+  }
+  console.log(id+': '+expected+' original local vertices; '+(radius>0&&expected?'one real overlapping shell omitted':'no footprint removed')+'; exact paired land inputs and unchanged authored material words.');
+ } finally {rmSync(root,{recursive:true,force:true});}
+}
+fixture('towerBridge',16344);
+fixture('gate',70140);
+fixture('towerBridge',0,true);

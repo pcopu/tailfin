@@ -15,6 +15,7 @@ struct LocalSurfaceInput:Sendable {
         let vectorSurfaceZoom:Int?
         let vectorCityPriority:String?
         let vectorCityBudget:String?
+        let vectorCityExclusions:String?
         let waterCoverageZoom:Int?
     }
     let anchor:GeoAnchor
@@ -49,14 +50,16 @@ struct LocalSurfaceInput:Sendable {
             catch LocalTileDiskCache.Issue.busy {diskCache=nil}
         } else {diskCache=nil}
         guard m.vectorCityPriority==nil || (m.vectorCityPriority=="original-browser" && m.vectorSurfaceZoom==CityFootprintPriority.zoom && !allowCascade),
-              m.vectorCityBudget==nil || (m.vectorCityBudget=="original-browser" && m.vectorCityPriority=="original-browser")
+              m.vectorCityBudget==nil || (m.vectorCityBudget=="original-browser" && m.vectorCityPriority=="original-browser"),
+              m.vectorCityExclusions==nil || (m.vectorCityExclusions=="original-browser" && m.vectorCityPriority=="original-browser")
         else {throw SurfaceStream.Issue.invalid}
         let overlay:SurfaceStream.Overlay?
         if let zoom=m.vectorSurfaceZoom {
             guard !allowCascade,m.waterCoverageZoom==nil else {throw SurfaceStream.Issue.invalid}
             let source=try LocalVectorSurface(root:root.appendingPathComponent("vectors",isDirectory:true),zoom:zoom,
                                              originalCityLatitude:m.vectorCityPriority=="original-browser" ? m.latitude:nil,
-                                             originalCityBudget:m.vectorCityBudget=="original-browser")
+                                             originalCityBudget:m.vectorCityBudget=="original-browser",
+                                             originalCityExclusions:m.vectorCityExclusions=="original-browser")
             overlay={anchor,mesh,rgba in try source.paint(anchor:anchor,mesh:mesh,rgba:rgba)}
         } else if let zoom=m.waterCoverageZoom {
             guard !allowCascade,(0...22).contains(zoom) else {throw SurfaceStream.Issue.invalid}
