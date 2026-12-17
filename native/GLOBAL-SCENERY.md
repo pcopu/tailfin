@@ -779,3 +779,17 @@ dry receiver, and does not turn on the experimental biome path.
 Metal equations with pinned original TSL, including partially wet
 receivers and bright grazing glints. Actual paired shoreline rendering
 and stock mapped input parity remain open.
+
+## Original mapped night material pigment
+
+The experimental covered director now derives its mapped masonry window
+light from the original geographically desaturated color, using
+luminance and peak-channel-normalized chroma. Previously absolute RGB channel spread went
+straight into the window-light discriminator and could admit colorful
+receivers the original excludes. This only changes the mapped night
+material; emissive tile coverage, bridge and atmospheric rules,
+daylight, other render paths and default settings stay unchanged.
+`node native/scripts/check-night-pigment.mjs` compares compiled native
+math to the pinned original across normalized dark colors and regional
+inputs. Actual paired night buildings and scenery on Apple remain
+unverified.

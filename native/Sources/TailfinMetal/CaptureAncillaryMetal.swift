@@ -90,6 +90,13 @@ enum CaptureAncillaryShader {
         float bank;
         return captureMaskWithBank(p,map,masks,lod,bank);
     }
+    float2 captureNightPigment(float3 photo,float tropical) {
+        const float3 weights=float3(.2126f,.7152f,.0722f);
+        const float3 albedo=mix(photo,float3(dot(photo,weights)),mix(.26f,.12f,tropical));
+        const float high=max(albedo.x,max(albedo.y,albedo.z));
+        const float low=min(albedo.x,min(albedo.y,albedo.z));
+        return float2(dot(albedo,weights),(high-low)/max(high,.005f));
+    }
     float3 captureNight(float2 p,float3 photo,float2 grad,float sunY,float slope,
                         constant float4 &view,texture2d<float> alpha,
                         constant CaptureSurfacePlacement &map,texture2d_array<float> masks) {
@@ -101,9 +108,9 @@ enum CaptureAncillaryShader {
         const float radiance=alpha.sample(linear,uv,level(0.f)).r;
         const float settlement=max(radiance,smoothstep(.007f,.033f,network.g*network.a)*.51f);
         const float strength=settlement*(1.f-smoothstep(-.125f,.025f,sunY))*smoothstep(.69f,.95f,slope);
-        const float luma=dot(photo,float3(.2126f,.7152f,.0722f));
-        const float chroma=max(max(photo.x,photo.y),photo.z)-min(min(photo.x,photo.y),photo.z);
-        const float masonry=smoothstep(.046f,.25f,luma)*(1.f-smoothstep(.24f,.58f,chroma));
+        const float tropical=1.f-smoothstep(24.f,36.f,abs(map.geography.x));
+        const float2 pigment=captureNightPigment(photo,tropical);
+        const float masonry=smoothstep(.046f,.25f,pigment.x)*(1.f-smoothstep(.24f,.58f,pigment.y));
         const float developed=masonry*.61f+smoothstep(.018f,.12f,abs(grad.x)+abs(grad.y))*.38f+.012f;
         const float district=nightNoise(p*.00185f);
         const float3 warm=float3(1,.76f,.52f);
