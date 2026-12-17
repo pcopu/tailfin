@@ -22,6 +22,8 @@ struct StrictRenderCloudPhase {
         let chart:Chart
         let renderOrigin:SIMD2<Double>
         var phase:LiveCloudCoordinates
+        var revision:UInt64
+        let arrivalWind:SIMD2<Double>
     }
 
     private var committed:Committed?
@@ -37,7 +39,8 @@ struct StrictRenderCloudPhase {
               let phase=LiveCloudCoordinates(location:location,local:local,renderOrigin:origin,
                   weatherWind:wind,arrival:arrival),phase.offset(renderOrigin:origin) != nil
         else {return false}
-        committed=Committed(chart:anchor,renderOrigin:origin,phase:phase)
+        let revision=(committed?.revision ?? 0)&+1
+        committed=Committed(chart:anchor,renderOrigin:origin,phase:phase,revision:revision,arrivalWind:wind)
         needsHistoryReset=true
         return true
     }
@@ -52,6 +55,7 @@ struct StrictRenderCloudPhase {
         guard var old=committed,!held(chart:chart,origin:origin),wind.x.isFinite,wind.y.isFinite else {return false}
         old.phase.settle(wind:wind)
         guard old.phase.offset(renderOrigin:origin) != nil else {return false}
+        old.revision &+= 1
         committed=old
         needsHistoryReset=true
         return true
@@ -70,5 +74,66 @@ struct StrictRenderCloudPhase {
         guard let value=old.phase.offset(renderOrigin:origin) else {return .hold}
         committed=old
         return .source(.init(wind:value,hero:old.phase.hero))
+    }
+}
+
+// Read-only input binding for the isolated camera-exposure witness. None of
+// this changes the renderer phase or needs an aircraft cloud reading.
+extension StrictRenderCloudPhase {
+    struct CameraPhase: Equatable {
+        let chart:Chart
+        let origin:SIMD2<Double>
+        let sample:Sample
+        let revision:UInt64
+        let arrivalWind:SIMD2<Double>
+        fileprivate let coordinates:LiveCloudCoordinates
+
+        static func == (lhs:Self,rhs:Self)->Bool {
+            lhs.chart==rhs.chart && lhs.origin==rhs.origin && lhs.sample==rhs.sample && lhs.revision==rhs.revision && lhs.arrivalWind==rhs.arrivalWind &&
+            lhs.coordinates.localAtReset==rhs.coordinates.localAtReset &&
+            lhs.coordinates.arrival==rhs.coordinates.arrival
+        }
+
+        func next(seconds:Double,wind:SIMD2<Double>)->Self? {
+            guard seconds.isFinite,seconds>=0,wind.x.isFinite,wind.y.isFinite else {return nil}
+            var state=coordinates
+            state.advance(seconds:seconds,wind:wind)
+            guard let offset=state.offset(renderOrigin:origin) else {return nil}
+            return .init(chart:chart,origin:origin,sample:.init(wind:offset,hero:state.hero),revision:revision,arrivalWind:arrivalWind,coordinates:state)
+        }
+
+        func weatherSettle(wind:SIMD2<Double>)->(samples:[Sample],after:Self)? {
+            guard wind.x.isFinite,wind.y.isFinite,revision<UInt64.max else {return nil}
+            var state=coordinates
+            let offsets=state.settle(wind:wind,observingRenderOrigin:origin)
+            guard offsets.count==6,let offset=offsets.last else {return nil}
+            let samples=offsets.map {Sample(wind:$0,hero:state.hero)}
+            return (samples,.init(chart:chart,origin:origin,sample:.init(wind:offset,hero:state.hero),
+                                  revision:revision+1,arrivalWind:arrivalWind,coordinates:state))
+        }
+
+        /// Only the original sequence that ends at the installed arrival is
+        /// eligible. A phase already used by a flight tick cannot masquerade
+        /// as a fresh restore.
+        func geographicArrival(wind:SIMD2<Double>)->[Sample]? {
+            let state=coordinates
+            let initial=state.arrival == .restoredWeather ? state.seed.wind:state.seed.geographic
+            let span=state.seed.weatherTextureSpan
+            // Verify the exact installation arithmetic, not rounded
+            // agreement between cumulative additions and the stored phase.
+            guard wind==arrivalWind,sample.wind==(initial/span)*span-state.localAtReset else {return nil}
+            if state.arrival == .geographicOnly {return []}
+            let frames=state.arrivalSamples(wind:wind,renderOrigin:origin).map {
+                Sample(wind:$0,hero:state.hero)
+            }
+            return frames.count==6 ? frames:nil
+        }
+    }
+
+    func cameraPhase(chart:Chart?,origin:SIMD2<Double>)->CameraPhase? {
+        guard let active=committed,!held(chart:chart,origin:origin),
+              let offset=active.phase.offset(renderOrigin:origin) else {return nil}
+        return .init(chart:active.chart,origin:origin,sample:.init(wind:offset,hero:active.phase.hero),
+                     revision:active.revision,arrivalWind:active.arrivalWind,coordinates:active.phase)
     }
 }

@@ -84,6 +84,18 @@ and does not consume cloud history while the simulation continues.
 Ordinary launch and controlled capture retain their existing behavior.
 Portable checks verify chart admission and timing, not Metal pixels.
 
+The separate source comparison for camera-local exposure stages only a
+witness, without changing the display transform, bloom, default launch,
+simulator weather/sensors or the capture graph. A weather settle uses the
+six ordered source steps at the last admitted camera before the next
+physical tick, not at the next drawable eye. A geographic restore does
+not by itself prove a previous camera in the newly committed chart;
+spatially varying restores therefore decline without that evidence.
+Clear and IMC permit their original position-independent cases.
+High-coverage Golden needs a separately bound turret timeline.
+The witness is a portable checker, not a live exposure reader or GPU
+receipt and has not been used to alter an image.
+
 For a wholly upward view above the held 10 km Earth terrain envelope and
 the accepted local elevation maximum, strict HDR can use the existing
 original source backdrop (horizon/solar scattering and celestial/cirrus
