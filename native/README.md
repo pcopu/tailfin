@@ -600,6 +600,11 @@ It uses no coarse shadow grid and preserves the old mapped-scene path.
 It derives the original latitude-dependent land tint from the current
 packed cut's actual aircraft position, even without mapped water. It
 refuses a missing geographic chart and leaves water's own control intact.
+`--director-ground-light original-browser` selects the separate original
+surface sun input: the weather scale and dusk ramp without applying
+camera sun-visibility a second time. This feeds captured packed terrain
+and mapped water, not sky or aircraft lighting, and does not change the
+independent mountain-shadow option.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
@@ -619,7 +624,8 @@ to validate camera startup and report the planned display choice. Add
 The independent sky path only needs phase, Ultra and
 `--director-sky original-browser`; use `--director-terrain-aerial original-browser`
 and/or `--director-terrain-sun original-browser` and
-`--director-land-climate original-browser` for the planned ground effects.
+`--director-land-climate original-browser` or
+`--director-ground-light original-browser` for the planned ground effects.
 These graph options use the same admission as export and may be
 reordered. Preflight writes no movie and
 does not admit a drawable.

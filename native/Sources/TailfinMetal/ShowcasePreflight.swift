@@ -33,6 +33,7 @@ enum ShowcasePreflight {
         var plannedTerrainAerial:Bool?=nil
         var plannedPackedTerrainSun:Bool?=nil
         var plannedGeographicLandClimate:Bool?=nil
+        var plannedGroundIlluminant:Bool?=nil
     }
 
     struct Take {

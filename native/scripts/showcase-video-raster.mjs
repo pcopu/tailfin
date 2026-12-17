@@ -27,7 +27,8 @@ assert.match(host,/if admittedAerial,let encodedSurface \{\s*aerialProof=FlightC
 assert.match(host,/showcaseCamera:rendering.sourceCamera,sourcePackedTerrainSun:rendering.sourceTerrainSun/);
 assert.match(host,/if showcase != nil,sourcePackedTerrainSun,!packedTerrainSunBound \{throw CloudRenderGraph.Issue.layout\}/);
 assert.match(host,/if showcase != nil,sourcePackedLandClimate,!packedLandClimateBound \{throw CloudRenderGraph.Issue.layout\}/);
-assert.match(host,/sourcePackedLandClimate:rendering.sourceLandClimate/);
+assert.match(host,/sourcePackedLandClimate:rendering.sourceLandClimate,sourcePackedGroundLight:rendering.sourceGroundLight/);
+assert.match(host,/if showcase != nil,sourcePackedGroundLight \{\s*guard packedGroundLightBound,coveredShowcaseReady,encodedSurface != nil,blend==nil,\s*rollingAtlas\?\.values.count==3/);
 assert.match(writer,/guard size.width==CGFloat\(policy.width\),size.height==CGFloat\(policy.height\)/);
 assert.match(writer,/CMSampleBufferGetPresentationTimeStamp\(frame\)/);
 const values=[0,1,2,15,16,640,720,1080,1082,1440,1920,1922,2160,2162,2560,3840,4096,8192,8194];
@@ -43,7 +44,7 @@ struct MovieBloomWitness {
     ${bloomWitness}
 }
 let normal=try ShowcaseRendering(options:[],director:false)
-precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky && !normal.sourceAerial && !normal.sourceTerrainSun && !normal.sourceLandClimate)
+precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky && !normal.sourceAerial && !normal.sourceTerrainSun && !normal.sourceLandClimate && !normal.sourceGroundLight)
 let ultra=try ShowcaseRendering(options:["/local/held-archive","--renderer","experimental-hdr","--video-raster","original-ultra"][...],director:false)
 precondition(ultra.raster == .originalUltra && ultra.hdr && !ultra.sourceCamera)
 let camera=try ShowcaseRendering(options:["/local/held-archive","--director-cloud-phase","original-browser",
@@ -87,6 +88,18 @@ precondition(originalLand.sourceLandClimate && !originalLand.sourceTerrainSun &&
              !originalLand.sourceDisplay && !originalLand.sourceCamera && !originalLand.sourceBloom && !originalLand.sourceSky)
 precondition(originalLand.summary(displayPolicy).contains("land-climate=original-geographic"))
 precondition(!originalTerrainSun.sourceLandClimate && !originalTerrainSun.summary(displayPolicy).contains("land-climate="))
+let ground=["--director-ground-light","original-browser"]
+let originalGround=try ShowcaseRendering(options:(held+ground+raster+phase)[...],director:true)
+precondition(originalGround.sourceGroundLight && !originalGround.sourceTerrainSun && !originalGround.sourceSky &&
+             !originalGround.sourceAerial && !originalGround.sourceDisplay && !originalGround.sourceCamera &&
+             !originalGround.sourceBloom && !originalGround.sourceLandClimate)
+precondition(originalGround.summary(displayPolicy).contains("ground-light=original-surface-sun"))
+precondition(!originalLand.sourceGroundLight && !originalLand.summary(displayPolicy).contains("ground-light="))
+let groundRefusals:[([String],Bool)]=[(held+ground+raster,true),(held+ground+phase,true),(held+ground+raster+phase,false),
+                                      (held+ground+ground+raster+phase,true),(held+["--director-ground-light","true"]+raster+phase,true)]
+for (options,director) in groundRefusals {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected ground light option accept")}catch{}
+}
 let landRefusals:[([String],Bool)]=[(held+land+raster,true),(held+land+phase,true),(held+land+raster+phase,false),
                                     (held+land+land+raster+phase,true),(held+["--director-land-climate","true"]+raster+phase,true)]
 for (options,director) in landRefusals {
@@ -174,5 +187,5 @@ while let line=readLine(){
     assert.equal(output[i],allowed?`${mode?'ultra':'balanced'} ${stride} ${stride*height}`:'-');
     if(allowed){if(mode)ultra++;else legacy++}
   });
-  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial/terrain sun/land climate requests. Real GPU/AVFoundation export not run.`);
+  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial/terrain sun/land climate/ground light requests. Real GPU/AVFoundation export not run.`);
 } finally {rmSync(tmp,{recursive:true,force:true})}

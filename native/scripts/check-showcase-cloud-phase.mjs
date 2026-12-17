@@ -394,6 +394,14 @@ try {
  assert.equal(fullyScenic.plannedPackedTerrainSun,true);assert.equal(fullyScenic.plannedTerrainAerial,true);
  assert.equal(fullyScenic.plannedSourceSky,true);assert.equal(fullyScenic.plannedSourceBloom,true);
  assert.notEqual(spawnSync(cli,[...preflight,...terrainSunOptions]).status,0);
+ const groundOptions=['--director-ground-light','original-browser'];
+ const groundPreflight=[...preflight,...groundOptions,'--video-raster','original-ultra','--director-cloud-phase','original-browser'];
+ const ground=JSON.parse(execFileSync(cli,groundPreflight));
+ assert.equal(ground.plannedGroundIlluminant,true);
+ assert.equal(ground.plannedPackedTerrainSun,undefined);assert.equal(ground.cameraStartupAdmitted,undefined);
+ const {plannedGroundIlluminant,...groundControl}=ground;
+ assert.deepEqual(groundControl,result);
+ assert.notEqual(spawnSync(cli,[...preflight,...groundOptions]).status,0);
  const startup=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setWeather',args:['golden-cumulus']}]});
  const unknown=spawnSync(cli,cameraPreflight,{encoding:'utf8'});
  assert.notEqual(unknown.status,0);assert.match(unknown.stderr,/needs an admitted previous camera/);

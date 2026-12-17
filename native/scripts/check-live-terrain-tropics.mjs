@@ -7,6 +7,11 @@ const source=path=>execFileSync('git',['show','522c6550e0181cd64bef41434d4a724f6
 const land='native/Sources/TailfinMetal/';
 const world=source('src/world/terrain-world.ts');
 const imagery=source('src/world/terrain/terrain-imagery.ts');
+const atmosphere=source('src/atmosphere/atmosphere-system.ts');
+const directSource=atmosphere.match(/surfaceSun\s*\.copy\(palette.sunColor\)\s*\.multiplyScalar\(\s*(THREE\.MathUtils\.smoothstep\(input.sunElevation, -0\.5, 3\) \* currentStyle.sunIntensityScale),/)[1];
+const incidentSun=new Function('THREE','input','currentStyle','return '+directSource);
+const styles=[...source('src/config/weather.presets.ts').matchAll(/sunVisibility: ([0-9.]+),[\s\S]*?sunIntensityScale: ([0-9.]+),/g)].map(m=>[+m[1],+m[2]]);
+assert.equal(styles.length,6);
 const actual=readFileSync(land+'TerrainBiomeMetal.swift','utf8').match(/const float3 lumaW[^;]*;\s*float3 raw[^;]*;\s*float3 rgb[^;]*;/)[0];
 const app=readFileSync(land+'main.swift','utf8');
 assert.match(source('src/app/create-flight.ts'),/const point = session.step\(dt, elapsed\);[\s\S]+?latitude: point.lat,/);
@@ -17,6 +22,8 @@ assert.match(app,/landTropical,p.ocean.w,solar,clamp\(tap.grad/);
 assert.match(app,/if sourcePackedLandClimate \{\s*guard showcase != nil,let latitude=geoAnchor\?\.coordinates\(at:SIMD2\(flight.position.x,flight.position.z\)\)\?\.x,\s+let weight=OceanReef.admittedLandClimate\(latitude:latitude\)/);
 assert.match(app,/if let packedClimate \{map.geography.x=Float\(packedClimate.latitude\)\}/);
 assert.match(app,/terrainUniform.waterHorizon.w==Float\(packedClimate.weight\)/);
+assert.match(app,/let directScale=sourcePackedGroundLight \?\s*OceanReef.sunScale\(elevation:solarAngles.x,styleScale:style.sunIntensityScale\)/);
+assert.match(app,/let direct=sourcePackedGroundLight \? palette.sun\*directScale :\s*palette.sun\*style.sunIntensityScale\*style.sunVisibility/);
 assert.match(app,/waterHorizon:SIMD4\(SIMD3<Float>\(oceanPalette\?\.horizon \?\? \.zero\),Float\(landTropical\)\),\s+waterWarm:SIMD4\(SIMD3<Float>\(oceanPalette\?\.warm \?\? \.zero\),Float\(climates.water\)\)/);
 const formula=world.match(/shaderUniforms.uTropical.value\s*=\s*([^;]+);/)[1];
 const tropical=new Function('input','THREE','return '+formula);
@@ -35,7 +42,12 @@ try {
     precondition(OceanReef.admittedLandClimate(latitude:bad)==nil)
   }
   while let row=readLine(){
-    let a=row.split(separator:" "),override=Double(a[2])!
+    let a=row.split(separator:" ")
+    if a[0]=="sun" {
+      print(OceanReef.sunScale(elevation:Double(a[1])!,styleScale:Double(a[2])!))
+      continue
+    }
+    let override=Double(a[2])!
     let out=OceanReef.opticalTropics(latitude:Double(a[0]),localWater:a[1]=="1",waterOverride:override<0 ? nil:override)
     let covered=OceanReef.admittedLandClimate(latitude:Double(a[0]))
     print("\\(out.land) \\(out.water) \\(covered ?? -1)")
@@ -53,6 +65,19 @@ try {
     for(const rgb of [[.025,.25,.055],[.1,.065,.025],[.8,.9,1.23],[.4,.4,.4]])rows.push({a,expected,rgb});
   });
   assert.equal(max,0);
+  const sunCases=styles.flatMap(([visibility,scale])=>Array.from({length:721},(_,i)=>[i*.25-90,visibility,scale]));
+  const incident=execFileSync(swift,{input:sunCases.map(([e,_,s])=>'sun '+e+' '+s).join('\n')}).toString().trimEnd().split('\n').map(Number);
+  assert.equal(incident.length,sunCases.length);
+  let sunMax=0;
+  sunCases.forEach(([sunElevation,_,sunIntensityScale],i)=>{
+    const stock=incidentSun({MathUtils:{smoothstep:smooth}},{sunElevation},{sunIntensityScale});
+    sunMax=Math.max(sunMax,Math.abs(stock-incident[i]));
+  });
+  assert.equal(sunMax,0);
+  assert.equal(incident[sunCases.findIndex(([e,v,s])=>e===14&&v===.5&&s===.56)],.56);
+  assert.equal(incident[sunCases.findIndex(([e,v,s])=>e===14&&v===.04&&s===.14)],.14);
+  assert.equal(incident[sunCases.findIndex(([e,v,s])=>e===-1&&v===1&&s===1.06)],0);
+  console.log(sunCases.length+' packed ground illuminant coefficients equal original source, max delta '+sunMax+'; dusk/rain controls are independent of camera sun visibility.');
   writeFileSync(cpp,`#include<algorithm>
 #include<iostream>
 #include<iomanip>
