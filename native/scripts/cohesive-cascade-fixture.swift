@@ -11,7 +11,7 @@ import TailfinCore
             if tier==miss {return nil}
             let count=tier==0 ? 257:129,spacing=span/Double(count-1)
             let mesh=GroundMesh(count:count,spacing:spacing,origin:center-SIMD2(repeating:span/2),
-                                sample:{_ in 400+Double(tier)*60})!
+                                sample:{p in 400+Double(tier)*60+(p.x-center.x)*0.001+(p.y-center.y)*0.002})!
             let rgba=(0..<(count*count)).flatMap {_ -> [UInt8] in [UInt8(40+tier*70),80,120,255]}
             return TerrainCascade.Ring(.init(mesh:mesh,rgba:rgba,level:levels[0],generation:UInt64(10+tier)))
         }
@@ -28,6 +28,32 @@ import TailfinCore
         let ordinary=try LocalTerrainCascade.rolling(future,initial:initial)
         precondition(!ordinary.sealedCohesive)
         let queued=try await loader.prepare(movement)!
+        let initialNormals=try TerrainCascadeNormals.pack(initial.rings)
+        precondition(initialNormals.map(\.side)==[257,129,129])
+        precondition(initialNormals.map {$0.words.count}==[264196,66564,66564])
+        let partial=try TerrainCascade(far:initial.rings.far,
+             mid:TerrainCascade.Ring(initial.rings.mid!.surface,opacity:0.65),
+             detail:initial.rings.detail)
+        let missing=try TerrainCascade(far:initial.rings.far,mid:initial.rings.mid,detail:nil)
+        for bad in [partial,missing] {
+            do {_=try TerrainCascadeNormals.pack(bad);preconditionFailure("Partial packed normal group accepted")}
+            catch TerrainCascade.Issue.invalid {}
+        }
+        let shifted=try TerrainOriginRebase.convert(initial.rings,origin:movement.position,scale:1.08)
+        precondition(TerrainCascadeNormals.canRelocate(initial.rings,to:shifted))
+        // Source coordinates and tier feather ratios stay the same; the
+        // published 220km source texture must not be re-packed from a
+        // stretched display footprint outside its source admission range.
+        do {_=try TerrainCascadeNormals.pack(shifted);preconditionFailure("Accepted stretched display extent as a source")}
+        catch TerrainBaseAtlas.Issue.layout {}
+        for i in 0...24 {
+            let point=SIMD2<Double>(2800+Double(i)*1135,650+Double(i)*183)
+            let x=initial.rings.weights(at:point)!,y=shifted.weights(at:(point-movement.position)*1.08)!
+            precondition(abs(x.x-y.x)+abs(x.y-y.y)+abs(x.z-y.z)<1e-10)
+        }
+        let offset=try TerrainOriginRebase.convert(shifted.mid!.surface,origin:SIMD2(20,0),scale:1)
+        let fractured=try TerrainCascade(far:shifted.far,mid:TerrainCascade.Ring(offset),detail:shifted.detail)
+        precondition(!TerrainCascadeNormals.canRelocate(initial.rings,to:fractured))
         same(await loader.snapshot(),initial.rings)
         let metadata=future.appendingPathComponent("mid/surface.json"),config=try Data(contentsOf:metadata)
         try (config+Data([10])).write(to:metadata,options:.atomic)
@@ -37,7 +63,10 @@ import TailfinCore
         try config.write(to:metadata,options:.atomic)
         let revoked=await loader.admit(queued,at:movement.position)
         precondition(!revoked)
+        let postFailureNormals=try TerrainCascadeNormals.pack(await loader.snapshot())
+        precondition(zip(initialNormals,postFailureNormals).allSatisfy {a,b in a.words==b.words})
         let newest=try await loader.prepare(movement)!
+        let stagedNormals=try TerrainCascadeNormals.pack(newest.rings)
         let stale=await loader.admit(queued,at:movement.position)
         precondition(!stale)
         let cancelled=await Task {
@@ -49,6 +78,10 @@ import TailfinCore
         let ready=await loader.admit(newest,at:movement.position)
         precondition(ready)
         same(await loader.snapshot(),newest.rings)
+        let admittedNormals=try TerrainCascadeNormals.pack(await loader.snapshot())
+        precondition(zip(stagedNormals,admittedNormals).allSatisfy {a,b in a.words==b.words})
+        precondition(zip(initialNormals,admittedNormals).allSatisfy {a,b in a.words != b.words})
+        precondition(!TerrainCascadeNormals.canRelocate(initial.rings,to:newest.rings))
         feather(newest.rings)
 
         let provider=AdaptiveFixture()
@@ -95,6 +128,12 @@ import TailfinCore
         precondition(committed)
         same(await adaptive.snapshot(),group.rings)
         feather(group.rings)
+        let sloped=try TerrainCascadeNormals.pack(group.rings)
+        for new in sloped {
+            let axes=stride(from:1,to:new.words.count-1,by:4)
+            precondition(axes.contains {new.words[$0] != 0 && new.words[$0+1] != 0})
+        }
+        print("Original macro normals: six refreshed source tuples, both axes on authored slopes, 25 reprojected weight samples, missing/partial/stale/mixed placement fail closed.")
         print("Cohesive rolling: fixed and adaptive three-tier commits across the date line; manifest mutation, cancellation, stale tickets, cooldown and missing atlas upload retained all prior bytes.")
     }
 

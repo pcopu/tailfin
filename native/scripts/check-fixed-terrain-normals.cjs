@@ -21,6 +21,7 @@ const opt=host.slice(host.indexOf('        #ifdef TAILFIN_FIXED_MACRO_NORMALS'),
 assert.match(opt,/const float4 fixedSlope=packedTerrain\(s.world.xz,[\s\S]+?rings.mid,rings.detail,fixedNormalFar,fixedNormalMid,fixedNormalDetail\)/);
 assert.match(opt,/normal=normalize\(float3\(fixedSlope.y,sqrt\(max\(1.f-fixedSlope.y\*fixedSlope.y-fixedSlope.z\*fixedSlope.z,\.02f\)\),fixedSlope.z\)\)/);
 assert.doesNotMatch(opt,/materialHeight\s*=|waterClass\s*=|vertex\s*=/);
+assert.match(host,/let hasTierSourceArm=hasFixedSourceArm \|\| rollingTerrainNormals/);
 assert.match(host,/guard !hasFixedSourceArm \|\| \(worldInput==nil && scenery==nil && startingAncillary==nil/);
 assert.match(host,/zip\(normals,TerrainPackedDEMMetal.fixedNormalSlots\)/);
 assert.match(host,/zip\(normals,sizes\)\.allSatisfy[\s\S]+?t.pixelFormat == \.rgba16Float/);

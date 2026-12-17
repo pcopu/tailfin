@@ -684,6 +684,24 @@ shader/binding structure and a portable complete/incomplete tier matrix.
 approved finite pilot and independent synthetic inputs. Neither measures
 GPU anisotropy, texture appearance, stock resolution, or Apple performance.
 
+## Original macro normals on sealed rolling tiers
+
+Opt in with `--rolling-terrain-normals original-browser` only on an
+already admitted complete, locally sealed cohesive moving cascade,
+original-cloud HDR and terrain biome. The three original half-float
+normal textures are built together on the source lattice and enter
+the same accepted terrain tuple as elevations and color. An affine
+display-chart relocation carries the incumbent normal texture bytes
+with the same raw terrain; a genuine source update stages fresh slope
+data before publication. A missing tier, failed allocation, mismatched
+placement, superseded candidate or cancellation retains the previous
+complete set. No new provider, source imagery, geometry, underwater
+classification or shader default. The fixed path, legacy sampling,
+progressive or packed/clipmap alternatives and Apple runtime remain
+distinct. The portable `cohesive-cascade.mjs` fixture verifies moving
+terrain, stale and failed publications, real source-lattice packing
+and preserved exact feather weights across a chart relocation.
+
 ## Original macro normals on fixed local tiers
 
 The same complete fixed biome triplet separately accepts

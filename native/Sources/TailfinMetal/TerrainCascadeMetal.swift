@@ -6,17 +6,25 @@ struct TerrainCascadeMetal {
     struct Placement {var mid,detail:SIMD4<Float>}
     let rings:TerrainCascade
     let mid,detail:SurfaceMetal?
-    init(_ rings:TerrainCascade,gpu:MTLDevice,sourcePhotography:Bool=false)throws {
+    let sourceNormalTextures:[MTLTexture]?
+    init(_ rings:TerrainCascade,gpu:MTLDevice,sourcePhotography:Bool=false,
+         sourceNormals:TerrainCascade?=nil,relocatedFrom:TerrainCascadeMetal?=nil)throws {
         self.rings=rings
+        guard sourceNormals==nil || relocatedFrom==nil else {throw TerrainCascade.Issue.invalid}
+        if let from=relocatedFrom {
+            guard TerrainCascadeNormals.canRelocate(from.rings,to:rings),let carried=from.sourceNormalTextures
+            else {throw TerrainCascade.Issue.invalid}
+            sourceNormalTextures=carried
+        } else if let sourceNormals {
+            guard TerrainCascadeNormals.canRelocate(sourceNormals,to:rings) else {throw TerrainCascade.Issue.invalid}
+            sourceNormalTextures=try Self.normalTextures(TerrainCascadeNormals.pack(sourceNormals),gpu:gpu)
+        } else {sourceNormalTextures=nil}
         mid=try rings.mid.map {try SurfaceMetal($0.surface,gpu:gpu,sourcePhotography:sourcePhotography)}
         detail=try rings.detail.map {try SurfaceMetal($0.surface,gpu:gpu,sourcePhotography:sourcePhotography)}
     }
-    static func fixedNormalTextures(_ rings:TerrainCascade,gpu:MTLDevice)throws->[MTLTexture] {
-        guard let mid=rings.mid,let detail=rings.detail else {throw TerrainCascade.Issue.invalid}
-        return try [rings.far,mid,detail].map { ring in
-            let n=ring.mesh.count
-            guard n==129 || n==257 else {throw TerrainCascade.Issue.invalid}
-            let bits=try TerrainPackedDEM.pack(ring.mesh.heights,size:n,span:ring.span)
+    private static func normalTextures(_ packed:[TerrainCascadeNormals.Plane],gpu:MTLDevice)throws->[MTLTexture] {
+        try packed.map { data in
+            let n=data.side,bits=data.words
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba16Float,width:n,height:n,mipmapped:false)
             d.storageMode = .shared;d.usage = .shaderRead
             guard let t=gpu.makeTexture(descriptor:d),bits.count==n*n*4 else {throw TerrainCascade.Issue.invalid}
