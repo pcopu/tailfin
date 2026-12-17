@@ -4,15 +4,21 @@ import Foundation
 public struct ShowcaseDirector {
     public enum Location:Sendable,Equatable {
         case region(FlightRegion)
+        case openOcean
         case overfly(String,LocalAtlas.Mode)
         public var id:String {
             switch self {
             case .region(let r):
                 return [FlightRegion.swissAlps:"jungfrau-swiss-alps",.norwegianFjords:"geirangerfjord",.sanFranciscoBay:"golden-gate-sf-bay"][r]!
+            case .openOcean: return "bora-bora"
             case .overfly(let id,_): return id
             }
         }
         public var isOverfly:Bool {if case .overfly=self {return true};return false}
+        public static func regional(_ region:String)->Self? {
+            if region=="open-ocean" {return .openOcean}
+            return FlightRegion(rawValue:region).map(Self.region)
+        }
     }
     public struct Frame:Encodable {
         public let index,shot:Int
@@ -67,8 +73,8 @@ public struct ShowcaseDirector {
                     let args=cue.args ?? []
                     switch call {
                     case "setRegion":
-                        guard let text=args.first?.string,let region=FlightRegion(rawValue:text) else {throw ShowcasePlan.Issue.unsupported}
-                        location = .region(region);relocate=true;cameraReset=true
+                        guard let text=args.first?.string,let destination=Location.regional(text) else {throw ShowcasePlan.Issue.unsupported}
+                        location=destination;relocate=true;cameraReset=true
                         commands.append(.relocation(nil))
                     case "overfly":
                         guard let id=args.first?.string else {throw ShowcasePlan.Issue.unsupported}

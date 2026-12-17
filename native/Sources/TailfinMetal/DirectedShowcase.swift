@@ -9,7 +9,7 @@ enum DirectedShowcase {
             guard let destination=catalog.destinations.first(where:{$0.id==location.id})
             else {throw ShowcasePlan.Issue.detail}
             switch location {
-            case .region:
+            case .region,.openOcean:
                 return .init(geographic:SIMD2(destination.lat,destination.lon))
             case .overfly(_,let mode):
                 guard let launch=mode == .formation ? destination.launch:destination.direct,

@@ -78,9 +78,9 @@ public enum ShowcaseCloudPhase {
                 case "setRegion":
                     // Pinned buildRegionTeleportInput uses the region's
                     // catalog landmark but never requests automatic weather.
-                    guard !reset,let text=cue.args?.first?.string,let region=FlightRegion(rawValue:text)
+                    guard !reset,let text=cue.args?.first?.string,let location=ShowcaseDirector.Location.regional(text)
                     else {throw ShowcasePlan.Issue.unsupported}
-                    let place=try landmark(.region(region))
+                    let place=try landmark(location)
                     guard let coordinate=LiveCloudCoordinates(location:place.geographic,local:.zero,renderOrigin:.zero,
                                                                weatherWind:wind(weather),arrival:.geographicOnly)
                     else {throw ShowcasePlan.Issue.detail}

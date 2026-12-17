@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync,openSync,ftruncateSync,closeSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -115,7 +115,12 @@ try {
   {at:2.5,shot:4}
  ]};
  const stock=new Function(profiles.slice(profiles.indexOf('export const SCENE_PRESETS'),profiles.indexOf('export function buildPlan')).replace('export ','')+';return SCENE_PRESETS.tailfin;')();
- const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),authored,stock];
+ const pacific={duration:1,initialShot:1,cues:[
+     {at:0,call:'setRegion',args:['open-ocean'],spanMeters:14000},
+     {at:.4,call:'setWeather',args:['overcast-rain']},
+     {at:.8,call:'setRegion',args:['norwegian-fjords'],spanMeters:14000}
+ ]};
+ const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),authored,stock,pacific];
  let frames=0,warmups=0,max=0,auto=0,manual=0,reset=0;
  const check=(got,want)=>{for(const k of ['wind','hero'])for(let i=0;i<2;i++){
    const e=Math.abs(got[k][i]-want[k][i]);max=Math.max(max,e);assert(e<1e-8,k+' delta '+e);
@@ -152,8 +157,32 @@ try {
    }
  }
  assert.equal(auto,12);assert(manual>12);assert(reset>12);
+ // Real native archive admission on a synthetic original open-ocean cut.
+ // No provider texture or elevation is requested or claimed.
+ const ocean=lookup.get(regions['open-ocean']),archive=join(dir,'ocean'),cutDir=join(archive,'cut-0');
+ const center=[0,0],span=14000;
+ const tiles=JSON.parse(execFileSync(cli,['--plan-capture-archive',String(ocean.lat),String(ocean.lon),
+    String(span),'0','0','0','0','0','0']));
+ function sparse(path,bytes){const fd=openSync(path,'wx');try{ftruncateSync(fd,bytes);}finally{closeSync(fd);}}
+ mkdirSync(join(cutDir,'atlases'),{recursive:true});
+ writeFileSync(join(cutDir,'capture.json'),JSON.stringify({far:center,mid:center,focus:center}));
+ let last;
+ for(const [i,name] of tiles.files.entries()){
+   const n=[2048,1024,4096,1024,4096,1536][i];last=join(cutDir,'atlases',name);sparse(last,n*n*4);
+ }
+ for(const [layer,values] of [['elevation',tiles.elevation],['imagery',tiles.imagery]])for(const [z,x,y] of values){
+   const parent=join(cutDir,'tiles',layer,String(z));
+   mkdirSync(parent,{recursive:true});sparse(join(parent,x+'-'+y+'.rgb'),256*256*3);
+ }
+ const named=make({...pacific,cues:[pacific.cues[0]]});
+ const preflight=['--showcase-director-preflight',named,atlas,'24',archive];
+ const control=JSON.parse(execFileSync(cli,preflight)),result=JSON.parse(execFileSync(cli,[...preflight,'--director-cloud-phase','original-browser']));
+ assert.equal(control.destination,regions['open-ocean']);
+ assert.equal(control.weather,'golden-cumulus','Source region command is not an automatic Atlas arrival');
+ assert.equal(result.preparedCloudFrames,24);delete result.preparedCloudFrames;assert.deepEqual(result,control);
+ rmSync(last);assert.notEqual(spawnSync(cli,preflight).status,0);
  const bad=[
-  {duration:2,initialShot:1,cues:[{at:0,call:'setRegion',args:['open-ocean'],spanMeters:12000}]},
+  {duration:2,initialShot:1,cues:[{at:0,call:'setRegion',args:['unknown-region'],spanMeters:12000}]},
   {...authored,cues:authored.cues.filter(c=>c.at!==0)},
   {...authored,cues:[authored.cues[0]]},
   {...authored,cues:[authored.cues[0],{at:0,call:'overfly',args:['yellowstone-spring',7]},...authored.cues.slice(1)]}
