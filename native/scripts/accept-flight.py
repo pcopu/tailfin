@@ -114,6 +114,7 @@ def portable():
     probes = {
         "studio-music": ["node", "native/scripts/prepare-studio.mjs", "--check"],
         "appkit-source": ["bash", "native/scripts/accept-flight-ui.sh"],
+        "city-footprint-priority": ["node", "native/scripts/city-footprint-priority.mjs", "--local-scene"],
         **{name: [sys.executable, f"native/scripts/{name}.py"] for name in (
             "lint-metal-graph", "check-cloud-field-msl", "check-cloud-light-filter")},
         "replay-parity": ["node", "native/scripts/replay-parity.mjs", "--prebuilt"],
@@ -121,7 +122,7 @@ def portable():
             "airframe-controls", "airframe-optics", "livery-glb",
             "flight-handling", "flight-layers", "flight-hub", "atlas-local", "atlas-handoff", "atlas-coordinate-bookmarks",
             "live-hangar-switch",
-            "flyby-local", "offline-library", "surface-stream", "ocean-surface", "global-scenery", "progressive-terrain", "polar-surface", "city-footprint-priority", "city-facade-reflections",
+            "flyby-local", "offline-library", "surface-stream", "ocean-surface", "global-scenery", "progressive-terrain", "polar-surface", "city-facade-reflections",
             "lightning-shutter", "cloud-launch-phase", "check-display-transfer", "check-source-bloom", "check-terrain-aerial", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
             "cirrus-map-route", "cirrus-radar", "cirrus-vision", "cirrus-overlay", "cirrus-com-position",
             "airbus-panes", "airbus-readout", "airbus-cabin-coat", "airbus-exterior", "airbus-self-shadow",

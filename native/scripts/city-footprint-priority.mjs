@@ -1,10 +1,10 @@
 /* Run the original rank function and native MVT decode on identical synthetic tiles. */
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const src=execFileSync('git',['show',pin+':src/world/city/city-geometry.ts'],{encoding:'utf8'});
 const open=src.indexOf('function readFootprints('),close=src.indexOf('export function cityBlocks(');
@@ -93,4 +93,45 @@ print(String(decoding:try JSONEncoder().encode(latitudes.map(CityFootprintPriori
   assert.ok(/sourceCityMeters\.map \{CityFootprintPriority\.order\(shapes,meters:\$0\)\} \?\? shapes/.test(local));
   assert.ok(/CityTileSeams\.owner/.test(local)&&/buildingBudget=60_000/.test(local));
   console.log(`${got.flat().length} exact source-ranked PBF building candidates in ${got.length} dense tiles, ${inversions} reordered vs file order; no real city or render asserted.`);
+  const mode=process.argv[2];
+  if(mode==='--local-scene') {
+    const binary=resolve(process.argv[3]??'native/.build/debug/TailfinMetal');
+    const world=join(temp,'world'),n=16384,tileX=8194,tileY=8192;
+    const latitude=Math.atan(Math.sinh(Math.PI*(1-2*(tileY+.5)/n)))*180/Math.PI;
+    const longitude=360*(tileX+.5)/n-180;
+    const common={latitude,longitude,spacing:20,baseDEM:0,baseColor:0,vectorSurfaceZoom:14};
+    const xyz=latitude+','+longitude, manifest=join(world,'surface.json');
+    for(const [layer,rgb] of [['elevation',[128,100,0]],['imagery',[100,110,120]]]) {
+      const dir=join(world,layer,'0');mkdirSync(dir,{recursive:true});
+      const cell=Buffer.alloc(196608);
+      for(let i=0;i<cell.length;i+=3)cell.set(rgb,i);
+      writeFileSync(join(dir,'0-0.rgb'),cell);
+    }
+    const low=Array.from({length:2050},(_,i)=>[1+i,3,1600+i%50*17,1600+Math.floor(i/50)*17,12,12,24,0,0]);
+    const high=Array.from({length:260},(_,i)=>[5000+i,3,1660+i%30*20,2495+Math.floor(i/30)*8,12,12,110,0,0]);
+    const vector=join(world,'vectors','14');
+    mkdirSync(vector,{recursive:true});
+    for(let y=tileY-1;y<=tileY+1;y++)for(let x=tileX-1;x<=tileX+1;x++) {
+      writeFileSync(join(vector,x+'-'+y+'.pbf'),make(4096,x===tileX&&y===tileY?[...low,...high]:[]));
+    }
+    const query=flag=>JSON.parse(execFileSync(binary,[flag,world,xyz],{encoding:'utf8',maxBuffer:14_000_000,timeout:20000}));
+    function measure(priority) {
+      writeFileSync(manifest,JSON.stringify({...common,...priority}));
+      const pair=query('--check-world-base');
+      const materials=query('--check-vector-building-materials').materials;
+      let tall=0;
+      for(let i=0;i<materials.length;i+=4) if(materials[i+2]===2&&materials[i+3]===110)tall++;
+      return {land:pair.surface.heightSHA256,photo:pair.surface.rgbaSHA256,vertices:materials.length/4,tall};
+    }
+    const base=measure({}),ranked=measure({vectorCityPriority:'original-browser'});
+    assert.deepEqual(base,{...ranked,tall:0});
+    assert.equal(ranked.vertices,60_000);
+    assert.equal(ranked.tall,260*30);
+    for(const bad of [{vectorCityPriority:'unknown'},{vectorCityPriority:'original-browser',vectorSurfaceZoom:13},
+      {vectorCityPriority:'original-browser',vectorSurfaceZoom:null}]) {
+      writeFileSync(manifest,JSON.stringify({...common,...bad}));
+      assert.throws(()=>execFileSync(binary,['--check-world-base',world,xyz],{stdio:'pipe'}),{status:1});
+    }
+    console.log('Actual native local CLI: same terrain/imagery and 60,000 vertices, all 260 tall structures retained with priority versus none in PBF order; three invalid admissions refused. No GPU or provider call.');
+  } else assert.equal(mode,undefined,'Unknown fixture lane');
 }finally{rmSync(temp,{recursive:true,force:true});}

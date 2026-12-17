@@ -47,8 +47,12 @@ does not fetch a tile or add a provider. Tile seam ownership, topology
 checks, bridge/landmark protection, ground/water/road masks and current
 native memory limits are unchanged. The default still uses file order.
 
-This is the verified original admitted-footprint ranking only, not
-the original 22,000-indexed-vertex renderer, stock skyline or city motion.
+The offline synthetic `city-footprint-priority.mjs --local-scene` probe
+actually drives the native paired terrain and vector CLI: under the same
+60,000-vertex ceiling it retains all 260 tall synthetic structures rather
+than none in PBF order, with identical sampled elevation and image hashes.
+This is the verified original admitted-footprint ranking only, not the
+original 22,000-indexed-vertex renderer, stock skyline or city motion.
 
 ## Fly the procedural poles
 
