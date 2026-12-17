@@ -130,6 +130,16 @@ authenticate their provider or grant rights to them. Keep observations
 local, and do not add them to the repository or expose their hashes
 through preflight output. An absent, unsupported or mismatched supplement,
 or a different or transitioning pair, never selects the material.
+
+On these same admitted dry pixels only, a matched HDR frame can apply
+the original altitude-integrated aerial transport once, after the dry
+material and before cloud composition. Missing or incompatible aerial
+inputs retain the strict dry material alone. The broad terrain haze is
+never layered over this path; wet, mixed, unknown, outer pixels and
+independent capture/ordinary paths are untouched. The separate [held
+Ridge and Golden comparisons](SCENERY-FIRST-PROOF.md#m2-held-view-control-observations)
+do not prove this new combination on Apple hardware or justify changing
+water: the earlier broad Golden water treatment worsened its error tail.
 Use a canonical path with no symlinks. This shorthand cannot be mixed with
 other launch options; use the individual switches for experimental paths.
 No assets are bundled or fetched and no provider configuration is read.

@@ -78,6 +78,14 @@ float3 terrainAerial(float3 surface,float3 point,constant TerrainAerial &u,float
     return mix(inscatter,surface,transmission*(1.f-smoothstep(44000.f,138000.f,ground)));
 }
 """
+    // Do not inject the broad TERRAIN_AERIAL macro for strict dry terrain.
+    // This signature carries the exact existing transport only to the
+    // admitted dry fragment, after its material and before HDR composition.
+    static let strictDrySource = math + "\n" + """
+    #define TAILFIN_STRICT_DRY_AERIAL 1
+    #define STRICT_DRY_AERIAL_ARGS ,constant TerrainAerial &strictDryAir [[buffer(17)]]
+    """
+    static let strictDryDisabled="#define STRICT_DRY_AERIAL_ARGS"
     static let enabled = math + "\n" + """
     #define TERRAIN_AERIAL_ARGS ,constant TerrainAerial &tailfinAerial [[buffer(17)]]
     #define TERRAIN_AERIAL(color,s) terrainAerial(color,s.world,tailfinAerial,s.coastal.z)

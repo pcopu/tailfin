@@ -93,6 +93,14 @@ struct StrictOfflineDryMaterial:Sendable {
         strictHDR && actualHDR && visible && !blend && sameResources && sameGrid
     }
 
+    static func admitsAerial(dry:Bool,hdr:Bool,globalAerial:Bool,
+                            eye:SIMD3<Double>,sky:SkyRadiance.Input?)->Bool {
+        guard dry,hdr,!globalAerial,let sky,sky.camera==eye,sky.aerial>=0 else {return false}
+        let colors=[sky.camera,sky.sun,sky.sunColor,sky.zenith,sky.mid,sky.horizon,sky.warm,sky.cloudBase]
+        return colors.allSatisfy({Float($0.x).isFinite && Float($0.y).isFinite && Float($0.z).isFinite}) &&
+            [sky.aerial,sky.dip,sky.cover,sky.visibility].allSatisfy {Float($0).isFinite}
+    }
+
     static let disabled="#define STRICT_DRY_ARGS"
     static let shader="""
     #define TAILFIN_STRICT_DRY_MATERIAL 1

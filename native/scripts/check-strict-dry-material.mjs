@@ -37,8 +37,18 @@ assert(!dryArm.includes('PAIRED_TERRAIN_NORMAL_ARGS'));
 assert(/else if sourcePairedLand \|\| ridgeWaterReceiver \{\s*normals=PairedTerrainNormalMetal.source/.test(main));
 assert(/else if sourceTerrainNormals \{normals=PairedTerrainNormalMetal.source\}/.test(main));
 const shade=main.slice(main.indexOf('float3 land=landPhoto*light;'),main.indexOf('#ifdef TAILFIN_POLAR_LAND_MATERIAL',main.indexOf('float3 land=landPhoto*light;')));
-const gate=shade.match(/if\((p\.surface\.x>[^;]+?)\) land=dryLand;/)?.[1];
+const gate=shade.match(/if\((p\.surface\.x>[^;{]+?)\) \{\s*land=dryLand;/)?.[1];
 assert(gate);
+const transport=read('TerrainAerialMetal.swift');
+const material=shade.slice(shade.indexOf('&& strictDryPositive'));
+assert(/strictDryPositive[\s\S]+?land=dryLand;\s*#ifdef TAILFIN_STRICT_DRY_AERIAL[\s\S]+?land=terrainAerial\(land,s.world,strictDryAir,s.coastal.z\);\s*#endif\s*\}/.test(material));
+assert.equal(shade.match(/terrainAerial\(land,s.world,strictDryAir,s.coastal.z\)/g).length,1);
+assert(/let dryAerial=strictDryMaterial && strictDryAerial && !sourceTerrainAerial/.test(main));
+assert(/let aerial=sourceTerrainAerial \? TerrainAerialMetal.enabled : TerrainAerialMetal.disabled/.test(main));
+assert(/static let strictDrySource = math/.test(transport));
+assert(/#define TERRAIN_AERIAL\(color,s\) \(color\)/.test(transport));
+assert(/strictDryPSO != nil,!sourceTerrainAerial,\s*let haze=try\? makeScene\(false,false,strictDry:true,strictAerial:true\)/.test(main));
+assert(/if let strictDryAerialPSO,let atmosphere=strictBackground,[\s\S]+?globalAerial:sourceTerrainAerial,[\s\S]+?TerrainAerialMetal.bind\(encoder,sky:atmosphere.radiance\)\s*\} else \{\s*encoder.setRenderPipelineState\(strictDryPSO\)/.test(main));
 const positive=dry.match(/return (a\.x==[^;]+);/)?.[1];
 assert(positive);
 assert(dry.includes('const float2 q=uv*size-.5f;'));
@@ -50,7 +60,7 @@ const js=s=>s.replaceAll(/(\d+\.?\d*)f\b/g,'$1');
 const vote=new Function('a','b','c','d','return '+js(positive)+';');
 const eligible=new Function('p','s','dryHeight','strictDryPositive','strictDryMask','return '+js(gate)+';');
 const tags=[{x:0,y:1},{x:1,y:1},{x:0,y:0},{x:.0001,y:1}];
-let dryChanged=0,baselineRetained=0;
+let dryChanged=0,baselineRetained=0,aerialApplied=0,aerialExcluded=0;
 const dryCases=tags.length**4;
 for(let q=0;q<dryCases;q++){
   const t=[q%4,(q>>2)%4,(q>>4)%4,(q>>6)%4].map(i=>tags[i]);
@@ -66,10 +76,23 @@ for(let q=0;q<dryCases;q++){
       const base=0.125,source=0.28;
       if(on){assert.notEqual(on?source:base,base);dryChanged++;}
       else{assert.equal(on?source:base,base);baselineRetained++;}
+
+      for(let flags=0;flags<8;flags++){
+        const requested=(flags&1)!==0,hasInputs=(flags&2)!==0,broad=(flags&4)!==0;
+        const compilerOwnsDryAerial=requested&&!broad;
+        const shaderHasAerial=compilerOwnsDryAerial&&hasInputs;
+        let times=0,value=on?source:base;
+        if(on&&shaderHasAerial){times++;value*=.81;}
+        // The older broad pass, when selected, remains the sole pass.
+        assert((broad?1:0)+times<=1);
+        if(times){assert.equal(flags,3);assert.notEqual(value,source);aerialApplied++;}
+        else{assert.equal(value,on?source:base);aerialExcluded++;}
+      }
     }
   }
 }
 assert.deepEqual([dryChanged,baselineRetained],[4,7676]);
+assert.deepEqual([aerialApplied,aerialExcluded],[4,61436]);
 assert(/if offlineRenderer == \.strictHDR,let folder=worldDirectory,let source=worldInput,let opening=worldInitial/.test(main));
 assert(/StrictOfflineDryMaterial\.load\(folder,anchor:source\.anchor,snapshot:opening\)/.test(main));
 assert(/strictDryPair != nil,let material=try\? makeScene\(false,false,strictDry:true\)/.test(main));
@@ -77,7 +100,7 @@ assert(main.includes('strictDryPSO=try? pso("terrain","hdrLandscape",in:material
 assert(main.includes('hdrScenePSO=try pso("terrain","hdrLandscape")'));
 assert(/strictHDR:offlineRenderer == \.strictHDR,[\s\S]+?sameResources:dry\.heights === samples && dry\.heights === surface\.heights && dry\.photo === surface\.color,[\s\S]+?matchesGrid\(anchor:anchor,mesh:surface\.snapshot\.mesh\)/.test(main));
 assert(/if useLegacy \{\s*if offlineRenderer.frame\(hdrEncoded:false\) == \.withhold \{[^}]*return/.test(main));
-console.log(JSON.stringify({classificationArms:dryCases,exactMaskBranchDryChanged:dryChanged,exactBaselineSelections:baselineRetained,layoutAndRendererSeparation:true,rendered:false}));
+console.log(JSON.stringify({classificationArms:dryCases,exactMaskBranchDryChanged:dryChanged,exactBaselineSelections:baselineRetained,singleAerialSelections:aerialApplied,untouchedOrDryOnlyAerialControls:aerialExcluded,layoutAndRendererSeparation:true,rendered:false}));
 if(process.argv.includes('--linked')){
   const build=resolve(process.env.TAILFIN_BUILD??join(native,'.build','debug')),objects=join(build,'TailfinCore.build');
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-strict-dry-')));
@@ -88,7 +111,7 @@ if(process.argv.includes('--linked')){
       join(native,'scripts','strict-dry-fixture.swift'),
       ...readdirSync(objects).filter(f=>f.endsWith('.swift.o')).map(f=>join(objects,f))],{stdio:'inherit',timeout:45000});
     const result=JSON.parse(execFileSync(exe,[dir],{encoding:'utf8',timeout:45000}));
-    assert.deepEqual(result,{exactSyntheticPair:true,preservesInputFiles:true,unsafeOrIncompatibleRefused:28,drawArms:64,admitted:1,rendered:false});
+    assert.deepEqual(result,{exactSyntheticPair:true,preservesInputFiles:true,unsafeOrIncompatibleRefused:28,drawArms:64,admitted:1,aerialArms:16,aerialAdmitted:1,aerialInputRefusals:5,rendered:false});
     console.log(JSON.stringify(result));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }

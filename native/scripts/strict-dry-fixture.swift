@@ -96,6 +96,28 @@ import TailfinCore
             precondition(accepted==(q==55))
             if accepted {admits+=1}
         }
-        print("{\"exactSyntheticPair\":true,\"preservesInputFiles\":true,\"unsafeOrIncompatibleRefused\":\(refused),\"drawArms\":64,\"admitted\":\(admits),\"rendered\":false}")
+        let eye=SIMD3<Double>(340,1600,-150)
+        let sky=AircraftEnvironment.Radiance(weather:.skyClear,enabled:false,effects:true,cockpit:false,coverage:0,
+            camera:eye,elevation:24,azimuth:254,elapsed:0,wind:.zero).sky
+        func aired(_ e:SIMD3<Double>,_ strength:Double?=nil,_ dip:Double?=nil,_ colors:SIMD3<Double>?=nil)->SkyRadiance.Input {
+            .init(camera:e,sun:sky.sun,sunColor:sky.sunColor,zenith:sky.zenith,mid:colors ?? sky.mid,
+                horizon:sky.horizon,warm:sky.warm,cloudTop:sky.cloudTop,cloudBase:sky.cloudBase,
+                elapsed:sky.elapsed,dip:dip ?? sky.dip,cover:sky.cover,storm:sky.storm,visibility:sky.visibility,
+                cirrus:sky.cirrus,aerial:strength ?? sky.aerial,wind:sky.wind)
+        }
+        var hazeArms=0
+        for q in 0..<16 {
+            let flags=(0..<4).map {q&(1<<$0) != 0}
+            let ok=StrictOfflineDryMaterial.admitsAerial(dry:flags[0],hdr:flags[1],globalAerial:flags[2],
+                eye:eye,sky:flags[3] ? sky:nil)
+            precondition(ok==(q==11))
+            if ok {hazeArms+=1}
+        }
+        let badAerial=[aired(eye + SIMD3<Double>(1,0,0)),aired(eye,-1),aired(eye,.infinity),
+            aired(eye,nil,.nan),aired(eye,nil,nil,SIMD3(Double.greatestFiniteMagnitude,0,0))]
+        for bad in badAerial {
+            precondition(!StrictOfflineDryMaterial.admitsAerial(dry:true,hdr:true,globalAerial:false,eye:eye,sky:bad))
+        }
+        print("{\"exactSyntheticPair\":true,\"preservesInputFiles\":true,\"unsafeOrIncompatibleRefused\":\(refused),\"drawArms\":64,\"admitted\":\(admits),\"aerialArms\":16,\"aerialAdmitted\":\(hazeArms),\"aerialInputRefusals\":\(badAerial.count),\"rendered\":false}")
     }
 }
