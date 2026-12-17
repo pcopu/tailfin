@@ -197,6 +197,60 @@ enum AlpineCommands {
                 FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
+        if CommandLine.arguments.dropFirst().first=="--check-alpine-unmapped-night" {
+            do {
+                let args=CommandLine.arguments
+                guard args.count==2 || args.count==4 else {throw AlpineNightLights.Issue.local}
+                struct Report:Encodable {
+                    let rendered=false,provider=false
+                    let options,enabled,solarChecks,visibleCases,supportChecks,admittedSupports:Int
+                    let mosaic:AlpineNightLights.Proof?
+                }
+                var options=0,enabled=0,solarChecks=0,visibleCases=0,supportChecks=0,admittedSupports=0
+                for mask in 0..<64 {
+                    let requested=mask&1 != 0,source=mask&2 != 0,mosaic=mask&4 != 0,
+                        hasMap=mask&8 != 0,shore=mask&16 != 0,isolated=mask&32 != 0
+                    let active=AlpineNightMetal.admitsGroundAtlas(requested:requested,source:source,
+                        mosaic:mosaic,mapShelf:hasMap,shore:shore,isolated:isolated)
+                    let valid=[0,2,8,10,32,34,39,40,42,46,47,62,63].contains(mask)
+                    guard active==valid else {throw AlpineNightLights.Issue.local}
+                    options+=1;if active && requested {enabled+=1}
+                }
+                for mask in 0..<16 {for t in [-1.001,-1,-0.125,0,0.024999,0.025,1,Double.nan] {
+                    let requested=mask&1 != 0,land=mask&2 != 0,shore=mask&4 != 0,mapReady=mask&8 != 0
+                    let active=AlpineNightMetal.activeGroundAtlas(requested:requested,solar:t,land:land,shore:shore,mapReady:mapReady)
+                    let valid=[-1,-0.125,0,0.024999].contains(t) && [3,7,10,11,12,13,14,15].contains(mask)
+                    guard active==valid else {throw AlpineNightLights.Issue.local}
+                    solarChecks+=1;if active {visibleCases+=1}
+                }}
+                let weights:[Float]=[0,0.9999,1,1.01,.nan]
+                func sites(_ lo:Float,_ hi:Float)->[SIMD2<Float>] {
+                    [SIMD2(0.5,0.5),SIMD2(lo,hi),SIMD2(hi,lo),SIMD2(lo.nextDown,0.5),
+                     SIMD2(0.5,hi.nextUp),SIMD2(.nan,0.5)]
+                }
+                for mask in 0..<8 {for i in weights.indices {for j in weights.indices {
+                    for (u,far) in sites(0.0005,0.9995).enumerated() {
+                        for (v,mid) in sites(0.0008,0.9992).enumerated() {
+                            let active=AlpineNightMetal.supportsGroundAtlas(pair:mask&1 != 0,apron:mask&2 != 0,
+                                land:mask&4 != 0,far:weights[i],mid:weights[j],farUV:far,midUV:mid)
+                            let valid=mask==5 && i==2 && j==2 && u<3 && v<3
+                            guard active==valid else {throw AlpineNightLights.Issue.local}
+                            supportChecks+=1;if active {admittedSupports+=1}
+                        }
+                    }
+                }}}
+                let proof:AlpineNightLights.Proof?
+                if args.count==4 {
+                    let local=try await LocalTerrainCascade.load(URL(fileURLWithPath:args[2],isDirectory:true),
+                        cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
+                    guard let rev=local.revision else {throw AlpineNightLights.Issue.local}
+                    proof=try AlpineNightLights(URL(fileURLWithPath:args[3],isDirectory:true),revision:rev).check()
+                } else {proof=nil}
+                let report=Report(options:options,enabled:enabled,solarChecks:solarChecks,visibleCases:visibleCases,
+                    supportChecks:supportChecks,admittedSupports:admittedSupports,mosaic:proof)
+                FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
         if CommandLine.arguments.dropFirst().first=="--check-alpine-night-water" {
             do {
                 guard CommandLine.arguments.count==2 else {throw AlpineNightLights.Issue.local}

@@ -1656,7 +1656,17 @@ integration fixture with
 to the admitted Alpine pair. It requires `--alpine-surface-map` and the
 separate source land material. It does not enable the existing live
 `--nasa-night` route. Daytime, hidden terrain and unavailable map coverage
-reuse the unlit control.
+reuse the unlit control in this configuration.
+
+`--alpine-unmapped-night original-browser` optionally admits the same
+hash-pinned local alpha mosaic for the ground pass without a vector shelf,
+or beyond the shelf's admitted cells. The source Alpine land material
+and complete paired DEM/photography are still required. The fallback uses
+only admitted alpha inside its measured rebase-aligned extent; no fabricated
+street or bridge signals enter the zero-map branch. Steep slopes and daytime
+keep the source emission rules. It does not enable water classification,
+night shore reflection, or the live imagery route. The separate stock
+mapped shore switch still requires a complete mapped shelf.
 
 `--plan-alpine-night` lists the finite original 3×3 window and each file's
 destination cell. Supply `source-revision`, `alpine-night.json` (version 1,
@@ -1668,7 +1678,11 @@ same current terrain/map, with the same geographic placement on a chart rebase.
 
 `--check-alpine-night SEALED_TERRAIN SURFACE_MAP NIGHT_SHELF` verifies the
 source window, all light hashes, and the retained placement and dusk gate on
-CPU. The ground emitter remains independent of `--alpine-night-water
+CPU. For map-independent admission, `--check-alpine-unmapped-night
+SEALED_TERRAIN NIGHT_SHELF` checks the same mosaic and chart anchoring
+without any surface-map data, plus the alpha-only option and support gates.
+These are portable facts, not an Apple render or delivery/right assertion.
+The ground emitter remains independent of `--alpine-night-water
 original-browser`. This separate switch requires the same complete local
 alpha mosaic, admitted map and stock photo bands, and adds the four original
 view-directed night shoreline samples only to already-classified wet

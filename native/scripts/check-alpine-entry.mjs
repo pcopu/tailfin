@@ -192,7 +192,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP_WIDE==='1'||process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_AERIAL==='1'||process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+ if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP_WIDE==='1'||process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_AERIAL==='1'||process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'||process.env.TAILFIN_CHECK_ALPINE_UNMAPPED_NIGHT==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -245,7 +245,7 @@ function supplyCase(){
      assert.match(metal,/try note\(\.bake\)[^]*?if sceneNeedsCurrentCaches[^]*?renderScene\(buffer.pass\(clear:sky\),light,baked\)/);
      console.log(JSON.stringify({alpineWaterCloudGates:cliProof,sameCommandSceneBinding:true}));
    }
-   if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP_WIDE==='1'||process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+   if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP_WIDE==='1'||process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'||process.env.TAILFIN_CHECK_ALPINE_UNMAPPED_NIGHT==='1'){
      const op=read('src/world/streaming/surface-map.ts'),tileSource=read('src/world/streaming/surface-tiles.ts');
      const msl=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
      const classifier=readFileSync('native/Sources/TailfinMetal/CaptureAncillaryMetal.swift','utf8');
@@ -404,7 +404,7 @@ function supplyCase(){
        console.log(JSON.stringify({alpineOverlap:{windows:partial.rows.length,known:partial.rows.map(known),
          ordinary:strict.rows.map(known),rebased:partial.rebased,rendered:false,provider:false}}));
      }
-     if(process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+     if(process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'||process.env.TAILFIN_CHECK_ALPINE_UNMAPPED_NIGHT==='1'){
        const source=read('src/world/terrain/night-lights.ts');
        const ref=new Function('lat','lon',strip(cut(source,'export function nightLightWindow','/** VIIRS')).replace('export ','')+`
          const GRID=3,createGlobalGeoTransform=(lat,lon)=>{
@@ -432,8 +432,23 @@ function supplyCase(){
        const report=JSON.parse(a.stdout);
        assert.deepEqual(report,{rendered:false,provider:false,tiles:9,bytes:589824,centers:vals,
          lit:[-1,-.125,-.05,0,.0249],alignedAfterRebase:true});
-       let refused=0;
-       const reject=()=>{const r=run();assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');refused++;};
+       const detached=process.env.TAILFIN_CHECK_ALPINE_UNMAPPED_NIGHT==='1';
+       const runDetached=(folder=nd)=>spawnSync(check,['--check-alpine-unmapped-night',local,folder],
+         {encoding:'utf8',timeout:100000});
+       if(detached) {
+         const r=runDetached();assert.equal(r.status,0,r.stderr);
+         assert.deepEqual(JSON.parse(r.stdout),{rendered:false,provider:false,options:64,enabled:3,
+           solarChecks:128,visibleCases:32,supportChecks:7200,admittedSupports:9,mosaic:report});
+         const missing=runDetached(join(root,'no-night-assets'));
+         assert.equal(missing.status,1);assert.equal(missing.stdout,'');
+       }
+       let refused=0,detachedRefusals=0;
+       const reject=()=>{
+         const r=run();assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');refused++;
+         if(detached) {
+           const s=runDetached();assert.equal(s.status,1,s.stderr);assert.equal(s.stdout,'');detachedRefusals++;
+         }
+       };
        writeFileSync(nm,JSON.stringify({...plan,revision:'not-this-scene'}));reject();
        writeFileSync(nm,JSON.stringify(plan));
        const last=join(nd,inputs.at(-1).file);rmSync(last);reject();
@@ -445,8 +460,9 @@ function supplyCase(){
        const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
        const archive=readFileSync('native/Sources/TailfinMetal/AlpineNightLights.swift','utf8');
        assert(!archive.includes('https://')&&!archive.includes('.load('));
-       assert.match(host,/mappedPair && alpineNightView.w>.5f && p.sun.y<.025f/);
-       assert(host.includes("AlpineNightLights.active(Double(sun.y),landVisible:visible.terrain,mapValid:alpineMap != nil)"));
+       assert.match(host,/\(mappedPair \|\| alphaPair\) && alpineNightView.w>.5f && p.sun.y<.025f/);
+       assert.match(host,/AlpineNightMetal.activeGroundAtlas\(requested:alpineUnmappedNight,solar:Double\(sun.y\),\s*land:visible.terrain,shore:alpineWetPass && alpineNightWater,mapReady:alpineMap != nil\)/);
+       if(detached) assert.equal(detachedRefusals,4);
        assert.match(host,/guard nightFrame==nil,let gpu=device,t.device === gpu,t.pixelFormat == .r8Unorm/);
        if(process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
          const water=JSON.parse(execFileSync(check,['--check-alpine-night-water'],{encoding:'utf8',timeout:10000}));
@@ -455,7 +471,7 @@ function supplyCase(){
          assert(host.includes('if nasaNight || alpineNightLights != nil {view.enableNASACredits'));
          console.log(JSON.stringify({alpineShoreGates:water}));
        }
-       console.log(JSON.stringify({alpineNight:report,pinnedOriginalMosaicSlots:expected.length,refused}));
+       console.log(JSON.stringify({alpineNight:report,pinnedOriginalMosaicSlots:expected.length,refused,detachedRefusals}));
      }
      let refusals=0;
      const refuse=()=>{const r=run();assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');refusals++;};

@@ -43,7 +43,10 @@ if(process.argv[2]==='--alpine-linked') {
   assert.match(host,/if visible.terrain \|\| \(palette != nil && alpineWetPass\)/);
   assert.match(host,/if \(visible.terrain \|\| alpineWetPass\),let surface,surface.heights === samples/);
   assert.match(host,/terrainVisible:visible.terrain \|\| alpineWetPass/);
-  assert.match(host,/landVisible:visible.terrain \|\| \(alpineWetPass && alpineNightWater\)/);
+  assert(/land:visible.terrain,shore:alpineWetPass && alpineNightWater,mapReady:alpineMap != nil/.test(host));
+  const night=readFileSync('native/Sources/TailfinMetal/AlpineNightMetal.swift','utf8');
+  assert(/AlpineNightLights.active\(solar,landVisible:land \|\| shore,mapValid:mapReady\)/.test(night));
+  assert(/\(requested && AlpineNightLights.active\(solar,landVisible:land,mapValid:true\)\)/.test(night));
   assert.match(host,/wetVisible:layers.ocean && \(visible.terrain \|\| alpineWetPass\)/);
   const terrain=get('world/terrain/terrain-shader.ts');
   const cut=terrain.match(/If\(mix\(uLandVisible, uWaterVisible, waterMask\)\.lessThan\(0.5\), \(\) => \{\s*Discard\(\);\s*\}\);/)[0];

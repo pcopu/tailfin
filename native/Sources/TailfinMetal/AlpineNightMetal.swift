@@ -1,5 +1,21 @@
 // Source day/night ground emission on a sealed Alpine scene. No live light provider.
 enum AlpineNightMetal {
+    static func admitsGroundAtlas(requested:Bool,source:Bool,mosaic:Bool,mapShelf:Bool,shore:Bool,isolated:Bool)->Bool {
+        guard !shore || (mosaic && mapShelf) else {return false}
+        guard mosaic || requested else {return true}
+        return source && isolated && mosaic && (mapShelf || requested)
+    }
+    static func activeGroundAtlas(requested:Bool,solar:Double,land:Bool,shore:Bool,mapReady:Bool)->Bool {
+        AlpineNightLights.active(solar,landVisible:land || shore,mapValid:mapReady) ||
+            (requested && AlpineNightLights.active(solar,landVisible:land,mapValid:true))
+    }
+    static func supportsGroundAtlas(pair:Bool,apron:Bool,land:Bool,far:Float,mid:Float,
+                                    farUV:SIMD2<Float>,midUV:SIMD2<Float>)->Bool {
+        pair && !apron && land && far==1 && mid==1 &&
+            (0.0005...0.9995).contains(farUV.x) && (0.0005...0.9995).contains(farUV.y) &&
+            (0.0008...0.9992).contains(midUV.x) && (0.0008...0.9992).contains(midUV.y)
+    }
+
     static func shoreReceiver(requested:Bool,mosaic:Bool,wet:Bool,mid:Double,sun:Double)->Bool {
         requested && mosaic && wet && mid.isFinite && mid>0.001 && sun.isFinite && (-1..<0.025).contains(sun)
     }
@@ -36,6 +52,12 @@ enum AlpineNightMetal {
     static let source="""
     #define TAILFIN_ALPINE_NIGHT_EMISSION 1
     #define ALPINE_NIGHT_ARGS ,constant float4 &alpineNightView [[buffer(9)]],texture2d<float> alpineNightAlpha [[texture(14)]]
+    #ifdef TAILFIN_ALPINE_UNMAPPED_NIGHT
+    bool alpineNightAtlasSupport(float far,float mid,float land,float2 u,float2 v) {
+        return land>.5f && far==1.f && mid==1.f &&
+            all(u>=.0005f) && all(u<=.9995f) && all(v>=.0008f) && all(v<=.9992f);
+    }
+    #endif
     float3 alpineGroundLamps(float2 site,float3 rgb,float2 gradient,float slope,float sunY,float footprint,
                             float4 mapped,float4 network,float radiance) {
         const float dusk=1.f-smoothstep(-.125f,.025f,sunY);
