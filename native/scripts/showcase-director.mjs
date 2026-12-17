@@ -80,8 +80,31 @@ try {
  assert(Object.values(prepared.verifiedAncillary).every(r=>r[0]===9&&r[1]===0&&r[2]===0));
  const phase=JSON.parse(execFileSync(exe,[...cmd,'--director-cloud-phase','original-browser'],{maxBuffer:2*1024*1024}));
  assert.equal(phase.preparedCloudFrames,360);
- const {preparedCloudFrames, ...sameTake}=phase;
- assert.deepEqual(sameTake,prepared,'Phase must leave admitted flight, camera, terrain and ancillary frames unchanged');
+ const {preparedCloudFrames,poses:inCloudPoses,...sameTake}=phase;
+ const {poses:dryPoses,...sameCoverage}=prepared;
+ assert.deepEqual(sameTake,sameCoverage,'Atmosphere must leave terrain, raster and ancillary admission unchanged');
+ const waveform=JSON.parse(execFileSync(exe,['--showcase-cloud-phase-plan',plan,atlas,'24'],
+   {maxBuffer:2*1024*1024})).frames;
+ const sourceTracks=compile(preset,24);
+ let altered=false,imcPictures=0,changedPictures=0;
+ for(const [index,frame] of inCloudPoses.entries()){
+   const old=dryPoses[index];
+   const cues=sourceTracks.instantByFrame.get(index)??[];
+   if(cues.some(c=>['overfly','teleportToLocation','setRegion','reset'].includes(c.call)))altered=false;
+   const {originalBodyCloud,...controls}=frame.controls;
+   const {position,heading,controls:_,...schedule}=frame;
+   const {position:dryPosition,heading:dryHeading,controls:dryControls,...drySchedule}=old;
+   assert.deepEqual(schedule,drySchedule);
+   assert.deepEqual(controls,dryControls);
+   const weather=waveform[index].conditions.weather;
+   assert(originalBodyCloud>=0&&originalBodyCloud<=1);
+   if(weather==='imc-storm'){assert.equal(originalBodyCloud,.96);imcPictures++;}
+   if(weather==='sky-clear'||weather==='golden-cumulus')assert.equal(originalBodyCloud,0);
+   if(originalBodyCloud>0)altered=true;
+   if(!altered){assert.deepEqual(position,dryPosition);assert.equal(heading,dryHeading);}
+   else if(position.some((v,k)=>v!==dryPosition[k]))changedPictures++;
+ }
+ assert(imcPictures>0&&changedPictures>0,'Cloud control must change actual covered flight during stock IMC');
  // The real browser frame bridge clips the unscaled input, then multiplies.
  // The fixed-wing integrator independently bounds the resulting motion step.
  const viewport=read('src/engine/three/ThreeWebGPUViewport.tsx');

@@ -532,7 +532,15 @@ conditions. Manually setting weather, light or coverage disables
 automatic arrivals until it is opted back in or the recorder resets.
 The native phase uses the source's geographic reset and preserves all
 six original settle steps on an eligible Atlas arrival or each explicit
-weather edit, then follows the original clamped warmup and picture clock. Geographic wind/hero state is isolated from
+weather edit, then follows the original clamped warmup and picture clock.
+The same covered path now measures cloud density at the aircraft before
+each warmup/export flight step, using independent pre-step wind, hero
+and animated cloud-height inputs and the original CPU texture probe.
+That value drives turbulence and is reported as `originalBodyCloud`
+in covered preflight controls; it is neither the rendered cloud alpha
+nor the camera's smoothed exposure probe. A clear scene has zero
+body density; full IMC uses the source 0.96 before flight. This does
+not claim the GPU's moving cloud history as validated. Geographic wind/hero state is isolated from
 terrain, water, and kinematic coordinate origins. Unknown region cuts or
 missing local archives fail before export. Leave the option off to
 reproduce the prior native weather behavior; the legacy path does not

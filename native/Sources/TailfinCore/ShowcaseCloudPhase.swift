@@ -6,9 +6,17 @@ public enum ShowcaseCloudPhase {
     public struct Sample: Encodable, Sendable, Equatable {
         public let wind,hero:SIMD2<Double>
     }
+    /// The original aircraft reads the previous atmospheric state before
+    /// flight. The distinct post-step sample drives the rendered atmosphere.
+    public struct BodyProbe: Encodable,Sendable,Equatable {
+        public let phase:Sample
+        public let cloudTop:Double
+    }
     public struct Frame: Encodable, Sendable, Equatable {
         public let warmup:[Sample]
         public let picture:Sample
+        public let beforeWarmup:[BodyProbe]
+        public let beforePicture:BodyProbe
         public let automaticSettles,manualSettles:Int
         public let resetSettles:Int?
         public let reset:Bool
@@ -36,6 +44,29 @@ public enum ShowcaseCloudPhase {
             self.geographic=geographic;self.automatic=automatic
         }
     }
+    /// Lazily owns the exact source procedural textures only for a body
+    /// sample in an ordinary cloud column. Clear, out-of-layer and IMC
+    /// shortcuts are the same as the original CPU probe.
+    public struct BodyDensity {
+        private var field:CloudField?,moisture:CloudMoisture?
+        public init() {}
+        public mutating func sample(at point:SIMD3<Double>,weather:Weather,coverage:Double,probe:BodyProbe)->Double {
+            guard point.x.isFinite,point.y.isFinite,point.z.isFinite,
+                  weather != .skyClear,coverage>0.005 else {return 0}
+            let style=weather.style.withCloudTop(probe.cloudTop)
+            if style.imcCoreStrength>0.85 {return 0.96}
+            guard point.y>=style.cloudBase-360,point.y<=style.cloudTop+160 else {return 0}
+            if field==nil {field=CloudField();moisture=CloudMoisture()}
+            guard let field,let moisture else {return 0}
+            let env=FlightAtmosphere(weather:weather,cloudsVisible:true,weatherEffects:true,cockpit:false,
+                                     rawCoverage:coverage,altitude:point.y,sunElevation:0,styleOverride:style)
+            let wind=probe.phase.wind
+            return field.flightDensity(at:point+SIMD3(wind.x,0,wind.y),enabled:env.enabled,style:style,
+                                       coverage:env.coverage,hero:probe.phase.hero,heroStrength:env.heroClearance,
+                                       moisture:moisture)
+        }
+    }
+
     // One explicit geographic command per covering cut. Never guess the
     // startup origin or an unsupported region. Bind conditions in cue order.
     public static func prepare(_ plan:ShowcasePlan, sequence:[ShowcaseDirector.Step],
@@ -43,7 +74,12 @@ public enum ShowcaseCloudPhase {
         guard sequence.count==plan.total else {throw ShowcasePlan.Issue.plan}
         var axis:LiveCloudCoordinates?,policy=AtlasWeatherPolicy(),weather=Weather.goldenCumulus
         var coverage=0.51,sun=SIMD2(12.0,318.0)
-        var results=[Frame](),heroSpawn=SIMD2<Double>.zero
+        var results=[Frame](),heroSpawn=SIMD2<Double>.zero,turrets=LiveCloudTurrets()
+        var cloudTop=weather.style.cloudTop
+        func advanceStyle(_ seconds:Double) {
+            cloudTop=turrets.advance(weather:weather,rawCoverage:coverage,seconds:seconds).cloudTop
+        }
+        func settleStyle() {for _ in 0..<6 {advanceStyle(0.45)}}
         func wind(_ weather:Weather)->SIMD2<Double> {
             let style=weather.style
             return SIMD2(style.windX,style.windZ)
@@ -62,7 +98,7 @@ public enum ShowcaseCloudPhase {
                     if automatic {
                         guard let conditions=place.automatic else {throw ShowcasePlan.Issue.unsupported}
                         weather=conditions.weather;coverage=conditions.coverage;sun=conditions.sun
-                        automaticSettles+=1
+                        automaticSettles+=1;settleStyle()
                     }
                     guard let coordinate=LiveCloudCoordinates(location:place.geographic,local:.zero,renderOrigin:.zero,
                                                                weatherWind:wind(weather),
@@ -77,6 +113,7 @@ public enum ShowcaseCloudPhase {
                     guard let value=cue.args?.first?.string,let preset=Weather(rawValue:value)
                     else {throw ShowcasePlan.Issue.unsupported}
                     policy.editConditions();weather=preset
+                    settleStyle()
                     if axis != nil {_=axis?.settle(wind:wind(weather));manualSettles+=1}
                 case "setTimeOfDay":
                     guard let y=cue.args?.first?.number else {throw ShowcasePlan.Issue.unsupported}
@@ -113,23 +150,33 @@ public enum ShowcaseCloudPhase {
                     guard let coordinate=LiveCloudCoordinates(location:alpine.reference,local:.zero,renderOrigin:.zero,
                                                                weatherWind:wind(weather),arrival:.restoredWeather)
                     else {throw ShowcasePlan.Issue.detail}
-                    axis=coordinate;heroSpawn=alpine.spawn;reset=true;resetSettles=1
+                    axis=coordinate;heroSpawn=alpine.spawn;reset=true;resetSettles=1;settleStyle()
                 default:
                     break
                 }
             }
             guard reset==step.frame.relocate,var current=axis
             else {throw ShowcasePlan.Issue.unsupported}
-            func tick(_ seconds:Double)throws->Sample {
-                current.advance(seconds:seconds,wind:wind(weather))
+            func sample()throws->Sample {
                 guard let offset=current.offset(renderOrigin:.zero) else {throw ShowcasePlan.Issue.detail}
                 return Sample(wind:offset,hero:current.hero+heroSpawn)
             }
-            var warmup=[Sample]()
-            for _ in 0..<step.frame.warmup {warmup.append(try tick(step.frame.warmupDt))}
+            func tick(_ seconds:Double)throws->Sample {
+                current.advance(seconds:seconds,wind:wind(weather));advanceStyle(seconds)
+                return try sample()
+            }
+            // Same zero-step update after authored changes, without movement.
+            advanceStyle(0)
+            var warmup=[Sample](),beforeWarmup=[BodyProbe]()
+            for _ in 0..<step.frame.warmup {
+                beforeWarmup.append(.init(phase:try sample(),cloudTop:cloudTop))
+                warmup.append(try tick(step.frame.warmupDt))
+            }
+            let beforePicture=BodyProbe(phase:try sample(),cloudTop:cloudTop)
             let picture=try tick(step.frame.dt)
             axis=current
-            results.append(Frame(warmup:warmup,picture:picture,automaticSettles:automaticSettles,
+            results.append(Frame(warmup:warmup,picture:picture,beforeWarmup:beforeWarmup,beforePicture:beforePicture,
+                                 automaticSettles:automaticSettles,
                                  manualSettles:manualSettles,resetSettles:resetSettles,reset:reset,
                                  conditions:.init(weather:weather,coverage:coverage,sun:sun)))
         }

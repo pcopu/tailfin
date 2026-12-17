@@ -29,6 +29,7 @@ enum DirectedShowcase {
         var start:PreparedFlyby?,flight:FixedWing?,boot:LocalCaptureTerrain.Result?,current:LocalCaptureTerrain.Result?
         var location:PreparedFlyby?,pointer:SIMD2<Double>?,camera=CameraInput()
         var frames=[ShowcasePreflight.RenderFrame](),poses=[ShowcasePreflight.Pose]()
+        var bodyDensity=ShowcaseCloudPhase.BodyDensity()
         var cuts=[Int:LocalCaptureTerrain.Result]()
         var ancillary=[Int:LocalCaptureAncillary.Prepared](),cutIndex=0
         let directory=archives.standardizedFileURL
@@ -41,8 +42,10 @@ enum DirectedShowcase {
         let epoch=CaptureTerrainEpoch(),token=await epoch.begin()
         for step in sequence {
             try Task.checkCancellation()
-            let bound=phases?[step.frame.index].conditions
+            let fieldTimeline=phases?[step.frame.index],bound=fieldTimeline?.conditions
             let f=step.frame.resolvingAtmosphere(bound),weather=bound?.weather ?? step.weather
+            guard fieldTimeline.map({$0.beforeWarmup.count==f.warmup}) ?? true
+            else {throw ShowcasePlan.Issue.detail}
             let sun=bound?.sun ?? step.sun,coverage=bound?.coverage ?? step.coverage
             let destination=catalog.destinations.first(where:{$0.id==step.location.id})
             let fix=step.location.fix,alpineReset=step.location == .alpineReset
@@ -181,21 +184,23 @@ enum DirectedShowcase {
                 default: throw ShowcasePlan.Issue.plan
                 }
             }
-            func advance(_ dt:Double,_ t:Double) {
-                state.step(FlightStep(dt:dt,elapsed:t,weather:weather),
+            @discardableResult func advance(_ dt:Double,_ t:Double,_ probe:ShowcaseCloudPhase.BodyProbe?=nil)->Double? {
+                let cloud=probe.map {bodyDensity.sample(at:state.position,weather:weather,coverage:coverage,probe:$0)}
+                state.step(FlightStep(dt:dt,elapsed:t,weather:weather,inCloud:cloud ?? 0),
                     ground:{x,z in covered.rings.height(at:SIMD2(x,z)) ?? .nan},
                     surroundingPeak:{x,z,y in TerrainLookahead.peak(at:SIMD2(x,z),yaw:y,
                         elevation:{covered.rings.height(at:$0) ?? .nan},
                         regionalMax:{covered.rings.far.mesh.maximum(near:$0,radius:$1)})})
+                return cloud
             }
             var warmup=[ShowcasePreflight.Warmup]()
             var time=f.warmupStart
-            for _ in 0..<f.warmup {
+            for i in 0..<f.warmup {
                 time+=f.warmupDt
-                advance(f.warmupDt,time)
+                advance(f.warmupDt,time,fieldTimeline?.beforeWarmup[i])
                 warmup.append(.init(flight:state,elapsed:time,dt:f.warmupDt))
             }
-            advance(f.dt,f.elapsed)
+            let body=advance(f.dt,f.elapsed,fieldTimeline?.beforePicture)
             let p=state.position
             guard p.x.isFinite,p.y.isFinite,p.z.isFinite,covered.rings.far.contains(SIMD2(p.x,p.z))
             else {throw ShowcasePlan.Issue.detail}
@@ -211,7 +216,7 @@ enum DirectedShowcase {
             poses.append(.init(index:f.index,time:Double(f.index+1)/Double(plan.fps),position:[p.x,p.y,p.z],
                                camera:camera.saved,heading:state.instruments.headingDegrees,
                                controls:.init(autopilot:state.autopilot,flaps:state.flapsTarget,actualFlaps:state.flapsActual,
-                                              selectedAltitude:state.selectedAltitude,simulationTime:f.elapsed)))
+                                              selectedAltitude:state.selectedAltitude,simulationTime:f.elapsed,originalBodyCloud:body)))
         }
         guard let start,let boot,let initial=boot.rings.detail,let state=frames.first?.director else {throw ShowcasePlan.Issue.detail}
         for snapshot in cuts.values {try await snapshot.ensure()}

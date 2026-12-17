@@ -15,6 +15,7 @@ enum ShowcasePreflight {
     struct ControlState:Encodable {
         let autopilot:Bool
         let flaps,actualFlaps,selectedAltitude,simulationTime:Double
+        var originalBodyCloud:Double?=nil
     }
     struct Report:Encodable {
         let destination,aircraft,weather:String
