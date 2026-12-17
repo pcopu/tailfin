@@ -483,8 +483,16 @@ try {
  const {plannedCityAerialVertices,...cityResult}=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption]));
  assert.deepEqual(cityResult,cityControl);
  assert.deepEqual(plannedCityAerialVertices,{0:counts[3]});
+ const curvature=['--director-city-curvature','original-browser'];
+ const {plannedCityCurvatureVertices,...curvedControl}=JSON.parse(execFileSync(cli,[...cityArgs,...curvature]));
+ assert.deepEqual(curvedControl,cityControl);
+ assert.deepEqual(plannedCityCurvatureVertices,{0:counts[3]});
+ const curvedHaze=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption,...curvature]));
+ assert.deepEqual(curvedHaze.plannedCityAerialVertices,curvedHaze.plannedCityCurvatureVertices);
  writeFileSync(syntheticBuilding,empty);
  assert.notEqual(spawnSync(cli,[...cityArgs,...cityOption]).status,0);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...curvature]).status,0);
+ assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...curvature]).status,0);
  assert.equal(startup,named);
 
  const limit=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setTimeOfDay',args:[-4,238]}]});

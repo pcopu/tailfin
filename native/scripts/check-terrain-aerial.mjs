@@ -17,7 +17,7 @@ const originalCity=original('src/world/city/city-material.ts');
 assert.match(originalCity,/lit\.addAssign\(face\.mul\(u\.uLightningFlash\)\.mul\(0\.34\)\);\s+return params\.applyAerialPerspective\(lit, wp\);/);
 const cityShader=read('native/Sources/TailfinMetal/VectorBuildingsMetal.swift');
 assert.match(cityShader,/return \(try make\(\.bgra8Unorm,lib\),try make\(\.rgba16Float,hdrLibrary\),facade\)/);
-const cityDip=cityShader.match(/const float dip=geometryFlags.x>\.5f \? ([^;]+):0\.f;/)[1]
+const cityDip=cityShader.match(/const float dip=\(geometryFlags.x>\.5f \|\| geometryFlags.y>\.5f\) \? ([^;]+):0\.f;/)[1]
   .replace('dot(d.xz,d.xz)','(d.x*d.x+d.z*d.z)');
 const cityPoint=cityShader.match(/,(float3\(v.point.x,v.point.y-dip,v.point.z\))/)[1].replaceAll('v.point','p');
 assert.match(cityShader,/TerrainAerial &cityAerial \[\[buffer\(17\)\]\]/);
@@ -28,7 +28,16 @@ assert.match(cityHost,/sourceAerial:liveCityAerial \|\| sourcePackedCityAerial !
 assert.match(cityHost,/expected==current.count,packedCityAerialVertices==expected/);
 assert.match(cityHost,/if liveTerrainAerial,actualHDR,rollingCascade != nil \{[\s\S]+?guard hasPairedBuffer,terrainCascade\?\.mid != nil,terrainCascade\?\.detail != nil,[\s\S]+?opacity==1,blend==nil else/);
 assert.match(cityHost,/sealedRolling:cascadeMotion && cascadeCohesion && rollingCascade\?\.sealedCohesive==true/);
-assert.match(original('src/world/city/city-shadows.ts'),/const curvature = dot\(offset, offset\)\.div\(2 \* 6_371_000\)/);
+const realCityShadow=original('src/world/city/city-shadows.ts');
+assert.match(realCityShadow,/const curvature = dot\(offset, offset\)\.div\(2 \* 6_371_000\)/);
+assert.match(realCityShadow,/eye\.value\.set\(viewpoint.x, viewpoint.z\)/);
+const nativeCityShadow=read('native/Sources/TailfinMetal/CityShadowMetal.swift');
+assert.match(nativeCityShadow,/if\(map.curvedEye.z>\.5f\)\s*\{\s*const float2 d=p.xz-map.curvedEye.xy;\s*p.y-=dot\(d,d\)\/\(2.f\*6371000.f\)/);
+const harborCity=read('native/Sources/TailfinMetal/HarborReflectionMetal.swift');
+assert.match(harborCity,/const float2 delta=point.xz-eye.xy;\s*point.y-=dot\(delta,delta\)\/\(2.f\*6371000.f\)/);
+assert.match(cityShader,/geometryFlags.y>\.5f \? float3\(v.point.x,v.point.y-dip,v.point.z\):v.point.xyz/);
+assert.match(cityHost,/shadow.curvedEye != SIMD4\(eye.x,eye.z,1,0\)/);
+assert.match(cityHost,/expected==current.count,packedCityCurvedVertices==expected/);
 const sky=original('src/atmosphere/sky-shader.ts');
 const graph=stripTypeScriptTypes(sky.slice(sky.indexOf('export function createSkyRadianceEval')),{mode:'strip'}).replaceAll('export ','');
 const support=read('native/scripts/replay-parity.mjs');

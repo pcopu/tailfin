@@ -173,6 +173,16 @@ for (options,director) in [(held+cityAerial+raster+phase,true),(held+cityAerial+
                            (cityOptions,false),(cityOptions+cityAerial,true)] {
     do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered city aerial accept")}catch{}
 }
+let curve=["--director-city-curvature","original-browser"]
+let curveOptions=held+curve+raster+phase
+let originalCurve=try ShowcaseRendering(options:curveOptions[...],director:true)
+precondition(originalCurve.sourceCityCurvature && !originalCurve.sourceCityAerial && !originalCurve.sourceAerial)
+precondition(originalCurve.summary(displayPolicy).contains("city-curvature=original-eye"))
+precondition(!originalCityAerial.sourceCityCurvature)
+for (options,director) in [(held+curve+raster,true),(held+curve+phase,true),
+                           (curveOptions,false),(curveOptions+curve,true)] {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered city curvature accept")}catch{}
+}
 let cloudRefusals:[([String],Bool)]=[(held+cloudShadow+raster,true),(held+cloudShadow+phase,true),(held+cloudShadow+raster+phase,false),
                                      (held+cloudShadow+cloudShadow+raster+phase,true),
                                      (held+lunar+cloudShadow+raster+phase,true),

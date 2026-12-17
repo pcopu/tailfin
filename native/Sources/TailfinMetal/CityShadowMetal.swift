@@ -6,10 +6,11 @@ import TailfinCore
 final class CityShadowMetal {
     struct Params {
         var origin:SIMD4<Float>
-        var incline:SIMD4<Float>
-        init(_ state:CityShadowProjection?=nil) {
+        var incline,curvedEye:SIMD4<Float>
+        init(_ state:CityShadowProjection?=nil,curvedEye:SIMD2<Float>?=nil) {
             origin=state.map {SIMD4(SIMD3<Float>($0.origin),$0.active ? 1:0)} ?? .zero
             incline=state.map {SIMD4(Float($0.incline.x),Float($0.incline.y),0,0)} ?? .zero
+            self.curvedEye=curvedEye.map {SIMD4($0.x,$0.y,1,0)} ?? .zero
         }
     }
     let atlas:MTLTexture
@@ -49,7 +50,7 @@ final class CityShadowMetal {
     }
     static let receiver="""
 
-    struct CityShadowParams {float4 origin, incline;};
+    struct CityShadowParams {float4 origin, incline, curvedEye;};
     float2 cityShadowUV(float3 p,constant CityShadowParams &map) {
         float3 q=p-map.origin.xyz;
         return (q.xz-map.incline.xy*q.y)/12288.f+0.5f;
@@ -72,6 +73,10 @@ final class CityShadowMetal {
     vertex CityCasterPixel cityShadowVertex(uint index [[vertex_id]],
         const device CityCasterVertex *vertices [[buffer(0)]],constant CityShadowParams &map [[buffer(1)]]) {
         float3 p=vertices[index].position.xyz;
+        if(map.curvedEye.z>.5f) {
+            const float2 d=p.xz-map.curvedEye.xy;
+            p.y-=dot(d,d)/(2.f*6371000.f);
+        }
         float2 uv=cityShadowUV(p,map);
         return {float4(2.f*uv.x-1.f,1.f-2.f*uv.y,clamp((12000.f-p.y)/21000.f,0.f,.99999f),1.f),p.y};
     }

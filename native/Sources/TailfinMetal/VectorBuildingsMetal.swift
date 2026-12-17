@@ -38,10 +38,11 @@ enum VectorBuildingsMetal {
                  const device Building *vertices [[buffer(1)]],constant float4 &geometryFlags [[buffer(2)]]) {
         Building v=vertices[i];
         float3 d=v.point.xyz-camera.eye.xyz;
-        const float dip=geometryFlags.x>.5f ? dot(d.xz,d.xz)/(2.f*6371000.f):0.f;
-        if(geometryFlags.x>.5f) d.y-=dip;
+        const float dip=(geometryFlags.x>.5f || geometryFlags.y>.5f) ? dot(d.xz,d.xz)/(2.f*6371000.f):0.f;
+        if(geometryFlags.x>.5f || geometryFlags.y>.5f) d.y-=dip;
+        const float3 receiverWorld=geometryFlags.y>.5f ? float3(v.point.x,v.point.y-dip,v.point.z):v.point.xyz;
         return {float4(dot(d,camera.right.xyz)*camera.lens.x,dot(d,camera.up.xyz)*camera.lens.y,.08f,dot(d,camera.fwd.xyz)),v.normal.xyz,length(d),v.material,
-                float3(v.point.x-v.site.x,v.point.y-v.material.y,v.point.z-v.site.y),v.site.zw,v.point.xyz
+                float3(v.point.x-v.site.x,v.point.y-v.material.y,v.point.z-v.site.y),v.site.zw,receiverWorld
         #ifdef TAILFIN_CITY_AERIAL
                 ,float3(v.point.x,v.point.y-dip,v.point.z)
         #endif

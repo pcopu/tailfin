@@ -656,6 +656,13 @@ scene's terrain aerial state with its HDR building pass after material
 lighting. It requires original terrain aerial perspective and complete
 mapped archives with nonempty admitted city geometry in at least one
 cut. It changes neither building geometry nor harbor/shadow placement.
+`--director-city-curvature original-browser` independently applies
+the pinned source eye-relative Earth dip to covered indexed building
+vertices and their solar-height caster. It uses the same current eye
+already used by the covered harbor mirror. It does not change
+terrain anchoring, geometry catalog, shadows' refresh policy or
+facade lighting. It requires a mapped take with real admitted
+building geometry, original phase and Ultra.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.
