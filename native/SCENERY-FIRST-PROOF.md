@@ -995,17 +995,43 @@ only 70 labeled water pixels change at all, three by more than two codes.
 These labels are conservative rectangles, not a complete shoreline or
 sky assessment.
 
-Use a fresh single-build native coarse / fine / fine+photo run with
-`--source-daylight-sky original-browser` on all three arms and the same
-unchanged photo and fine-geometry fingerprints. Require actual GPU, High
-scene/depth/drawable, aircraft-free and independent no-fallback evidence.
-Reproduce the prior native coarse PNG and decoded scanlines before
-accepting candidate output. Against each original, require independent
-native labels and the per-arm common geometry. Keep the known old native
-fine/photo captures separate; they did not exercise this exact original
-reference recipe. Same-original differences alone do not tell us
-whether Metal matches, which shading is better, or whether a user-facing
-1:1 scene is achieved.
+### M2 matched Ridge: original versus Metal
+
+The separate native `8defd5e` single-build run captured all three Ridge
+arms at 2000 × 1300 High using the same physical Apple M2, identical
+data per arm, original daylight background, and the same fixed camera,
+weather, exposure and eight zero-delta warmups. The coarse PNG and its
+decoded scanlines match the previous known baseline exactly. Both
+renderers attest real scene, depth and drawable sizes; no aircraft or
+fallback was admitted. Each native output was matched to the independent
+WebGPU output in the table above, including their color-transport proof.
+
+| Shared input | Metal PNG fingerprint | Joint projected support | Land RGB error | Water RGB error |
+|---|---|---:|---:|---:|
+| Coarse | `95a7b73d` | 1,579,943 | 0.033658 | 0.024137 |
+| Fine mesh, same imagery | `a9312226` | 1,581,006 | 0.033723 | 0.024137 |
+| Same fine mesh, 2048² photo | `1e6bc70b` | 1,581,006 | 0.026064 | 0.024137 |
+
+Errors are mean absolute display-linear RGB channel differences on a
+fixed intersection of **257,484** independently observed land pixels and
+**4,770** independently observed water pixels common to all six frames.
+Native interiors were examined independently of the earlier browser
+labels, then clipped to both physical projections with an inward edge
+margin. Projection support is not the label count. Unclassified shore,
+uncovered areas, and sky are not graded here.
+
+The finer mesh visibly reduces Metal faceting but hardly changes the
+land color difference. At identical fine geometry, the sharper source
+photo lowers the land gap by **22.7%**. The highest-detail Metal shot is
+still darker on average (signed linear luminance **−0.03022** on the
+observed land). Median / p95 largest-channel gaps remain **23 / 42**
+sRGB8 codes on land and **10 / 16** on water. Thus the holdout confirms a
+material/illumination difference after the same texture and mesh are
+bound; it does not itself isolate the remaining optical cause. The
+water sample does not improve from either land input. Real local,
+finite-source evidence is not the original stock provider view,
+worldwide coverage, motion, or visual parity. Raw images and per-run
+hardware evidence are retained separately rather than distributed here.
 
 ### Isolate original high-photo dry land material
 
