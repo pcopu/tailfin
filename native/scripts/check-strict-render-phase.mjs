@@ -28,13 +28,15 @@ assert(/var renderWeatherWind=weatherTravel,renderWeatherHero=weatherHero/.test(
 assert(/if offlineRenderer != \.strictHDR && invalidateLayerHistory/.test(main));
 assert(/if offlineRenderer == \.strictHDR \{invalidateLayerHistory=true\}\s+else \{hdr\?\.resetHistory\(\)\}/.test(main));
 assert(/case \.hold:[\s\S]+?return[\s\S]+?if let hdr,let hdrScenePSO[\s\S]+?takeHistoryReset\(chart:strictWeatherChart/.test(main));
-// Only the isolated renderer's moon gate may inspect the new phase in
-// addition to the existing render draws. No new body/sensor consumer.
+// Enumerate the renderer-only consumers of phase-dependent wind and hero.
+// A new body or sensor consumer cannot be hidden in these narrow calls.
 const lunar=main.match(/strictLunarKey=StrictRenderLunarKey\.select\([\s\S]+?wind:renderWeatherWind,hero:renderWeatherHero,solar:solarAngles\)/);
 assert(lunar);
 const dryShadow=main.match(/StrictDryCloudShadow\.request\([\s\S]+?hero:renderWeatherHero,basis:basis\)/);
 assert(dryShadow);
-const priorConsumers=main.replace(lunar[0],'').replace(dryShadow[0],'');
+const strictSolar=main.match(/strictSolarCloudHistory\.stage\(serial:ticket,command:ObjectIdentifier\(command\),[^\n]*[\s\S]+?wind:settings\.wind,hero:renderWeatherHero,solar:appliedSolar\)/);
+assert(strictSolar);
+const priorConsumers=main.replace(lunar[0],'').replace(dryShadow[0],'').replace(strictSolar[0],'');
 assert.equal((priorConsumers.match(/renderWeatherWind/g)||[]).length,5);
 assert.equal((priorConsumers.match(/renderWeatherHero/g)||[]).length,3);
 assert(/wind:renderWeatherWind,flashPosition:/.test(main));

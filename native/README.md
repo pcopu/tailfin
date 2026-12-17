@@ -115,6 +115,17 @@ verified original dry or dry-aerial material. No ambient, water, masks,
 geometry, display, weather controls, aircraft, or other launch changes.
 Portable source/cache tests do not show new Metal pixels.
 
+Strict offline HDR also checks the original consecutive solar update
+threshold before using cloud history: an elevation change of at least 1°
+or a raw azimuth change greater than 2° invalidates cloud history.
+Multiple smaller edits before a draw do not sum into a larger jump, and
+an azimuth wrap uses the original direct comparison. The next admitted
+cloud frame uses the reset without reinitializing its sample sequence or
+changing the weather clock, flight, sensors, cache, or display. A missing,
+held, clear, failed, or superseded frame cannot consume the pending reset.
+Other launch modes keep their prior behavior. Portable controls, not
+rendered Apple evidence.
+
 The separate source comparison for camera-local exposure stages only a
 witness, without changing the display transform, bloom, default launch,
 simulator weather/sensors or the capture graph. A weather settle uses the

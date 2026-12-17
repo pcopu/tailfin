@@ -4503,6 +4503,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdrPolicy=LiveHDRPolicy()
     private var offlineRenderer:OfflineFlightLibrary.Renderer = .legacy
     private var strictRenderCloudPhase=StrictRenderCloudPhase()
+    private var strictSolarCloudHistory=StrictSolarCloudHistory()
     private var strictExposureObserver=StrictRenderExposureObserver()
     private struct StrictSkyFrame {
         let camera:NativeCloudCamera
@@ -5801,6 +5802,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func changeFlightConditions(_ action:FlightConditions.Action)->FlightConditions {
         var current=FlightConditions(weather:weather,sun:flybySun ?? daylight.anglesDegrees,
                                      coverage:flybyCoverage ?? 0.51,automatic:atlasWeatherPolicy.automatic)
+        let previousSun=current.sun
         guard let effect=current.apply(action) else {return current}
         atlasWeatherPolicy.chooseAutomatically(current.automatic)
         switch effect {
@@ -5808,6 +5810,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
             weather=current.weather
             settleLiveCloudWeather()
         case .sun:
+            if offlineRenderer == .strictHDR,scenery==nil,showcase==nil,framedWarmup==nil,framedMotion==nil {
+                strictSolarCloudHistory.observe(previousSun)
+                strictSolarCloudHistory.observe(current.sun)
+            }
             flybySun=current.sun
             if let preset=current.selectedPreset {daylight=preset}
         case .coverage:flybyCoverage=current.coverage
@@ -8916,10 +8922,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
         }
         if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {
+            let strictBaseHistoryReset:Bool
             if offlineRenderer == .strictHDR {
                 let reset=strictRenderCloudPhase.takeHistoryReset(chart:strictWeatherChart,origin:cloudOrigin)
-                if invalidateLayerHistory || reset {hdr.resetHistory();invalidateLayerHistory=false}
-            }
+                strictBaseHistoryReset=invalidateLayerHistory || reset
+                if strictBaseHistoryReset {hdr.resetHistory();invalidateLayerHistory=false}
+            } else {strictBaseHistoryReset=false}
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
             let detailField=originalCloudField,travel=weatherTravel,hero=weatherHero
@@ -9010,6 +9018,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             } else if scenery != nil,weather == .skyClear,style.densityMultiplier==0,style.cirrusStrength==0 {
                 displayLocalCloud=0
             } else {displayLocalCloud=liveCameraDensity}
+            var strictSolarAttempt:StrictSolarCloudHistory.Attempt?
             do {
                 func prepareHarbor(palette:SkyLighting?,solar:HarborReflectionMetal.SunAtlas?=nil,
                                    cloud:HarborReflectionMetal.Cloud?=nil)throws->HarborReflectionMetal.View? {
@@ -9101,6 +9110,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         beforeBakeAtlas=shadow
                     }
                 } else {beforeBake=nil}
+                let strictSolarPhase:StrictRenderCloudPhase.CameraPhase?
+                if offlineRenderer == .strictHDR,scenery==nil,showcase==nil,framedWarmup==nil,framedMotion==nil {
+                    let chart=strictRenderCloudChart
+                    let appliedSolar=settings.solarOverride ?? settings.daylight.anglesDegrees
+                    strictSolarCloudHistory.observe(appliedSolar)
+                    strictSolarPhase=strictRenderCloudPhase.cameraPhase(chart:chart,origin:cloudOrigin)
+                    strictSolarAttempt=strictSolarCloudHistory.stage(serial:ticket,command:ObjectIdentifier(command),
+                        strict:hdrPolicy.enabled,originalClouds:detailField != nil,controlled:false,
+                        cloudy:visible.clouds,chart:chart,origin:cloudOrigin,phase:strictSolarPhase,
+                        wind:settings.wind,hero:renderWeatherHero,solar:appliedSolar)
+                    if strictSolarAttempt != nil,!strictBaseHistoryReset {hdr.resetHistory()}
+                } else {strictSolarPhase=nil}
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:renderWeatherHero,quality:quality,flash:transient,
                                      waterReflection:wantsWaterReflection,
@@ -9271,18 +9292,25 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         after:strictRenderCloudPhase.cameraPhase(chart:strictRenderCloudChart,origin:cloudOrigin),
                         elapsed:elapsed,seconds:dt,density:source)
                 } else {strictExposureAttempt=nil;strictExposureDrawable=nil}
+                let strictSolarCompletion=strictSolarAttempt
                 let temporalSnapshot=motionTemporal,precipitationSnapshot=pendingPrecipitation,cityShadowSnapshot=stagedCityShadow
                 renderedClouds=work.renderedClouds
                 presentedLight=work.presentedLight;useLegacy=false
                 command.addCompletedHandler { [weak self] result in
                     let ok=result.status == .completed
                     let failure=result.error?.localizedDescription ?? "status \(result.status.rawValue)"
-                    let completedCommand=strictExposureAttempt.map {_ in ObjectIdentifier(result)}
+                    let completedCommand=(strictExposureAttempt != nil || strictSolarCompletion != nil) ?
+                        ObjectIdentifier(result):nil
                     Task { @MainActor in
                         guard let self else {return}
                         if self.offlineRenderer == .strictHDR,let attempt=strictExposureAttempt,let completedCommand,let image=strictExposureDrawable {
                             let phase=self.strictRenderCloudPhase.cameraPhase(chart:self.strictRenderCloudChart,origin:self.cloudOrigin)
                             self.strictExposureObserver.finish(attempt,command:completedCommand,drawable:image,phase:phase,gpuCompleted:ok)
+                        }
+                        if let attempt=strictSolarCompletion,let completedCommand,let strictSolarPhase {
+                            let phase=self.strictRenderCloudPhase.cameraPhase(chart:self.strictRenderCloudChart,origin:self.cloudOrigin)
+                            self.strictSolarCloudHistory.finish(attempt,serial:ticket,command:completedCommand,
+                                gpuCompleted:ok,samePhase:phase==strictSolarPhase)
                         }
                         if let stagedCameraCloud {
                             guard ok,self.directedCameraCloud?.completedOrdinal==stagedCameraCloud.completedOrdinal-1 else {
@@ -9317,6 +9345,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 // Never submit a command buffer that may contain a partial HDR frame.
                 if framedWarmup != nil {abortCapture("Frozen HDR frame encoding failed: "+error.localizedDescription)}
                 if offlineRenderer == .strictHDR {
+                    if let attempt=strictSolarAttempt {
+                        strictSolarCloudHistory.finish(attempt,serial:ticket,command:ObjectIdentifier(command),
+                            gpuCompleted:false,samePhase:false)
+                    }
                     hdrPolicy.finish(ticket,succeeded:false)
                     stopStrictOfflineRenderer(error.localizedDescription)
                     return
