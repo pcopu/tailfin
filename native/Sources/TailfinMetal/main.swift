@@ -6412,7 +6412,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let style=weather.style
         if strictRenderCloudPhase.install(anchor:anchor,installed:strictRenderCloudChart,
             local:SIMD2(flight.position.x,flight.position.z),origin:cloudOrigin,
-            wind:SIMD2(style.windX,style.windZ),arrival:arrival) {
+            wind:SIMD2(style.windX,style.windZ),arrival:arrival,column:.init(weather:weather,coverage:flybyCoverage ?? 0.51)) {
             strictExposureObserver.geographic()
         } else {strictExposureObserver.invalidate()}
     }
@@ -6464,7 +6464,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if offlineRenderer == .strictHDR {
             let style=weather.style
             if strictRenderCloudPhase.settle(chart:strictRenderCloudChart,origin:cloudOrigin,
-                wind:SIMD2(style.windX,style.windZ)) {
+                wind:SIMD2(style.windX,style.windZ),column:.init(weather:weather,coverage:flybyCoverage ?? 0.51)) {
                 strictExposureObserver.weather(.init(weather:weather,visible:layers.clouds,cockpit:camera.mode == .cockpit,
                     coverage:flybyCoverage ?? 0.51,sun:(flybySun ?? daylight.anglesDegrees).x))
             } else {strictExposureObserver.invalidate()}
@@ -7794,6 +7794,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // Renderer-only values: the body, instruments, weather controls and
         // physical coast/terrain continue to consume weatherTravel/weatherHero.
         var renderWeatherWind=weatherTravel,renderWeatherHero=weatherHero
+        var renderCloudStyle=adjustedStyle
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil,
@@ -8865,9 +8866,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
             strictRenderCloudPhase.cameraPhase(chart:strictWeatherChart,origin:cloudOrigin):nil
         if offlineRenderer == .strictHDR {
             switch strictRenderCloudPhase.advance(chart:strictWeatherChart,origin:cloudOrigin,
-                                                  seconds:dt,wind:SIMD2(style.windX,style.windZ)) {
+                seconds:dt,wind:SIMD2(style.windX,style.windZ),column:.init(weather:weather,coverage:rawCoverage)) {
             case .unchanged:break
-            case .source(let frame):renderWeatherWind=frame.wind;renderWeatherHero=frame.hero
+            case .source(let frame):
+                renderWeatherWind=frame.wind;renderWeatherHero=frame.hero
+                renderCloudStyle=strictRenderCloudPhase.renderStyle(chart:strictWeatherChart,origin:cloudOrigin,weather:weather) ?? adjustedStyle
             case .hold:
                 // Flight state and sensors have already advanced normally.
                 // Do not feed a mismatched coordinate history or submit fallback.
@@ -8900,7 +8903,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let settings=CloudRenderGraph.Conditions(weather:weather,daylight:daylight,solarOverride:flybySun,
                 coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:visualCloud,
                 wind:renderWeatherWind,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
-                portPosition:wing.port,starboardPosition:wing.starboard,lightning:transient?.intensity ?? 0,strobe:effectivePulse,wingLights:wing.enabled ? 1 : 0,styleOverride:adjustedStyle,cockpitWispsForward:mistForward,
+                portPosition:wing.port,starboardPosition:wing.starboard,lightning:transient?.intensity ?? 0,strobe:effectivePulse,wingLights:wing.enabled ? 1 : 0,styleOverride:renderCloudStyle,cockpitWispsForward:mistForward,
                 sourceVolumeKey:sourceCloudVolumeKey || sourcePackedLunarCloudShadow)
             let glass:WindshieldMetal.Frame?=rainFrame.flatMap { frame in
                 guard frame.windshield > 0.01,frame.wetness > 0.005 else {return nil}

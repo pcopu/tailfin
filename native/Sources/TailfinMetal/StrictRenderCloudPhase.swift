@@ -24,6 +24,7 @@ struct StrictRenderCloudPhase {
         var phase:LiveCloudCoordinates
         var revision:UInt64
         let arrivalWind:SIMD2<Double>
+        var column:StrictRenderCloudColumn
     }
 
     private var committed:Committed?
@@ -33,14 +34,23 @@ struct StrictRenderCloudPhase {
     /// cannot establish the same installed chart leaves the active state alone.
     @discardableResult mutating func install(anchor:GeoAnchor,installed:Chart?,local:SIMD2<Double>,
                                             origin:SIMD2<Double>,wind:SIMD2<Double>,
-                                            arrival:LiveCloudCoordinates.Arrival)->Bool {
+                                            arrival:LiveCloudCoordinates.Arrival,
+                                            column:StrictRenderCloudColumn.Cue?=nil)->Bool {
         guard anchor==installed,
               let location=anchor.coordinates(at:local),
               let phase=LiveCloudCoordinates(location:location,local:local,renderOrigin:origin,
                   weatherWind:wind,arrival:arrival),phase.offset(renderOrigin:origin) != nil
         else {return false}
         let revision=(committed?.revision ?? 0)&+1
-        committed=Committed(chart:anchor,renderOrigin:origin,phase:phase,revision:revision,arrivalWind:wind)
+        // Source geographic reset moves phase and hero, not the previous
+        // column style; a new preset resets its own filter when it advances.
+        var nextColumn=committed?.column ?? StrictRenderCloudColumn()
+        if arrival == .restoredWeather {
+            for _ in 0..<phase.seed.settleSteps {
+                nextColumn.advance(column,seconds:phase.seed.requestedStep,wind:wind)
+            }
+        } else {nextColumn.advance(column,seconds:0,wind:wind)}
+        committed=Committed(chart:anchor,renderOrigin:origin,phase:phase,revision:revision,arrivalWind:wind,column:nextColumn)
         needsHistoryReset=true
         return true
     }
@@ -51,10 +61,14 @@ struct StrictRenderCloudPhase {
 
     // Weather-only settling uses the original six clamped advances. It does
     // not advance or reset the simulation clock or the independent body field.
-    @discardableResult mutating func settle(chart:Chart?,origin:SIMD2<Double>,wind:SIMD2<Double>)->Bool {
+    @discardableResult mutating func settle(chart:Chart?,origin:SIMD2<Double>,wind:SIMD2<Double>,
+                                            column:StrictRenderCloudColumn.Cue?=nil)->Bool {
         guard var old=committed,!held(chart:chart,origin:origin),wind.x.isFinite,wind.y.isFinite else {return false}
         old.phase.settle(wind:wind)
         guard old.phase.offset(renderOrigin:origin) != nil else {return false}
+        for _ in 0..<old.phase.seed.settleSteps {
+            old.column.advance(column,seconds:old.phase.seed.requestedStep,wind:wind)
+        }
         old.revision &+= 1
         committed=old
         needsHistoryReset=true
@@ -67,13 +81,20 @@ struct StrictRenderCloudPhase {
         return true
     }
 
-    mutating func advance(chart:Chart?,origin:SIMD2<Double>,seconds:Double,wind:SIMD2<Double>)->Choice {
+    mutating func advance(chart:Chart?,origin:SIMD2<Double>,seconds:Double,wind:SIMD2<Double>,
+                          column:StrictRenderCloudColumn.Cue?=nil)->Choice {
         guard var old=committed else {return .unchanged}
         guard !held(chart:chart,origin:origin) else {return .hold}
         old.phase.advance(seconds:seconds,wind:wind)
         guard let value=old.phase.offset(renderOrigin:origin) else {return .hold}
+        old.column.advance(column,seconds:seconds,wind:wind)
         committed=old
         return .source(.init(wind:value,hero:old.phase.hero))
+    }
+
+    func renderStyle(chart:Chart?,origin:SIMD2<Double>,weather:Weather)->WeatherStyle? {
+        guard !held(chart:chart,origin:origin) else {return nil}
+        return committed?.column.override(for:weather)
     }
 }
 

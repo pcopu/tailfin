@@ -69,7 +69,7 @@ if(process.argv.includes('--linked')){
   try{
     const exe=join(tmp,'fixture');
     execFileSync(process.env.SWIFTC??'swiftc',['-parse-as-library','-I',join(build,'Modules'),'-I',join(native,'Sources','CZlib'),
-      '-o',exe,join(src,'StrictRenderCloudPhase.swift'),join(src,'StrictRenderCameraExposure.swift'),join(src,'StrictRenderExposureProof.swift'),join(src,'StrictRenderExposureObserver.swift'),
+      '-o',exe,join(src,'StrictRenderCloudPhase.swift'),join(src,'StrictRenderCloudColumn.swift'),join(src,'StrictRenderCameraExposure.swift'),join(src,'StrictRenderExposureProof.swift'),join(src,'StrictRenderExposureObserver.swift'),
       join(native,'scripts','strict-camera-exposure-fixture.swift'),
       ...readdirSync(objects).filter(f=>f.endsWith('.swift.o')).map(f=>join(objects,f))],{stdio:'inherit',timeout:45000});
     const {rows,negatives,bindingRefusals,observerRefusals,observerCompletions,observerBytes,attemptBytes,rendered}=JSON.parse(execFileSync(exe,{encoding:'utf8',timeout:45000}));

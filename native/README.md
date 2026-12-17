@@ -84,6 +84,17 @@ and does not consume cloud history while the simulation continues.
 Ordinary launch and controlled capture retain their existing behavior.
 Portable checks verify chart admission and timing, not Metal pixels.
 
+Strict HDR also uses the original Golden Cumulus column rise and decay
+in the atmospheric draw, using the same committed chart, wind and clamped
+clock. The original weather-only settle applies each of its six steps;
+same-preset geographic reset retains the known column before those steps,
+and a different preset resets the style. A held chart consumes neither
+wind nor column time. Invalid coverage or wind does not guess a previous
+top. This never changes aircraft cloud/icing, rain, instruments, display,
+or ordinary/captured paths. The exposure observer declines a modified
+column rather than using a base-preset density for a different encoded
+height. No GPU output is verified by the portable comparison.
+
 The separate source comparison for camera-local exposure stages only a
 witness, without changing the display transform, bloom, default launch,
 simulator weather/sensors or the capture graph. A weather settle uses the

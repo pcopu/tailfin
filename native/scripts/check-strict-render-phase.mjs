@@ -44,7 +44,7 @@ if(process.argv.includes('--linked')){
   try{
     const exe=join(tmp,'fixture');
     execFileSync(process.env.SWIFTC??'swiftc',['-parse-as-library','-I',join(build,'Modules'),'-I',join(native,'Sources','CZlib'),
-      '-o',exe,join(src,'StrictRenderCloudPhase.swift'),join(native,'scripts','strict-render-phase-fixture.swift'),
+      '-o',exe,join(src,'StrictRenderCloudPhase.swift'),join(src,'StrictRenderCloudColumn.swift'),join(native,'scripts','strict-render-phase-fixture.swift'),
       ...readdirSync(objects).filter(f=>f.endsWith('.swift.o')).map(f=>join(objects,f))],{stdio:'inherit',timeout:45000});
     const {cases,held,invalidInstall,weatherOnlySettle,baseline,resetConsumedExactlyOnce,restoredChart,rendered}=JSON.parse(
       execFileSync(exe,{encoding:'utf8',timeout:45000}));
