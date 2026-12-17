@@ -63,6 +63,7 @@ enum ShowcasePreflight {
         var plannedCityManhattan:[Int:LocalCaptureAncillary.ManhattanEvidence]?=nil
         var plannedCityManhattanMaterials:[Int:Int]?=nil
         var plannedCoveredBrooklyn:[Int:LocalCaptureAncillary.BrooklynEvidence]?=nil
+        var plannedCoveredBridges:[Int:[String:LocalCaptureAncillary.BrooklynEvidence]]?=nil
     }
 
     struct Take {
@@ -240,6 +241,23 @@ enum ShowcasePreflight {
                 result[cut]=proof
             }
             guard result.values.contains(where:{$0.vertices>0}) else {throw ShowcaseRendering.Issue.mappedBrooklynBridge}
+            return result
+        }
+        func cityBridges()throws->[Int:[String:LocalCaptureAncillary.BrooklynEvidence]] {
+            _=try cityGrounding()
+            let allowed=Set(BridgeLandmark.allCases.map(\.rawValue))
+            var result=[Int:[String:LocalCaptureAncillary.BrooklynEvidence]]()
+            for (cut,item) in ancillary {
+                guard let group=item.coveredBridges,Set(group.keys).isSubset(of:allowed),
+                      group.values.allSatisfy({$0.vertices>0 && $0.vertices%3==0 &&
+                          $0.vertices==$0.seaLevelVertices+$0.beacons && $0.restYRange.count==2 &&
+                          $0.restYRange.allSatisfy(\.isFinite) && $0.excludedFootprints>=0}),
+                      group.values.reduce(0,{$0+$1.vertices})<=item.city.count,
+                      group["gate"].map({$0.excludedFootprints==0}) ?? true
+                else {throw ShowcaseRendering.Issue.mappedCoveredBridges}
+                result[cut]=group
+            }
+            guard result.values.contains(where:{!$0.isEmpty}) else {throw ShowcaseRendering.Issue.mappedCoveredBridges}
             return result
         }
         func cityIrradianceVertices()throws->[Int:Int] {try admittedCityVertices(.mappedCityIrradiance)}

@@ -42,7 +42,7 @@ const core=file('CoveredManhattanSites','Core'),capture=file('LocalCaptureAncill
 assert.match(core,/hypot\(point.x-focus.x,point.y-focus.y\)<20_000/);
 assert.match(core,/hypot\(point.x,point.y\)<tile.meters\*1.7/);
 assert.match(core,/hypot\(c.point.x-midpoint.x,c.point.y-midpoint.y\)<c.radius/);
-assert.match(capture,/CoveredManhattanSites.active\(anchor:anchor,focus:cityFocus,towers:sourceCityManhattan,brooklyn:sourceCityBrooklyn\)/);
+assert.match(capture,/CoveredManhattanSites.active\(anchor:anchor,focus:cityFocus,towers:sourceCityManhattan,brooklyn:sourceCityBrooklyn,allBridges:sourceCityBridges\)/);
 assert.match(capture,/verticesBySite:siteCounts/);
 assert.match(capture,/samplePacked\(point\)[\s\S]+?let sea=item.material.y == -1 \|\| item.material.y == -3[\s\S]+?v.position=SIMD4/);
 const dryFlags=main.slice(main.indexOf('let flags:Set<String>=["--director-cloud-phase"'),main.indexOf('let rendering=try ShowcaseRendering(options:([archive.path]+extras)'));

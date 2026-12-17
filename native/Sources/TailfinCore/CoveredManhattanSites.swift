@@ -1,28 +1,43 @@
 import Foundation
 
-/// Source fixed Midtown and Lower Manhattan replacements already expanded by
-/// CityLandmark's pinned recipes. Cuts do not acquire any new provider assets.
+/// Source fixed authored towers and bridges already expanded by the checked
+/// skyline recipes. Cuts do not acquire provider assets.
 public enum CoveredManhattanSites {
     public enum Model:String,CaseIterable,Sendable {
-        // Keep the stock order of these three sites.
-        case brooklyn,empire,oneWorld
+        // Keep the stock relative order for overlapping footprint exclusions.
+        case towerBridge,brooklyn,empire,gate,oneWorld,harbour
+        public var isBridge:Bool {
+            switch self {
+            case .towerBridge,.brooklyn,.gate,.harbour: true
+            case .empire,.oneWorld: false
+            }
+        }
         public var coordinates:SIMD2<Double> {
             switch self {
+            case .towerBridge: BridgeLandmark.towerBridge.placement.coordinates
             case .brooklyn: BrooklynBridgeMesh.location
+            case .gate: BridgeLandmark.gate.placement.coordinates
+            case .harbour: BridgeLandmark.harbour.placement.coordinates
             case .empire: CityLandmark.empire.coordinates
             case .oneWorld: CityLandmark.oneWorld.coordinates
             }
         }
         public var exclusionRadius:Double {
             switch self {
+            case .towerBridge: 57
             case .brooklyn: 42
+            case .gate: 0
+            case .harbour: 316
             case .empire: CityLandmark.empire.exclusionRadius
             case .oneWorld: CityLandmark.oneWorld.exclusionRadius
             }
         }
         public func localMesh()->[VectorBuildingMesh.Vertex] {
             switch self {
+            case .towerBridge: BridgeLandmark.towerBridge.mesh()
             case .brooklyn: BrooklynBridgeMesh.make()
+            case .gate: BridgeLandmark.gate.mesh()
+            case .harbour: BridgeLandmark.harbour.mesh()
             case .empire: CityLandmark.empire.localMesh()
             case .oneWorld: CityLandmark.oneWorld.localMesh()
             }
@@ -32,10 +47,11 @@ public enum CoveredManhattanSites {
         public let model:Model,position:SIMD2<Double>
         public var id:String {model.rawValue}
     }
-    public static func active(anchor:GeoAnchor,focus:SIMD2<Double>,towers:Bool=true,brooklyn:Bool=false)->[Site] {
+    public static func active(anchor:GeoAnchor,focus:SIMD2<Double>,towers:Bool=true,brooklyn:Bool=false,allBridges:Bool=false)->[Site] {
         guard focus.x.isFinite,focus.y.isFinite,let start=anchor.coordinates(at:anchor.center) else {return []}
         return Model.allCases.compactMap { model in
-            guard (model == .brooklyn ? brooklyn:towers) else {return nil}
+            let requested = model.isBridge ? (allBridges || (model == .brooklyn && brooklyn)) : towers
+            guard requested else {return nil}
             let loc=model.coordinates
             guard abs(loc.x-start.x)<=0.5,let point=anchor.world(latitude:loc.x,longitude:loc.y),
                   hypot(point.x-anchor.center.x,point.y-anchor.center.y)<53_000,
@@ -57,7 +73,7 @@ public enum CoveredManhattanSites {
         guard let zero=GeoAnchor(latitude:latitude,longitude:Double(key[1])/16_384*360-180) else {return []}
         return sites.compactMap { site in
             let loc=site.model.coordinates
-            guard abs(loc.x-latitude)<=0.5,let point=zero.world(latitude:loc.x,longitude:loc.y),
+            guard site.model.exclusionRadius>0,abs(loc.x-latitude)<=0.5,let point=zero.world(latitude:loc.x,longitude:loc.y),
                   hypot(point.x,point.y)<tile.meters*1.7 else {return nil}
             return Exclusion(point:point,radius:site.model.exclusionRadius,id:site.id)
         }

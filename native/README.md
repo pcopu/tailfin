@@ -713,8 +713,17 @@ datum, not a local terrain elevation. It requires original mapped city
 priority, grounding and height support. The exact whole bridge span
 must be covered by the packed elevation tiers. Only the original
 bridge-radius footprint duplicate is omitted; the existing bridge
-mask and custom bridge shading remain unchanged. Other landmarks
-and actual Apple appearance remain unverified.
+mask and custom bridge shading remain unchanged.
+`--director-city-bridges original-browser` extends that same measured
+sea-datum geometry admission to all four stock bridges: Brooklyn,
+Tower Bridge, Sydney Harbour and Golden Gate. It uses the locked
+source city focus and complete packed span for each admitted bridge,
+shares the actual caster/visible/mirror mesh, and does not double-add
+Brooklyn if both flags are selected. Golden Gate has zero source
+footprint exclusion radius; it never removes a mapped footprint.
+The portable `node native/scripts/check-covered-bridge-family.mjs --sealed` probe
+compares the exact source recipes and all four complete local raised-DEM archives.
+Other covered landmarks and actual Apple appearance remain unverified.
 `--director-city-shrink original-browser` independently applies the
 original frozen survey distance and building-height fade to admitted
 mapped footprint heights. Visible, shadow and harbor passes share that

@@ -657,6 +657,12 @@ try {
  assert.equal(brooklynProof.restYRange[0],-5);
  assert(Math.abs(brooklynProof.restYRange[1]-82.4)<1e-4);
  assert.deepEqual(bridge.plannedCityCurvatureVertices,{0:50574});
+ const bridgeFamily=['--director-city-bridges','original-browser'];
+ assert.notEqual(spawnSync(cli,[...cityArgs,...bridgeFamily]).status,0);
+ const bothBridge=JSON.parse(execFileSync(cli,[...plantBase,...curvature,...brooklyn,...bridgeFamily]));
+ const {plannedCoveredBridges,...sameBridge}=bothBridge;
+ assert.deepEqual(plannedCoveredBridges,{0:{brooklyn:brooklynProof}});
+ assert.deepEqual(sameBridge,bridge);
  assert.deepEqual(noModels.plannedCityCurvatureVertices,{0:30});
  const customTower=['--director-city-manhattan-material','original-browser'];
  const exactTower=[...plantBase,...curvature,...landmarks,'--director-ground-light','original-browser',
