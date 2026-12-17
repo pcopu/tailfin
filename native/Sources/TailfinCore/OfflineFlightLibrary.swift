@@ -16,6 +16,38 @@ public struct OfflineFlightLibrary: Sendable {
             }
         }
     }
+    public enum Renderer:String,Sendable {
+        case legacy
+        case strictHDR="strict-hdr"
+
+        public enum Frame:Sendable,Equatable {case hdr,legacy,withhold}
+
+        public func admits(paired:Bool,hdr:Bool,originalCloudField:Bool)->Bool {
+            self == .legacy || (paired && hdr && originalCloudField)
+        }
+
+        public func frame(hdrEncoded:Bool)->Frame {
+            if hdrEncoded {return .hdr}
+            return self == .strictHDR ? .withhold:.legacy
+        }
+    }
+
+    public struct Launch:Sendable {
+        public let library:OfflineFlightLibrary
+        public let renderer:Renderer
+        public var arguments:[String] {
+            library.arguments+(renderer == .strictHDR ? ["--renderer","experimental-hdr","--cloud-field","original"]:[])
+        }
+
+        public init(_ arguments:[String])throws {
+            guard arguments.count==1 ||
+                (arguments.count==3 && arguments[1]=="--offline-renderer" && arguments[2]==Renderer.strictHDR.rawValue)
+            else {throw Issue.directory}
+            library=try OfflineFlightLibrary(root:URL(fileURLWithPath:arguments[0],isDirectory:true))
+            renderer=arguments.count==3 ? .strictHDR:.legacy
+        }
+    }
+
     public let arguments:[String]
     public let report:Report
 

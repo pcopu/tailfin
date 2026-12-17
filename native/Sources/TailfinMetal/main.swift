@@ -548,13 +548,56 @@ if CommandLine.arguments.dropFirst().first=="--check-offline-fleet" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
-if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--check-offline-library" {
+if CommandLine.arguments.dropFirst().first=="--check-offline-library" {
     do {
-        let library=try OfflineFlightLibrary(root:URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
-        FileHandle.standardOutput.write(try JSONEncoder().encode(library.report));exit(0)
+        let launch=try OfflineFlightLibrary.Launch(Array(CommandLine.arguments.dropFirst(2)))
+        let encoder=JSONEncoder()
+        if launch.renderer == .strictHDR {
+            struct Report:Encodable {
+                let features:OfflineFlightLibrary.Report
+                let renderer="experimental-hdr",cloudField="original"
+                let fallbackAllowed=false,layoutOnly=true,rendered=false,provider=false
+            }
+            let flags=Array(launch.arguments.suffix(4))
+            guard flags==["--renderer","experimental-hdr","--cloud-field","original"]
+            else {throw OfflineFlightLibrary.Issue.directory}
+            FileHandle.standardOutput.write(try encoder.encode(Report(features:launch.library.report)))
+        } else {FileHandle.standardOutput.write(try encoder.encode(launch.library.report))}
+        exit(0)
     } catch {
         FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
     }
+}
+
+if CommandLine.arguments.dropFirst().first=="--check-offline-hdr-policy" {
+    do {
+        guard CommandLine.arguments.count==2 else {throw OfflineFlightLibrary.Issue.directory}
+        struct Proof:Encodable {
+            let combinations,strictAdmitted,legacyAdmitted,strictWithheld:Int
+            let provider=false,rendered=false
+        }
+        var legacy=0,strict=0,withheld=0
+        let renderers:[OfflineFlightLibrary.Renderer]=[.legacy,.strictHDR]
+        for mask in 0..<8 {
+            let paired=mask&1 != 0,hdr=mask&2 != 0,cloud=mask&4 != 0
+            for renderer in renderers {
+                let admitted=renderer.admits(paired:paired,hdr:hdr,originalCloudField:cloud)
+                guard admitted==(renderer == .legacy || mask==7),
+                      renderer.frame(hdrEncoded:true) == .hdr
+                else {throw OfflineFlightLibrary.Issue.directory}
+                if renderer == .legacy {
+                    guard renderer.frame(hdrEncoded:false) == .legacy else {throw OfflineFlightLibrary.Issue.directory}
+                    if admitted {legacy+=1}
+                } else {
+                    guard renderer.frame(hdrEncoded:false) == .withhold else {throw OfflineFlightLibrary.Issue.directory}
+                    if admitted {strict+=1}
+                    withheld+=1
+                }
+            }
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(
+            Proof(combinations:16,strictAdmitted:strict,legacyAdmitted:legacy,strictWithheld:withheld)));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
 if [3,4].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--flyby-caption" {
@@ -4393,6 +4436,26 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     private var rainWeather:Weather?,rainLocalCloud=0.0
     private var hdrPolicy=LiveHDRPolicy()
+    private var offlineRenderer:OfflineFlightLibrary.Renderer = .legacy
+
+    fileprivate func requireStrictOfflineRenderer()throws {
+        let renderer=OfflineFlightLibrary.Renderer.strictHDR
+        guard renderer.admits(paired:surfaceInput != nil && initialSurface != nil,
+                              hdr:hdrPolicy.enabled && hdr != nil && hdrScenePSO != nil && hdrSkyPSO != nil,
+                              originalCloudField:originalCloudField != nil) else {
+            throw NSError(domain:"Strict offline launch needs a local paired scene and available original-cloud Metal HDR. No legacy frame was submitted.",code:3)
+        }
+        offlineRenderer=renderer
+        hdrStatus="\nStrict offline HDR · awaiting first completed frame"
+    }
+
+    private func stopStrictOfflineRenderer(_ reason:String) {
+        flightPaused=true
+        isPaused=true
+        hdrStatus="\nStrict offline HDR stopped · no legacy fallback"
+        hud.isHidden=false
+        hud.stringValue="Strict offline HDR stopped: "+reason+"\nNo legacy frame was submitted."
+    }
     private let hdrRequested:Bool
     fileprivate var renderQuality=FlightQuality.Preference.controller(nil)
     private var hdrStatus="",hdrInitFailure:String?
@@ -8893,6 +8956,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     guard let amount=stagedCameraCloud.amount,work.cloudTemporal?.localInCloud==Float(amount)
                     else {throw ShowcaseCameraCloud.Issue.missingEvidence}
                 }
+                if offlineRenderer == .strictHDR {
+                    guard detailField != nil,work.renderedClouds==visible.clouds,
+                          !visible.terrain || encodedSurface != nil
+                    else {throw CloudRenderGraph.Issue.layout}
+                }
                 if let scenery,work.renderedClouds != (scenery.cloudPhase != nil) {
                     throw FramedCapture.Issue("Scenery cloud graph disagreed with the pinned Clear or Golden preset.")
                 }
@@ -8914,6 +8982,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         if let precipitationSnapshot,ok {self.precipitation=precipitationSnapshot}
                         if let cityShadowSnapshot,ok {self.completedCityShadow=cityShadowSnapshot}
                         self.hdrPolicy.finish(ticket,succeeded:ok)
+                        if self.offlineRenderer == .strictHDR {
+                            guard ok else {self.stopStrictOfflineRenderer(failure);return}
+                            self.hdrStatus="\nStrict offline HDR · original cloud field enabled"
+                        }
                         if let remaining=self.framedWarmup {
                             guard ok else {self.abortCapture("Frozen HDR command buffer failed: "+failure)}
                             if remaining>0 {
@@ -8932,6 +9004,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
             } catch {
                 // Never submit a command buffer that may contain a partial HDR frame.
                 if framedWarmup != nil {abortCapture("Frozen HDR frame encoding failed: "+error.localizedDescription)}
+                if offlineRenderer == .strictHDR {
+                    hdrPolicy.finish(ticket,succeeded:false)
+                    stopStrictOfflineRenderer(error.localizedDescription)
+                    return
+                }
                 if initialAlpineDense != nil || initialAlpinePhoto != nil {abortCapture("Alpine source terrain requires the admitted HDR draw: "+error.localizedDescription)}
                 hdrPolicy.finish(ticket,succeeded:false)
                 harborRenderer?.invalidate()
@@ -8945,6 +9022,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
         }
         if useLegacy {
+            if offlineRenderer.frame(hdrEncoded:false) == .withhold {
+                stopStrictOfflineRenderer("the current frame could not enter original-cloud HDR")
+                return
+            }
             if framedWarmup != nil {abortCapture("Framed capture refuses a legacy renderer fallback.")}
             if initialAlpineDense != nil || initialAlpinePhoto != nil {abortCapture("Alpine source terrain refuses a legacy renderer fallback.")}
             if showcase?.capturedTerrain != nil {showcaseWriter?.fail(ShowcasePlan.Issue.detail);return}
@@ -9233,12 +9314,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 return
             }
             let args:[String]
+            var offlineRenderer:OfflineFlightLibrary.Renderer = .legacy
             let fleetLaunch=supplied.first=="--offline-fleet"
             if fleetLaunch {
                 args=try OfflineFleet(Array(supplied.dropFirst())).arguments
             } else if supplied.contains("--offline-library") {
-                guard supplied.count==2,supplied.first=="--offline-library" else {throw OfflineFlightLibrary.Issue.directory}
-                args=try OfflineFlightLibrary(root:URL(fileURLWithPath:supplied[1],isDirectory:true)).arguments
+                guard supplied.first=="--offline-library" else {throw OfflineFlightLibrary.Issue.directory}
+                let launch=try OfflineFlightLibrary.Launch(Array(supplied.dropFirst()))
+                args=launch.arguments
+                offlineRenderer=launch.renderer
             } else {args=supplied}
             if ["--record-showcase-experimental","--record-showcase-director-experimental"].contains(args.first ?? "") {
                 try await openShowcase(args,gpu:gpu)
@@ -10065,6 +10149,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap || polarWide != nil || mapzenWidePolar,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,sourceAlpineEntry:sourceAlpine,alpineDenseSource:denseSource,initialAlpineDense:denseRelief,alpinePhotoSource:photoSource,initialAlpinePhoto:sourcePhoto,sourceAlpineLand:sourceAlpineLand,alpineMappedSurface:alpineMappedSurface,alpineWaterClouds:alpineWaterClouds,alpineNightLights:alpineNightLights,alpineNightWater:alpineNightWater,alpineInferredWater:alpineInferredWater,alpineUnmappedNight:alpineUnmappedNight,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,polarArcticWater:polarLaunch?.water==true,polarAerial:polarLaunch?.aerial==true,polarNormals:polarLaunch?.normals==true,polarTerrainSun:polarLaunch?.terrainSun==true,polarLandMaterial:polarLaunch?.landMaterial==true,polarDetailProfile:polarLaunch?.detailProfile==true,polarWaterClouds:polarLaunch?.waterClouds==true,startingPolarPackedMid:initialPackedPolarMid,startingPolarPackedDetail:initialPackedPolarDetail,startingPolarPackedFar:initialPackedPolarFar,sourcePackedPolarWater:polarLaunch?.packedWater==true,liveGeographicWeather:liveGeographicWeather,standalonePolarCloudChart:polarLaunch?.cloudPhase==true ? polarLaunch?.chart:nil,mapzenCloudBoundary:mapzenCloudPhase ? mapzenPolarBoundary:nil,mapzenCurvature:mapzenCurvature,mapzenWidePolar:mapzenWidePolar,mapzenCapWater:mapzenCapWater,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,sourceCloudHistory:sourceCloudHistory,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,sourceCloudVolumeKey:sourceCloudVolumeKey,liveCityAerial:liveCityAerial,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals,rollingTerrainNormals:rollingTerrainNormals,rollingPhotoMips:rollingPhotoMips,tierGeometricBump:tierGeometricBump)
+            if offlineRenderer == .strictHDR {try view.requireStrictOfflineRenderer()}
             view.proceduralPole=polar;view.poleChart=polarLaunch?.chart;view.poleRebase=polarLaunch?.rebase==true
             if let polarWide {try view.enablePolarCoverage(polarWide)}
             view.mapzenDiskCache=streamInput?.diskCache

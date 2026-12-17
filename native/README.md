@@ -60,6 +60,19 @@ The second uses the existing paired-world, Atlas, and Hangar checks before
 flight. With a Hangar it enables the existing local rig controls. With
 `state/`, it uses `atlas.json`, `hangar.json`, and `handling.json` inside
 that folder as applicable. Omitting it avoids persisting those settings.
+
+For the same already-held paired library using only original-cloud Metal HDR:
+
+```sh
+swift run --package-path native TailfinMetal --check-offline-library "/absolute/path/My Flights" --offline-renderer strict-hdr
+swift run --package-path native TailfinMetal --offline-library "/absolute/path/My Flights" --offline-renderer strict-hdr
+```
+The first command reports a layout and requested policy only. The second
+requires the local paired scene and available HDR with the original cloud
+field. It withholds an incompatible frame and stops rather than substituting
+the legacy renderer. Clear weather or a hidden cloud layer is still valid.
+This does not download scenery, modify preference selection, or certify
+global coverage or rendered parity.
 Use a canonical path with no symlinks. This shorthand cannot be mixed with
 other launch options; use the individual switches for experimental paths.
 No assets are bundled or fetched and no provider configuration is read.
