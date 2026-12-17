@@ -1564,9 +1564,18 @@ tile is independently checked and no service is contacted. Supply Canvas
 outputs you are authorized to use and keep them out of the repository.
 
 The original camera lead or lens target chooses each local 3×3 ring with its
-0.55-tile recenter guard. A changed focus without a full neighborhood disables
-the mapped receiver, rather than substituting a stale slot or additional
-scenery. The relative map origin is reduced before Float32 conversion and
+0.55-tile recenter guard. A normal shelf with a changed focus and an incomplete
+neighborhood still disables that mapped receiver. To keep the original's
+known overlap instead, prepare the same nine keys with
+`--prepare-alpine-ancillary SEALED_TERRAIN RAW_DIR NEW_DIR surface-overlap`.
+The version-one shelf adds `retainKnownOverlap: true`; only matching held
+source addresses carry over, and unavailable slices are zero before any
+texture sample. Complete initial coverage and immutability are still required.
+An entirely unobserved neighborhood retains the recenter hysteresis but draws
+no mapped water, and no new imagery or stale slot is substituted.
+`TAILFIN_CHECK_ALPINE_OVERLAP=1 node native/scripts/check-alpine-entry.mjs`
+compares the exact layer addresses to the pinned original update over a held
+synthetic shelf, independent of live providers or a rendered result. The relative map origin is reduced before Float32 conversion and
 keeps the same keys across world-coordinate rebases. Trusted wet fragments
 feed the source sea/inland partition, mid-photo mip references, bank distance,
 sun, lightning and filtered bridge shadow. Outside the admitted map and paired

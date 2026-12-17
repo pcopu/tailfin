@@ -192,7 +192,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_ALPINE_AERIAL==='1'||process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+ if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_AERIAL==='1'||process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -245,7 +245,7 @@ function supplyCase(){
      assert.match(metal,/try note\(\.bake\)[^]*?if sceneNeedsCurrentCaches[^]*?renderScene\(buffer.pass\(clear:sky\),light,baked\)/);
      console.log(JSON.stringify({alpineWaterCloudGates:cliProof,sameCommandSceneBinding:true}));
    }
-   if(process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+   if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
      const op=read('src/world/streaming/surface-map.ts'),tileSource=read('src/world/streaming/surface-tiles.ts');
      const msl=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
      const classifier=readFileSync('native/Sources/TailfinMetal/CaptureAncillaryMetal.swift','utf8');
@@ -306,6 +306,44 @@ function supplyCase(){
      const pass=run();assert.equal(pass.status,0,pass.stderr);
      assert.deepEqual(JSON.parse(pass.stdout),{rendered:false,provider:false,bytes:37_748_736,tiles:9,wetTiles:3,
        admittedOptions:1,covered:true,edgeRefused:true,rebase:true,heldSmallCrossing:true});
+     if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1') {
+       const next=join(root,'source-overlap');
+       const make=JSON.parse(execFileSync(check,['--prepare-alpine-ancillary',local,dir,next,'surface-overlap'],
+         {encoding:'utf8',timeout:120000}));
+       assert.equal(make.kind,'surface-overlap');assert.equal(make.totalBytes,37_748_736);
+       assert.deepEqual(JSON.parse(readFileSync(join(next,'alpine-surface.json'),'utf8')),
+         {...receipt,retainKnownOverlap:true});
+       const probe=shelf=>JSON.parse(execFileSync(check,['--check-alpine-surface-overlap',local,shelf],
+          {encoding:'utf8',timeout:120000}));
+       const partial=probe(next),strict=probe(dir);
+       assert(partial.rebased&&strict.rebased);assert(partial.retainsKnownOverlap&&!strict.retainsKnownOverlap);
+       const sourceUpdate=strip(cut(op,'  function update(x: number, z: number) {','  function sample('));
+       const sourceWindows=new Function('projection','surfaceTiles','held','focuses',sourceUpdate+`
+         let cx=NaN,cy=NaN,queue=[];
+         const SURFACE_GRID=3,STRIDE=4,bounds={value:{set(){}}},expected=new Map(),loaded=new Map(),
+           water=new Set(),developed=new Set(),data={fill(){}},atlas={addLayerUpdate(){}};
+         const worker={postMessage(tiles){queue=tiles;}};
+         return focuses.map(focus=>{
+           queue=[];update(...focus);
+           for(const tile of queue) {
+             if(expected.get(tile.layer)===tile.key && held.has(tile.key))loaded.set(tile.layer,tile.key);
+           }
+           return {center:[cx,cy],keys:Array.from({length:9},(_,i)=>loaded.get(i)??null)};
+         });
+       `)(r.p,(zoom,cx,cy)=>{
+         assert.equal(zoom,pose.zoom);
+         const f=[(cx+.5-r.p.originX)/r.p.tileScale,(cy+.5-r.p.originY)/r.p.tileScale];
+         return ref(...anchor,f).slots;
+       },new Set(maskInputs.map(x=>x.tile)),partial.rows.map(x=>x.focus));
+       assert.deepEqual(partial.rows.map(({center,keys})=>({center,keys})),sourceWindows);
+       const known=x=>x.keys.filter(k=>k!==null).length;
+       assert.deepEqual(partial.rows.map(known),[9,9,6,4,2,0,0,0,2,9]);
+       assert.deepEqual(strict.rows.map(known),[9,9,0,0,0,0,0,0,0,9]);
+       assert.match(msl,/if\(slice<0\) return float4\(0.f\)/);
+       assert.match(denseHost,/alpineSurfaceCell=surface.shelf.retainedCenter\(/);
+       console.log(JSON.stringify({alpineOverlap:{windows:partial.rows.length,known:partial.rows.map(known),
+         ordinary:strict.rows.map(known),rebased:partial.rebased,rendered:false,provider:false}}));
+     }
      if(process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
        const source=read('src/world/terrain/night-lights.ts');
        const ref=new Function('lat','lon',strip(cut(source,'export function nightLightWindow','/** VIIRS')).replace('export ','')+`

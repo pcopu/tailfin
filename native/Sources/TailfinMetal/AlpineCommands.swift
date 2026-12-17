@@ -210,6 +210,18 @@ enum AlpineCommands {
                 FileHandle.standardOutput.write(try JSONEncoder().encode(AlpineMappedSurface.plan()));exit(0)
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
+        if CommandLine.arguments.dropFirst().first=="--check-alpine-surface-overlap" {
+            do {
+                let args=CommandLine.arguments
+                guard args.count==4 else {throw AlpineMappedSurface.Issue.invalid}
+                let local=try await LocalTerrainCascade.load(URL(fileURLWithPath:args[2],isDirectory:true),
+                    cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
+                guard let revision=local.revision else {throw AlpineMappedSurface.Issue.invalid}
+                let map=try AlpineMappedSurface(URL(fileURLWithPath:args[3],isDirectory:true),revision:revision)
+                FileHandle.standardOutput.write(try JSONEncoder().encode(map.checkOverlap()));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
+
         if CommandLine.arguments.dropFirst().first=="--check-alpine-surface" {
             do {
                 let a=CommandLine.arguments

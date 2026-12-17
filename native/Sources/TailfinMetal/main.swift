@@ -7205,7 +7205,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let point=SIMD2(flight.position.x,flight.position.z)
             let focus=AlpineMappedSurface.focus(point:point,altitude:flight.position.y,forward:horizontal,lens:terrainLens?.0)
             alpineMap=surface.shelf.active(renderBasis.source(focus),old:alpineSurfaceCell,basis:renderBasis)
-            alpineSurfaceCell=alpineMap?.center
+            alpineSurfaceCell=surface.shelf.retainedCenter(renderBasis.source(focus),previous:alpineSurfaceCell,admitted:alpineMap)
         } else {alpineMap=nil}
         let alpineWetPass=AlpineMappedSurfaceMetal.wetPass(mapReady:alpineMap != nil,land:visible.terrain,water:layers.ocean)
         let alpineReflection=AlpineMappedSurfaceMetal.reflection(enabled:alpineWaterClouds,mapped:alpineMap != nil,

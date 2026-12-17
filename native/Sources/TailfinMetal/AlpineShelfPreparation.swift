@@ -12,9 +12,10 @@ import Glibc
 
 enum AlpineShelfPreparation {
     enum Kind:String {
-        case surface
+        case surface,surfaceOverlap="surface-overlap"
         case nightAlpha="night-alpha",nightPNG="night-png"
-        var index:String {self == .surface ? "alpine-surface.json":"alpine-night.json"}
+        var isSurface:Bool {self == .surface || self == .surfaceOverlap}
+        var index:String {isSurface ? "alpine-surface.json":"alpine-night.json"}
     }
     enum Issue:LocalizedError {
         case unsafe,source,space
@@ -36,6 +37,7 @@ enum AlpineShelfPreparation {
         let version=1,upstream=AlpineMappedSurface.upstream
         let revision:String
         let inputs:[Item]
+        let retainKnownOverlap:Bool?
     }
     struct Proof:Encodable {
         let rendered=false,provider=false,verifiedProvenance=false
@@ -74,7 +76,7 @@ enum AlpineShelfPreparation {
               out.isFileURL,out.standardizedFileURL.path==out.path,vacant()
         else {throw Issue.unsafe}
         let space=try fm.attributesOfFileSystem(forPath:parent.path)
-        let reserve:Int64=(kind == .surface ? 48:8)*1024*1024
+        let reserve:Int64=(kind.isSurface ? 48:8)*1024*1024
         guard let free=space[.systemFreeSize] as? NSNumber,free.int64Value>=reserve else {throw Issue.space}
         let manifests=["far","mid","detail"].map {terrain.appendingPathComponent($0).appendingPathComponent("surface.json")}
         let pinnedTerrain=try manifests.map {try HangarFinishes.read($0,cap:16_384)}
@@ -83,7 +85,7 @@ enum AlpineShelfPreparation {
         let local=try await LocalTerrainCascade.load(terrain,cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
         guard let rev=local.revision,String(data:revisionBytes,encoding:.utf8)?.trimmingCharacters(in:.whitespacesAndNewlines)==rev
         else {throw Issue.source}
-        let keys=try (kind == .surface ? AlpineMappedSurface.plan().slots.map(\.key):AlpineNightLights.plan().slots.map(\.file)).sorted()
+        let keys=try (kind.isSurface ? AlpineMappedSurface.plan().slots.map(\.key):AlpineNightLights.plan().slots.map(\.file)).sorted()
         guard keys.count==9,Set(keys).count==9 else {throw Issue.source}
         let stage=parent.appendingPathComponent(".tailfin-alpine-ancillary-"+UUID().uuidString,isDirectory:true)
         try fm.createDirectory(at:stage,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
@@ -98,19 +100,20 @@ enum AlpineShelfPreparation {
                 let plain=source.appendingPathComponent(String(key.dropLast(6))+".png")
                 bytes=try TerrariumPNG.decodeAlpha(HangarFinishes.read(plain,cap:TerrariumPNG.maxBytes))
             } else {
-                let cap=kind == .surface ? AlpineMappedSurface.bytes:65_536
+                let cap=kind.isSurface ? AlpineMappedSurface.bytes:65_536
                 bytes=try HangarFinishes.read(source.appendingPathComponent(key),cap:cap)
             }
-            guard bytes.count==(kind == .surface ? AlpineMappedSurface.bytes:65_536) else {throw Issue.source}
+            guard bytes.count==(kind.isSurface ? AlpineMappedSurface.bytes:65_536) else {throw Issue.source}
             try bytes.write(to:dest,options:.withoutOverwriting)
             pins.append(.init(file:key,sha256:LocalDigest.sha256(bytes)));total+=bytes.count
         }
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
-        let manifest:Data=kind == .surface ? try encoder.encode(Index(revision:rev,inputs:pins.map{SurfacePin(tile:$0.file,sha256:$0.sha256)}))
-            : try encoder.encode(Index(revision:rev,inputs:pins))
+        let manifest:Data=kind.isSurface ? try encoder.encode(Index(revision:rev,inputs:pins.map{SurfacePin(tile:$0.file,sha256:$0.sha256)},
+            retainKnownOverlap:kind == .surfaceOverlap ? true:nil))
+            : try encoder.encode(Index(revision:rev,inputs:pins,retainKnownOverlap:nil))
         try manifest.write(to:stage.appendingPathComponent(kind.index),options:.withoutOverwriting)
         try Data((rev+"\n").utf8).write(to:stage.appendingPathComponent("source-revision"),options:.withoutOverwriting)
-        if kind == .surface {
+        if kind.isSurface {
             let verified=try AlpineMappedSurface(stage,revision:rev)
             for pin in verified.files {_ = try verified.read(pin)}
             try verified.validate()

@@ -25,6 +25,7 @@ enum AlpineMappedSurfaceMetal {
         const int2 slot=int2(cell)+map.ring.xy;
         const int i=slot.x%3+(slot.y%3)*3;
         const int slice=i<4 ? map.first[i] : i<8 ? map.second[i-4] : map.third[0];
+        if(slice<0) return float4(0.f); // Unloaded exact key, equivalent to the original cleared layer.
         const float4 value=lod>=0.f ? masks.sample(tile,fract(st),uint(slice),level(lod))
             : masks.sample(tile,fract(st),uint(slice),gradient2d(dx,dy));
         const float2 edge=abs(st-.5f);

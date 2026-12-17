@@ -58,9 +58,15 @@ struct AlpineMappedSurface: Sendable {
               forward:SIMD2(-sin(SourceAlpineEntry.yaw),-cos(SourceAlpineEntry.yaw)),lens:nil)
     }
     struct Pin:Decodable,Encodable,Sendable {let tile,sha256:String}
-    private struct Index:Decodable {let version:Int;let upstream,revision:String;let inputs:[Pin]}
+    private struct Index:Decodable {
+        let version:Int
+        let upstream,revision:String
+        let inputs:[Pin]
+        let retainKnownOverlap:Bool?
+    }
     struct Plan:Encodable {let zoom:Int;let origin,focus:[Double];let center:[Int];let scale:Double;let slots:[Slot]}
     let projection:Projection,files:[Pin]
+    let retainKnownOverlap:Bool
     private let root:URL,revisionFile:URL,indexFile:URL,seal:Data,revisionBytes:Data
     private static func digest(_ value:String)->Bool {value.utf8.count==64 && value.utf8.allSatisfy {(48...57).contains($0)||(97...102).contains($0)}}
     static func plan()throws->Plan {
@@ -82,6 +88,7 @@ struct AlpineMappedSurface: Sendable {
         guard expected.count==9,expected.isSubset(of:Set(info.inputs.map(\.tile))) else {throw Issue.invalid}
         self.root=root;self.revisionFile=revisionFile;self.indexFile=indexFile
         self.seal=seal;self.revisionBytes=marker;self.files=info.inputs;self.projection=projection
+        retainKnownOverlap=info.retainKnownOverlap==true
     }
     func validate()throws {
         guard try HangarFinishes.read(revisionFile,cap:512)==revisionBytes,
@@ -127,6 +134,49 @@ struct AlpineMappedSurface: Sendable {
         return Proof(bytes:files.count*Self.bytes,tiles:files.count,wetTiles:wet,admittedOptions:accepted.count,
             covered:true,edgeRefused:clear,rebase:matches,heldSmallCrossing:true)
     }
+    struct Overlap:Encodable {
+        struct Row:Encodable {
+            let focus:[Double],center:[Int],keys:[String?]
+        }
+        let rendered=false,provider=false
+        let rebased:Bool,retainsKnownOverlap:Bool
+        let rows:[Row]
+    }
+    func retainedCenter(_ focus:SIMD2<Double>,previous:SIMD2<Int>?,admitted:Active?)->SIMD2<Int>? {
+        retainKnownOverlap ? projection.cell(focus,retaining:previous):admitted?.center
+    }
+    func checkOverlap()throws->Overlap {
+        for file in files {_ = try read(file)}
+        try validate()
+        let nominal=Self.openingFocus()
+        guard let origin=projection.cell(nominal),
+              let shift=GeoAnchor.originalAlpineAtlas.rebase(at:SIMD2(42_000,-20_000))
+        else {throw Issue.invalid}
+        let offsets:[SIMD2<Double>]=[.init(0.5,0.5),.init(1.04,0.5),.init(1.06,0.5),.init(1.5,1.5),
+            .init(2.5,1.5),.init(3.5,1.5),.init(4.04,1.5),.init(2.98,1.5),.init(2.94,1.5),.init(0.5,0.5)]
+        var basis=TerrainRenderBasis();basis.shift(shift)
+        var old:SIMD2<Int>?,rows=[Overlap.Row]()
+        for offset in offsets {
+            let focus=(SIMD2<Double>(origin)+offset-projection.origin)/projection.scale
+            let before=active(focus,old:old,basis:TerrainRenderBasis())
+            let rebased=active(basis.source(basis.view(focus)),old:old,basis:basis)
+            guard before?.center==rebased?.center,before?.layers==rebased?.layers,
+                  let center=projection.cell(focus,retaining:old)
+            else {throw Issue.invalid}
+            if let before,let rebased {
+                let a=SIMD2<Float>(focus)*before.placement.z+SIMD2(before.placement.x,before.placement.y)
+                let b=SIMD2<Float>(basis.view(focus))*rebased.placement.z+SIMD2(rebased.placement.x,rebased.placement.y)
+                guard hypot(a.x-b.x,a.y-b.y)<2e-6 else {throw Issue.invalid}
+            }
+            let keys:[String?]=(before?.layers ?? [Int32](repeating:-1,count:9)).map {
+                $0>=0 ? files[Int($0)].tile:nil
+            }
+            rows.append(.init(focus:[focus.x,focus.y],center:[center.x,center.y],keys:keys))
+            old=retainedCenter(focus,previous:old,admitted:before)
+        }
+        return Overlap(rebased:true,retainsKnownOverlap:retainKnownOverlap,rows:rows)
+    }
+
     struct Active {
         let placement:SIMD4<Float>,center:SIMD2<Int>,layers:[Int32]
     }
@@ -136,9 +186,13 @@ struct AlpineMappedSurface: Sendable {
         guard slots.count==9 else {return nil}
         var ids=[Int32](repeating:-1,count:9)
         for slot in slots {
-            guard let found=files.firstIndex(where:{$0.tile==slot.key}) else {return nil}
+            guard let found=files.firstIndex(where:{$0.tile==slot.key}) else {
+                if !retainKnownOverlap {return nil}
+                continue
+            }
             ids[slot.layer]=Int32(found)
         }
+        guard ids.contains(where:{$0>=0}) else {return nil}
         return Active(placement:projection.placement(center,basis:basis),center:center,layers:ids)
     }
 }
