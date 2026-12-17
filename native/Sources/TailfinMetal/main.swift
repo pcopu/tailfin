@@ -7972,10 +7972,23 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let camera=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),
                     up:SIMD3<Double>(up),forward:SIMD3<Double>(forward),
                     lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
+                let coverage:StrictOfflineSkyBackdrop.Coverage?
+                if visible.terrain,let input=surfaceInput,input.acceptsFramingWindow,
+                   surfaceViewAnchor==input.anchor,strictRenderCloudChart==input.anchor,
+                   terrainClipmap==nil,terrainCascade==nil,oldSurface==nil,
+                   sceneryFineTerrain==nil,sceneryOuter==nil,!localOcean,uniform.surface.z==0,
+                   surface.snapshot.mixedLevels==nil,surface.snapshot.buildings.isEmpty,
+                   surface.color.pixelFormat == .rgba8Unorm_srgb,
+                   surface.color.width==surface.snapshot.mesh.count,surface.color.height==surface.snapshot.mesh.count,
+                   surface.color.device === color.device,surface.heights.device === color.device,
+                   surface.heights.length==surface.snapshot.mesh.heights.count*MemoryLayout<Float>.stride {
+                    coverage=StrictOfflineSkyBackdrop.Coverage(mesh:surface.snapshot.mesh,
+                        rgbaCount:surface.snapshot.rgba.count,drawGrid:uniform.grid)
+                } else {coverage=nil}
                 guard let peak=strictSkyPeak?.maximum,
                       StrictOfflineSkyBackdrop.eligible(strict:true,hdr:true,paired:true,completeInputs:true,
                           transitioning:false,camera:frame.camera,scene:camera,sky:frame.radiance,
-                          planetCeiling:SceneryCapture.maximumTerrainHeightMetres,pairCeiling:peak)
+                          planetCeiling:SceneryCapture.maximumTerrainHeightMetres,pairCeiling:peak,coverage:coverage)
                 else {return false}
                 // The exact same source encoder validates all resources
                 // before binding anything; a refused background keeps the base.
@@ -9165,8 +9178,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     } else {
                         let reflected=sourcePackedHarborIrradiance==nil ? harborView:try prepareHarbor(palette:palette)
                         let background:StrictSkyFrame?
-                        let upwardSky=strictSkyBackdrop != nil &&
-                            bridge.eye.y>SceneryCapture.maximumTerrainHeightMetres && StrictOfflineSkyBackdrop.upward(bridge)
+                        let upwardSky=strictSkyBackdrop != nil && StrictOfflineSkyBackdrop.upward(bridge) &&
+                            (bridge.eye.y>SceneryCapture.maximumTerrainHeightMetres ||
+                             (visible.terrain && blend==nil && strictWeatherChart != nil))
                         let dryAerial=strictDryAerialPSO != nil && blend==nil && visible.terrain &&
                             strictDryPair.map {$0.heights === samples}==true
                         if offlineRenderer == .strictHDR,upwardSky || dryAerial {

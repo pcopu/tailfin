@@ -51,8 +51,9 @@ function same(start,end){
  assert.equal(section(main),section(before));
 }
 same('    private func settleLiveCloudWeather(', '    private func liveCameraCloud(');
-same('    func draw(in view: MTKView)', '        if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {');
-same('        let rawCoverage=flybyCoverage ?? 0.51',
+same('    func draw(in view: MTKView)', '        let rawCoverage=flybyCoverage ?? 0.51');
+same('        let rawCoverage=flybyCoverage ?? 0.51','            func encodeStrictBackdrop()->Bool {');
+same('            encoder.setDepthStencilState(skyDepth)',
      '        if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {');
 same('    private func restartStrictRenderCloudPhase(', '    private func prepareLiveCameraPrelude(');
 console.log(JSON.stringify({pinnedSolarMoves:moves.length,resets,batchedSubthreshold:3,strictOnly:true,rendered:false}));

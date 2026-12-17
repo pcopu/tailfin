@@ -170,8 +170,16 @@ It borrows the same camera, solar palette and immutable noise textures as
 the admitted HDR frame. Any uncertified view, transition, or missing
 background input keeps the existing HDR background; it never substitutes
 legacy rendering. Below-limb gaps are not sky classification or restored
-terrain. Cloud history, cloud composition, and proof/capture modes are
-unchanged. This is a background selection, not rendered cloud evidence.
+terrain. A separate conservative path also admits an upward view below
+the global terrain ceiling if the eye is above the entire local elevation
+maximum and the full Float32 frustum reaches the global ceiling inside the
+same visible, complete, unmixed paired terrain. All four corners and their
+roundoff bounds must stay more than one cell inside the grid; that convex
+bound proves the interior too. The below-ceiling arm keeps the prior
+backdrop for hidden, incomplete, mixed, bordering or near-tangent geometry.
+Cloud history, cloud
+composition, and proof/capture modes are unchanged. This is a background
+selection, not rendered cloud evidence.
 
 To check the opening paired data before starting the strict renderer:
 

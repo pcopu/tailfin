@@ -31,7 +31,8 @@ assert.match(marshaling,/nearSpecial:SIMD4\(Float\(c.inCloud\)/);
 assert.match(marshaling,/atmosphere:SIMD4\(Float\(c.inCloud\)/);
 for(const [a,b] of [
   ['    private func settleLiveCloudWeather(', '    private func liveCameraCloud('],
-  ['        let rawCoverage=flybyCoverage ?? 0.51','        if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {'],
+  ['        let rawCoverage=flybyCoverage ?? 0.51','            func encodeStrictBackdrop()->Bool {'],
+  ['            encoder.setDepthStencilState(skyDepth)','        if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {'],
   ['            let displayLocalCloud:Double?','            var strictSolarAttempt:'],
   ['                let strictExposureAttempt:', '                        if let stagedCameraCloud {']
 ]){

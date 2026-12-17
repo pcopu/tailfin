@@ -68,7 +68,8 @@ if(process.argv.includes('--linked')){
       '-o',exe,join(src,'StrictOfflineSkyBackdrop.swift'),join(native,'scripts','strict-sky-backdrop-fixture.swift'),
       ...readdirSync(objects).filter(f=>f.endsWith('.swift.o')).map(f=>join(objects,f))],{stdio:'inherit',timeout:45000});
     const report=JSON.parse(execFileSync(exe,[path],{encoding:'utf8',timeout:45000}));
-    assert.deepEqual(report,{certifiedHeldCamera:true,booleans:32,eligibleBooleanArm:1,refusedGeometryAndInputs:16,rendered:false});
+    assert.deepEqual(report,{certifiedHeldCamera:true,booleans:32,eligibleBooleanArm:1,refusedGeometryAndInputs:16,
+     localCertificateArms:32,localAdmissions:1,localRefusals:15,rendered:false});
     console.log(JSON.stringify(report));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }

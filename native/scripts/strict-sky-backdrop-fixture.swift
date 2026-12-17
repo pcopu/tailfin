@@ -73,6 +73,49 @@ import TailfinCore
         precondition(!same(radiance(c.eye,sunAt:sun + SIMD2<Double>(1,1))))
         precondition(!same(radiance(c.eye,offset:wind + SIMD2<Double>(1,0))))
         precondition(!same(radiance(c.eye,time:elapsed+0.1)))
-        print("{\"certifiedHeldCamera\":true,\"booleans\":32,\"eligibleBooleanArm\":\(maskAdmissions),\"refusedGeometryAndInputs\":\(rails.count+4),\"rendered\":false}")
+        let width=22_000.0,n=257,spacing=width/Double(n-1)
+        let mesh=GroundMesh(count:n,spacing:spacing,origin:SIMD2(repeating:-width/2),sample:{xy in
+            1250+xy.x/1200+xy.y/1500
+        })!
+        let grid=SIMD4(Float(mesh.origin.x),Float(mesh.origin.y),Float(mesh.spacing),Float(n))
+        let pair=StrictOfflineSkyBackdrop.Coverage(mesh:mesh,rgbaCount:n*n*4,drawGrid:grid)!
+        let peak=Double(mesh.heights.max()!),coarseLensY=1/tan(16*Double.pi/180)
+        let coarseLens=SIMD2(coarseLensY*1300/2000,coarseLensY)
+        func local(_ ey:Double=6000,_ x:Double=0,_ z:Double=0,_ pitch:Double=50,
+                   _ invalidBasis:Bool=false)->NativeCloudCamera {
+            let t=pitch*Double.pi/180
+            return NativeCloudCamera(eye:SIMD3(x,ey,z),right:SIMD3(1,invalidBasis ? 0.1:0,0),
+                up:SIMD3(0,cos(t),sin(t)),forward:SIMD3(0,sin(t),-cos(t)),lens:coarseLens)
+        }
+        let take=local()
+        func alternate(_ a:NativeCloudCamera,_ b:NativeCloudCamera,
+                       peak limit:Double?=nil,pair proof:StrictOfflineSkyBackdrop.Coverage?=nil,
+                       complete:Bool=true,transition:Bool=false)->Bool {
+            StrictOfflineSkyBackdrop.eligible(strict:true,hdr:true,paired:true,completeInputs:complete,transitioning:transition,
+                camera:a,scene:b,sky:radiance(a.eye),planetCeiling:ceiling,pairCeiling:limit ?? peak,coverage:proof)
+        }
+        precondition(alternate(take,take,pair:pair))
+        precondition(!alternate(take,take)) // same view and no certified pair
+        precondition(!alternate(take,take,pair:pair,complete:false))
+        precondition(!alternate(take,take,pair:pair,transition:true))
+        precondition(!alternate(take,local(6000,1),pair:pair))
+        precondition(!alternate(take,take,peak:6000,pair:pair))
+        precondition(!alternate(take,take,peak:.nan,pair:pair))
+        let rejected=[local(6000,0,-5600),local(6000,11000-spacing/2),
+                      local(6000,11001),local(6000,0,0,16),local(6000,0,0,-50),
+                      local(6000,0,0,50,true),local(.nan)]
+        for view in rejected {precondition(!alternate(view,view,pair:pair))}
+        precondition(StrictOfflineSkyBackdrop.Coverage(mesh:mesh,rgbaCount:n*n*4-1,drawGrid:grid)==nil)
+        precondition(StrictOfflineSkyBackdrop.Coverage(mesh:mesh,rgbaCount:n*n*4,drawGrid:grid+SIMD4(0,0,0.01,0))==nil)
+        var localAdmissions=0
+        for q in 0..<32 {
+            let flags=(0..<5).map {q&(1<<$0) != 0}
+            let ok=StrictOfflineSkyBackdrop.eligible(strict:flags[0],hdr:flags[1],paired:flags[2],
+                completeInputs:flags[3],transitioning:flags[4],camera:take,scene:take,sky:radiance(take.eye),
+                planetCeiling:ceiling,pairCeiling:peak,coverage:pair)
+            precondition(ok==(q==15))
+            if ok {localAdmissions+=1}
+        }
+        print(#"{"certifiedHeldCamera":true,"booleans":32,"eligibleBooleanArm":\#(maskAdmissions),"refusedGeometryAndInputs":\#(rails.count+4),"localCertificateArms":32,"localAdmissions":\#(localAdmissions),"localRefusals":\#(rejected.count+8),"rendered":false}"#)
     }
 }
