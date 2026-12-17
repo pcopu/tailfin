@@ -314,6 +314,17 @@ unsafe altitude or loss of old coverage retains the previous full
 tuple. The default 32.64 km near pilot and Mapzen transition are
 unchanged.
 
+Standalone polar flight can select `--cloud-history original-browser`
+with `--renderer experimental-hdr --cloud-field original`. The pinned
+browser's ordinary detail tile pump does not globally reset the
+atmosphere. This opt-in therefore keeps the active cloud history on an
+ordinary admitted detail refresh in the same chart. Explicit weather,
+aircraft, camera/region/visibility and solar transitions, the normal
+camera thresholds, and a canonical chart rebuild still invalidate it
+as appropriate. The default native action on detail replacement is
+unchanged. The moving detail test verifies the policy, not Apple cloud
+pixels or ghosting.
+
 `node native/scripts/check-polar-detail-layout.mjs` executes the pinned
 profile and recenter source, compares the resulting source-generated
 height and RGB hashes to the built native path under both caps, and

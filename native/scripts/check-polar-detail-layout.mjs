@@ -12,6 +12,16 @@ const cs=constants.split('\n').filter(s=>/^export const DETAIL_(?:WINDOW(?:_HIGH
   .join('\n').replaceAll('export ','');
 const layout=source('src/world/streaming/tile-layout.ts'),streamer=source('src/world/streaming/atlas-streamer.ts'),
   camera=source('src/world/terrain-world.ts'),pump=source('src/world/streaming/cascade-pump.ts');
+const atmosphere=source('src/atmosphere/atmosphere-system.ts'),history=source('src/atmosphere/cloud-history.ts');
+const ordinary=history.slice(history.indexOf('function begin(camera:'),history.indexOf('  return {'));
+assert.match(ordinary,/position\.distanceToSquared\(lastPosition\) <= 120 \* 120 && turn <= 0\.45/);
+const updateHistory=cut(atmosphere,'    const weatherChangedJump =','    uniforms.uHeroClearPos.value');
+assert.match(updateHistory,/Math\.abs\(lastSunEl - input\.sunElevation\) >= 1[^]*resetTemporalHistory\(\)/);
+assert.match(updateHistory,/cloudsActive !== lastCloudsActive[^]*resetTemporalHistory\(\)/);
+assert.match(atmosphere,/const shiftOrigin =[^]*cloudHistory\.rebase\(shiftX, shiftZ\)/);
+const liveTerrain=cut(camera,'    const warpedThisFrame =','  const dispose =');
+assert.match(liveTerrain,/atlas\.updateStreaming\(acX, acZ, camLookX, camLookZ, warpedThisFrame, aim\)/);
+assert.doesNotMatch(liveTerrain,/cloudHistory|resetTemporalHistory|invalidateHistory/);
 const profile=strip(cut(layout,'const CLOSE =','export function tileLayout')).replaceAll('export ','');
 const choose=cut(streamer,'    const next = detailProfile','    if (\n      warpedThisFrame');
 const activate=cut(streamer,'    if (\n      resized ||',' else if (pumper.stats.detailTilesPending');
@@ -80,14 +90,18 @@ function actualScene(b,near,profile,lat){
 }
 const sameBand=(a,b)=>b!==undefined && Object.keys(a).length===Object.keys(b).length &&
  Object.keys(a).every(k=>Object.hasOwn(b,k)&&a[k]===b[k]);
-let intactFarMid=0,staleOrUncovered=0,unchanged=0,nearOnlyRefreshes=0,plannedUploadBytesAvoided=0;
+let intactFarMid=0,staleOrUncovered=0,unchanged=0,nearOnlyRefreshes=0,plannedUploadBytesAvoided=0,continuousCloudRefreshes=0;
 for(const [mode,lat] of [['arctic',88],['antarctic',-88]]){
  const report=JSON.parse(execFileSync(cli,['--check-polar-detail-layout',mode,JSON.stringify(scene)]));
  assert.equal(report.rendered,false);assert.equal(report.provider,false);assert.equal(report.rows.length,scene.length);
  assert.equal(report.rebuildRefused,true);assert.equal(report.signedZeroRefused,true);
+ assert.deepEqual(report.resetForCanonicalRebuild,[true,true]);
  let expected,last;
  for(const [i,cue] of scene.entries()){
    const next=runOriginal(cue.frame,expected,cue.warp===true),got=report.rows[i];
+   if(got.replaced && last) {
+     assert.deepEqual(got.resetForRefresh,[true,false]);continuousCloudRefreshes++;
+   } else assert.equal(got.resetForRefresh,undefined);
    if(got.replaced){
      const matches=got.bands.map((band,k)=>sameBand(band,last?.bands[k]));
      assert.deepEqual(got.reuse,matches);
@@ -122,14 +136,21 @@ for(const [mode,lat] of [['arctic',88],['antarctic',-88]]){
    w=['--polar-coverage','original-browser'],o=['--polar-detail-profile','original-browser'];
  assert.equal(JSON.parse(execFileSync(cli,[flag,...b,...w])).detailProfile,false);
  assert.equal(JSON.parse(execFileSync(cli,[flag,...b,...w,...o])).detailProfile,true);
+ const h=['--cloud-history','original-browser'],field=['--cloud-field','original'];
+ assert.equal(JSON.parse(execFileSync(cli,[flag,...b,...w])).history,undefined);
+ assert.equal(JSON.parse(execFileSync(cli,[flag,...b,...w,...field,...h])).history,true);
+ for(const bad of [[...b,...w,...h],[...b.slice(0,2),...w,...field,...h],
+   [...b,...w,'--cloud-field','development',...h],[...b,...w,...field,...h,...h],
+   [...b,...w,...field,...field,...h],[...b,...w,...field,'--cloud-history','native']])
+   assert.equal(spawnSync(cli,[flag,...bad]).status,1);
  for(const bad of [[...b,...o],[...b.slice(0,2),...w,...o],[...b,...w,...o,...o]])
    assert.equal(spawnSync(cli,[flag,...bad]).status,1);
 }
-assert.equal(staleOrUncovered,4);assert(intactFarMid>=20);assert(unchanged>=6);assert(nearOnlyRefreshes>=16);
+assert.equal(staleOrUncovered,4);assert(intactFarMid>=20);assert(unchanged>=6);assert(nearOnlyRefreshes>=16);assert(continuousCloudRefreshes>=18);
 const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 const polar=readFileSync('native/Sources/TailfinMetal/PolarSurface.swift','utf8');
 assert.match(polar,/Wide\(rings:translated,[^]*nearCenter:old\.nearCenter-point,nearProfile:old\.nearProfile\)/);
 assert.match(host,/self\.polarDetailWarp==warp[^]*self\.polarLiveIntent\?\.admits\(next\)==true[^]*prior\.rings\.flightHeight\(at:here\) != nil[^]*self\.terrainCascade=cascade/);
 console.log(JSON.stringify({rendered:false,provider:false,originalRouteRows:scene.length*2,
   exactNativeNearBands:hashes.size,exactHeightAndColorSHAValues:hashes.size*2,retainedFarMidPairs:intactFarMid,
-  unchanged,staleOrUncovered,nearOnlyRefreshes,plannedUploadBytesAvoided,appleTimingsMeasured:false}));
+  unchanged,staleOrUncovered,nearOnlyRefreshes,plannedUploadBytesAvoided,continuousCloudRefreshes,appleTimingsMeasured:false}));

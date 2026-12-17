@@ -35,8 +35,12 @@ if ["--check-polar-water-option","--check-polar-atmosphere-option"].contains(Com
     do {
         let a=Array(CommandLine.arguments.dropFirst(2))
         guard let polar=try PolarSurface.option(a) else {throw PolarSurface.Issue.launch}
-        struct Report:Encodable {let kind:String;let wide,water,aerial,sky,normals,terrainSun,landMaterial,detailProfile,waterClouds:Bool;let rendered=false;let provider=false}
-        let value=Report(kind:polar.kind.rawValue,wide:polar.wide,water:polar.water,aerial:polar.aerial,sky:polar.sky,normals:polar.normals,terrainSun:polar.terrainSun,landMaterial:polar.landMaterial,detailProfile:polar.detailProfile,waterClouds:polar.waterClouds)
+        struct Report:Encodable {
+            let kind:String;let wide,water,aerial,sky,normals,terrainSun,landMaterial,detailProfile,waterClouds:Bool
+            let history:Bool?
+            let rendered=false;let provider=false
+        }
+        let value=Report(kind:polar.kind.rawValue,wide:polar.wide,water:polar.water,aerial:polar.aerial,sky:polar.sky,normals:polar.normals,terrainSun:polar.terrainSun,landMaterial:polar.landMaterial,detailProfile:polar.detailProfile,waterClouds:polar.waterClouds,history:polar.history ? true:nil)
         FileHandle.standardOutput.write(try JSONEncoder().encode(value));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -93,7 +97,7 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-detail-layout" {
         struct Row:Encodable {
             let replaced,rejected:Bool;let profile:[Int];let centers:[[Double]]
             let bands:[FlightCapture.Surface];let physicalHeight:Double?
-            let reuse:[Bool]?
+            let reuse,resetForRefresh:[Bool]?
         }
         guard a.count==4,let kind=PolarSurface(rawValue:a[2]),a[3].utf8.count<20_000,
               let route=try? JSONDecoder().decode([Cue].self,from:Data(a[3].utf8)),(1...64).contains(route.count)
@@ -124,9 +128,13 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-detail-layout" {
             let rings=[current.rings.far,mid,near],centers=[current.farCenter,current.midCenter,current.nearCenter]
             let reuse=admitted ? PolarBandReuse.plan(from:prior?.rings,to:current.rings).slots:nil
             let physical=current.rings.flightHeight(at:at)
+            let resets:[Bool]?=admitted && prior != nil ? [false,true].map {
+                PolarSurface.invalidatesCloudHistory(rebuild:false,detail:true,original:$0)
+            }:nil
             rows.append(Row(replaced:admitted,rejected:candidate != nil && !admitted,
                             profile:[profile.window,profile.bias,profile.recenter,profile.zoom],centers:centers.map {[$0.x,$0.y]},
-                            bands:rings.map {FlightCapture.Surface($0.surface)},physicalHeight:physical,reuse:reuse))
+                            bands:rings.map {FlightCapture.Surface($0.surface)},physicalHeight:physical,reuse:reuse,
+                            resetForRefresh:resets))
             prior=current
         }
         guard let prior else {throw PolarSurface.Issue.launch}
@@ -138,8 +146,11 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-detail-layout" {
         struct Report:Encodable {
             let rendered=false;let provider=false;let rows:[Row]
             let rebuildRefused,signedZeroRefused:Bool
+            let resetForCanonicalRebuild:[Bool]
         }
-        let report=Report(rows:rows,rebuildRefused:rebuildRefused,signedZeroRefused:signedZeroRefused)
+        let canonical=[false,true].map {PolarSurface.invalidatesCloudHistory(rebuild:true,detail:true,original:$0)}
+        let report=Report(rows:rows,rebuildRefused:rebuildRefused,signedZeroRefused:signedZeroRefused,
+                          resetForCanonicalRebuild:canonical)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -6173,7 +6184,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 self.mesh=far.snapshot.mesh;self.samples=far.heights
                 self.polarAppliedDetailWarp=warp
                 if rebuild {self.polarPatchChangedChart=false}
-                if rebuild || self.polarDetailProfile {self.invalidateLayerHistory=true}
+                if PolarSurface.invalidatesCloudHistory(rebuild:rebuild,detail:self.polarDetailProfile,
+                                                        original:self.sourceCloudHistory) {
+                    self.invalidateLayerHistory=true
+                }
                 self.worldStatus="\nWorld: procedural polar · 220 km coverage"
             } catch { /* preserve all three last admitted bands */ }
         }
