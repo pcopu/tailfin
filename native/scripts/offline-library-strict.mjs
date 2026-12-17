@@ -9,8 +9,10 @@ const policy=readFileSync('native/Sources/TailfinCore/OfflineFlightLibrary.swift
 assert(/self == \.legacy \|\| \(paired && hdr && originalCloudField\)/.test(policy));
 assert(/return self == \.strictHDR \? \.withhold:\.legacy/.test(policy));
 assert(/renderer == \.strictHDR \? \["--renderer","experimental-hdr","--cloud-field","original"\]/.test(policy));
-assert(/let input=try LocalSurfaceInput.open\(worldDirectory,cache:tileCacheParent\)/.test(main));
-assert(/do \{result=try await input.initial\(geographicStart\)\}/.test(main));
+const surface=readFileSync('native/Sources/TailfinMetal/LocalSurfaceInput.swift','utf8');
+assert(/LocalSurfaceInput\.resolveOpening\(worldDirectory,position:geographicStart,\s*cache:tileCacheParent,atlasCoverageError:atlasFile != nil\)/.test(main));
+assert(/LocalSurfaceInput\.resolveOpening\(launch\.library\.worldDirectory,position:nil\)/.test(main));
+assert(/static func resolveOpening\([\s\S]*?let input=try open\(directory,cache:cache\)\s*let point=try input\.origin\(position\)\s*do \{\s*let result=try await input\.initial\(position\)\s*return Opening\(input:input,point:point,result:result\)/.test(surface));
 assert(/if offlineRenderer == \.strictHDR \{try view.requireStrictOfflineRenderer\(\)\}/.test(main));
 assert(/guard renderer.admits\(paired:surfaceInput != nil && initialSurface != nil,\s*hdr:hdrPolicy.enabled && hdr != nil && hdrScenePSO != nil && hdrSkyPSO != nil,\s*originalCloudField:originalCloudField != nil\)/.test(main));
 assert(/if offlineRenderer == \.strictHDR \{\s*guard detailField != nil,work.renderedClouds==visible.clouds,\s*!visible.terrain \|\| encodedSurface != nil/.test(main));

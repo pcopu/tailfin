@@ -50,6 +50,7 @@ public struct OfflineFlightLibrary: Sendable {
 
     public let arguments:[String]
     public let report:Report
+    public let worldDirectory:URL
 
     public init(root input:URL)throws {
         let root=input.standardizedFileURL
@@ -86,6 +87,7 @@ public struct OfflineFlightLibrary: Sendable {
                 args += [flag,state.appendingPathComponent(name).path]
             }
         }
+        worldDirectory=world
         arguments=args
         report=Report(world:true,atlas:atlas != nil,hangar:hangar != nil,album:album != nil,preferences:state != nil)
     }

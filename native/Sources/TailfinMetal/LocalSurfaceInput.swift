@@ -136,6 +136,27 @@ struct LocalSurfaceInput:Sendable {
         return try LocalTileDiskCache(parent:parent,namespace:namespace,create:create)
     }
 
+    struct Opening:Sendable {
+        let input:LocalSurfaceInput
+        let point:SIMD2<Double>
+        let result:SurfaceStream.Result
+    }
+
+    /// Share the actual initial paired input between portable preflight and
+    /// the flight window. Nil cache retains the read-only local source.
+    static func resolveOpening(_ directory:URL,position:SIMD2<Double>?,cache:URL?=nil,
+                               atlasCoverageError:Bool=false)async throws->Opening {
+        let input=try open(directory,cache:cache)
+        let point=try input.origin(position)
+        do {
+            let result=try await input.initial(position)
+            return Opening(input:input,point:point,result:result)
+        } catch {
+            if atlasCoverageError {throw LocalAtlas.Issue.terrain}
+            throw error
+        }
+    }
+
     func origin(_ position:SIMD2<Double>?)throws -> SIMD2<Double> {
         guard let coordinates=position ?? anchor.coordinates(at:anchor.center),
               let point=anchor.world(latitude:coordinates.x,longitude:coordinates.y)

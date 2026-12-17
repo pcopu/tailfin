@@ -569,6 +569,32 @@ if CommandLine.arguments.dropFirst().first=="--check-offline-library" {
     }
 }
 
+if CommandLine.arguments.dropFirst().first=="--preflight-offline-library" {
+    do {
+        let launch=try OfflineFlightLibrary.Launch(Array(CommandLine.arguments.dropFirst(2)))
+        guard launch.renderer == .strictHDR else {throw OfflineFlightLibrary.Issue.directory}
+        let opening=try await LocalSurfaceInput.resolveOpening(launch.library.worldDirectory,position:nil)
+        let result=opening.result, surface=result.surface
+        struct Pair:Encodable {
+            let resolvedDefaultPair=true
+            let resolvedOpeningPair,atlasChoicePending:Bool
+            let coverage:String
+            let demZoom,imageryZoom,columns,rows:Int
+            let elevationEncoding="float32",imageryEncoding="srgba8"
+            let rendered=false,gpuChecked=false,provider=false
+        }
+        // The strict flight presents the Atlas picker when a catalog is
+        // present. Its selected destination can't be known from preflight.
+        let pending=launch.library.report.atlas
+        let proof=Pair(resolvedOpeningPair:!pending,atlasChoicePending:pending,coverage:result.status.rawValue,
+            demZoom:surface.level.dem,imageryZoom:surface.level.color,columns:surface.mesh.count,rows:surface.mesh.count)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(proof));exit(0)
+    } catch {
+        // Do not echo file paths, coordinates, hashes, or underlying decoder messages.
+        FileHandle.standardError.write(Data("Unable to resolve a complete local opening pair for the strict offline library.\n".utf8));exit(1)
+    }
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-offline-hdr-policy" {
     do {
         guard CommandLine.arguments.count==2 else {throw OfflineFlightLibrary.Issue.directory}
@@ -9820,13 +9846,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if let worldDirectory {
                 guard terrain==nil,streamDirectory==nil,destinationRoot==nil,destinationID==nil,hubRoot==nil,
                       photoID==nil else {throw SurfaceStream.Issue.invalid}
-                let input=try LocalSurfaceInput.open(worldDirectory,cache:tileCacheParent)
-                let point=try input.origin(geographicStart)
-                let result:SurfaceStream.Result
-                do {result=try await input.initial(geographicStart)}
-                catch {if atlasFile != nil {throw LocalAtlas.Issue.terrain};throw error}
-                terrain=OfflineTerrain.SceneData(anchor:input.anchor,mesh:result.surface.mesh,spawn:point,yaw:0,route:[],region:nil)
-                worldInput=input;worldInitial=result.surface
+                let opening=try await LocalSurfaceInput.resolveOpening(worldDirectory,position:geographicStart,
+                    cache:tileCacheParent,atlasCoverageError:atlasFile != nil)
+                terrain=OfflineTerrain.SceneData(anchor:opening.input.anchor,mesh:opening.result.surface.mesh,spawn:opening.point,
+                    yaw:0,route:[],region:nil)
+                worldInput=opening.input;worldInitial=opening.result.surface
             }
             if let esriOrigin,let esriImagery {
                 guard terrain==nil,streamDirectory==nil,worldDirectory==nil,cascadeDirectory==nil,mapzenOrigin==nil,

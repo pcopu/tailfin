@@ -73,6 +73,20 @@ field. It withholds an incompatible frame and stops rather than substituting
 the legacy renderer. Clear weather or a hidden cloud layer is still valid.
 This does not download scenery, modify preference selection, or certify
 global coverage or rendered parity.
+
+To check the opening paired data before starting the strict renderer:
+
+```sh
+swift run --package-path native TailfinMetal --preflight-offline-library "/absolute/path/My Flights" --offline-renderer strict-hdr
+```
+
+Unlike the layout check, this resolves the library's default local color and
+elevation pair using the live launch decoder. Without Atlas, this is also
+the opening pair. With an Atlas catalog present, the report explicitly marks
+the choice pending and does not resolve or validate the selected destination.
+It reports only the admitted level, grid dimensions and decoded formats,
+without paths, coordinates or source fingerprints. It does not read catalog
+or preference contents, download data, verify aircraft, or test the GPU.
 Use a canonical path with no symlinks. This shorthand cannot be mixed with
 other launch options; use the individual switches for experimental paths.
 No assets are bundled or fetched and no provider configuration is read.
