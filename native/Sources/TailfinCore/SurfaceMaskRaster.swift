@@ -5,6 +5,14 @@ import Foundation
 public enum SurfaceMaskRaster {
     public static let side=1024,bytes=1024*1024*4
     public struct Result {public let rgba:Data;public let transportation:Int}
+    /// Stock surface-map.ts considers only the red channel of every
+    /// 107th pixel of each admitted tile when enabling harbor reflection.
+    public static func originalHarborWetTile(_ rgba:Data)->Bool? {
+        guard rgba.count==bytes else {return nil}
+        return rgba.withUnsafeBytes { (b:UnsafeRawBufferPointer) in
+            stride(from:0,to:b.count,by:4*107).contains {b[$0]>127}
+        }
+    }
     public struct Stroke:Encodable {
         public let width,dotWidth,gap:Double
         public let road,dots,deck:Int

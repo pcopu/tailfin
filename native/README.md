@@ -712,6 +712,13 @@ for the visible glass street reflection. It requires the covered city
 curvature, irradiance and roof-photo options and reuses their geometry,
 palette and bound textures. Local paired facades keep their existing
 endpoint sampler, and the harbor mirror material is unchanged.
+`--director-harbor-wet-gate original-browser` independently gates the
+covered harbor pass from the indexed vector surface tiles. Like the
+original, a red value above 127 at any sampled 107th pixel is required:
+a dry, off-stride or non-red value does not arm the mirror. The result
+is bound to the current cut with existing geometry, visibility and
+altitude gates. Original phase and Ultra are required, and unknown
+masks or an unavailable selected pass are rejected.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

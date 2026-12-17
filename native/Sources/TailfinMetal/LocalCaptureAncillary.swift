@@ -12,7 +12,7 @@ enum LocalCaptureAncillary {
     struct Prepared {
         let plan:CaptureAncillaryPlan,root:URL,city:[VectorBuildingMesh.Vertex]
         let cityFocus:SIMD2<Double>,transportation:[String:Int]
-        let shrunkVertices:Int?,packedGround:GroundEvidence?
+        let shrunkVertices:Int?,packedGround:GroundEvidence?,harborWetTiles:Int?
         let stamps:[LocalCaptureTerrain.Stamp]
         let surfacePBF:Bool
         var counts:[Int] {[plan.surface.count,plan.cities.count,plan.night.count]}
@@ -45,7 +45,7 @@ enum LocalCaptureAncillary {
             root.appendingPathComponent(layer).appendingPathComponent(key+"."+ext)
         }
     }
-    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false)throws->Prepared {
+    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false)throws->Prepared {
         guard let focus=coverage.cityFocus else {throw ShowcasePlan.Issue.detail}
         let root=coverage.source.root.deletingLastPathComponent().appendingPathComponent("ancillary",isDirectory:true)
         var packed:[TerrainPackedDEM.CityGroundTier]?
@@ -67,10 +67,10 @@ enum LocalCaptureAncillary {
         }:nil
         return try prepare(root,anchor:coverage.anchor,focus:coverage.plan.windows[2].center,cityFocus:focus,
                            altitude:altitude,sunY:sunY,reservesNight:reservesNight,sourceCityShrink:sourceCityShrink,
-                           samplePacked:samplePacked,height:{coverage.rings.height(at:$0)})
+                           samplePacked:samplePacked,sourceHarborWetGate:sourceHarborWetGate,height:{coverage.rings.height(at:$0)})
     }
     static func prepare(_ root:URL,anchor:GeoAnchor,focus:SIMD2<Double>,cityFocus:SIMD2<Double>,altitude:Double,sunY:Double,
-                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,
+                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,sourceHarborWetGate:Bool=false,
                         height:(SIMD2<Double>)->Double?)throws->Prepared {
         let index=root.appendingPathComponent("surface-index.json")
         let stamp=try LocalCaptureTerrain.Stamp(index)
@@ -84,7 +84,7 @@ enum LocalCaptureAncillary {
             guard Set(transportation.keys)==Set(indexed.surface.map(\.key)),
                   transportation.values.allSatisfy({(0...100_000).contains($0)}) else {throw ShowcasePlan.Issue.detail}
         } else if info.transportation != nil {throw ShowcasePlan.Issue.detail}
-        var stamps=[stamp],city=[VectorBuildingMesh.Vertex](),shrunkVertices=0,anchoredVertices=0,movedVertices=0
+        var stamps=[stamp],city=[VectorBuildingMesh.Vertex](),shrunkVertices=0,anchoredVertices=0,movedVertices=0,wetTiles=0
         var lowest=Float.infinity,highest = -Float.infinity
         func open(_ layer:String,_ key:String,_ ext:String,_ cap:Int)throws -> Data {
             try Task.checkCancellation()
@@ -105,6 +105,10 @@ enum LocalCaptureAncillary {
             guard raw.count==size else {throw ShowcasePlan.Issue.detail}
             let valid=raw.withUnsafeBytes { (b:UnsafeRawBufferPointer) in stride(from:3,to:size,by:4).allSatisfy{b[$0]>=16}}
             guard valid else {throw ShowcasePlan.Issue.detail}
+            if sourceHarborWetGate {
+                guard let wet=SurfaceMaskRaster.originalHarborWetTile(raw) else {throw ShowcaseRendering.Issue.mappedHarborWetGate}
+                if wet {wetTiles+=1}
+            }
         }
         let plan=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:cityFocus,altitude:altitude,sunY:sunY,reservesNight:reservesNight,
                                           transportation:transportation)
@@ -162,7 +166,7 @@ enum LocalCaptureAncillary {
         }
         let groundProof=samplePacked == nil ? nil:GroundEvidence(vertices:anchoredVertices,changedVertices:movedVertices,
             groundRange:anchoredVertices==0 ? []:[lowest,highest])
-        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,stamps:stamps,surfacePBF:format=="pbf")
+        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,harborWetTiles:sourceHarborWetGate ? wetTiles:nil,stamps:stamps,surfacePBF:format=="pbf")
         try ready.ensure()
         return ready
     }

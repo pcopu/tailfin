@@ -515,6 +515,17 @@ try {
  finally {closeSync(footingFile);}
  const cityArgs=['--showcase-director-preflight',cityPlan,atlas,'24',cityRoot,...cityBaseOptions];
  const cityControl=JSON.parse(execFileSync(cli,cityArgs));
+ const wetGate=['--director-harbor-wet-gate','original-browser'];
+ const {plannedHarborWetTiles:dryWet,...dryControl}=JSON.parse(execFileSync(cli,[...cityArgs,...wetGate]));
+ assert.deepEqual(dryControl,cityControl);assert.deepEqual(dryWet,{0:0});
+ rgba[4]=255;rgba[4*107]=127;rgba[4*107+1]=255;
+ writeFileSync(syntheticMask,rgba);
+ assert.deepEqual(JSON.parse(execFileSync(cli,[...cityArgs,...wetGate])).plannedHarborWetTiles,{0:0});
+ rgba[4*107]=128;writeFileSync(syntheticMask,rgba);
+ const {plannedHarborWetTiles,...wetControl}=JSON.parse(execFileSync(cli,[...cityArgs,...wetGate]));
+ assert.deepEqual(wetControl,cityControl);assert.deepEqual(plannedHarborWetTiles,{0:sites.surface.length});
+ rgba[4]=0;rgba[4*107]=0;rgba[4*107+1]=0;writeFileSync(syntheticMask,rgba);
+ assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...wetGate]).status,0);
  const {plannedCityAerialVertices,...cityResult}=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption]));
  assert.deepEqual(cityResult,cityControl);
  assert.deepEqual(plannedCityAerialVertices,{0:counts[3]});
