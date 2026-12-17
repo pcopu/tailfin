@@ -223,8 +223,8 @@ rewriting the active height or texture bytes. Keep all translated bands
 until new chart-native bands cover the actual aircraft safely; new
 geometry invalidates history, rather than misregistering old depth.
 Pending launches, wrong hemisphere and out-of-coverage or below-DEM
-admissions retain the old field. Mapzen handoffs do not yet select this
-mode; the default polar drawing is unchanged.
+admissions retain the old field. The guarded Mapzen route below may
+also select this mode; the default polar drawing is unchanged.
 `node native/scripts/check-polar-coverage-rebase.mjs` verifies exact
 geography, byte-preserving relocation and distinct new source generations.
 `node native/scripts/check-polar-coverage.mjs` compares the actual linked
@@ -351,6 +351,22 @@ checker reports a concrete handoff only when it can prove both inputs. Linked `c
 compares the original shifts and both procedural texture hashes across
 both hemispheres and both date-line sides. This is portable evidence;
 Apple rendering, stock imagery and global map parity remain open.
+
+For the original-cloud HDR curved Mapzen route, the existing polar
+chart opt-in can additionally select `--mapzen-polar-wide original-browser`.
+The measured side still owns only one complete local DEM with clipped
+draw coverage and no photographic input. The optional ring slots are
+inert until the fully analytic handoff can stage all three bands
+(220 km far, 64 km mid and the unchanged near lattice) in the same
+committed terrain/flight transaction. Both ordinary same-cap recentering
+and safe complete measured re-entry keep their existing checks; returning
+and Reset drop every analytic band together. No synthetic terrain can
+replace a partial measured footprint, and there are no added providers,
+imagery, samples beyond the active boundary, or required new cache tiles
+in the offline proof. Native linked cache-only checks compare the exact
+whole wide tuple independently at both poles and across the date line.
+The default narrow path, measured raster, stock mixed bands and Apple
+hardware remain separate.
 
 ## Optional Mapzen elevation cache
 

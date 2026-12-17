@@ -27,7 +27,7 @@ const side=256,nearStep=8192;
 const swift=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 const transition=portion(swift,'    private func preparePolarCoverage(','    private func prepareWorldSurface(');
 assert.match(transition,/self\.resetGeneration==token,!Task\.isCancelled[^]*next\.rings\.flightHeight\(at:here\)[^]*self\.flight\.position\.y>max\(0,ground\)[^]*prior\.rings\.flightHeight\(at:here\) != nil[^]*try TerrainCascadeMetal\(next\.rings,gpu:gpu\)[^]*self\.terrainCascade=cascade/);
-assert.match(swift,/adaptiveCascades:adaptiveCascades,clipmap:clipmap \|\| polarWide != nil,nasaNight:nasaNight/);
+assert.match(swift,/adaptiveCascades:adaptiveCascades,clipmap:clipmap \|\| polarWide != nil \|\| mapzenWidePolar,nasaNight:nasaNight/);
 assert.match(swift,/if\(outsideClipmapData\(s\.world\.xz,p\)\) discard_fragment\(\);/);
 let heights=0,colors=0;const seen=new Set();
 function check(vis,center,span,latitude) {

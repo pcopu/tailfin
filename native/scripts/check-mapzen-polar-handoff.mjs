@@ -1,7 +1,7 @@
 /* Bounded native cache-only Mercator-to-polar handoff against the pinned charts. */
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,rmSync,realpathSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,realpathSync,writeFileSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -21,7 +21,14 @@ const run=(...a)=>JSON.parse(execFileSync(cli,a,{encoding:'utf8'}));
 const fails=(...a)=>{const r=spawnSync(cli,a,{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');};
 const root=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-polar-handoff-')));
 try {
- let checks=0;
+ let checks=0,wideChecks=0;
+ const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+ assert.match(host,/if \(bounds\.w < 2\.f\) return 0\.f/);
+ assert.match(host,/cascades:terrainCascade != nil \|\| mapzenWidePolar/);
+ assert.match(host,/else if mapzenWidePolar \{[^]*var placement=TerrainCascadeMetal\.Placement\(mid:\.zero,detail:\.zero\)/);
+ assert.match(host,/if let coverage,let cascade \{polarCoverage=coverage;terrainCascade=cascade\}[^]*surface=next/);
+ assert.match(host,/mapzenChartStream=stage\.stream\s*if mapzenWidePolar \{polarCoverage=nil;terrainCascade=nil\}[^]*self\.mesh=stage\.window\.mesh/);
+ assert.match(host,/if polarCoverage==nil \{preparePole\(proceduralPole,around:point,now:now\)\}\s*else \{prepareMapzenReturn\(point,now:now\)\}/);
  for(const sign of [1,-1]){
    const cache=join(root,sign===1?'north':'south');mkdirSync(cache);
    const key=createHash('sha256').update('mapzen-aws-elevation-tiles-prod/terrarium/decoded-rgb-v1').digest('hex');
@@ -30,9 +37,12 @@ try {
    const kind=sign===1?'arctic':'antarctic';
    const sourceChart=chart(sign*85.04,180);
    const args=['--check-mapzen-terrain',[sign*85.04,180].join(','),'--from-cache',cache,'--mapzen-polar-edge','original-browser-continuation'];
-   const handoff=['--mapzen-polar-chart','original-browser'];
+   const handoff=['--mapzen-polar-chart','original-browser'],wide=['--mapzen-polar-wide','original-browser'];
+   const expected=run('--check-polar-coverage',kind,'0','0','0','-1').initial;
    const held=run(...args,...handoff,'--start-at',[sign*85.21,-179.95].join(','));
    assert.equal(held.entirelyAnalytic,true);assert.equal(held.handoff,undefined);
+   assert.deepEqual(run(...args,...handoff,...wide,'--start-at',[sign*85.21,-179.95].join(',')),held);
+   fails(...args,...wide,'--start-at',[sign*86,-179.95].join(','));
    for(const [latitude,longitude] of [[sign*85.65,-179.9],[sign*86.8,179.6]]){
      const start=[latitude,longitude].join(',');
      const withChart=run(...args,...handoff,'--start-at',start);
@@ -50,12 +60,21 @@ try {
      assert.equal(next.heightSHA256,scratch.surface.heightSHA256);
      assert.equal(next.rgbaSHA256,scratch.surface.rgbaSHA256);
      assert(Number.isFinite(next.ground)&&next.ground<next.aircraft[1]);
-     checks++;
+     const wider=run(...args,...handoff,...wide,'--start-at',start);
+     const {handoff:wideNext,...widePrior}=wider;
+     const {wideFar,wideMid,...samePosition}=wideNext;
+     assert.deepEqual(widePrior,prior);
+     assert.deepEqual(samePosition,next);
+     assert.deepEqual(wideFar,expected[0].source);
+     assert.deepEqual(wideMid,expected[1].source);
+     assert.equal(wideNext.heightSHA256,expected[2].source.heightSHA256);
+     assert.equal(wideNext.rgbaSHA256,expected[2].source.rgbaSHA256);
+     checks++;wideChecks++;
    }
    fails(...args,...handoff); // no real tile can be borrowed from the empty source cache
    fails(...args,...handoff,'--start-at',[sign*90,180].join(','));
    fails('--check-mapzen-terrain',[sign*85.04,180].join(','),'--from-cache',cache,...handoff);
    fails('--check-mapzen-terrain',[sign*85.04,180].join(','),'--mapzen-polar-edge','original-browser-continuation',...handoff,'--start-at',[sign*86,180].join(','));
  }
- console.log(checks+' real cache-only native chart handoffs across both hemispheres/date-line sides. Original shift and geographic charts agree, both new cap buffers match the standalone source scratch, short origins hold and no real tiles are fabricated.');
+ console.log(wideChecks+' exact matched complete wide bundles; '+checks+' real cache-only native chart handoffs across both hemispheres/date-line sides. Original shift and geographic charts agree, both new cap buffers match the standalone source scratch, short origins hold and no real tiles are fabricated.');
 } finally {rmSync(root,{recursive:true,force:true});}
