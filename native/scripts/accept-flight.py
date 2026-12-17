@@ -114,6 +114,7 @@ def portable():
     probes = {
         "studio-music": ["node", "native/scripts/prepare-studio.mjs", "--check"],
         "appkit-source": ["bash", "native/scripts/accept-flight-ui.sh"],
+        "fixed-terrain-normals": ["node", "native/scripts/check-fixed-terrain-normals.cjs"],
         "city-footprint-priority": ["node", "native/scripts/city-footprint-priority.mjs", "--local-scene"],
         **{name: [sys.executable, f"native/scripts/{name}.py"] for name in (
             "lint-metal-graph", "check-cloud-field-msl", "check-cloud-light-filter")},

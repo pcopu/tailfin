@@ -644,6 +644,23 @@ shader/binding structure and a portable complete/incomplete tier matrix.
 approved finite pilot and independent synthetic inputs. Neither measures
 GPU anisotropy, texture appearance, stock resolution, or Apple performance.
 
+## Original macro normals on fixed local tiers
+
+The same complete fixed biome triplet separately accepts
+`--fixed-terrain-normals original-browser`. Each admitted local DEM is
+packed using the source coastal preprocessing and half-float X/Z channels.
+The fragment reads those three channel pairs with the original endpoint
+alignment and tier feather weights, then reconstructs Y per the source.
+Only the material normal changes; the actual DEM/vertices/material height,
+water classification, texture/coverage choice and stock Atlas coordinates
+are unchanged. This arm is not available on rolling/clipmap, packed-atlas
+or frozen paths, and is independent of the fixed photo filter.
+
+`node native/scripts/check-fixed-terrain-normals.cjs` checks the original
+packing, shared receiver wiring and the preservation of raw geometry on
+synthetic local-size grids. The original stock grids are larger, these
+comparisons are not real Apple shading or geography parity.
+
 ## Local water's original surface lightning tint
 
 `--ocean-lightning original-browser` extends the regular classified local

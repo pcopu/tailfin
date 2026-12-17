@@ -22,7 +22,7 @@ assert.ok(fragment.indexOf('terrainAtlasTaps(fixedDetailUV,rings.detail.w,fixedD
 assert.match(fragment,/const TerrainImageTaps mid=fixedMid;\s*#else/);
 assert.match(fragment,/const TerrainImageTaps detail=fixedDetail;\s*#else/);
 assert.match(fragment,/captureWaterClass\(packed,capturePhoto,far.center,baseWeight,tropical,slope,snow,mapped,wMid\)/);
-assert.match(host,/else if fixedPhotoMips \{\s+let staged=try makeScene\(wanted\.0,wanted\.1,true\)/);
+assert.match(host,/else if hasFixedSourceArm \{\s+let staged=try makeScene\(wanted\.0,wanted\.1,true\)/);
 assert.match(host,/let surface,surface.heights===samples,let terrainCascade,\s+let far=surface.photography,let mid=terrainCascade.mid\?\.photography,let detail=terrainCascade.detail\?\.photography/);
 assert.match(host,/zip\(\[far,mid,detail\],TerrainImageTapsMetal.fixedMipSlots\)/);
 assert.match(capture,/mid=try rings.mid.map \{try SurfaceMetal\(\$0.surface,gpu:gpu,sourcePhotography:sourcePhotography\)\}/);
@@ -34,7 +34,7 @@ try {
 let sizes:[Int?]=[nil,97,129,257,258]
 for flags in 0..<16 {for far in sizes {for mid in sizes {for detail in sizes {
     let hdr = (flags & 1) != 0, source = (flags & 2) != 0, biome = (flags & 4) != 0, other=(flags & 8) != 0
-    let selected=TerrainImageTapsMetal.admitsFixedMips(hdr:hdr,sourceClouds:source,biome:biome,far:far,mid:mid,detail:detail,otherSource:other)
+    let selected=TerrainImageTapsMetal.admitsFixedSampling(hdr:hdr,sourceClouds:source,biome:biome,far:far,mid:mid,detail:detail,otherSource:other)
     print(selected ? "1":"0")
 }}}}
 `);

@@ -26,7 +26,7 @@ enum TerrainImageTapsMetal {
     #define FIXED_PHOTO_MIP_ARGS ,texture2d<float> fixedFarPhoto [[texture(32)]],texture2d<float> fixedMidPhoto [[texture(33)]],texture2d<float> fixedDetailPhoto [[texture(34)]]
     """
     static let fixedMipDisabled="#define FIXED_PHOTO_MIP_ARGS"
-    static func admitsFixedMips(hdr:Bool,sourceClouds:Bool,biome:Bool,far:Int?,mid:Int?,detail:Int?,otherSource:Bool)->Bool {
+    static func admitsFixedSampling(hdr:Bool,sourceClouds:Bool,biome:Bool,far:Int?,mid:Int?,detail:Int?,otherSource:Bool)->Bool {
         hdr && sourceClouds && biome && !otherSource && [far,mid,detail].allSatisfy {$0==129 || $0==257}
     }
     static let source="""

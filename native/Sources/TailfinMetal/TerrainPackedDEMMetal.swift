@@ -3,6 +3,8 @@ enum TerrainPackedDEMMetal {
     #define TAILFIN_PACKED_DEM 1
     #define PACKED_VT ,texture2d<float> farDEM [[texture(21)]],texture2d<float> midDEM [[texture(22)]],texture2d<float> detailDEM [[texture(23)]]
     #define PACKED_FT PACKED_VT
+    """ + "\n" + sampling
+    static let sampling="""
     float4 packedDEMSample(texture2d<float> tex,float2 uv,float2 pad) {
         constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
         const float n=float(tex.get_width());
@@ -48,6 +50,13 @@ enum TerrainPackedDEMMetal {
         return mix(mix(far,midSample,packedDEMWeight(b,.5f,float2(.72,.98))),detailSample,packedDEMWeight(c,.5f,float2(.72,.98)));
     }
     """
+    static let fixedNormalSlots=[21,22,23]
+    // Same fragment sampling; deliberately no PACKED_DEM vertex define.
+    static let fixedNormalSource=sampling+"\n"+"""
+    #define TAILFIN_FIXED_MACRO_NORMALS 1
+    #define FIXED_NORMAL_ARGS ,texture2d<float> fixedNormalFar [[texture(21)]],texture2d<float> fixedNormalMid [[texture(22)]],texture2d<float> fixedNormalDetail [[texture(23)]]
+    """
+    static let fixedNormalDisabled="#define FIXED_NORMAL_ARGS"
     static let disabled="""
     #define PACKED_VT
     #define PACKED_FT
