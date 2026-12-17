@@ -22,7 +22,7 @@ enum DirectedShowcase {
             }
         }
     }
-    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL,sourcePhase:Bool=false)async throws->ShowcasePreflight.Take {
+    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL,sourcePhase:Bool=false,sourceNightLights:Bool=false)async throws->ShowcasePreflight.Take {
         let sequence=try ShowcaseDirector.compile(plan,sourceAtmosphere:sourcePhase)
         let phases=sourcePhase ? try cloudPhase(plan:plan,catalog:catalog,sequence:sequence):nil
         guard let first=sequence.first,sequence.filter({$0.frame.cut}).count<=12 else {throw ShowcasePlan.Issue.plan}
@@ -38,6 +38,18 @@ enum DirectedShowcase {
         if withAncillary {
             let spec=try JSONDecoder().decode([String:Int].self,from:HangarFinishes.read(marker,cap:1024))
             guard spec==["version":1] else {throw ShowcasePlan.Issue.detail}
+        }
+        var reservedNight=Set<Int>()
+        if sourceNightLights {
+            guard withAncillary,let phases,phases.count==sequence.count,sequence.first?.frame.cut==true
+            else {throw ShowcaseRendering.Issue.mappedNightLights}
+            var cut=0
+            for (step,phase) in zip(sequence,phases) {
+                if step.frame.cut {cut=step.frame.index}
+                // Stock prepareCapture asks for the mosaic at this
+                // irradiance guard, while the shader needs it only below .025.
+                if Daylight.direction(for:phase.conditions.sun).y<0.064 {reservedNight.insert(cut)}
+            }
         }
         let epoch=CaptureTerrainEpoch(),token=await epoch.begin()
         for step in sequence {
@@ -206,10 +218,12 @@ enum DirectedShowcase {
             else {throw ShowcasePlan.Issue.detail}
             if withAncillary {
                 let sunY=Daylight.direction(for:sun).y
-                if f.cut {ancillary[cutIndex]=try LocalCaptureAncillary.prepare(covered,altitude:p.y,sunY:sunY)}
+                let reserved=reservedNight.contains(cutIndex)
+                if f.cut {ancillary[cutIndex]=try LocalCaptureAncillary.prepare(covered,altitude:p.y,sunY:sunY,reservesNight:reserved)}
+                if reserved,ancillary[cutIndex]?.plan.night.isEmpty != false {throw ShowcaseRendering.Issue.mappedNightLights}
                 guard let ready=ancillary[cutIndex] else {throw ShowcasePlan.Issue.detail}
                 try ready.validate(CaptureAncillaryPlan(anchor:covered.anchor,focus:covered.plan.windows[2].center,
-                    cityFocus:ready.cityFocus,altitude:p.y,sunY:sunY,transportation:ready.transportation))
+                    cityFocus:ready.cityFocus,altitude:p.y,sunY:sunY,transportation:ready.transportation),allowsDormantNight:reserved)
             }
             flight=state
             frames.append(.init(flight:state,camera:camera,director:f,cockpitSnap:cockpitSnap,subject:scene.subject,warmup:warmup))
@@ -222,11 +236,15 @@ enum DirectedShowcase {
         for snapshot in cuts.values {try await snapshot.ensure()}
         for item in ancillary.values {try item.ensure()}
         let p=start.subject?.point ?? SIMD2(start.position.x,start.position.z)
-        let report=ShowcasePreflight.Report(destination:first.location.id,aircraft:first.frame.aircraft,weather:state.weather,
+        var report=ShowcasePreflight.Report(destination:first.location.id,aircraft:first.frame.aircraft,weather:state.weather,
             shot:first.frame.shot,elevationZoom:initial.surface.level.dem,imageryZoom:initial.surface.level.color,
             spanMeters:boot.plan.profile.window,sun:state.heading,subject:[p.x,start.subject?.elevation ?? 0,p.y,start.subject?.fov ?? 0],
             poses:poses,verifiedTiles:[boot.plan.dem.count,boot.plan.imagery.count],
             verifiedAncillary:withAncillary ? ancillary.mapValues(\.counts):nil,preparedCloudFrames:phases?.count)
+        if sourceNightLights {
+            guard Set(ancillary.keys)==Set(cuts.keys) else {throw ShowcaseRendering.Issue.mappedNightLights}
+            report.plannedMappedNightCuts=reservedNight.sorted()
+        }
         return .init(report:report,start:start,surface:boot.rings.far.surface,aircraft:first.profile,clock:plan.fps,
                      frames:frames,capturedTerrain:boot,cutTerrain:cuts,ancillary:ancillary,cloudPhase:phases)
     }

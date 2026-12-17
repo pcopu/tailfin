@@ -110,6 +110,29 @@ try {
    truncateSync(lastNight,256*256-1);
    assert.throws(()=>execFileSync(exe,mappedMoonCmd,{stdio:'pipe'}),'incomplete lunar ancillary archive must refuse');
  } finally {writeFileSync(lastNight,originalNight);}
+ // The same indexed capture cut must hold its mosaic through dusk or dawn.
+ // The default retains the previous strict per-frame behavior.
+ const nightSwitch=['--director-night-lights','original-browser'];
+ const nightPhase=['--director-cloud-phase','original-browser','--video-raster','original-ultra'];
+ const originalNightOptions=[...nightPhase,...nightSwitch];
+ const daylightOnly=JSON.parse(execFileSync(exe,[...cmd,...originalNightOptions],{maxBuffer:2*1024*1024}));
+ assert.deepEqual(daylightOnly.plannedMappedNightCuts,[]);
+ assert.deepEqual(daylightOnly.verifiedAncillary,prepared.verifiedAncillary);
+ const crossing=join(dir,'mapped-night-crossing.json');
+ for (const [start,end] of [[20,-12],[-12,20]]) {
+   const cues=preset.cues.map(c=>c.at===12.4&&c.call==='setTimeOfDay'?{...c,args:[start,120]}:c);
+   writeFileSync(crossing,JSON.stringify({...preset,cues:[...cues,{at:13,call:'setTimeOfDay',args:[end,120]}]}));
+   const args=[cmd[0],crossing,...cmd.slice(2)];
+   assert.throws(()=>execFileSync(exe,[...args,'--director-cloud-phase','original-browser'],{stdio:'pipe'}));
+   const planned=JSON.parse(execFileSync(exe,[...args,...originalNightOptions],{maxBuffer:2*1024*1024}));
+   assert.deepEqual(planned.plannedMappedNightCuts,[lastCut.index]);
+   assert.deepEqual(planned.verifiedAncillary,{...prepared.verifiedAncillary,[lastCut.index]:[9,0,9]});
+   assert.equal(planned.poses.length,prepared.poses.length);
+ }
+ try {
+   truncateSync(lastNight,256*256-1);
+   assert.throws(()=>execFileSync(exe,[cmd[0],crossing,...cmd.slice(2),...originalNightOptions],{stdio:'pipe'}));
+ } finally {writeFileSync(lastNight,originalNight);}
  const mapMoonPhase=JSON.parse(execFileSync(exe,['--showcase-cloud-phase-plan',mappedMoonPlan,atlas,'24'],
    {maxBuffer:2*1024*1024})).frames.at(-1).conditions;
  assert.deepEqual(mapMoonPhase.sun,[-12,120]);assert.equal(mapMoonPhase.weather,'golden-cumulus');

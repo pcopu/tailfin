@@ -631,6 +631,12 @@ light and cloud shadow, with the entire 280 m receiver covered by the
 current detail DEM/imagery window. Unrelated cuts remain unchanged;
 a take with no fully covered basin refuses. This uses the caller's same
 authorized source photography, no inserted stock color map.
+`--director-night-lights original-browser` plans the exact local night
+mosaic once for each mapped cut that needs it. It can cross dusk/dawn
+within one cut: the planned source y < 0.064 load guard does not change
+the terrain shader's existing y < 0.025 display guard. It rejects missing,
+wrong or stale indexed tiles rather than filling them. A daylight-only cut
+does not read extra night tiles. Original phase and Ultra are required.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and

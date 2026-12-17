@@ -11,8 +11,9 @@ enum LocalCaptureAncillary {
         let stamps:[LocalCaptureTerrain.Stamp]
         let surfacePBF:Bool
         var counts:[Int] {[plan.surface.count,plan.cities.count,plan.night.count]}
-        func validate(_ candidate:CaptureAncillaryPlan)throws {
-            guard candidate.surface==plan.surface,candidate.cities.map(\.key)==plan.cities.map(\.key),candidate.night==plan.night
+        func validate(_ candidate:CaptureAncillaryPlan,allowsDormantNight:Bool=false)throws {
+            guard candidate.surface==plan.surface,candidate.cities.map(\.key)==plan.cities.map(\.key),
+                  candidate.night==plan.night || (allowsDormantNight && candidate.night.isEmpty && !plan.night.isEmpty)
             else {throw ShowcasePlan.Issue.detail}
         }
         func ensure()throws {
@@ -32,20 +33,20 @@ enum LocalCaptureAncillary {
             root.appendingPathComponent(layer).appendingPathComponent(key+"."+ext)
         }
     }
-    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double)throws->Prepared {
+    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false)throws->Prepared {
         guard let focus=coverage.cityFocus else {throw ShowcasePlan.Issue.detail}
         let root=coverage.source.root.deletingLastPathComponent().appendingPathComponent("ancillary",isDirectory:true)
         return try prepare(root,anchor:coverage.anchor,focus:coverage.plan.windows[2].center,cityFocus:focus,
-                           altitude:altitude,sunY:sunY,height:{coverage.rings.height(at:$0)})
+                           altitude:altitude,sunY:sunY,reservesNight:reservesNight,height:{coverage.rings.height(at:$0)})
     }
     static func prepare(_ root:URL,anchor:GeoAnchor,focus:SIMD2<Double>,cityFocus:SIMD2<Double>,altitude:Double,sunY:Double,
-                        height:(SIMD2<Double>)->Double?)throws->Prepared {
+                        reservesNight:Bool=false,height:(SIMD2<Double>)->Double?)throws->Prepared {
         let index=root.appendingPathComponent("surface-index.json")
         let stamp=try LocalCaptureTerrain.Stamp(index)
         let info=try JSONDecoder().decode(Index.self,from:HangarFinishes.read(index,cap:16384))
         let format=info.surfaceFormat ?? "rgba"
         guard format=="rgba" || format=="pbf" else {throw ShowcasePlan.Issue.detail}
-        let indexed=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:cityFocus,altitude:altitude,sunY:sunY,
+        let indexed=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:cityFocus,altitude:altitude,sunY:sunY,reservesNight:reservesNight,
                                              transportation:[:])
         var transportation=info.transportation ?? [:]
         if format=="rgba" {
@@ -73,7 +74,7 @@ enum LocalCaptureAncillary {
             let valid=raw.withUnsafeBytes { (b:UnsafeRawBufferPointer) in stride(from:3,to:size,by:4).allSatisfy{b[$0]>=16}}
             guard valid else {throw ShowcasePlan.Issue.detail}
         }
-        let plan=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:cityFocus,altitude:altitude,sunY:sunY,
+        let plan=try CaptureAncillaryPlan(anchor:anchor,focus:focus,cityFocus:cityFocus,altitude:altitude,sunY:sunY,reservesNight:reservesNight,
                                           transportation:transportation)
         for tile in plan.cities {
             let data=try open("city",tile.key,"pbf",VectorSurfaceTile.limit-1)

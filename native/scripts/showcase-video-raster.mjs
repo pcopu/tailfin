@@ -123,6 +123,15 @@ precondition(originalLunar.cloudShadow?.admitsMappedCuts([0,30],packed:cutSet)==
 precondition(originalLunar.cloudShadow?.admitsMappedCuts([0,30,102],packed:cutSet)==false)
 precondition(originalCloudShadow.cloudShadow?.admitsMappedCuts(cutSet,packed:cutSet)==true)
 precondition(originalLunar.summary(displayPolicy).contains("cloud-shadow=original-browser"))
+let nightMode=["--director-night-lights","original-browser"]
+let originalNightMode=try ShowcaseRendering(options:(held+nightMode+raster+phase)[...],director:true)
+precondition(originalNightMode.sourceNightLights && !originalNightMode.sourceTerrainSun && !originalNightMode.sourceCloudShadow)
+precondition(originalNightMode.summary(displayPolicy).contains("night-lights=original-cut-schedule"))
+precondition(!originalBump.sourceNightLights)
+for (options,director) in [(held+nightMode+raster,true),(held+nightMode+phase,true),
+                           (held+nightMode+raster+phase,false),(held+nightMode+nightMode+raster+phase,true)] {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected night light option accept")}catch{}
+}
 let thermal=["--director-thermal-basin","original-browser"]
 let thermalOptions=held+thermal+terrainSun+ground+lunar+raster+phase
 let originalThermal=try ShowcaseRendering(options:thermalOptions[...],director:true)

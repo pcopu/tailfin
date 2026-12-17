@@ -720,17 +720,17 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             let flags:Set<String>=["--director-cloud-phase","--director-camera-cloud","--video-raster",
                                    "--director-display","--director-bloom","--director-sky","--director-terrain-aerial",
                                    "--director-terrain-sun","--director-land-climate","--director-ground-light",
-                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin"]
+                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights"]
             guard !a[5].isEmpty,extras.count.isMultiple(of:2),
                   stride(from:0,to:extras.count,by:2).allSatisfy({flags.contains(extras[$0])})
             else {throw ShowcasePlan.Issue.plan}
             let rendering=try ShowcaseRendering(options:([archive.path]+extras)[...],director:true)
             guard rendering.raster != .originalUltra || rendering.sourceDisplay || rendering.sourceSky ||
                     rendering.sourceAerial || rendering.sourceTerrainSun || rendering.sourceLandClimate ||
-                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin
+                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights
             else {throw ShowcaseRendering.Issue.options}
             let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
-            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase)
+            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights)
             var report=take.report
             if rendering.sourceCamera {try take.validateCameraStartup();report.cameraStartupAdmitted=true}
             if rendering.sourceDisplay {report.plannedDisplayTransform = .originalBrowser}
@@ -5762,6 +5762,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 nightFrame=nightLights.prepare(anchor:anchor,point:SIMD2(flight.position.x,flight.position.z),sunY:light.y)
             } else {nightFrame=(nightLights.blank,.init(transform:.zero))}
         } else {nightFrame=nil}
+        if let scheduled=showcase?.report.plannedMappedNightCuts {
+            let needsMosaic=scheduled.contains(stagedShowcaseCut)
+            guard let capture=directedAncillary,let nightFrame,nightFrame.texture === capture.night,
+                  capture.nightTransform.w==(needsMosaic ? 1:0),
+                  nightFrame.texture.pixelFormat == .r8Unorm,
+                  nightFrame.texture.width==(needsMosaic ? 768:1),nightFrame.texture.height==nightFrame.texture.width,
+                  !(Daylight.direction(for:solarAngles).y<0.064 && !needsMosaic)
+            else {showcaseWriter?.fail(CloudRenderGraph.Issue.layout);return}
+        }
         let climates=OceanReef.opticalTropics(latitude:latitude,localWater:localOcean,waterOverride:tropicalOverride)
         let packedClimate:(latitude:Double,weight:Double)?
         if sourcePackedLandClimate {
@@ -7849,7 +7858,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let take:ShowcasePreflight.Take
         if director {
             guard let archive else {throw ShowcasePlan.Issue.detail}
-            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive,sourcePhase:rendering.sourcePhase)
+            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights)
         } else {
             take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
         }

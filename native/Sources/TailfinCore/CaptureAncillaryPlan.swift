@@ -16,7 +16,7 @@ public struct CaptureAncillaryPlan:Sendable {
     public let cities:[City],night:[Slot]
     public let nightWindow:NightLightMosaic?
     public init(anchor:GeoAnchor,focus:SIMD2<Double>,cityFocus:SIMD2<Double>,altitude:Double,sunY:Double,
-                land:Bool=true,transportation:[String:Int])throws {
+                land:Bool=true,reservesNight:Bool=false,transportation:[String:Int])throws {
         guard [focus.x,focus.y,cityFocus.x,cityFocus.y,altitude,sunY].allSatisfy({$0.isFinite}),
               let geo=anchor.coordinates(at:anchor.center),abs(geo.x)<=85.05
         else {throw ShowcasePlan.Issue.detail}
@@ -64,7 +64,7 @@ public struct CaptureAncillaryPlan:Sendable {
             }
         }
         cities=city
-        if sunY<0.064,let window=NightLightMosaic(latitude:geo.x,longitude:geo.y,capture:true) {
+        if sunY<0.064 || reservesNight,let window=NightLightMosaic(latitude:geo.x,longitude:geo.y,capture:true) {
             let n=1<<window.zoom
             var map=[Slot]()
             for row in [1,0,2] where (0..<n).contains(window.top+row) {
