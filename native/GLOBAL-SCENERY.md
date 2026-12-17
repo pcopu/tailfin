@@ -69,6 +69,24 @@ spans: matching the requested focus and snap does not supply resized,
 higher-resolution or wider original terrain. Offline coverage still refuses
 an incomplete replacement and keeps the last complete rings.
 
+`TailfinMetal --plan-alpine-source [LOCAL_CASCADE]` lists the highest original
+Alpine startup tiles, including the bilinear apron:
+
+| Window | Elevation files | Imagery files |
+| --- | ---: | ---: |
+| Far, 220 km | 100 at z10 | 100 at z10 |
+| Middle, 64 km | 110 at z12 | 420 at z13 |
+| Detail, 28 km | 81 at z13 | 289 at z14 |
+
+The named windows need 1,100 decoded files, 216,268,800 raw RGB bytes across the
+three folders. With a directory, this command verifies exact chart/zoom/extent
+manifests and shared revision, then reports missing, wrongly sized or linked
+tiles. It does **not** verify content or imagery rights, fetch any files,
+change the ordinary reader budget of 24 tiles per layer, or open a native
+render of the original source. The browser can boot from warmer coarse
+ancestors; this is the full highest-tier coverage demand, not its first
+network batch.
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:

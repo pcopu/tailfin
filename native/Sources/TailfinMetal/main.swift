@@ -118,6 +118,16 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-packed-far" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--plan-alpine-source" {
+    do {
+        let args=CommandLine.arguments
+        guard [2,3].contains(args.count) else {throw SourceAlpineEntry.Issue.localCoverage}
+        let directory=args.count==3 ? URL(fileURLWithPath:args[2],isDirectory:true):nil
+        let plan=try SourceAlpineSupply.plan(directory)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(plan));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
     do {
         let args=CommandLine.arguments

@@ -1,7 +1,7 @@
 /* Run the actual offline sealed startup path against byte-explicit local fixture tiles. */
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync,openSync,closeSync,ftruncateSync,symlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -94,7 +94,7 @@ assert.equal(landmark.length,4);
 const geoConstants='const DEG2RAD=Math.PI/180,EARTH_CIRCUMFERENCE_M=40075016.68557849,METERS_PER_LAT_DEG=EARTH_CIRCUMFERENCE_M/360,MAX_WEB_MERCATOR_LAT=85.05112878,POLAR_FALLBACK_LAT=85.05;';
 const geo=new Function(geoConstants+strip(cut(geom,'export function clampCPU','export interface ArchipelagoMasks')+
  cut(geom,'export function wrapLongitudeDeg','export function evaluatePolarElevation')).replaceAll('export function ','function ')+
- ';return (origin,x,z)=>worldToGeo(createGlobalGeoTransform(...origin),x,z);')();
+ ';return {coordinates:(origin,x,z)=>worldToGeo(createGlobalGeoTransform(...origin),x,z),anchor:createGlobalGeoTransform};')();
 const camera=read('src/camera/camera-rig.ts');
 const fov=Number((camera.match(/if \(cameraMode === 'chase'\) \{\s*targetFov = (\d+)/)??[])[1]);
 const base=(camera.match(/const baseLen = Math\.hypot\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)/)??[]).slice(1).map(Number);
@@ -115,6 +115,68 @@ function ring(name,index,{lat=anchor[0],lon=anchor[1],revision='alpine-entry-sou
    writeFileSync(join(path,'0-0.rgb'),bytes);
  }
 }
+const levelConstants=globals.split('\n').filter(line=>/^export const (FAR_ZOOM|MID_ZOOM|MID_COLOR_ZOOM|DETAIL_DEM_ZOOM) /.test(line))
+ .join('\n').replaceAll('export const','const');
+const imageryZoom=strip(globals.match(/export const imageryZoom = [^]*?;/)[0].replace('export const','const'));
+const chooseSourceLayout=new Function('anchor','altitude',settingLines+'\n'+levelConstants+'\n'+imageryZoom+'\n'+
+ strip(layout.slice(layout.indexOf('const CLOSE ='))).replaceAll('export ','')+
+ ';return tileLayout(anchor,detailProfile(altitude));');
+function sourceFiles(name,kind,zoom,world,center,width){
+ const axis=(v,bias)=>[v-width/2,v+width/2].map(p=>(bias+p*world.normPerMeter)*2**zoom*256-0.5);
+ const [[x0,x1],[z0,z1]]=[axis(center[0],world.normX0),axis(center[1],world.normY0)];
+ const result=[];
+ for(let z=Math.floor(Math.floor(z0)/256);z<=Math.floor(Math.ceil(z1)/256);z++)
+   for(let x=Math.floor(Math.floor(x0)/256);x<=Math.floor(Math.ceil(x1)/256);x++)
+     result.push([name,kind,zoom,x+'-'+z+'.rgb'].join('/'));
+ return result;
+}
+function supplyCase(){
+ const call=(...opts)=>JSON.parse(execFileSync(check,['--plan-alpine-source',...opts],{encoding:'utf8',timeout:50000}));
+ const plain=call(),local=join(root,'source-inventory'),tileBytes=256*256*3;
+ const world=geo.anchor(...anchor),layout=chooseSourceLayout(world,initial.targetAltitudeMeters);
+ const zooms=[[layout.far,layout.far],[layout.mid,layout.midColor],[layout.detail,layout.detailColor]];
+ const counts=[[100,100],[110,420],[81,289]];
+ assert.equal(plain.boundsOnly,true);assert.equal(plain.verifiedContent,false);assert.equal(plain.provider,false);
+ assert.equal(plain.inventoryComplete,false);assert.equal(plain.byteCount,216268800);
+ assert.equal(plain.ordinaryLayerLimit,24);
+ const layers=['elevation','imagery'];
+ for(const [i,band] of plain.bands.entries()){
+   const name=dirs[i];assert.equal(band.name,name);assert.deepEqual(band.center,centers[i]);assert.equal(band.span,span[i]);
+   mkdirSync(join(local,name),{recursive:true});
+   const manifest=revision=>({latitude:anchor[0],longitude:anchor[1],spacing:span[i]/256,cascadeGrid:257,
+     baseDEM:zooms[i][0],baseColor:zooms[i][1],revision});
+   writeFileSync(join(local,name,'surface.json'),JSON.stringify(manifest('size-only-test')));
+   for(const [j,kind] of layers.entries()){
+     const zoom=zooms[i][j],layer=band[kind];
+     assert.equal(layer.zoom,zoom);assert.equal(layer.required.length,counts[i][j]);
+     assert.equal(layer.withinOrdinaryPairedLimit,false);assert.equal(layer.missing.length,0);
+     assert.deepEqual(layer.required,sourceFiles(name,kind,zoom,world,centers[i],span[i]));
+   }
+ }
+ const empty=call(local);
+ assert.equal(empty.boundsOnly,false);assert.equal(empty.inventoryComplete,false);
+ assert(empty.bands.every((b,i)=>b.manifestMatches&&layers.every((k,j)=>b[k].missing.length===counts[i][j])));
+ for(const b of plain.bands) for(const kind of layers){
+   mkdirSync(join(local,b.name,kind,String(b[kind].zoom)),{recursive:true});
+   // File size only. Sparse zeros are not provider imagery or verified data.
+   for(const relative of b[kind].required){const fd=openSync(join(local,relative),'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
+ }
+ const complete=call(local);
+ assert.equal(complete.inventoryComplete,true);assert.equal(complete.verifiedContent,false);assert.equal(complete.rendered,false);
+ const [invalid,linked,target]=plain.bands[1].imagery.required.slice(0,3).map(p=>join(local,p));
+ writeFileSync(invalid,'x');rmSync(linked);symlinkSync(target,linked);
+ const broken=call(local);
+ assert.equal(broken.inventoryComplete,false);assert.equal(broken.bands[1].imagery.invalid.length,2);
+ const changed=join(local,'detail','surface.json');
+ writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
+   baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'different-source'}));
+ rmSync(invalid);rmSync(linked);
+ for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
+ assert.equal(call(local).inventoryComplete,false);
+ const invalidRoot=spawnSync(check,['--plan-alpine-source',join(local,'missing')],{encoding:'utf8'});
+ assert.equal(invalidRoot.status,1);assert.equal(invalidRoot.stdout,'');
+ return counts;
+}
 let refused=0;
 function fail(){
  const r=spawnSync(check,args,{encoding:'utf8',timeout:50000});assert.equal(r.status,1);assert.equal(r.stdout,'');refused++;
@@ -132,7 +194,7 @@ try {
  assert.deepEqual(passed.landmark,[landmark[0],landmark[2],landmark[1],landmark[3]]);
  assert.deepEqual(passed.sun,[initial.sunElevation,initial.sunAzimuth]);
  assert.deepEqual(passed.position,[spec.spawn.x,initial.targetAltitudeMeters,spec.spawn.z]);
- const expectedGeo=geo(anchor,spec.spawn.x,spec.spawn.z);
+ const expectedGeo=geo.coordinates(anchor,spec.spawn.x,spec.spawn.z);
  assert(Math.abs(passed.geographic[0]-expectedGeo.lat)<1e-10&&Math.abs(passed.geographic[1]-expectedGeo.lon)<1e-10);
  const eye=add(passed.position,rotate([-base[0],base[1],base[2]],spec.spawn.yaw));
  const target=add(passed.position,rotate(lead,spec.spawn.yaw));
@@ -222,5 +284,5 @@ try {
    colorChoices:display.options.length,colorSourceRefusals:display.rejectedSources.length,bloomMips:display.mips,
    cameraChoices:passed.cloudOptions.length,cloudCues:cloudRows.length,imcSensor:cloudRows[4].bound,
    imcVisualAlpha:cloudRows[4].bodyAlpha,focusPoses:focus.length,
-   maxOldMidDelta,maxOldDetailDelta,refusals:refused}));
+   maxOldMidDelta,maxOldDetailDelta,sourceInventory:supplyCase(),refusals:refused}));
 }finally{rmSync(root,{recursive:true,force:true});}

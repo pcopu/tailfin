@@ -110,7 +110,19 @@ public actor TerrainStream {
     /// both sides of the longitude seam. Never wrap latitude through a pole.
     public static func addresses(anchor:GeoAnchor,zoom:Int,min lower:SIMD2<Double>,max upper:SIMD2<Double>,
                                  limit:Int,polarBoundary:PolarBoundary = .refuse) throws -> [Address] {
-        guard lower.x<=upper.x,lower.y<=upper.y,(1...128).contains(limit),
+        try addressWindow(anchor:anchor,zoom:zoom,lower:lower,upper:upper,limit:limit,maximum:128,polarBoundary:polarBoundary)
+    }
+
+    /// Inventory only: enumerate a bounded local footprint without calling a
+    /// provider, widening normal request admission, or materializing rasters.
+    public static func localCoverageInventory(anchor:GeoAnchor,zoom:Int,min lower:SIMD2<Double>,
+                                              max upper:SIMD2<Double>)throws->[Address] {
+        try addressWindow(anchor:anchor,zoom:zoom,lower:lower,upper:upper,limit:512,maximum:512,polarBoundary:.refuse)
+    }
+
+    private static func addressWindow(anchor:GeoAnchor,zoom:Int,lower:SIMD2<Double>,upper:SIMD2<Double>,
+                                      limit:Int,maximum:Int,polarBoundary:PolarBoundary)throws->[Address] {
+        guard lower.x<=upper.x,lower.y<=upper.y,(1...maximum).contains(limit),
               let a=anchor.tileFraction(world:lower,zoom:zoom),let b=anchor.tileFraction(world:upper,zoom:zoom)
         else { throw Issue.configuration }
         let n=1<<zoom,w=Double(TerrariumTile.width), width=Double(n)*w
