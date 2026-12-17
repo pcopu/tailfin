@@ -100,6 +100,20 @@ headless reader on a complete synthetic fixture, use
 `TAILFIN_CHECK_EXACT_LOCAL=1 node native/scripts/check-alpine-entry.mjs`.
 The sparse metadata-only fixture remains the default.
 
+For a legally supplied exact-local pack, `TailfinMetal --prepare-alpine-dense-dem
+LOCAL_CASCADE NEW_OUTPUT_DIR` writes a 1024², 1024² and 1536² pre-shelf elevation
+set at the pinned initial centers and the matching `source-revision` marker.
+Only this dense preparer pins the stock browser chart's affine bits; the
+usual native charts and low-resolution readers are unchanged.
+The raw little-endian Float32 files use the existing packed terrain consumer's
+canonical names; that consumer applies its existing shelf/normal/half-float
+packing. The tool creates a new directory atomically and never modifies the
+raw input. It does not write a color atlas or replace the normal renderer.
+A complete packed render still needs independent source-bound RGB atlases and
+Apple evidence. `TAILFIN_CHECK_ALPINE_DENSE=1 node native/scripts/check-alpine-entry.mjs`
+compares the entire prepared elevation set to the pinned original sampler on
+synthetic gradients, including native and original clamp boundaries.
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:

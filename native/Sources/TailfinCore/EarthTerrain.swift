@@ -18,6 +18,18 @@ public struct GeoAnchor: Sendable {
         self.center = center
     }
 
+    /// The original browser's transform for the pinned stock Alpine atlas.
+    /// JavaScript and system libm round cos/log differently by an ulp here.
+    /// Keep those source coefficients bit-locked only on the dense export
+    /// path, without changing any live charts or local ordinary sampling.
+    public static let originalAlpineAtlas=GeoAnchor(
+        atlasOrigin:SIMD2(Double(bitPattern:0x3fe0_b596_de8c_a11c),Double(bitPattern:0x3fd6_9e99_bd40_82c5)),
+        atlasScale:Double(bitPattern:0x3e63_7d93_fa63_3594))
+
+    private init(atlasOrigin:SIMD2<Double>,atlasScale:Double) {
+        center = .zero;origin=atlasOrigin;normalizedPerMeter=atlasScale
+    }
+
     /// Prepare the local-Mercator affine basis. Deliberately refuses polar
     /// extrapolation; the supplied raster does not supply those regions.
     public func rebase(at point:SIMD2<Double>)->TerrainOriginRebase? {
@@ -95,6 +107,11 @@ public struct GeoAnchor: Sendable {
         return (origin + (world - center) * normalizedPerMeter) * Double(1 << zoom)
     }
 
+    fileprivate func originalAtlasStep(metres:Double,zoom:Int)->Double? {
+        guard metres.isFinite,metres>0,(0...22).contains(zoom) else {return nil}
+        return metres*normalizedPerMeter*Double(1<<zoom)
+    }
+
     public func worldBounds(tileX: Int, tileY: Int, zoom: Int) -> (min: SIMD2<Double>, max: SIMD2<Double>)? {
         guard (0...22).contains(zoom) else { return nil }
         let n = 1 << zoom
@@ -144,6 +161,56 @@ public struct EarthElevation: Sendable {
     public func height(world: SIMD2<Double>, anchor: GeoAnchor) -> Double? {
         guard let t=anchor.tileFraction(world:world,zoom:zoom) else { return nil }
         return height(fraction:t,clampPolarAperture:false)
+    }
+
+    public enum AtlasIssue:Error {case incomplete}
+
+    /// Pinned createDemGridSampler on a wholly present, nonpolar top layer.
+    /// This is the unpacked physical input, before the packed GPU shelf
+    /// transform. It never substitutes an unverified parent or procedural pixel.
+    public func completeOriginalAtlas(anchor:GeoAnchor,origin:SIMD2<Double>,span:Double,side:Int)throws->[Float] {
+        guard (2...1536).contains(side),(2...220_001).contains(span),
+              let start=anchor.tileFraction(world:origin,zoom:zoom),
+              let step=anchor.originalAtlasStep(metres:span/Double(side-1),zoom:zoom)
+        else {throw AtlasIssue.incomplete}
+        return try sampleOriginalGrid(start:start,step:step,side:side)
+    }
+
+    private func sampleOriginalGrid(start:SIMD2<Double>,step:Double,side:Int)throws->[Float] {
+        let n=1<<zoom,w=TerrariumTile.width
+        let end=start+SIMD2(repeating:Double(side-1)*step)
+        guard step.isFinite,step>0,start.x>=0,start.y>=0,end.x<Double(n),end.y<Double(n)
+        else {throw AtlasIssue.incomplete}
+        var columns=[(tile:Int,pixel:Int,mix:Double)]()
+        func axis(_ coordinate:Double)->(tile:Int,pixel:Int,mix:Double) {
+            let tile=Int(floor(coordinate)),f=(coordinate-Double(tile))*Double(w)-0.5
+            let pixel=Int(floor(f))
+            return (tile,pixel,f-Double(pixel))
+        }
+        for x in 0..<side {columns.append(axis(start.x+Double(x)*step))}
+        var values=[Float](repeating:0,count:side*side)
+        for y in 0..<side {
+            if y%16==0 {try Task.checkCancellation()}
+            let row=axis(start.y+Double(y)*step)
+            var lastX = -1
+            var center:TerrariumTile?
+            for x in 0..<side {
+                let c=columns[x],z=row
+                if c.tile != lastX {center=tiles[Key(x:c.tile,y:z.tile)];lastX=c.tile}
+                guard let center else {throw AtlasIssue.incomplete}
+                let u=c.pixel,v=z.pixel
+                func tap(_ px:Int,_ py:Int)throws->Double {
+                    let dx=px<0 ? -1:px>=w ? 1:0,dy=py<0 ? -1:py>=w ? 1:0
+                    if dx==0,dy==0 {return Double(center[px,py])}
+                    guard let adjacent=tiles[Key(x:(c.tile+dx+n)%n,y:z.tile+dy)] else {throw AtlasIssue.incomplete}
+                    return Double(adjacent[px-dx*w,py-dy*w])
+                }
+                let a=try tap(u,v),b=try tap(u+1,v),c0=try tap(u,v+1),d=try tap(u+1,v+1)
+                let top=a+(b-a)*c.mix,bottom=c0+(d-c0)*c.mix
+                values[y*side+x]=Float(max(-450,min(9200,top+(bottom-top)*z.mix)))
+            }
+        }
+        return values
     }
 
     /// Inside the domain, the original bilinear sampler clamps only the

@@ -1,7 +1,8 @@
 /* Run the actual offline sealed startup path against byte-explicit local fixture tiles. */
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync,openSync,closeSync,ftruncateSync,symlinkSync,linkSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync,openSync,closeSync,ftruncateSync,symlinkSync,linkSync,existsSync,readdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -173,7 +174,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -200,6 +201,68 @@ function supplyCase(){
      firstHeight:heightValues[i],firstColor:[...paint[i],255]})));
    const legacy=spawnSync(check,['--check-alpine-entry',local],{encoding:'utf8',timeout:50000});
    assert.equal(legacy.status,1);assert.equal(legacy.stdout,'');
+   if(process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'){
+     const encoded=x=>{const b=Buffer.alloc(8);b.writeDoubleBE(x);return b.toString('hex');};
+     assert.deepEqual([world.normX0,world.normY0,world.normPerMeter].map(encoded),
+       ['3fe0b596de8ca11c','3fd69e99bd4082c5','3e637d93fa633594']);
+     const source=read('src/world/streaming/dem-stitcher.ts');
+     const js=strip(cut(source,'function samplePixel','export function hasWater')).replaceAll('export function','function');
+     const sampler=new Function('const TILE_PX=256,HEIGHT_LUT_MIN=-450,HEIGHT_LUT_MAX=9200;'+
+      'const mixCPU=(a,b,t)=>a+(b-a)*t,clampCPU=(x,a,b)=>Math.max(a,Math.min(b,x));'+
+      'const worldToTileFrac=(g,x,z,zoom)=>({tx:(g.normX0+x*g.normPerMeter)*2**zoom,ty:(g.normY0+z*g.normPerMeter)*2**zoom});'+
+      'const isPolarLatitude=()=>false,isValidTileY=(y,z)=>y>=0&&y<2**z;'+
+      'const fallbackGeoElevation=()=>{throw Error("fixture lost complete coverage")};'+js+';return createDemGridSampler;')();
+     const fixtures=[];
+     for(let i=0;i<3;i++){
+       const data=Buffer.alloc(tileBytes),grid=new Float32Array(256**2);
+       for(let j=0;j<grid.length;j++){
+         const x=j%256,z=Math.floor(j/256);
+         const value=x<3&&z<20?-520*256:x>250&&z>230?9300*256:
+           (300+i*200+((x*71+z*23)%2300))*256+((x*11+z*17)%256);
+         const encoded=value+32768*256;
+         data[j*3]=encoded>>16;data[j*3+1]=(encoded>>8)&255;data[j*3+2]=encoded&255;
+         grid[j]=value/256;
+       }
+       writeFileSync(join(root,i+'-elevation-uniform.rgb'),data);
+       fixtures.push(grid);
+     }
+     const dir=join(root,'dense-dem-only');
+     const prepare=(source,out)=>spawnSync(check,['--prepare-alpine-dense-dem',source,out],{encoding:'utf8',timeout:220000});
+     const result=prepare(local,dir);assert.equal(result.status,0,result.stderr);
+     const manifest=JSON.parse(result.stdout),hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+     assert.equal(manifest.hasColor,false);assert.equal(manifest.rendered,false);assert.equal(manifest.provider,false);
+     assert.equal(readFileSync(join(dir,'source-revision'),'utf8'),'size-only-test\n');
+     const expectedNames=['source-revision'],details=[];
+     let count=0,maxDelta=0,changedFloats=0,cappedLow=0,cappedHigh=0;
+     for(let i=0;i<3;i++){
+       const b=manifest.bands[i],n=[1024,1024,1536][i],zoom=zooms[i][0],d=span[i]/2,[x,z]=centers[i];
+       const native=readFileSync(join(dir,b.file)),ref=new Float32Array(n*n);
+       const allowed=new Set(plain.bands[i].elevation.required);
+       sampler({peekDemCached:(w,x,y)=>allowed.has([dirs[i],'elevation',w,x+'-'+y+'.rgb'].join('/'))?fixtures[i]:null},
+         world,{minX:x-d,minZ:z-d,maxX:x+d,maxZ:z+d},n,[zoom])(ref,0,n);
+       assert.deepEqual([b.size,b.zoom,b.count,b.bytes],[n,zoom,n*n,n*n*4]);
+       assert.equal(native.length,n*n*4);assert.equal(b.sha256,hash(native));
+       for(let j=0;j<ref.length;j++){
+         const value=native.readFloatLE(j*4),delta=Math.abs(value-ref[j]);maxDelta=Math.max(maxDelta,delta);
+         if(delta>0)changedFloats++;
+         if(value===-450)cappedLow++;if(value===9200)cappedHigh++;
+       }
+       const bits=Buffer.alloc(ref.length*4);
+       for(let j=0;j<ref.length;j++)bits.writeFloatLE(ref[j],j*4);
+       assert.equal(b.sha256,hash(bits),JSON.stringify({band:dirs[i],maxDelta,changedFloats}));
+       count+=n*n;expectedNames.push(b.file);details.push(n);
+     }
+     assert.deepEqual(readdirSync(dir).sort(),expectedNames.sort());
+     assert(cappedLow>0&&cappedHigh>0);
+     const duplicate=prepare(local,dir);assert.equal(duplicate.status,1);assert.equal(duplicate.stdout,'');
+     assert.deepEqual(readdirSync(dir).sort(),expectedNames.sort());
+     const missingDEM=join(local,plain.bands[1].elevation.required[11]);rmSync(missingDEM);
+     const refusal=join(root,'refused-dense'),bad=prepare(local,refusal);
+     assert.equal(bad.status,1);assert.equal(bad.stdout,'');assert(!existsSync(refusal));
+     linkSync(join(root,'1-elevation-uniform.rgb'),missingDEM);
+     console.log(JSON.stringify({rendered:false,provider:false,sourceDenseSamples:count,dimensions:details,
+       changedFloats,maxDelta,cappedLow,cappedHigh,retainedExistingAndRefusedMissing:true}));
+   }
    const missing=join(local,plain.bands[2].imagery.required[5]);rmSync(missing);refused();
    console.log(JSON.stringify({rendered:false,provider:false,exactLocalWindows:3,
      loadedFiles:counts.flat().reduce((a,b)=>a+b,0),retainedRouteOnMissing:proof.keptMissingRoute,

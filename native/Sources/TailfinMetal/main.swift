@@ -118,6 +118,16 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-packed-far" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--prepare-alpine-dense-dem" {
+    do {
+        let args=CommandLine.arguments
+        guard args.count==4 else {throw SourceAlpineDenseDEM.Issue.unsafeOutput}
+        let input=URL(fileURLWithPath:args[2],isDirectory:true),output=URL(fileURLWithPath:args[3],isDirectory:true)
+        let result=try SourceAlpineDenseDEM.prepare(input:input,output:output)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--plan-alpine-source" {
     do {
         let args=CommandLine.arguments
