@@ -26,6 +26,10 @@ for(const macros of [[],['TAILFIN_PAIRED_LAND_LIGHT'],['TAILFIN_PAIRED_LAND_LIGH
 assert.match(expanded(shader,['TAILFIN_TIER_GEOMETRIC_BUMP']),/constfloat3reliefBase=geometricNormal;/);
 
 assert.match(host,/let biomeSource=tierBumpDefine\+TerrainBiomeMetal\.source/);
+assert.match(host,/tierGeometricBump:tierGeometricBump \|\| sourcePackedGeometricBump/);
+assert.match(host,/const float3 tierGeometryNormal=normal;[^]*?const float4 packed=packedTerrain/);
+assert.match(host,/if sourcePackedGeometricBump \{\s*let sizes=TerrainPackedDEM\.sizes;?[^]*?dem\.textureType == \.type2D[^]*?setFragmentTexture\(values\[index\]\.dem,index:21\+index\)[^]*?drawIndexedPrimitives\(type:\.triangle,indexCount:terrainClipmap\.count[^]*?packedGeometricBumpBound=boundPackedGeometricBump/);
+assert.match(host,/if showcase != nil,sourcePackedGeometricBump,!packedGeometricBumpBound \{throw CloudRenderGraph\.Issue\.layout\}/);
 assert.match(host,/const float3 tierGeometryNormal=normal;[^]*?const float4 fixedSlope=packedTerrain/);
 assert.match(host,/land=biomeLand\(s\.world,materialHeight,sharpened,normal,[^]*?\n\s*#ifdef TAILFIN_TIER_GEOMETRIC_BUMP\s*,tierGeometryNormal/);
 assert.match(host,/guard !tierGeometricBump \|\| TerrainBiomeMetal\.admitsGeometricBump\(fixed:fixedTerrainNormals,rolling:rollingTerrainNormals\)/);

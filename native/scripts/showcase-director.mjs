@@ -79,6 +79,10 @@ try {
  assert.equal(Object.keys(prepared.verifiedAncillary).length,6);
  assert(Object.values(prepared.verifiedAncillary).every(r=>r[0]===9&&r[1]===0&&r[2]===0));
  const phase=JSON.parse(execFileSync(exe,[...cmd,'--director-cloud-phase','original-browser'],{maxBuffer:2*1024*1024}));
+ const bumpOptions=['--director-geometric-bump','original-browser','--video-raster','original-ultra',
+   '--director-cloud-phase','original-browser'];
+ const {plannedPackedGeometricBump,...geometricControl}=JSON.parse(execFileSync(exe,[...cmd,...bumpOptions],{maxBuffer:2*1024*1024}));
+ assert.equal(plannedPackedGeometricBump,true);assert.deepEqual(geometricControl,phase);
  assert.equal(phase.preparedCloudFrames,360);
  const mappedMoonPlan=join(dir,'mapped-moon.json');
  writeFileSync(mappedMoonPlan,JSON.stringify({...preset,cues:[...preset.cues,
@@ -242,5 +246,6 @@ try {
  assert.deepEqual(captures.map(x=>x.location),['jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','jungfrau-swiss-alps','lofoten-islands']);
  truncateSync(last,7);
  assert.throws(()=>execFileSync(exe,cmd,{stdio:'pipe'}));
+ assert.throws(()=>execFileSync(exe,[...cmd,...bumpOptions],{stdio:'pipe'}),'covered bump must reject damaged tier');
  console.log('3060 stock director frames at 24/60/120 fps matched original action order, conditions, cuts, and output clock; six mapped synthetic cuts including a -12° cloudy lunar key; incomplete daylight and lunar archives refused');
 } finally{rmSync(dir,{recursive:true,force:true});}

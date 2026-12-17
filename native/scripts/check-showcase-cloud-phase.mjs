@@ -390,14 +390,20 @@ try {
  assert.equal(packedSun.plannedTerrainAerial,undefined);assert.equal(packedSun.cameraStartupAdmitted,undefined);
  const {plannedPackedTerrainSun,...sunControl}=packedSun;
  assert.deepEqual(sunControl,result);
+ const bumpOptions=['--director-geometric-bump','original-browser'];
+ const bumpPreflight=[...preflight,...bumpOptions,'--video-raster','original-ultra','--director-cloud-phase','original-browser'];
+ const bumped=JSON.parse(execFileSync(cli,bumpPreflight));
+ const {plannedPackedGeometricBump,...bumpControl}=bumped;
+ assert.equal(plannedPackedGeometricBump,true);assert.deepEqual(bumpControl,result);
+ assert.notEqual(spawnSync(cli,[...preflight,...bumpOptions]).status,0);
  const fullyScenic=JSON.parse(execFileSync(cli,[...cameraPreflight,...displayOptions,...skyOptions,...bloomOptions,...aerialOptions,...terrainSunOptions,
    '--director-land-climate','original-browser','--director-ground-light','original-browser',
-   '--director-cloud-shadow','original-browser']));
+   '--director-cloud-shadow','original-browser',...bumpOptions]));
  assert.equal(fullyScenic.plannedPackedTerrainSun,true);assert.equal(fullyScenic.plannedTerrainAerial,true);
  assert.equal(fullyScenic.plannedSourceSky,true);assert.equal(fullyScenic.plannedSourceBloom,true);
  assert.equal(fullyScenic.plannedDisplayTransform,'original-browser');assert.equal(fullyScenic.cameraStartupAdmitted,true);
  assert.equal(fullyScenic.plannedGeographicLandClimate,true);assert.equal(fullyScenic.plannedGroundIlluminant,true);
- assert.equal(fullyScenic.plannedLunarCloudKey,true);
+ assert.equal(fullyScenic.plannedLunarCloudKey,true);assert.equal(fullyScenic.plannedPackedGeometricBump,true);
  assert.notEqual(spawnSync(cli,[...preflight,...terrainSunOptions]).status,0);
  const groundOptions=['--director-ground-light','original-browser'];
  const groundPreflight=[...preflight,...groundOptions,'--video-raster','original-ultra','--director-cloud-phase','original-browser'];

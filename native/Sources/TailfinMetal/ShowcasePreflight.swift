@@ -37,6 +37,7 @@ enum ShowcasePreflight {
         var plannedDaylightCloudShadow:Bool?=nil
         var plannedLunarCloudKey:Bool?=nil
         var plannedMappedLunarReflection:Bool?=nil
+        var plannedPackedGeometricBump:Bool?=nil
     }
 
     struct Take {
@@ -61,6 +62,14 @@ enum ShowcasePreflight {
             }
             guard mode.admitsMappedCuts(Set(ancillary.keys),packed:Set(cutTerrain.keys))
             else {throw ShowcaseRendering.Issue.mappedCloudShadow}
+        }
+        func validatePackedGeometricBump()throws {
+            let scheduled=Set(frames.compactMap { item in
+                item.director.flatMap {$0.cut ? $0.index:nil}
+            })
+            guard !scheduled.isEmpty,Set(cutTerrain.keys)==scheduled,
+                  cutTerrain.values.allSatisfy({$0.rings.mid?.opacity==1 && $0.rings.detail?.opacity==1})
+            else {throw ShowcasePlan.Issue.detail}
         }
         func validateCameraStartup()throws {
             guard let phase=cloudPhase?.first,

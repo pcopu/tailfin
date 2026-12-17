@@ -95,6 +95,16 @@ precondition(originalGround.sourceGroundLight && !originalGround.sourceTerrainSu
              !originalGround.sourceBloom && !originalGround.sourceLandClimate)
 precondition(originalGround.summary(displayPolicy).contains("ground-light=original-surface-sun"))
 precondition(!originalLand.sourceGroundLight && !originalLand.summary(displayPolicy).contains("ground-light="))
+let bump=["--director-geometric-bump","original-browser"]
+let originalBump=try ShowcaseRendering(options:(held+bump+raster+phase)[...],director:true)
+precondition(originalBump.sourceGeometricBump && !originalBump.sourceTerrainSun &&
+             !originalBump.sourceAerial && !originalBump.sourceDisplay && !originalBump.sourceCloudShadow)
+precondition(originalBump.summary(displayPolicy).contains("geometric-bump=original-triangle-normal"))
+precondition(!originalGround.sourceGeometricBump && !originalGround.summary(displayPolicy).contains("geometric-bump="))
+for (options,director) in [(held+bump+raster,true),(held+bump+phase,true),(held+bump+raster+phase,false),
+                           (held+bump+bump+raster+phase,true),(held+["--director-geometric-bump","true"]+raster+phase,true)] {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered bump option accept")}catch{}
+}
 let cloudShadow=["--director-cloud-shadow","original-daylight"]
 let originalCloudShadow=try ShowcaseRendering(options:(held+cloudShadow+raster+phase)[...],director:true)
 precondition(originalCloudShadow.sourceCloudShadow && !originalCloudShadow.sourceLunarCloudShadow && !originalCloudShadow.sourceGroundLight &&

@@ -618,6 +618,12 @@ receivers, its cloud reflection can use those same field/light
 textures and key on the same draw. Mixed or stale mapped inputs are
 refused. Harbor geometry, ordinary sun/glint and film encoding are
 unchanged.
+`--director-geometric-bump original-browser` starts procedural land
+micro-relief from the original flat rasterized triangle normal, not
+from the packed DEM macro normal. It needs phase, Ultra and three exact
+packed elevation tiers on each cut/draw. The packed normal still drives
+classification and the macro light; resolution, terrain geometry,
+coverage and water optics do not change.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
@@ -641,7 +647,8 @@ and/or `--director-terrain-sun original-browser` and
 `--director-ground-light original-browser` for the planned ground effects.
 Add `--director-cloud-shadow original-daylight` for a daytime
 cloud-shadow plan, or `original-browser` for a supported lunar
-take with complete mapped cuts or no mapped cuts. These graph options use the same admission as export and may be
+take with complete mapped cuts or no mapped cuts. Add `--director-geometric-bump original-browser`
+to admit the planned geometric bump path. These graph options use the same admission as export and may be
 reordered. Preflight writes no movie and
 does not admit a drawable.
 The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
