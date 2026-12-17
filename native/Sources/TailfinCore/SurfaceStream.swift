@@ -76,6 +76,7 @@ public actor SurfaceStream {
     private let overlay:Overlay?
     private let budgetFallbacks:[Level]
     private let fixedLayerLimit:Int?
+    private let sealedAlpineSource:Bool
     private var generation:UInt64=0,cache=[Key:Data](),lru=[Key]()
     private struct WarmScope:Equatable {
         let layout:AdaptiveTerrainLayout,tier:TerrainTilePriority.Tier,center:SIMD2<Double>,window:Double
@@ -83,15 +84,25 @@ public actor SurfaceStream {
     private var unavailable=Set<Key>(),warmOrder=[Key](),warmSeen=Set<Key>()
     private var warmScope:WarmScope?,warmSequence:UInt64=0
     public private(set) var current:Snapshot?
-    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,budgetFallbacks:[Level]=[],fixedLayerLimit:Int?=nil,source:@escaping Source)throws {
+    public init(anchor:GeoAnchor,spacing:Double,count:Int=129,budget:Int=48,overlay:Overlay?=nil,budgetFallbacks:[Level]=[],
+                fixedLayerLimit:Int?=nil,sealedAlpineSource:Bool=false,source:@escaping Source)throws {
         guard (20...1000).contains(spacing),(9...257).contains(count),count%2==1,(8...96).contains(budget),
               fixedLayerLimit.map({(1...128).contains($0)}) ?? true else {throw Issue.invalid}
+        if sealedAlpineSource {
+            let reference=FlightRegion.swissAlps.reference,span=Double(count-1)*spacing
+            guard fixedLayerLimit==nil,overlay==nil,budgetFallbacks.isEmpty,anchor.center == .zero,
+                  let center=anchor.coordinates(at:.zero),abs(center.x-reference.x)<1e-9,abs(center.y-reference.y)<1e-9,
+                  [220_000.0,64_000,28_000].contains(where:{abs(span-$0)<0.01})
+            else {throw Issue.invalid}
+        }
         (self.anchor,self.spacing,self.count,self.capacity,self.source)=(anchor,spacing,count,budget,source)
         self.overlay=overlay;self.budgetFallbacks=budgetFallbacks;self.fixedLayerLimit=fixedLayerLimit
+        self.sealedAlpineSource=sealedAlpineSource
     }
     /// A transaction can stage different coverage without replacing an actor's admitted snapshot.
     public func stagingFork()throws->SurfaceStream {
-        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,budgetFallbacks:budgetFallbacks,fixedLayerLimit:fixedLayerLimit,source:source)
+        try SurfaceStream(anchor:anchor,spacing:spacing,count:count,budget:capacity,overlay:overlay,
+                          budgetFallbacks:budgetFallbacks,fixedLayerLimit:fixedLayerLimit,sealedAlpineSource:sealedAlpineSource,source:source)
     }
     public func cancelPending() {
         generation &+= 1;unavailable.removeAll();warmOrder.removeAll();warmSeen.removeAll();warmScope=nil
@@ -100,7 +111,7 @@ public actor SurfaceStream {
     /// surface, write a cache file, synthesize a tile, or enlarge the LRU.
     public func warm(layout:AdaptiveTerrainLayout,tier:TerrainTilePriority.Tier,
                      at center:SIMD2<Double>,forward:SIMD2<Double>,window:Double,limit:Int) async throws -> (reads:Int,hits:Int) {
-        guard (1...12).contains(limit) else {return (0,0)}
+        guard !sealedAlpineSource,(1...12).contains(limit) else {return (0,0)}
         let scope=WarmScope(layout:layout,tier:tier,center:center,window:window)
         if scope != warmScope {warmSeen.removeAll();warmScope=scope}
         warmSequence &+= 1
@@ -175,8 +186,23 @@ public actor SurfaceStream {
         // A complete explicitly authored fixed window may need more read tiles
         // than the persistent working cache. Adaptive admission stays unchanged.
         let limit=fixed ? (fixedLayerLimit ?? capacity/2):capacity/2
-        let dem=try TerrainStream.addresses(anchor:anchor,zoom:level.dem,min:origin,max:end,limit:limit)
-        let rgb=try TerrainStream.addresses(anchor:anchor,zoom:level.color,min:origin,max:end,limit:limit)
+        if fixed,sealedAlpineSource {
+            let span=Double(count-1)*spacing
+            guard let layout=AdaptiveTerrainLayout(latitude:FlightRegion.swissAlps.reference.x,
+                                                   profile:SurfaceDetail.profile(altitude:7000)) else {throw Issue.invalid}
+            let exact:Level
+            if abs(span-220_000)<0.01 {exact=Level(dem:layout.far,color:layout.far)}
+            else if abs(span-64_000)<0.01 {exact=Level(dem:layout.mid,color:layout.midColor)}
+            else {exact=Level(dem:layout.detail,color:layout.detailColor)}
+            guard level==exact else {throw Issue.invalid}
+        }
+        func tiles(_ zoom:Int)throws->[TerrainStream.Address] {
+            if fixed,sealedAlpineSource {
+                return try TerrainStream.localCoverageInventory(anchor:anchor,zoom:zoom,min:origin,max:end)
+            }
+            return try TerrainStream.addresses(anchor:anchor,zoom:zoom,min:origin,max:end,limit:limit)
+        }
+        let dem=try tiles(level.dem),rgb=try tiles(level.color)
         return dem.map{Key(address:$0,layer:.elevation)}+rgb.map{Key(address:$0,layer:.imagery)}
     }
     public func plan(at point:SIMD2<Double>,level:Level)throws -> [Key] {
@@ -215,6 +241,7 @@ public actor SurfaceStream {
         throw Issue.uncovered
     }
     public func adaptive(at point:SIMD2<Double>,snap:Double,window:Double,levels:[Level],spatialDetail:Bool=false)async throws->Snapshot? {
+        guard !sealedAlpineSource else {throw Issue.invalid}
         let (origin,end)=try footprint(point,snap:snap,window:window)
         let minimum=Int(ceil(window/1000))+1
         let grid=max(129,count,minimum+(minimum%2==0 ? 1:0))

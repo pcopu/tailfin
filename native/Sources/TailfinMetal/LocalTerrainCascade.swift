@@ -31,6 +31,7 @@ enum LocalTerrainCascade {
     struct Prepared:Sendable {
         let rings:TerrainCascade,anchor:GeoAnchor,origin:SIMD2<Double>
         let loaded:[Bool]
+        let sealedAlpineSource:Bool
         fileprivate let dataset:Dataset?
         var revision:String? {dataset?.revision}
     }
@@ -38,6 +39,8 @@ enum LocalTerrainCascade {
         let u=root.standardizedFileURL
         guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
         guard !progressive || adaptive && !cohesive else {throw TerrainCascade.Issue.invalid}
+        guard !initial.sealedAlpineSource || (cohesive && !adaptive && !progressive)
+        else {throw SourceAlpineEntry.Issue.localCoverage}
         let validate:RollingTerrainCascade.SourceSeal?
         if cohesive {
             let dataset=try Dataset(u)
@@ -51,7 +54,8 @@ enum LocalTerrainCascade {
                 if i==0 {throw TerrainCascade.Issue.invalid}
                 return nil
             }
-            let source=try LocalSurfaceInput.open(dir,allowCascade:true,allowWideFar:i==0)
+            let source=try LocalSurfaceInput.open(dir,allowCascade:true,allowWideFar:i==0,
+                                                  sealedAlpineSource:initial.sealedAlpineSource)
             guard !adaptive || !source.wideFarCoverage else {throw TerrainCascade.Issue.invalid}
             guard source.anchor.coordinates(at:source.anchor.center)==initial.anchor.coordinates(at:initial.anchor.center)
             else {throw TerrainCascade.Issue.invalid}
@@ -128,13 +132,19 @@ enum LocalTerrainCascade {
                                 elevation.invalid.isEmpty && imagery.invalid.isEmpty)
     }
 
-    static func load(_ root:URL,start:SIMD2<Double>?=nil,cohesive:Bool=false,sourceAlpine:Bool=false)async throws->Prepared {
+    static func load(_ root:URL,start:SIMD2<Double>?=nil,cohesive:Bool=false,sourceAlpine:Bool=false,
+                     sealedAlpineSource:Bool=false)async throws->Prepared {
         let u=root.standardizedFileURL
         guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
         let dataset=try cohesive ? Dataset(u):nil
+        if sealedAlpineSource {
+            guard sourceAlpine,cohesive,start==nil,try SourceAlpineSupply.plan(u).inventoryComplete
+            else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
+            try dataset?.validate()
+        }
         let farFolder=u.appendingPathComponent("far",isDirectory:true)
         guard farFolder.resolvingSymlinksInPath().path==farFolder.path else {throw TerrainCascade.Issue.invalid}
-        let far=try LocalSurfaceInput.open(farFolder,allowCascade:true,allowWideFar:true)
+        let far=try LocalSurfaceInput.open(farFolder,allowCascade:true,allowWideFar:true,sealedAlpineSource:sealedAlpineSource)
         let a=far.anchor,windows=sourceAlpine ? SourceAlpineEntry.windows:[]
         guard !sourceAlpine || (start==nil && cohesive && SourceAlpineEntry.admits(a))
         else {throw SourceAlpineEntry.Issue.localCoverage}
@@ -153,7 +163,7 @@ enum LocalTerrainCascade {
                 try Task.checkCancellation()
                 let dir=u.appendingPathComponent(name,isDirectory:true)
                 guard dir.resolvingSymlinksInPath().path==dir.path else {return nil}
-                let source=try LocalSurfaceInput.open(dir,allowCascade:true)
+                let source=try LocalSurfaceInput.open(dir,allowCascade:true,sealedAlpineSource:sealedAlpineSource)
                 guard source.anchor.coordinates(at:source.anchor.center)==a.coordinates(at:a.center) else {return nil}
                 return TerrainCascade.Ring(try await loadBand(source,index:index).surface)
             } catch {return nil}
@@ -167,6 +177,6 @@ enum LocalTerrainCascade {
             try dataset?.validate()
         }
         return try Prepared(rings:TerrainCascade(far:initial,mid:validMid,detail:validDetail),anchor:a,origin:point,
-                            loaded:[true,validMid != nil,validDetail != nil],dataset:dataset)
+                            loaded:[true,validMid != nil,validDetail != nil],sealedAlpineSource:sealedAlpineSource,dataset:dataset)
     }
 }

@@ -38,7 +38,8 @@ struct LocalSurfaceInput:Sendable {
     var originalCityShadowCadence=false
     var sceneryCredits:String?=nil
 
-    static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false,allowWideFar:Bool=false)throws -> Self {
+    static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false,allowWideFar:Bool=false,
+                     sealedAlpineSource:Bool=false)throws -> Self {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
         let config=root.appendingPathComponent("surface.json")
         let data=try read(config,cap:16_384)
@@ -52,6 +53,9 @@ struct LocalSurfaceInput:Sendable {
             guard (m.baseDEM...22).contains(dem),(m.baseColor...22).contains(color) else {throw SurfaceStream.Issue.invalid}
             detail=SurfaceStream.Level(dem:dem,color:color)
         } else {detail=nil}
+        guard !sealedAlpineSource || (allowCascade && parent==nil && m.offlineAlternates != true &&
+              m.detailDEM==nil && m.detailColor==nil && m.vectorSurfaceZoom==nil && m.waterCoverageZoom==nil)
+        else {throw SurfaceStream.Issue.invalid}
         let diskCache:LocalTileDiskCache?
         if let parent {
             do {diskCache=try cache(for:root,parent:parent,revision:m.revision,alternates:m.offlineAlternates==true,create:true)}
@@ -95,7 +99,8 @@ struct LocalSurfaceInput:Sendable {
         guard !wide || (allowCascade && allowWideFar && abs(Double(count-1)*m.spacing-220_000)<0.01 &&
               m.detailDEM==nil && m.offlineAlternates != true && parent==nil) else {throw SurfaceStream.Issue.invalid}
         let stream=try SurfaceStream(anchor:anchor,spacing:m.spacing,count:count,overlay:overlay,
-                                     fixedLayerLimit:wide ? 128:nil,source:{ key in
+                                     fixedLayerLimit:wide && !sealedAlpineSource ? 128:nil,
+                                     sealedAlpineSource:sealedAlpineSource,source:{ key in
             let slot=LocalTileDiskCache.Key(layer:key.layer == .elevation ? .dem : .satNative,
                                           z:key.address.zoom,x:key.address.x,y:key.address.y)
             if let diskCache,let slot,let data=await diskCache.get(slot),data.count==256*256*3 {return data}

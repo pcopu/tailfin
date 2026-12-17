@@ -1,7 +1,7 @@
 /* Run the actual offline sealed startup path against byte-explicit local fixture tiles. */
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync,openSync,closeSync,ftruncateSync,symlinkSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync,openSync,closeSync,ftruncateSync,symlinkSync,linkSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -173,6 +173,38 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'){
+   writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
+     baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
+   const refused=()=>{
+     const r=spawnSync(check,['--check-alpine-source-intake',local],{encoding:'utf8',timeout:50000});
+     assert.equal(r.status,1);assert.equal(r.stdout,'');assert.match(r.stderr,/highest-tier local DEM\/RGB files/);
+   };
+   const heightValues=[500,725,1100],paint=[[32,58,95],[112,148,165],[191,210,239]];
+   for(const [i,b] of plain.bands.entries())for(const kind of layers){
+     // One author-created uniform tile per band/layer; hard links are ordinary
+     // local files and keep the fixture compact without involving a provider.
+     const file=join(root,i+'-'+kind+'-uniform.rgb'),h=heightValues[i];
+     const signal=kind==='imagery'?paint[i]:[128+Math.floor(h/256),h%256,0];
+     const data=Buffer.alloc(tileBytes);
+     for(let j=0;j<tileBytes;j+=3)data.set(signal,j);
+     writeFileSync(file,data);
+     for(const relative of b[kind].required){
+        const name=join(local,relative);rmSync(name);linkSync(file,name);
+     }
+   }
+   const proof=JSON.parse(execFileSync(check,['--check-alpine-source-intake',local],{encoding:'utf8',timeout:170000}));
+   assert.equal(proof.rendered,false);assert.equal(proof.provider,false);assert.equal(proof.verifiedProvenance,false);
+   assert.equal(proof.hasSealedSource,true);assert.equal(proof.keptMissingRoute,true);assert.equal(proof.altitude,7000);
+   assert.deepEqual(proof.levels,zooms.map(([dem,photo],i)=>({dem,photo,grid:257,span:span[i],
+     firstHeight:heightValues[i],firstColor:[...paint[i],255]})));
+   const legacy=spawnSync(check,['--check-alpine-entry',local],{encoding:'utf8',timeout:50000});
+   assert.equal(legacy.status,1);assert.equal(legacy.stdout,'');
+   const missing=join(local,plain.bands[2].imagery.required[5]);rmSync(missing);refused();
+   console.log(JSON.stringify({rendered:false,provider:false,exactLocalWindows:3,
+     loadedFiles:counts.flat().reduce((a,b)=>a+b,0),retainedRouteOnMissing:proof.keptMissingRoute,
+     rejectsMissingSourceAndOrdinaryBudget:true}));
+ }
  const invalidRoot=spawnSync(check,['--plan-alpine-source',join(local,'missing')],{encoding:'utf8'});
  assert.equal(invalidRoot.status,1);assert.equal(invalidRoot.stdout,'');
  return counts;

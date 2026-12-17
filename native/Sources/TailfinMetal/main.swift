@@ -128,6 +128,44 @@ if CommandLine.arguments.dropFirst().first=="--plan-alpine-source" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-alpine-source-intake" {
+    do {
+        let args=CommandLine.arguments
+        guard args.count==3 else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
+        let folder=URL(fileURLWithPath:args[2],isDirectory:true)
+        let stage=try await LocalTerrainCascade.load(folder,cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
+        let entry=try SourceAlpineEntry(anchor:stage.anchor,rings:stage.rings)
+        guard let mid=stage.rings.mid,let detail=stage.rings.detail else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
+        let rolling=try LocalTerrainCascade.rolling(folder,initial:stage,cohesive:true)
+        let baseline=[stage.rings.far,mid,detail].map {FlightCapture.Surface($0.surface)}
+        // The test request lies outside the highest-tier pack. It must not
+        // turn the flag into missing-data coarsening or replace the tuple.
+        let outside=RollingTerrainCascade.Movement(position:SIMD2(80_000,-40_000),forward:SIMD2(-0.4,-0.91),altitude:7000)
+        let candidate=try await rolling.prepare(outside),retained=await rolling.snapshot()
+        guard let retainedMid=retained.mid,let retainedDetail=retained.detail else {throw TerrainCascade.Issue.invalid}
+        let unchanged=zip([retained.far,retainedMid,retainedDetail],baseline).allSatisfy { current,prior in
+            let actual=FlightCapture.Surface(current.surface)
+            return actual.heightSHA256==prior.heightSHA256 && actual.rgbaSHA256==prior.rgbaSHA256
+        }
+        struct Band:Encodable {
+            let dem,photo,grid:Int
+            let span,firstHeight:Double
+            let firstColor:[Int]
+        }
+        struct Intake:Encodable {
+            let provider=false,rendered=false,verifiedProvenance=false
+            let levels:[Band]
+            let hasSealedSource,keptMissingRoute:Bool
+            let altitude:Double
+        }
+        let bands=[stage.rings.far,mid,detail].map {ring in Band(dem:ring.surface.level.dem,photo:ring.surface.level.color,
+            grid:ring.mesh.count,span:ring.span,firstHeight:Double(ring.mesh.heights[0]),firstColor:ring.surface.rgba.prefix(4).map(Int.init))}
+        let proof=Intake(levels:bands,hasSealedSource:stage.sealedAlpineSource && rolling.sealedCohesive,
+                         keptMissingRoute:candidate==nil && unchanged,altitude:entry.flight.selectedAltitude)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(proof));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
     do {
         let args=CommandLine.arguments
@@ -9085,7 +9123,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var worldDirectory:URL?,worldInput:LocalSurfaceInput?,worldInitial:SurfaceStream.Snapshot?,tileCacheParent:URL?
             var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,photoFacades=false,cascadeMotion=false,adaptiveCascades=false,cloudSurfaceShadows=false,terrainHorizonShadows=false,terrainBiome=false,hydrothermal=false
             var rollingCascade:RollingTerrainCascade?
-            var alpineRequested=false,sourceAlpine:SourceAlpineEntry?
+            var alpineRequested=false,sealedAlpineSource=false,sourceAlpine:SourceAlpineEntry?
             var cascadeCohesion=false,cascadeProgressive=false,cascadeRevision:String?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?,atlasLocaleDirectory:URL?,launchAtlasCatalogs:AtlasLocaleCatalogs?
@@ -9120,6 +9158,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 case "--terrain-clipmap" where !clipmap && args[i+1]=="experimental":
                     clipmap=true
                 case "--alpine-entry" where !alpineRequested && args[i+1]=="original-browser":alpineRequested=true
+                case "--alpine-source-tiles" where !sealedAlpineSource && args[i+1]=="exact-local":sealedAlpineSource=true
                 case "--terrain-cascades-experimental" where cascadeDirectory==nil:
                     cascadeDirectory=url
                 case "--hangar" where hangarURL == nil:
@@ -9464,6 +9503,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 }
                 destinationRoot=hubRoot;destinationID=selection.destination;profile=selection.aircraft
             }
+            guard !sealedAlpineSource || (alpineRequested && !adaptiveCascades && !cascadeProgressive && tileCacheParent==nil)
+            else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
             if alpineRequested {
                 guard profile==nil || profile == .light else {throw SourceAlpineEntry.Issue.localCoverage}
                 guard cascadeDirectory != nil,clipmap,renderingRequested==true,originalClouds==true,airframeURL != nil,
@@ -9481,7 +9522,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                       destinationID==nil,atlasFile==nil,photoID==nil,!localOcean,!waterReflections,harborFile==nil
                 else {throw TerrainCascade.Issue.invalid}
                 let stage=try await LocalTerrainCascade.load(cascadeDirectory,start:geographicStart,cohesive:cascadeCohesion,
-                                                             sourceAlpine:alpineRequested)
+                    sourceAlpine:alpineRequested,sealedAlpineSource:sealedAlpineSource)
                 if alpineRequested {sourceAlpine=try SourceAlpineEntry(anchor:stage.anchor,rings:stage.rings)}
                 terrain=OfflineTerrain.SceneData(anchor:stage.anchor,mesh:stage.rings.far.mesh,spawn:stage.origin,
                     yaw:alpineRequested ? SourceAlpineEntry.yaw:0,route:[],region:alpineRequested ? .swissAlps:nil)

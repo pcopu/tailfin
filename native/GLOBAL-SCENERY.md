@@ -87,6 +87,19 @@ render of the original source. The browser can boot from warmer coarse
 ancestors; this is the full highest-tier coverage demand, not its first
 network batch.
 
+When all those tiles are already on hand under appropriate authorization, add
+`--alpine-source-tiles exact-local` to the sealed Alpine launch above. This
+separate path validates the complete size/manifest inventory, reads only the
+local highest-tier RGB and DEM without fallback, and holds the previous
+complete rings on a missing moving window. No providers, alternates, adaptive
+tiers, or disk tile cache are allowed on this path. Ordinary startup and
+working cache sizes stay unchanged. It still samples the existing native
+lattice, not the full source browser atlas; packed textures, similar
+appearance and Apple performance need separate evidence. To run the actual
+headless reader on a complete synthetic fixture, use
+`TAILFIN_CHECK_EXACT_LOCAL=1 node native/scripts/check-alpine-entry.mjs`.
+The sparse metadata-only fixture remains the default.
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:

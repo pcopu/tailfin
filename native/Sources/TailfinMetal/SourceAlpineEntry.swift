@@ -4,9 +4,14 @@ import TailfinCore
 
 struct SourceAlpineEntry:Sendable {
     enum Issue:LocalizedError {
-        case localCoverage
+        case localCoverage,incompleteSourceTiles
         var errorDescription:String? {
-            "Original Alpine entry requires the source Swiss chart and three complete local RGB/DEM windows covering the startup and eight-waypoint tour."
+            switch self {
+            case .localCoverage:
+                "Original Alpine entry requires the source Swiss chart and three complete local RGB/DEM windows covering the startup and eight-waypoint tour."
+            case .incompleteSourceTiles:
+                "The exact-local Alpine option needs all highest-tier local DEM/RGB files at the pinned startup centers. Check --plan-alpine-source before launching."
+            }
         }
     }
 
