@@ -78,6 +78,10 @@ try {
  assert.equal(prepared.poses.length,360);assert.equal(prepared.poses.at(-1).time,15);
  assert.equal(Object.keys(prepared.verifiedAncillary).length,6);
  assert(Object.values(prepared.verifiedAncillary).every(r=>r[0]===9&&r[1]===0&&r[2]===0));
+ const phase=JSON.parse(execFileSync(exe,[...cmd,'--director-cloud-phase','original-browser'],{maxBuffer:2*1024*1024}));
+ assert.equal(phase.preparedCloudFrames,360);
+ const {preparedCloudFrames, ...sameTake}=phase;
+ assert.deepEqual(sameTake,prepared,'Phase must leave admitted flight, camera, terrain and ancillary frames unchanged');
  // The real browser frame bridge clips the unscaled input, then multiplies.
  // The fixed-wing integrator independently bounds the resulting motion step.
  const viewport=read('src/engine/three/ThreeWebGPUViewport.tsx');

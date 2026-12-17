@@ -13,7 +13,7 @@ public struct ShowcaseRendering {
         case options,archive,airframe
         public var errorDescription:String? {
             switch self {
-            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast]. Optics require the rig; draft requires local ffmpeg."
+            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast] [--director-cloud-phase original-browser]. Optics require the rig; draft requires local ffmpeg; director phase requires covered direction."
             case .archive: "Director and experimental HDR recordings require a covered capture archive."
             case .airframe: "The local model does not have the complete rig and material bindings requested for this aircraft."
             }
@@ -24,6 +24,7 @@ public struct ShowcaseRendering {
     public let raster:ShowcaseExportPolicy.Raster
     public let sourceEncoder:URL?
     public let sourceFrame:ShowcaseSourceFrame
+    public let sourcePhase:Bool
     public var hdr:Bool {archive != nil}
 
     public init(options:ArraySlice<String>,director:Bool)throws {
@@ -31,7 +32,7 @@ public struct ShowcaseRendering {
         if let first=remaining.first,!first.hasPrefix("--"),!first.isEmpty {
             archive=URL(fileURLWithPath:remaining.removeFirst(),isDirectory:true)
         } else {archive=nil}
-        var requireHDR=false,rig=false,optics=false
+        var requireHDR=false,rig=false,optics=false,sourcePhase=false
         var raster=ShowcaseExportPolicy.Raster.nativeDefault
         var sourceEncoder:URL?
         var sourceFrame=ShowcaseSourceFrame.losslessPNG
@@ -47,6 +48,7 @@ public struct ShowcaseRendering {
             case ("--airframe-rig","enabled") where !rig: rig=true
             case ("--airframe-optics","experimental") where !optics: optics=true
             case ("--video-raster","original-ultra") where raster == .nativeDefault: raster = .originalUltra
+            case ("--director-cloud-phase","original-browser") where director && !sourcePhase: sourcePhase=true
             case ("--ffmpeg",let path) where sourceEncoder==nil:
                 guard path.hasPrefix("/"),URL(fileURLWithPath:path).lastPathComponent=="ffmpeg" else {throw Issue.options}
                 sourceEncoder=URL(fileURLWithPath:path)
@@ -55,7 +57,7 @@ public struct ShowcaseRendering {
         }
         guard (!optics || rig), sourceFrame == .losslessPNG || sourceEncoder != nil else {throw Issue.options}
         guard archive != nil || !(director || requireHDR || raster == .originalUltra || sourceEncoder != nil) else {throw Issue.archive}
-        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame
+        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame;self.sourcePhase=sourcePhase
     }
 
     public func validateBindings(model:AirframeMesh,profile:FlightAirframe)throws {
@@ -67,6 +69,7 @@ public struct ShowcaseRendering {
         let path=hdr ? "archive/experimental-hdr" : "paired/legacy"
         let fullRaster=policy.raster == .originalUltra ? " \(policy.width)×\(policy.height) full HDR scene/depth=Ultra":""
         let encoderNote=sourceEncoder == nil ? "":" encoder="+sourceFrame.report
-        return "Showcase: \(policy.frames) frames at \(policy.fps) fps; renderer=\(path) rig=\(rig) optics=\(optics) output=H.264/Rec.709 SDR, silent"+fullRaster+encoderNote
+        let phaseNote=sourcePhase ? " cloud-phase=original-browser":""
+        return "Showcase: \(policy.frames) frames at \(policy.fps) fps; renderer=\(path) rig=\(rig) optics=\(optics) output=H.264/Rec.709 SDR, silent"+fullRaster+encoderNote+phaseNote
     }
 }

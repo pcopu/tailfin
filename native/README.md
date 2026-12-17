@@ -520,6 +520,28 @@ capture, or watermark support. Without `--fast` the source pipe is still
 lossless PNG. `node native/scripts/showcase-draft-jpeg.mjs` runs the
 original and native local JPEG-pipe plans on the same synthetic inputs.
 
+The covered multicut path separately supports
+`--director-cloud-phase original-browser` for plans with explicit
+Atlas overflights or supported region destinations, exactly one geographic reset per relocation frame and
+the same final weather, cloud coverage and solar settings in both
+directors. The native phase uses the source's geographic reset and
+preserves all six original settle steps on an eligible Atlas arrival
+or each explicit weather edit, then follows the original clamped
+warmup and picture clock. Geographic wind/hero state is isolated from
+terrain, water, and airframe motion. Unknown or unported region
+cuts and mismatched conditions fail before export. Leave the option
+off to reproduce the previous native phase.
+
+`TailfinMetal --showcase-cloud-phase-plan PLAN ATLAS FPS` reports
+planned wind/hero states without loading terrain imagery or rendering. It reads the
+caller-supplied local destination catalog.
+`--showcase-director-preflight PLAN ATLAS FPS ARCHIVES --director-cloud-phase original-browser`
+also verifies admission of a complete covered terrain take. The
+source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`.
+This matches the explicit weather-coordinate schedule, not the whole
+browser prehistory/temporal render, recorded imagery, or an Apple run.
+
+
 On a machine that already has FFmpeg and ffprobe, run
 `node native/scripts/showcase-x264-pipe.mjs` (set `TAILFIN_FFMPEG` and
 `TAILFIN_FFPROBE` if they are not in `/usr/bin`). The portable fixture

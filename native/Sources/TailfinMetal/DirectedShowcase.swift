@@ -4,8 +4,25 @@ import TailfinCore
 /// Multi-scene covered capture using the same native flight and camera state
 /// as the standalone take; terrain is frozen at each original recorder cut.
 enum DirectedShowcase {
-    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL)async throws->ShowcasePreflight.Take {
+    static func cloudPhase(plan:ShowcasePlan,catalog:LocalAtlas,sequence:[ShowcaseDirector.Step])throws->[ShowcaseCloudPhase.Frame] {
+        try ShowcaseCloudPhase.prepare(plan,sequence:sequence) { location in
+            guard let destination=catalog.destinations.first(where:{$0.id==location.id})
+            else {throw ShowcasePlan.Issue.detail}
+            switch location {
+            case .region:
+                return .init(geographic:SIMD2(destination.lat,destination.lon))
+            case .overfly(_,let mode):
+                guard let launch=mode == .formation ? destination.launch:destination.direct,
+                      let weather=Weather(rawValue:launch.weather) else {throw ShowcasePlan.Issue.detail}
+                return .init(geographic:SIMD2(launch.lat,launch.lon),
+                             automatic:.init(weather:weather,coverage:launch.cloudCoverage,
+                                             sun:SIMD2(launch.sunElevation,launch.sunAzimuth)))
+            }
+        }
+    }
+    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL,sourcePhase:Bool=false)async throws->ShowcasePreflight.Take {
         let sequence=try ShowcaseDirector.compile(plan)
+        let phases=sourcePhase ? try cloudPhase(plan:plan,catalog:catalog,sequence:sequence):nil
         guard let first=sequence.first,sequence.filter({$0.frame.cut}).count<=12 else {throw ShowcasePlan.Issue.plan}
         var start:PreparedFlyby?,flight:FixedWing?,boot:LocalCaptureTerrain.Result?,current:LocalCaptureTerrain.Result?
         var location:PreparedFlyby?,pointer:SIMD2<Double>?,camera=CameraInput()
@@ -54,6 +71,10 @@ enum DirectedShowcase {
                         launched=PreparedFlyby(anchor:anchor,position:SIMD3(0,max(ground+65,alt),0),
                             yaw:(-destination.headingDeg * .pi/180).truncatingRemainder(dividingBy:2 * .pi),
                             weather:step.weather,sun:step.sun,coverage:step.coverage,camera:step.shot,orbit:nil,subject:nil)
+                    }
+                    if sourcePhase {
+                        guard abs(launched.position.x)<1e-6,abs(launched.position.z)<1e-6
+                        else {throw ShowcasePlan.Issue.detail}
                     }
                     launch=launched;location=launched
                     if start==nil {start=launched}
@@ -147,8 +168,8 @@ enum DirectedShowcase {
             shot:first.frame.shot,elevationZoom:initial.surface.level.dem,imageryZoom:initial.surface.level.color,
             spanMeters:boot.plan.profile.window,sun:first.frame.heading,subject:[p.x,start.subject?.elevation ?? 0,p.y,start.subject?.fov ?? 0],
             poses:poses,verifiedTiles:[boot.plan.dem.count,boot.plan.imagery.count],
-            verifiedAncillary:withAncillary ? ancillary.mapValues(\.counts):nil)
+            verifiedAncillary:withAncillary ? ancillary.mapValues(\.counts):nil,preparedCloudFrames:phases?.count)
         return .init(report:report,start:start,surface:boot.rings.far.surface,aircraft:first.profile,clock:plan.fps,
-                     frames:frames,capturedTerrain:boot,cutTerrain:cuts,ancillary:ancillary)
+                     frames:frames,capturedTerrain:boot,cutTerrain:cuts,ancillary:ancillary,cloudPhase:phases)
     }
 }

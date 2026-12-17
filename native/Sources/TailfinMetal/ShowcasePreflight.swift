@@ -24,6 +24,7 @@ enum ShowcasePreflight {
         let poses:[Pose]
         let verifiedTiles:[Int]?
         var verifiedAncillary:[Int:[Int]]?=nil
+        var preparedCloudFrames:Int?=nil
     }
 
     struct Take {
@@ -36,6 +37,7 @@ enum ShowcasePreflight {
         let capturedTerrain:LocalCaptureTerrain.Result?
         var cutTerrain:[Int:LocalCaptureTerrain.Result]=[:]
         var ancillary:[Int:LocalCaptureAncillary.Prepared]=[:]
+        var cloudPhase:[ShowcaseCloudPhase.Frame]?=nil
     }
     struct Warmup {let flight:FixedWing;let elapsed,dt:Double}
     struct RenderFrame {

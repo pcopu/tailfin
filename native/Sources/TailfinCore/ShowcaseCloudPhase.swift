@@ -1,0 +1,111 @@
+// Geographic cloud coordinates and per-cue settle steps from Felix Yang's MIT
+// Tailfin atmosphere-system.ts / scene-director.ts, separate from flight time.
+import Foundation
+
+public enum ShowcaseCloudPhase {
+    public struct Sample: Encodable, Sendable, Equatable {
+        public let wind,hero:SIMD2<Double>
+    }
+    public struct Frame: Encodable, Sendable, Equatable {
+        public let warmup:[Sample]
+        public let picture:Sample
+        public let automaticSettles,manualSettles:Int
+        public let reset:Bool
+    }
+    public struct Landmark:Sendable {
+        public let geographic:SIMD2<Double>
+        public struct Conditions:Sendable {
+            public let weather:Weather
+            public let coverage:Double
+            public let sun:SIMD2<Double>
+            public init(weather:Weather,coverage:Double,sun:SIMD2<Double>) {
+                self.weather=weather;self.coverage=coverage;self.sun=sun
+            }
+        }
+        public let automatic:Conditions?
+        public init(geographic:SIMD2<Double>,automatic:Conditions?=nil) {
+            self.geographic=geographic;self.automatic=automatic
+        }
+    }
+    // One explicit geographic command per covering cut. Never guess the
+    // startup origin, an unsupported region or overwritten Atlas conditions.
+    public static func prepare(_ plan:ShowcasePlan, sequence:[ShowcaseDirector.Step],
+                               landmark:(ShowcaseDirector.Location)throws->Landmark)throws->[Frame] {
+        guard sequence.count==plan.total else {throw ShowcasePlan.Issue.plan}
+        var axis:LiveCloudCoordinates?,policy=AtlasWeatherPolicy(),weather=Weather.goldenCumulus
+        var coverage=0.51,sun=SIMD2(12.0,318.0)
+        var results=[Frame]()
+        func wind(_ weather:Weather)->SIMD2<Double> {
+            let style=weather.style
+            return SIMD2(style.windX,style.windZ)
+        }
+        for step in sequence {
+            let shot=try plan.frame(step.frame.index)
+            var automaticSettles=0,manualSettles=0,reset=false
+            for cue in shot.cues {
+                switch cue.call {
+                case "overfly":
+                    guard !reset,let id=cue.args?.first?.string,
+                          let lens=cue.args?.last?.number,[6,7].contains(lens)
+                    else {throw ShowcasePlan.Issue.unsupported}
+                    let place=try landmark(.overfly(id,lens==6 ? .survey:.formation))
+                    let automatic=policy.arrive(.atlasDestination)
+                    if automatic {
+                        guard let conditions=place.automatic else {throw ShowcasePlan.Issue.unsupported}
+                        weather=conditions.weather;coverage=conditions.coverage;sun=conditions.sun
+                        automaticSettles+=1
+                    }
+                    guard let coordinate=LiveCloudCoordinates(location:place.geographic,local:.zero,renderOrigin:.zero,
+                                                               weatherWind:wind(weather),
+                                                               arrival:automatic ? .restoredWeather:.geographicOnly)
+                    else {throw ShowcasePlan.Issue.detail}
+                    axis=coordinate;reset=true
+                case "setWeather":
+                    guard let value=cue.args?.first?.string,let preset=Weather(rawValue:value)
+                    else {throw ShowcasePlan.Issue.unsupported}
+                    policy.editConditions();weather=preset
+                    if axis != nil {_=axis?.settle(wind:wind(weather));manualSettles+=1}
+                case "setTimeOfDay":
+                    guard let y=cue.args?.first?.number else {throw ShowcasePlan.Issue.unsupported}
+                    sun.x=min(65,max(-12,y))
+                    if cue.args?.count==2,let x=cue.args?.last?.number {
+                        sun.y=(x.truncatingRemainder(dividingBy:360)+360).truncatingRemainder(dividingBy:360)
+                    }
+                    policy.editConditions()
+                case "setCloudCoverage":
+                    guard let raw=cue.args?.first?.number else {throw ShowcasePlan.Issue.unsupported}
+                    coverage=min(0.95,max(0.05,raw));policy.editConditions()
+                case "setRegion":
+                    // Pinned buildRegionTeleportInput uses the region's
+                    // catalog landmark but never requests automatic weather.
+                    guard !reset,let text=cue.args?.first?.string,let region=FlightRegion(rawValue:text)
+                    else {throw ShowcasePlan.Issue.unsupported}
+                    let place=try landmark(.region(region))
+                    guard let coordinate=LiveCloudCoordinates(location:place.geographic,local:.zero,renderOrigin:.zero,
+                                                               weatherWind:wind(weather),arrival:.geographicOnly)
+                    else {throw ShowcasePlan.Issue.detail}
+                    axis=coordinate;reset=true
+                default:
+                    break
+                }
+            }
+            // Conditions are already bound to a covered native flight. If
+            // automatic arrival would change them, do not mix the proofs.
+            guard weather==step.weather,coverage==step.coverage,sun==step.sun,
+                  reset==step.frame.relocate,var current=axis
+            else {throw ShowcasePlan.Issue.unsupported}
+            func tick(_ seconds:Double)throws->Sample {
+                current.advance(seconds:seconds,wind:wind(weather))
+                guard let offset=current.offset(renderOrigin:.zero) else {throw ShowcasePlan.Issue.detail}
+                return Sample(wind:offset,hero:current.hero)
+            }
+            var warmup=[Sample]()
+            for _ in 0..<step.frame.warmup {warmup.append(try tick(step.frame.warmupDt))}
+            let picture=try tick(step.frame.dt)
+            axis=current
+            results.append(Frame(warmup:warmup,picture:picture,automaticSettles:automaticSettles,
+                                 manualSettles:manualSettles,reset:reset))
+        }
+        return results
+    }
+}

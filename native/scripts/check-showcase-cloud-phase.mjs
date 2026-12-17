@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {readFileSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {stripTypeScriptTypes as strip} from 'node:module';
+
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const read=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
+const atmosphere=read('src/atmosphere/atmosphere-system.ts'),scene=read('src/app/scene-director.ts');
+const uniforms=read('src/atmosphere/atmosphere-uniforms.ts'),world=read('src/world/world-constants.ts');
+const presets=read('src/config/weather.presets.ts');
+const profiles=read('scripts/record-showcase/profiles.mjs');
+const regionSource=read('src/navigation/region-presets.ts');
+const regions=new Function(regionSource.match(/export const REGION_TO_LANDMARK_ID[^=]+=(\s*\{[^}]+\});/)[1].replace(/^\s*/, 'return '))();
+assert.match(regionSource,/const lm = findLandmarkById\(REGION_TO_LANDMARK_ID\[region\]\);[^]*?lat: lm\.lat,\s+lon: lm\.lon,/);
+assert.match(scene,/teleportToLocation\(buildRegionTeleportInput\(region\)\)/);
+const recorder=read('scripts/record-showcase.mjs');
+const lock=read('scripts/record-showcase/flight-capture.mjs');
+const viewport=read('src/engine/three/ThreeWebGPUViewport.tsx');
+const takeWarmups=Number(lock.match(/lockFlight\(cdp, spanMeters, warmup = (\d+)\)/)[1]);
+const takeStep=1/Number(lock.match(/stepFrame\(1\/(\d+)\)/)[1]);
+assert.match(recorder,/const picture = await captureFlightFrame\(cdp, proof, fps/);
+assert.match(lock,/if \(\$\{fps > 0\}\) await s\.stepFrame\(\$\{fps > 0 \? 1 \/ fps : 0\}\)/);
+const step=viewport.match(/const safeDt =\s*([^;]+);/)[1];
+const scaleDt=new Function('dtSeconds','scale','return '+step.replace('viewportControls.state.timeScale','scale'));
+const cut=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i);assert(i>=0&&j>i);return s.slice(i,j);};
+const launchSource=cut(atmosphere,'  const resetWeatherOrigin =','  const createVolumetricCloudCompositeNode');
+const move=uniforms.match(/export function moveWeatherFrame\([^]*?\n\}/)[0].replace('export ','');
+const windStep=cut(atmosphere,'    const stepWindX =','    cloudHistory.advect(');
+const stepClamp=atmosphere.match(/const dt = Math.min\(Math.max\(input.dt, 0\), 0.1\);/)[0];
+const settle=cut(scene,'  const settleWeather =','  const teleportToLocation =');
+const auto=cut(scene,'    const automatic =','    emitNavState();');
+assert.match(scene,/if \(automatic\) settleWeather\(\);\s*else stepSimulation\(0, state\.lastElapsed\);/);
+assert.match(scene,/const setTimeOfDay =[^]*?atlasWeather: false,/);
+assert.match(scene,/const setCloudCoverage =[^]*?atlasWeather: false,/);
+const preprocess=s=>strip(s,{mode:'strip'}).replaceAll('export ','');
+const styles=new Function(preprocess(cut(presets,'export const SKY_CLEAR_STYLE:','export function isSkyClearWeather'))+
+ 'return WEATHER_STYLES;')();
+const constants=['EARTH_CIRCUMFERENCE_M','METERS_PER_LAT_DEG','DEFAULT_ORIGIN_LAT','DEFAULT_ORIGIN_LON']
+ .map(key=>world.split('\n').find(line=>line.startsWith('export const '+key)).replace('export ','')).join('\n');
+const spans=uniforms.split('\n').filter(line=>/^export const (?:INV_)?WEATHER_WORLD_SPAN /.test(line))
+ .map(line=>line.replace('export ','')).join('\n');
+const compile=new Function(profiles.slice(profiles.indexOf('export function compilePlanTracks')).replace('export ','')+
+ 'return compilePlanTracks;')();
+const wire=read('scripts/record-showcase/browser-recorder.mjs');
+const apply=new Function('serializeArg',wire.slice(wire.indexOf('export async function applyFrameDirector(')).replace('export ','')+
+ 'return applyFrameDirector;')(JSON.stringify);
+const makeSource=new Function('styles',`
+${constants}
+${spans}
+${strip(move)}
+const vector=()=>({x:0,y:0,set(x,y){this.x=x;this.y=y;},copy(a){this.set(a.x,a.y);}});
+const uniforms={uWindOffset:{value:vector()},uHeroClearPos:{value:vector()}},heroClearAnchorXZ=vector();
+const precipitation={reset(){}},lightning={reset(){}},resetTemporalHistory=()=>{};
+const THREE={MathUtils:{degToRad:x=>x*(Math.PI/180)}}; let localInCloudSmooth=1;
+const state={lastElapsed:0,currentRegion:null,currentTargetAltM:7000},camera={};
+const flightDynamics={aircraftPosition:{x:0,z:0},aircraftVelocity:null,aircraftQuaternion:null};
+const params={atlasWeather:true,weather:'golden-cumulus'};
+const syncParams=patch=>Object.assign(params,patch);
+const stepSimulation=()=>{};
+let n=0;
+function update(input) {
+    n++;
+    const curWindSpeedX=styles[params.weather].windSpeedX,curWindSpeedZ=styles[params.weather].windSpeedZ;
+    ${stepClamp}
+    ${windStep}
+}
+const atmosphere={update};
+${strip(launchSource)}
+${strip(settle)}
+const atlasConditions=loc=>({weather:loc.weather});
+return {
+    call(op,args,destination){
+        const prev=n;
+        switch(op){
+        case 'overfly':
+            resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);
+            const loc={...destination,frameDestination:true};
+            ${auto}
+            if(automatic)settleWeather();
+            break;
+        case 'setRegion':resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);break;
+        case 'setWeather':setWeather(args[0]);break;
+        case 'setCloudCoverage':case 'setTimeOfDay':params.atlasWeather=false;break;
+        }
+        return n-prev;
+    },
+    tick(dt){
+        update({dt});
+        return {wind:[uniforms.uWindOffset.value.x*WEATHER_WORLD_SPAN,uniforms.uWindOffset.value.y*WEATHER_WORLD_SPAN],
+                hero:[heroClearAnchorXZ.x,heroClearAnchorXZ.y]};
+    }
+};
+`);
+const dir=mkdtempSync(join(tmpdir(),'tailfin-showcase-cloud-phase-'));
+const cli=process.env.TAILFIN_PHASE_CLI ?? 'native/.build/debug/TailfinMetal';
+try {
+ const atlas=join(dir,'atlas.json'),file=join(dir,'plan.json');
+ execFileSync(process.execPath,['native/scripts/export-local-atlas.mjs','en',atlas]);
+ const catalog=JSON.parse(readFileSync(atlas)),lookup=new Map(catalog.destinations.map(d=>[d.id,d]));
+ const arg=(plan,fps)=>['--showcase-cloud-phase-plan',plan,atlas,String(fps)];
+ const make=(data)=>{writeFileSync(file,JSON.stringify(data));return file};
+ const authored={duration:3,initialShot:1,cues:[
+  {at:0,call:'overfly',args:['lofoten-islands',7],spanMeters:13200},
+  {at:0,call:'setWeather',args:['golden-cumulus']},
+  {at:0,call:'setTimeOfDay',args:[14,238]},
+  {at:.5,call:'setWeather',args:['overcast-rain'],timeScale:8},
+  {at:1,call:'overfly',args:['yellowstone-spring',7],spanMeters:3450,timeScale:.75},
+  {at:1.3,call:'setCloudCoverage',args:[.8]},
+  {at:1.5,call:'setWeather',args:['thunderstorm']},
+  {at:2,call:'overfly',args:['new-york-manhattan',7],spanMeters:10600},
+  {at:2,call:'setWeather',args:['imc-storm']},
+  {at:2,call:'setWeather',args:['imc-storm']},
+  {at:2.5,shot:4}
+ ]};
+ const stock=new Function(profiles.slice(profiles.indexOf('export const SCENE_PRESETS'),profiles.indexOf('export function buildPlan')).replace('export ','')+';return SCENE_PRESETS.tailfin;')();
+ const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),authored,stock];
+ let frames=0,warmups=0,max=0,auto=0,manual=0,reset=0;
+ const check=(got,want)=>{for(const k of ['wind','hero'])for(let i=0;i<2;i++){
+   const e=Math.abs(got[k][i]-want[k][i]);max=Math.max(max,e);assert(e<1e-8,k+' delta '+e);
+ }};
+ for(const plan of cases)for(const fps of [24,60,120]){
+   const actual=JSON.parse(execFileSync(cli,arg(make(plan),fps),{maxBuffer:4*1024*1024}));
+   const source=makeSource(styles),tracks=compile(plan,fps);
+   assert.equal(actual.rendered,false);
+   assert.equal(actual.frames.length,tracks.totalFrames);
+   let scale=1;
+   for(const [index,got] of actual.frames.entries()){
+     const counters={automaticSettles:0,manualSettles:0,reset:false};
+     const cdp={async eval(s){
+       const timeScale=s.match(/\.setTimeScale\(([^)]+)\)/);
+       if(timeScale){scale=Number(timeScale[1]);return;}
+       const op=s.match(/call\(['"]([^'"]+)['"]/)[1],split=s.indexOf(',');
+       const args=split===-1?[]:JSON.parse('['+s.slice(split+1,-1)+']');
+       if(op==='setTimeScale')scale=args[0];
+       let d;
+       if(op==='overfly'){d=args[1]===6?lookup.get(args[0]).direct:lookup.get(args[0]).launch;counters.reset=true;}
+       if(op==='setRegion'){d=lookup.get(regions[args[0]]);counters.reset=true;}
+       const n=source.call(op,args,d);
+       if(op==='overfly'&&n){assert.equal(n,6);counters.automaticSettles++;}
+       if(op==='setWeather'&&n){assert.equal(n,6);counters.manualSettles++;}
+     },async send(){}};
+     await apply(cdp,{frame:index,...tracks,centerX:0,centerY:0});
+     const cut=index===0||(tracks.instantByFrame.get(index)??[]).some(c=>c.shot!==undefined||c.spanMeters!==undefined||
+        ['overfly','teleportToLocation','setRegion','setAircraft','reset'].includes(c.call));
+     assert.equal(got.warmup.length,cut?takeWarmups:0);
+     for(const w of got.warmup){check(w,source.tick(scaleDt(takeStep,scale)));warmups++;}
+     check(got.picture,source.tick(scaleDt(1/fps,scale)));frames++;
+     for(const [k,v] of Object.entries(counters))assert.equal(got[k],v,k+' at '+index);
+     auto+=counters.automaticSettles;manual+=counters.manualSettles;reset+=Number(counters.reset);
+   }
+ }
+ assert.equal(auto,12);assert(manual>12);assert(reset>12);
+ const bad=[
+  {duration:2,initialShot:1,cues:[{at:0,call:'setRegion',args:['open-ocean'],spanMeters:12000}]},
+  {...authored,cues:authored.cues.filter(c=>c.at!==0)},
+  {...authored,cues:[authored.cues[0]]},
+  {...authored,cues:[authored.cues[0],{at:0,call:'overfly',args:['yellowstone-spring',7]},...authored.cues.slice(1)]}
+ ];
+ for(const p of bad){const r=spawnSync(cli,arg(make(p),60));assert.notEqual(r.status,0);assert.equal(r.stdout.length,0);}
+ console.log(`${frames} picture and ${warmups} fixed warmup weather ticks vs pinned browser; ${reset} geographic resets, ${auto}/${manual} automatic/manual settles, 4 refusals; max delta ${max} m. Portable phase inputs only, no recorded or GPU evidence.`);
+} finally {rmSync(dir,{recursive:true,force:true});}

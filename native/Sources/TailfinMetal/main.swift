@@ -690,17 +690,34 @@ if [10,11].contains(CommandLine.arguments.count),CommandLine.arguments[1]=="--pl
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--showcase-cloud-phase-plan" {
+    do {
+        let a=CommandLine.arguments
+        guard a.count==5,let fps=Double(a[4]) else {throw ShowcasePlan.Issue.plan}
+        let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
+        let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
+        let sequence=try ShowcaseDirector.compile(plan)
+        struct Proof:Encodable {let rendered=false;let frames:[ShowcaseCloudPhase.Frame]}
+        let frames=try DirectedShowcase.cloudPhase(plan:plan,catalog:atlas,sequence:sequence)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(Proof(frames:frames)))
+        exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if ["--showcase-director-plan","--showcase-director-preflight"].contains(CommandLine.arguments.dropFirst().first ?? "") {
     do {
         let a=CommandLine.arguments,plansOnly=a[1]=="--showcase-director-plan"
-        guard a.count==(plansOnly ? 4:6),let fps=Double(a[plansOnly ? 3:4]) else {throw ShowcasePlan.Issue.plan}
+        let sourcePhase = !plansOnly && a.count==8 && Array(a.suffix(2))==["--director-cloud-phase","original-browser"]
+        guard a.count==(plansOnly ? 4:(sourcePhase ? 8:6)),let fps=Double(a[plansOnly ? 3:4])
+        else {throw ShowcasePlan.Issue.plan}
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
         if plansOnly {
             let frames=try ShowcaseDirector.compile(plan).map(\.frame)
             FileHandle.standardOutput.write(try JSONEncoder().encode(frames))
         } else {
             let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
-            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:URL(fileURLWithPath:a[5],isDirectory:true))
+            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,
+                archives:URL(fileURLWithPath:a[5],isDirectory:true),sourcePhase:sourcePhase)
             FileHandle.standardOutput.write(try JSONEncoder().encode(take.report))
         }
         exit(0)
@@ -3375,12 +3392,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var liveCameraLocalCloud=AircraftEnvironment.LocalCloud()
     private var liveCloudCoordinates:LiveCloudCoordinates?
     private var openingWeatherArrival=LiveCloudCoordinates.Arrival.restoredWeather
+    private var directedCloudSample:ShowcaseCloudPhase.Sample?
     private var weatherTravel:SIMD2<Double> {
+        if let directedCloudSample {return directedCloudSample.wind}
         if let framedCloudPhase {return weatherDisplacement+cloudOrigin+framedCloudPhase.wind}
         return liveCloudCoordinates?.offset(renderOrigin:cloudOrigin) ?? (weatherDisplacement+cloudOrigin)
     }
     private let heroPosition:SIMD2<Double>
-    private var weatherHero:SIMD2<Double> {framedCloudPhase?.hero ?? liveCloudCoordinates?.hero ?? heroPosition}
+    private var weatherHero:SIMD2<Double> {directedCloudSample?.hero ?? framedCloudPhase?.hero ?? liveCloudCoordinates?.hero ?? heroPosition}
     private let cloudVolume = CloudVolume()
     private var depth: MTLDepthStencilState?
     private var queue: MTLCommandQueue?
@@ -5295,12 +5314,19 @@ private final class FlightView: MTKView, MTKViewDelegate {
             guard mover.steps.indices.contains(motionFrames.count) else {abortCapture("Motion frame index exceeds the pinned plan.")}
             motionStep=mover.steps[motionFrames.count]
         } else {motionStep=nil}
+        directedCloudSample=nil
         if let motionStep {
             guard camera.restore(motionStep.orbit,mode:.formation) else {abortCapture("Motion camera is outside the pinned plan.")}
             dt=1/Double(FramedMotion.fps);elapsed=motionStep.time
         } else if let take=showcase,let index=plannedFrame {
             guard take.frames.indices.contains(index) else {return}
             let frame=take.frames[index]
+            if let phase=take.cloudPhase {
+                guard phase.indices.contains(index),phase[index].warmup.count==frame.warmup.count else {
+                    showcaseWriter?.fail(ShowcasePlan.Issue.detail);return
+                }
+                directedCloudSample=warmup == nil ? phase[index].picture:phase[index].warmup[showcaseWarmupIndex]
+            }
             flight=warmup?.flight ?? frame.flight;camera=frame.camera
             dt=warmup?.dt ?? frame.director?.dt ?? 1/Double(take.clock)
             elapsed=warmup?.elapsed ?? frame.director?.elapsed ?? Double(index+1)/Double(take.clock)
@@ -5308,6 +5334,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if showcaseWarmupIndex==0 {
                     if f.cameraReset {
                         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
+                        hdr?.resetHistory()
+                    } else if (take.cloudPhase?[index].manualSettles ?? 0)>0 {
+                        // Source setWeather resets history even if the preset
+                        // is unchanged; do not repeat it throughout cut warmup.
                         hdr?.resetHistory()
                     }
                     if let aim=frame.cockpitSnap,camera.mode == .cockpit {cockpitCamera.snapLook(aim)}
@@ -5338,7 +5368,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if let motionStep {weatherDisplacement=SIMD2(style.windX,style.windZ)*motionStep.time}
             else if liveCloudCoordinates != nil {
                 liveCloudCoordinates?.advance(seconds:dt,wind:SIMD2(style.windX,style.windZ))
-            } else {weatherDisplacement+=SIMD2(style.windX,style.windZ)*dt}
+            } else if directedCloudSample==nil {weatherDisplacement+=SIMD2(style.windX,style.windZ)*dt}
             let sample=flight.position+SIMD3(weatherTravel.x,0,weatherTravel.y)
             inCloud=coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:weatherHero).w : 0
         } else {
@@ -6420,7 +6450,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      hero:weatherHero,quality:quality,flash:transient,
                                      waterReflection:(waterReflections || livePairedWaterReflection || goldenReflection || directedAncillary != nil) && layers.ocean,
                                      cloudSurfaceShadow:wantsCloudSurface,glass:glass,elapsed:elapsed,
-                                     displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil,
+                                     displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil || directedCloudSample != nil,
                                      pairedVolumeWater:sourceCloudVolumeKey && livePairedWaterReflection && layers.ocean,
                                      pairedVolumeSurface:sourceCloudVolumeKey && livePairedWaterSun && wantsCloudSurface,
                                      sourceConditions:sourceConditions,renderScene:{ target,palette,cloudSurface in
@@ -6454,6 +6484,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     motionTemporal = .init(sample:v.sample,subpixel:v.subpixel,historyValid:v.historyValid,
                         motionFactor:v.motionFactor,windStepMetres:v.windStepMetres,windOffsetMetres:v.windOffsetMetres,
                         localInCloud:v.localInCloud,rawSize:v.rawSize,resolveSize:v.resolveSize)
+                }
+                if let directedCloudSample {
+                    let expectedWind=[Float(directedCloudSample.wind.x),Float(directedCloudSample.wind.y)]
+                    guard detailField != nil,work.renderedClouds==visible.clouds,
+                          !work.renderedClouds || work.cloudTemporal?.windOffsetMetres==expectedWind
+                    else {throw ShowcasePlan.Issue.detail}
                 }
                 if let scenery,work.renderedClouds != (scenery.cloudPhase != nil) {
                     throw FramedCapture.Issue("Scenery cloud graph disagreed with the pinned Clear or Golden preset.")
@@ -7526,7 +7562,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard (9...21).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...23).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
@@ -7539,7 +7575,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let take:ShowcasePreflight.Take
         if director {
             guard let archive else {throw ShowcasePlan.Issue.detail}
-            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive)
+            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive,sourcePhase:rendering.sourcePhase)
         } else {
             take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
         }
