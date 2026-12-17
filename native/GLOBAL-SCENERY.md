@@ -274,8 +274,13 @@ changes only drawn vertices/depth; signed elevations, terrain collision,
 navigation, spectral inputs and the finite admitted footprint are
 unchanged. No imagery/apron or provider permission is implied. A
 disallowed/absent local terrain stream cannot opt into this branch, and
-ordinary Mapzen and non-Mapzen configurations are unchanged. The
-portable source differential checks translated eyes and signed/above-sea
+ordinary Mapzen and non-Mapzen configurations are unchanged. With this
+curved geometry admitted, the separate existing `--terrain-aerial original-browser`
+can integrate distance from the original-cloud HDR camera on that exact
+finite DEM buffer, whether it still uses measured elevation only or has
+committed an analytic continuation pair. No free-standing imagery,
+invented receiver or absence of coverage is treated as air or land.
+The portable source differential checks translated eyes and signed/above-sea
 elevations. It is not a GPU or global coverage result.
 
 ## Opt-in Mapzen raster edge at the poles

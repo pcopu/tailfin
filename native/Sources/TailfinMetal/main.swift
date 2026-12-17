@@ -3944,7 +3944,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var startPolarChart:PolarChart?
     fileprivate var poleRebase=false
     private var polarCoverage,initialPolarCoverage:PolarSurface.Wide?
-    private let polarArcticWater,polarAerial:Bool
+    private let polarArcticWater,polarAerial,mapzenAerial:Bool
     private var polarPatchChangedChart=false
 
     fileprivate func enablePolarCoverage(_ coverage:PolarSurface.Wide)throws {
@@ -4403,6 +4403,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.sourcePackedCityCurvature=sourcePackedCityCurvature;self.sourcePackedCityFocus=sourcePackedCityFocus
         self.sourcePackedCityShadowCadence=sourcePackedCityShadowCadence
         self.polarAerial=polarAerial
+        let mapzenAerial=liveTerrainAerial && TerrainAerialMetal.admitsMapzen(curved:mapzenCurvature,
+            measured:terrain != nil,stream:terrainStream != nil,
+            otherSource:scenery != nil || worldInitial != nil || worldInput != nil ||
+                terrainCascade != nil || localOcean || distantOcean || nasaNight || startingAncillary != nil)
+        self.mapzenAerial=mapzenAerial
         let analyticPolarAerial=TerrainAerialMetal.admitsAnalyticPolar(
             known:polarAerial && scenery==nil && worldInput==nil && terrainStream==nil && rollingCascade==nil &&
                   startingAncillary==nil && worldInitial?.mesh.origin==terrainCascade?.far.mesh.origin &&
@@ -4410,7 +4415,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                   worldInitial?.rgba==terrainCascade?.far.surface.rgba,
             clipmap:clipmap,far:worldInitial?.mesh.count,
             mid:terrainCascade?.mid?.mesh.count,detail:terrainCascade?.detail?.mesh.count)
-        guard !sourceTerrainAerial || (experimentalHDR && worldInitial != nil && !distantOcean) else {throw CloudRenderGraph.Issue.layout}
+        guard !sourceTerrainAerial || (experimentalHDR && (worldInitial != nil || mapzenAerial) && !distantOcean) else {throw CloudRenderGraph.Issue.layout}
         guard !liveTerrainAerial || (scenery==nil && sourceTerrainAerial &&
             TerrainAerialMetal.admitsLive(hdr:experimentalHDR,originalClouds:useOriginalClouds,
                 localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,proceduralHorizon:distantOcean,
@@ -4418,7 +4423,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     midPair:terrainCascade?.mid != nil,detailPair:terrainCascade?.detail != nil,rolling:rollingCascade != nil,clipmap:clipmap),
                 cohesiveCascade:TerrainAerialMetal.admitsCohesiveCascade(farPair:terrainCascade != nil && worldInitial != nil,
                     midPair:terrainCascade?.mid?.opacity==1,detailPair:terrainCascade?.detail?.opacity==1,
-                    sealedRolling:rollingCascade?.sealedCohesive==true,clipmap:clipmap),analyticPolar:analyticPolarAerial))
+                    sealedRolling:rollingCascade?.sealedCohesive==true,clipmap:clipmap),analyticPolar:analyticPolarAerial,mapzenElevation:mapzenAerial))
         else {throw CloudRenderGraph.Issue.layout}
         self.sourceTerrainAerial=sourceTerrainAerial
         self.liveTerrainAerial=liveTerrainAerial
@@ -6916,7 +6921,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentBuffer(samples,offset:0,index:18)
             }
             if sourceTerrainAerial {
-                let hasPairedBuffer=surface.map {$0.heights === samples}==true
+                let directMapzen=mapzenAerial && surface==nil && terrainStream != nil && blend==nil &&
+                    mesh.map { $0.count*$0.count*MemoryLayout<Float>.stride==samples.length }==true
+                // Elevation-only input cannot borrow an unrelated texture;
+                // the exact held DEM buffer owns its finite depth instead.
+                let hasPairedBuffer=surface.map {$0.heights === samples}==true || directMapzen
                 let actualHDR=palette != nil && target.colorAttachments[0].texture?.pixelFormat == .rgba16Float
                 if liveTerrainAerial,actualHDR,rollingCascade != nil {
                     // A prepared partial or stale tuple is never a valid HDR
@@ -8710,8 +8719,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     midPair:cascades?.mid?.opacity==1,detailPair:cascades?.detail?.opacity==1,
                     sealedRolling:cascadeMotion && cascadeCohesion && rollingCascade?.sealedCohesive==true,clipmap:clipmap),
                 analyticPolar:TerrainAerialMetal.admitsAnalyticPolar(known:polarWide != nil,clipmap:polarWide != nil,
-                    far:worldInitial?.mesh.count,mid:cascades?.mid?.mesh.count,detail:cascades?.detail?.mesh.count)) {
-                throw NSError(domain:"Original terrain haze requires original-cloud HDR and a local pair, complete fixed tiers or sealed cohesive rolling tiers, without a procedural horizon.",code:3)
+                    far:worldInitial?.mesh.count,mid:cascades?.mid?.mesh.count,detail:cascades?.detail?.mesh.count),
+                mapzenElevation:TerrainAerialMetal.admitsMapzen(curved:mapzenCurvature,
+                    measured:mapzenOrigin != nil && terrain != nil,stream:stream != nil,
+                    otherSource:worldInitial != nil || worldInput != nil || cascades != nil || nasaNight)) {
+                throw NSError(domain:"Original terrain haze requires original-cloud HDR and a supported local pair, complete terrain tiers or curved elevation-only Mapzen, without a procedural horizon.",code:3)
             }
             if liveCityAerial && !TerrainAerialMetal.admitsCity(liveAerial:liveTerrainAerial,
                 localVectors:worldInput?.hasLocalVectors==true,hasBuildings:worldInitial?.buildings.isEmpty==false,

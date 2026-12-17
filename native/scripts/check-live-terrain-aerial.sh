@@ -51,6 +51,18 @@ for known in values {for clipmap in values {for far in optionsA {for mid in opti
     }}}
 }}}}}
 precondition(polarAdmissions==864)
+var mapzenCases=0
+for curved in values {for mesh in values {for stream in values {for other in values {
+    let supported=TerrainAerialMetal.admitsMapzen(curved:curved,measured:mesh,stream:stream,otherSource:other)
+    precondition(supported == (curved && mesh && stream && !other))
+    for hdr in values {for original in values {for apron in values {
+        let admitted=TerrainAerialMetal.admitsLive(hdr:hdr,originalClouds:original,localPair:false,
+            proceduralHorizon:apron,mapzenElevation:supported)
+        precondition(admitted == (supported && hdr && original && !apron))
+        mapzenCases+=1
+    }}}
+}}}}
+precondition(mapzenCases==128)
 let opt=TerrainAerialMetal.enabled
 let baseline=TerrainAerialMetal.disabled
 precondition(opt.contains("[[buffer(17)]]")&&baseline.contains("(color)") && !baseline.contains("terrainAerial("))
@@ -77,6 +89,8 @@ for(const kind of ['arctic','antarctic']){
 const main=readFileSync(join(root,'native/Sources/TailfinMetal/main.swift'),'utf8');
 assert.match(main,/if polarAerial,actualHDR \{[^]*guard hasPairedBuffer,polarCoverage != nil,terrainClipmap != nil,blend==nil/);
 assert.match(main,/TERRAIN_AERIAL\(mix\(land,oceanComposite\(lead,lead\.sky\),wet\.x\),s\)/);
+assert.match(main,/let directMapzen=mapzenAerial && surface==nil && terrainStream != nil && blend==nil[^]*MemoryLayout<Float>\.stride==samples\.length/);
+assert.match(main,/let hasPairedBuffer=surface\.map \{\$0\.heights === samples\}==true \|\| directMapzen/);
 JS
 swiftc "$root/native/Sources/TailfinMetal/TerrainAerialMetal.swift" "$scratch/main.swift" -o "$scratch/check"
 "$scratch/check"
