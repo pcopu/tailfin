@@ -619,6 +619,26 @@ portable Swift mip bytes against the exact held pilot RGB plus odd
 and even synthetic inputs. Texture filtering/appearance, production
 timing and moving parities still require Apple and original GPU tests.
 
+## Original anisotropic photography on fixed local tiers
+
+For `--terrain-cascades-experimental` on complete fixed far/mid/detail local
+pairs, add `--terrain-biome experimental` and
+`--fixed-terrain-photo-filter original-browser` with original-cloud HDR.
+All three admitted 129² or 257² color rasters receive their own opaque sRGB
+mip chain with the original normalized pixel-center rule. The existing
+three-tier biome now samples each with the same original five-tap radius,
+.84-scale gradients and anisotropy as its packed atlas path, before the
+existing distance weights and color resolution. The old RGBA, coast/masks,
+DEM vertices, pair provenance and presence of geographic coverage remain the
+same. Ordinary launches, frozen captures, packed photo atlases, rolling and
+clipmap modes are not changed by this arm. No provider is contacted.
+
+`node native/scripts/check-fixed-terrain-photo-mips.mjs` checks actual native
+shader/binding structure and a portable complete/incomplete tier matrix.
+`check-live-photo-mips.py` verifies the shared exact mip math with the
+approved finite pilot and independent synthetic inputs. Neither measures
+GPU anisotropy, texture appearance, stock resolution, or Apple performance.
+
 ## Local water's original surface lightning tint
 
 `--ocean-lightning original-browser` extends the regular classified local

@@ -20,6 +20,15 @@ enum TerrainImageTapsMetal {
     }
     """
     static let pairedMipDisabled="#define LIVE_PHOTO_MIP_ARGS"
+    static let fixedMipSlots=[32,33,34]
+    static let fixedMipSource="""
+    #define TAILFIN_FIXED_PHOTO_MIPS 1
+    #define FIXED_PHOTO_MIP_ARGS ,texture2d<float> fixedFarPhoto [[texture(32)]],texture2d<float> fixedMidPhoto [[texture(33)]],texture2d<float> fixedDetailPhoto [[texture(34)]]
+    """
+    static let fixedMipDisabled="#define FIXED_PHOTO_MIP_ARGS"
+    static func admitsFixedMips(hdr:Bool,sourceClouds:Bool,biome:Bool,far:Int?,mid:Int?,detail:Int?,otherSource:Bool)->Bool {
+        hdr && sourceClouds && biome && !otherSource && [far,mid,detail].allSatisfy {$0==129 || $0==257}
+    }
     static let source="""
     struct TerrainImageTaps {float3 center;float detail;float2 grad;};
     TerrainImageTaps terrainTaps(float2 uv,float size,texture2d<float> now,texture2d<float> previous,float blend) {

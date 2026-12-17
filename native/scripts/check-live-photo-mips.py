@@ -78,7 +78,7 @@ def check_source():
         assert e in bound
     assert "current.sample(pairImage,photoUV,level(0.f)).a" in host
     assert "currentPhotoMip,previousPhotoMip,p.surface.y" in host
-    assert host.count("sourcePhotography:") == 6
+    assert sum("sourcePhotography:" in line and "SurfaceMetal(" in line for line in host.splitlines()) == 6
     assert "const float3 photo=p.surface.x" not in sampler and "coastalOptics" not in sampler
     surface = (SRC/"SurfaceMetal.swift").read_text()
     assert "d.storageMode = .shared;d.usage = .shaderRead" in surface
