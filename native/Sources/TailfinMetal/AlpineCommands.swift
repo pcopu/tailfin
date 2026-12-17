@@ -187,6 +187,20 @@ enum AlpineCommands {
             do {
                 let args=CommandLine.arguments
                 let lunar=args.count==3 && args[2]=="lunar"
+                if args.count==3 && args[2]=="inferred-coverage" {
+                    struct Coverage:Encodable {let rendered=false,provider=false,options,admitted,unmappedHiddenControls:Int}
+                    var admitted=0,hidden=0
+                    for state in 0..<64 {
+                        func b(_ i:Int)->Bool {state & (1<<i) != 0}
+                        let active=AlpineMappedSurfaceMetal.admitsInferredCloudReceiver(inferred:b(0),land:b(1),water:b(2),
+                            paired:b(3),cohesive:b(4),settled:b(5))
+                        guard active==(state==63) else {throw AlpineMappedSurface.Issue.invalid}
+                        if active {admitted+=1}
+                        if b(0) && !b(1) && !active {hidden+=1}
+                    }
+                    FileHandle.standardOutput.write(try JSONEncoder().encode(
+                        Coverage(options:64,admitted:admitted,unmappedHiddenControls:hidden)));exit(0)
+                }
                 guard args.count==2 || lunar else {throw AlpineMappedSurface.Issue.invalid}
                 struct Report:Encodable {
                     let rendered=false,provider=false,cases:Int,active:[Double]

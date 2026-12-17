@@ -4887,7 +4887,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard alpineMappedSurface==nil || (startingAncillary==nil &&
             AlpineMappedSurface.admits(land:sourceAlpineLand,localOcean:localOcean,reflection:waterReflections,harbor:cityReflections))
         else {throw AlpineMappedSurface.Issue.invalid}
-        guard !alpineWaterClouds || (alpineMappedSurface != nil && !waterReflections && !livePairedWaterReflection &&
+        guard !alpineWaterClouds || ((alpineMappedSurface != nil || alpineInferredWater) &&
+            !waterReflections && !livePairedWaterReflection &&
             !polarWaterClouds)
         else {throw AlpineMappedSurface.Issue.invalid}
         guard AlpineNightMetal.admitsGroundAtlas(requested:alpineUnmappedNight,source:sourceAlpineLand,
@@ -7253,7 +7254,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
             alpineSurfaceCell=surface.shelf.retainedCenter(renderBasis.source(focus),previous:alpineSurfaceCell,admitted:alpineMap)
         } else {alpineMap=nil}
         let alpineWetPass=AlpineMappedSurfaceMetal.wetPass(mapReady:alpineMap != nil,land:visible.terrain,water:layers.ocean)
-        let alpineReflection=AlpineMappedSurfaceMetal.reflection(enabled:alpineWaterClouds,mapped:alpineMap != nil,
+        let inferredAlpineReflection:Bool
+        if alpineWaterClouds && alpineMap==nil && alpineInferredWater && visible.terrain && layers.ocean &&
+            visible.clouds && blend==nil,let surface,surface.heights === samples,
+            let rings=terrainCascade?.rings,let relief=alpineDense,let photo=alpinePhoto {
+            // Only a frame's measured paired inputs can replace the map as the
+            // cache receiver witness. The fragment still needs a supported wet vote.
+            inferredAlpineReflection=AlpineMappedSurfaceMetal.admitsInferredCloudReceiver(inferred:alpineInferredWater,
+                land:visible.terrain,water:layers.ocean,paired:surface.heights === samples,
+                cohesive:AlpineDenseRelief.matchesAerial(relief:relief,photo:photo,rings:rings,basis:renderBasis),settled:blend==nil)
+        } else {inferredAlpineReflection=false}
+        let alpineReflection=AlpineMappedSurfaceMetal.reflection(enabled:alpineWaterClouds,
+            mapped:alpineMap != nil || inferredAlpineReflection,
             wetVisible:layers.ocean && (visible.terrain || alpineWetPass),cloudy:visible.clouds,sun:solarAngles.x,lunar:alpineLunarClouds)
         let projection: Float = 1/tan(fov*Float.pi/360)
         let haze = Float(style.aerialExtinction)
@@ -7852,7 +7864,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let admitted=layers.ocean && palette != nil && (!paired || pairAligned) &&
                     (!alpineWaterClouds || alpineReflection) ? cloudSurface:nil
                 if alpineReflection {
-                    guard blend==nil,alpineMap != nil,pairAligned,terrainCascade?.mid != nil,terrainCascade?.detail != nil,
+                    guard blend==nil,alpineMap != nil || inferredAlpineReflection,pairAligned,
+                          terrainCascade?.mid != nil,terrainCascade?.detail != nil,
                           target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
                           let gpu=device,let admitted,admitted.volumeKey==alpineVolumeKey else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
                     func aligned(_ t:MTLTexture,_ layout:CloudCascade.Layout)->Bool {
@@ -9637,7 +9650,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             guard AlpineMappedSurfaceMetal.admitsInference(requested:alpineInferredWater,source:sourceAlpineLand && alpineRequested,
                 hdr:renderingRequested==true,clouds:originalClouds==true)
             else {throw AlpineMappedSurface.Issue.invalid}
-            guard !alpineWaterClouds || (alpineSurfaceDirectory != nil && !waterReflections && !livePairedWaterReflection &&
+            guard !alpineWaterClouds || ((alpineSurfaceDirectory != nil || alpineInferredWater) &&
+                !waterReflections && !livePairedWaterReflection &&
                 polarLaunch?.waterClouds != true)
             else {throw AlpineMappedSurface.Issue.invalid}
             guard AlpineNightMetal.admitsGroundAtlas(requested:alpineUnmappedNight,source:sourceAlpineLand && alpineRequested,

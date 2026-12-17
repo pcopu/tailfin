@@ -1599,9 +1599,12 @@ sun, lightning and filtered bridge shadow. Outside the admitted map and paired
 terrain, the dry land-only arm is retained. A separate `--alpine-water-clouds original-browser` opt-in
 uses the completed HDR scene's already-baked near/far cloud field and light
 textures in the original three-band reflection function, only on admitted wet
-fragments in daylight. Clear sky, hidden water or terrain, missing map coverage, and the old
-base-only opt-in never use the reflection. The existing option alone stays
-solar-only. Add `--cloud-volume-key original-browser` to that same Alpine
+fragments in daylight. Without a map, also select `--alpine-unmapped-water
+original-browser` to admit the reflection only over measured paired water
+with Land visible. Missing or stale relief/photography, hidden Land on the
+inferred path, clear sky, hidden Water, and the base-only opt-in leave that
+reflection unbound. The existing solar/lunar defaults are unchanged.
+The reflection option alone stays solar-only. Add `--cloud-volume-key original-browser` to that same Alpine
 water option to retain the stock cloudy reflections at twilight and use the
 stock moon color/direction below −4°. It requires the current HDR command's
 near/far field and light textures with the matching source key, including for
@@ -1615,8 +1618,9 @@ With the same sealed original Alpine material, optional
 classifier on complete far and middle photographic support when map weight
 is missing or weak, including when no surface-map shelf is installed. The
 no-shelf shader needs no map texture, sets trust and bank to zero, and
-does not attach a wet-only draw, surveyed cloud/street reflections or bridge
-shadows. It never reads a clamped out-of-support sample or paints
+does not attach a Wet-only draw, surveyed shore lights or bridge shadows.
+Cloud reflections require the separate switch and a complete current pair.
+The inferred arm never reads a clamped out-of-support sample or paints
 the procedural apron. This is inferred from the admitted local inputs, not a
 surveyed water label or global data coverage. Land must remain enabled;
 water-only display still requires surveyed coverage and separate night lighting

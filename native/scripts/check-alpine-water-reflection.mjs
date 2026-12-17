@@ -132,3 +132,37 @@ if(process.env.TAILFIN_CHECK_ALPINE_LUNAR_LINKED==='1') {
    moonKey:[-89.9,-18,-11,-4.001]});
  console.log(JSON.stringify({linkedSolar:solar,linkedLunar:lunar}));
 }
+
+const ocean=execFileSync('git',['show',pin+':src/world/terrain/ocean-shader.ts'],{encoding:'utf8'});
+assert.match(ocean,/const reflectedSky = sampleReflection\(position, envRay, sky\);\s*const environment = sampleHarbor\(reflectedSky, position, n, bank\);\s*const surface = mix\(body, environment, fresnel\).toVar\(\);/);
+let positive=0,controls=0,peak=0;
+for(let i=0;i<32;i++)for(const cloudy of [false,true])for(const fresnel of [.018,.13,.42]){
+ const r=[Math.sin(i*.27),.03+(i%7)*.04,Math.cos(i*.27)],ray=r.map(x=>x/Math.hypot(...r));
+ const row={enabled:cloudy,ray,wind:[2050,-1840],camera:[0,4000,0],
+   origin:[(i%8-4)*390,510,((i>>3)-2)*430],base:1450,top:3530,density:.8,sigma:.091,
+   fields:[.2,.4,.55],lights:[[.4,.6,.33,.24],[.24,.19,.51,.7],[.39,.58,.8,.41]],
+   tint:[.12,.13,.17],lightColor:[.9,.46,.27],light:[.57,.34,-.75],clear:[.16,.27,.43],
+   span:249600,placement:[0,0]};
+ const env=original(row).sky, body=[.036,.081,.097];
+ const got=body.map((x,k)=>mix(x,env[k],fresnel)), control=body.map((x,k)=>mix(x,row.clear[k],fresnel));
+ const change=Math.max(...got.map((x,k)=>Math.abs(x-control[k])));
+ peak=Math.max(peak,change);
+ if(!cloudy){assert.deepEqual(got,control);controls++;}
+ else if(change>1e-4){positive++;}
+}
+assert(positive>78 &&controls===96);
+console.log(JSON.stringify({mapTrust:0,bank:0,harbor:false,syntheticWetReceivers:positive,clearControls:controls,maxLinearChannelDelta:peak,rendered:false}));
+
+
+assert.match(nativeSource,/inferred && land && water && paired && cohesive && settled/);
+assert.match(host,/if alpineWaterClouds && alpineMap==nil && alpineInferredWater && visible.terrain && layers.ocean/);
+assert.match(host,/cohesive:AlpineDenseRelief.matchesAerial\(relief:relief,photo:photo,rings:rings,basis:renderBasis\),settled:blend==nil/);
+assert.match(host,/mapped:alpineMap != nil \|\| inferredAlpineReflection/);
+assert.match(host,/guard blend==nil,alpineMap != nil \|\| inferredAlpineReflection,pairAligned/);
+assert.match(host,/if\(alpineWet.z>.001f\)/);
+if(process.env.TAILFIN_CHECK_ALPINE_LUNAR_LINKED==='1') {
+ const check=process.env.TAILFIN_METAL??'native/.build/debug/TailfinMetal';
+ const result=JSON.parse(execFileSync(check,['--check-alpine-water-clouds','inferred-coverage'],{encoding:'utf8',timeout:15000}));
+ assert.deepEqual(result,{rendered:false,provider:false,options:64,admitted:1,unmappedHiddenControls:16});
+ console.log(JSON.stringify({inferredCloudReceiver:result}));
+}

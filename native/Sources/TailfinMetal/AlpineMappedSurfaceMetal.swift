@@ -11,6 +11,9 @@ enum AlpineMappedSurfaceMetal {
             (0.0005...0.9995).contains(farUV.x) && (0.0005...0.9995).contains(farUV.y) &&
             (0.0008...0.9992).contains(midUV.x) && (0.0008...0.9992).contains(midUV.y)
     }
+    static func admitsInferredCloudReceiver(inferred:Bool,land:Bool,water:Bool,paired:Bool,cohesive:Bool,settled:Bool)->Bool {
+        inferred && land && water && paired && cohesive && settled
+    }
     static let clouds="#define TAILFIN_ALPINE_WATER_CLOUDS 1\n"
     static func reflection(enabled:Bool,mapped:Bool,wetVisible:Bool,cloudy:Bool,sun:Double,lunar:Bool=false)->Bool {
         // Only the explicitly shared source-key path may extend cloudy
