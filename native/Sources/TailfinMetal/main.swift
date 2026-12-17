@@ -4038,6 +4038,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
         return renderQuality
     }
 
+    private func changeLiveFlightControl(_ action:NativeFlightHub.LiveFlight) {
+        switch action {
+        case .autopilot(let enabled):flight.setAutopilot(enabled)
+        case .flaps(let target):flight.setFlaps(target)
+        case .altitude(let target):flight.selectAltitude(target)
+        case .rate(let speed):flightRate=speed
+        case .camera(let mode):cutCamera(mode)
+        case .hud(let visible):hud.isHidden = !visible
+        }
+    }
+
     private func openFlightMenu(_ page:FlightHubPage?) {
         guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
         if let page {hubPage=page}
@@ -4059,7 +4070,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
         let menu=NativeFlightHub(draft,library:library,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
-                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality)
+                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality,onFlightControl:changeLiveFlightControl)
         do {
             let result=menu.run();hubPage=menu.chosenPage
             guard let result else {return}
@@ -4072,12 +4083,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let handlingURL,saved != handling {try saved.save(handlingURL)}
                 handling=saved
             }
-            flightRate=next.rate
-            if next.autopilot != draft.autopilot {flight.setAutopilot(next.autopilot)}
-            if next.flaps != draft.flaps {flight.setFlaps(next.flaps)}
-            if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
-            if next.camera != draft.camera {cutCamera(next.camera)}
-            if next.hud != draft.hud {hud.isHidden = !next.hud}
             if let flightSound,let effects=next.effects,let music=next.music {
                 if effects != draft.effects {flightSound.changeEffectsVolume(effects)}
                 if music != draft.music {_=flightSound.changeRadioVolume(music)}
@@ -4686,6 +4691,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else {restartLiveCloudCoordinates(anchor:surfaceViewAnchor,arrival:.geographicOnly)}
     }
     private func cutCamera(_ mode:FlightCameraMode) {
+        // Source setShot resets temporal history even for an explicit repeat,
+        // but a repeated shot must retain its existing orbit and cameras.
+        invalidateLayerHistory=true
         guard camera.cut(to:mode,cockpitPitchDegrees:profile.cockpitPitchDegrees) else {return}
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
         // A change of shot resets the orbit, not the Flyby/Atlas landmark.

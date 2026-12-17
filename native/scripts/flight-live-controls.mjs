@@ -1,0 +1,43 @@
+/* Compare reachable aircraft-menu altitude choices and verify immediate routing. */
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const pin='522c6550e0181cd64bef41434d4a724f6037a105';
+const source=p=>execFileSync('git',['show',pin+':src/'+p],{encoding:'utf8'});
+const flight=source('ui/menu/FlightOptions.tsx');
+for(const binding of [/onChange=\{h\.setAutopilot\}/,/onChange=\{h\.setFlaps\}/,/onValue=\{h\.setTargetAltitude\}/,
+  /onChange=\{\(v\) => viewportControls\.setTimeScale\(v\)\}/,/if \(shot\) h\.setShot\(shot\.id\)/,
+  /onChange=\{chrome\.setHudVisible\}/]) assert.match(flight,binding);
+const sky=source('simulation/flight-atmosphere.ts');
+const constants=[...sky.matchAll(/export const ALTITUDE_(?:MIN|MAX|STEP)_M = [^;]+;/g)].map(m=>m[0].slice(7)).join('\n');
+const cruise=source('config/constants.ts').match(/export const CRUISE_ALTITUDE_METERS = [^;]+;/)[0].slice(7);
+const original=Function(stripTypeScriptTypes(cruise+'\n'+constants+'\n'+sky.match(/export function snapTargetAltitudeM[\s\S]+?\n\}/)[0].slice(7))
+  +'\nconst clamp=(x,a,b)=>Math.min(b,Math.max(a,x));return snapTargetAltitudeM;')();
+const points=Array.from({length:210},(_,i)=>1500+i*62.5).concat([Infinity,-Infinity,NaN]);
+const temp=mkdtempSync(join(tmpdir(),'tailfin-live-flight-controls-'));
+try {
+  const swift=join(temp,'main.swift'),exe=join(temp,'probe');
+  writeFileSync(swift,`
+import Foundation
+while let row=readLine() {
+    print(Int(Altitude.target(selected:Double(row) ?? .nan,terrainPeak:0).selected))
+}
+`);
+  execFileSync('swiftc',[swift,'native/Sources/TailfinCore/Altitude.swift','-o',exe]);
+  const result=execFileSync(exe,{input:points.join('\n')}).toString().trim().split('\n').map(Number);
+  assert.deepEqual(result,points.map(original));
+  const base='native/Sources/TailfinMetal/';
+  const app=readFileSync(base+'main.swift','utf8'),ui=readFileSync(base+'NativeFlightHub.swift','utf8');
+  for(const [name,native] of [['autopilot','flight.setAutopilot'],['flaps','flight.setFlaps'],['altitude','flight.selectAltitude'],
+      ['rate','flightRate='],['camera','cutCamera'],['hud','hud.isHidden']]) {
+    assert.ok(ui.includes('onFlightControl(.'+name+'('),name+' must operate before closing AppKit');
+    const callback=app.slice(app.indexOf('func changeLiveFlightControl('),app.indexOf('func openFlightMenu('));
+    assert.ok(callback.split('\n').some(s=>s.includes('case .'+name+'(')&&s.includes(native)),name+' must update the actual flight');
+  }
+  assert.ok(/altitude\.isContinuous=true/.test(ui)&&/onFlightControl:changeLiveFlightControl/.test(app));
+  assert.ok(!/onFlightControl\(|next\.(altitude|autopilot|flaps|rate|camera|hud)/.test(ui.slice(ui.indexOf('let result=box.runModal()'))));
+  console.log(`${result.length} exact pinned altitude choices/refusals and all six original immediate flight control bindings.`);
+} finally {rmSync(temp,{force:true,recursive:true});}

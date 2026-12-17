@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {stripTypeScriptTypes as strip} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -27,6 +27,11 @@ const original=new Function(`
     return cameraRig.state();
   };
 `)();
+const director=read('src/app/scene-director.ts'),metal=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+const originalShot=director.slice(director.indexOf('const setShot = '),director.indexOf('const settleWeather = '));
+assert.match(originalShot,/flightDynamics\.setCameraMode\(mode\);\s*atmosphere\.resetTemporalHistory\?\.\(\);/);
+assert.ok(/func cutCamera\(_ mode:FlightCameraMode\)[\s\S]+?invalidateLayerHistory=true\s+guard camera\.cut/.test(metal),
+  'A repeated accepted shot must invalidate temporal history without resetting the orbit');
 const names=['chase','cockpit','wing','air-to-air','valley','survey','formation'];
 const cases=names.flatMap((_,i)=>names.map((_,j)=>[i+1,j+1]));
 const temp=mkdtempSync(join(tmpdir(),'tailfin-camera-cuts-'));

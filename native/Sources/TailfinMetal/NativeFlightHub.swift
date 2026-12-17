@@ -28,6 +28,10 @@ import TailfinCore
 /// The subset of upstream Flight Menu controls backed by the native flight.
 @MainActor final class NativeFlightHub:NSObject {
     enum Action { case resume,album,atlas,hangar,share,photograph }
+    enum LiveFlight {
+        case autopilot(Bool),flaps(Double),altitude(Double),rate(Double),camera(FlightCameraMode),hud(Bool)
+    }
+    private static let flapsValues=[0.0,0.5,1.0]
     struct Result {
         let settings:FlightHubSettings
         let action:Action
@@ -75,10 +79,11 @@ import TailfinCore
     private let onReducedFlashes:(Bool?)->Void
     private let onLayerVisibility:(FlightLayers.Layer,Bool)->Void
     private let onQuality:(FlightQuality.Preference)->FlightQuality.Controller
+    private let onFlightControl:(LiveFlight)->Void
     private var measuring=false
 
-    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller) {
-        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality
+    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void) {
+        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality;self.onFlightControl=onFlightControl
         qualityMode=draft.flight.quality
         self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
@@ -134,7 +139,18 @@ import TailfinCore
         if sender === elevation {changeConditions(.elevation(sender.doubleValue))}
         else if sender === azimuth {changeConditions(.direction(sender.doubleValue))}
         else if sender === coverage {changeConditions(.coverage(sender.doubleValue))}
-        else {showValues()}
+        else if sender === altitude {
+            let selected=Altitude.target(selected:sender.doubleValue,terrainPeak:0).selected
+            sender.doubleValue=selected
+            onFlightControl(.altitude(selected));showValues()
+        } else {showValues()}
+    }
+    @objc private func changedFlightControl(_ sender:NSControl) {
+        if sender === autopilot {onFlightControl(.autopilot(autopilot.state == .on))}
+        else if sender === hud {onFlightControl(.hud(hud.state == .on))}
+        else if sender === flaps,let value=Self.flapsValues[safe:flaps.indexOfSelectedItem] {onFlightControl(.flaps(value))}
+        else if sender === rate,let value=FlightPlaybackRate.options[safe:rate.indexOfSelectedItem] {onFlightControl(.rate(value))}
+        else if sender === camera,let value=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1) {onFlightControl(.camera(value))}
     }
     private func showValues() {
         let fmt=NumberFormatter();fmt.locale=Locale(identifier:locale);fmt.maximumFractionDigits=1
@@ -291,13 +307,17 @@ import TailfinCore
         if hasShare {shareButton=box.addButton(withTitle:t("flyby.share"))}
         let mode=FlightHandling.Response.allCases
         choose(trim,mode.map {"response."+$0.rawValue},mode.firstIndex(of:original.flight.turnResponse) ?? 1)
-        let flapsValues=[0.0,0.5,1.0]
-        choose(flaps,["flaps.up","flaps.half","flaps.full"],flapsValues.firstIndex(of:original.flaps) ?? 0)
+        choose(flaps,["flaps.up","flaps.half","flaps.full"],Self.flapsValues.firstIndex(of:original.flaps) ?? 0)
         choose(camera,["camera.chase","camera.cockpit",heavy ? "camera.window" : "camera.wing","camera.airToAir",
                        "camera.valley","camera.survey","camera.formation"],original.camera.rawValue-1)
         toggle(autopilot,"flight.auto",original.autopilot)
         toggle(level,"flight.level",original.flight.autoLevel)
         toggle(hud,"flight.hud",original.hud)
+        let liveControls:[NSControl]=[autopilot,hud,flaps,rate,camera]
+        for control in liveControls {
+            control.target=self;control.action=#selector(changedFlightControl(_:))
+        }
+        altitude.isContinuous=true
         choose(weather,FlightHubSettings.weather.map {"weather."+$0.rawValue},FlightHubSettings.weather.firstIndex(of:original.weather) ?? 0)
         weather.target=self;weather.action=#selector(changedWeather)
         choose(daylight,Daylight.allCases.map {"time."+$0.rawValue},Daylight.allCases.firstIndex(of:original.daylight) ?? 0)
@@ -375,18 +395,11 @@ import TailfinCore
                 result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {action = .share}
         else if result == .alertFirstButtonReturn {action = .resume}
         else {return nil}
-        guard let mode=mode[safe:trim.indexOfSelectedItem],let wing=flapsValues[safe:flaps.indexOfSelectedItem],
-              let camera=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1) else {return nil}
+        guard let mode=mode[safe:trim.indexOfSelectedItem] else {return nil}
         var next=original
         next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:original.flight.reduceFlashes,
                                    language:selectedLanguage,quality:original.flight.quality)
-        if let speed=FlightPlaybackRate.options[safe:rate.indexOfSelectedItem] {next.rate=speed}
-        next.autopilot=autopilot.state == .on;next.flaps=wing
-        if altitude.doubleValue != original.altitude {next.altitude=min(12000,max(4000,(altitude.doubleValue/1000).rounded()*1000))}
-        // Conditions already changed the live scene when operated. Closing,
-        // opening another panel, or cancelling drafts must not replay them.
-        next.camera=camera
-        next.hud=hud.state == .on
+        // The already-used live controls are not replayed on dismissal.
         if original.effects != nil {next.effects=effects.doubleValue;next.music=music.doubleValue}
         return Result(settings:next,action:action)
     }
