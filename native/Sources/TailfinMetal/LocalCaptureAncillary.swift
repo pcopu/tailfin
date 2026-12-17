@@ -9,10 +9,14 @@ enum LocalCaptureAncillary {
         let vertices,changedVertices:Int
         let groundRange:[Float]
     }
+    struct PriorityEvidence:Encodable {
+        let vertices,indexedVertices,tiles,truncatedTiles:Int
+        let firstHeight,lastHeight:Double?
+    }
     struct Prepared {
         let plan:CaptureAncillaryPlan,root:URL,city:[VectorBuildingMesh.Vertex]
         let cityFocus:SIMD2<Double>,transportation:[String:Int]
-        let shrunkVertices:Int?,packedGround:GroundEvidence?,harborWetTiles:Int?
+        let shrunkVertices:Int?,packedGround:GroundEvidence?,harborWetTiles:Int?,cityPriority:PriorityEvidence?
         let stamps:[LocalCaptureTerrain.Stamp]
         let surfacePBF:Bool
         var counts:[Int] {[plan.surface.count,plan.cities.count,plan.night.count]}
@@ -45,7 +49,7 @@ enum LocalCaptureAncillary {
             root.appendingPathComponent(layer).appendingPathComponent(key+"."+ext)
         }
     }
-    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false)throws->Prepared {
+    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false)throws->Prepared {
         guard let focus=coverage.cityFocus else {throw ShowcasePlan.Issue.detail}
         let root=coverage.source.root.deletingLastPathComponent().appendingPathComponent("ancillary",isDirectory:true)
         var packed:[TerrainPackedDEM.CityGroundTier]?
@@ -67,10 +71,10 @@ enum LocalCaptureAncillary {
         }:nil
         return try prepare(root,anchor:coverage.anchor,focus:coverage.plan.windows[2].center,cityFocus:focus,
                            altitude:altitude,sunY:sunY,reservesNight:reservesNight,sourceCityShrink:sourceCityShrink,
-                           samplePacked:samplePacked,sourceHarborWetGate:sourceHarborWetGate,height:{coverage.rings.height(at:$0)})
+                           samplePacked:samplePacked,sourceHarborWetGate:sourceHarborWetGate,sourceCityPriority:sourceCityPriority,height:{coverage.rings.height(at:$0)})
     }
     static func prepare(_ root:URL,anchor:GeoAnchor,focus:SIMD2<Double>,cityFocus:SIMD2<Double>,altitude:Double,sunY:Double,
-                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,sourceHarborWetGate:Bool=false,
+                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,
                         height:(SIMD2<Double>)->Double?)throws->Prepared {
         let index=root.appendingPathComponent("surface-index.json")
         let stamp=try LocalCaptureTerrain.Stamp(index)
@@ -86,6 +90,8 @@ enum LocalCaptureAncillary {
         } else if info.transportation != nil {throw ShowcasePlan.Issue.detail}
         var stamps=[stamp],city=[VectorBuildingMesh.Vertex](),shrunkVertices=0,anchoredVertices=0,movedVertices=0,wetTiles=0
         var lowest=Float.infinity,highest = -Float.infinity
+        var indexedTotal=0,rankedTiles=0,truncatedTiles=0
+        var firstRankedHeight:Double?,lastRankedHeight:Double?
         func open(_ layer:String,_ key:String,_ ext:String,_ cap:Int)throws -> Data {
             try Task.checkCancellation()
             let f=root.appendingPathComponent(layer).appendingPathComponent(key+"."+ext)
@@ -115,12 +121,18 @@ enum LocalCaptureAncillary {
         for tile in plan.cities {
             let data=try open("city",tile.key,"pbf",VectorSurfaceTile.limit-1)
             let shapes=try VectorSurfaceTile.decode(data)
-            for shape in shapes {
+            var logical=CityFootprintPriority.TileBudget()
+            var truncated=false
+            let ordered=sourceCityPriority ? CityFootprintPriority.order(shapes,meters:tile.meters):shapes
+            features: for shape in ordered {
                 guard let tall=shape.buildingHeight,let bottom=shape.buildingBase,CityTileSeams.owner(shape.points) else {continue}
                 let rings=shape.points.map {$0.map {tile.origin+$0*tile.meters}}
                 guard let polygons=VectorBuildingMesh.polygons(rings) else {continue}
                 for polygon in polygons {
                     let points=polygon.flatMap{$0}
+                    if sourceCityPriority && !logical.fits(ringVertices:points.count) {
+                        truncated=true;break features
+                    }
                     let centroid=points.reduce(.zero,+)/Double(points.count)
                     guard let legacyGround=height(centroid) else {throw ShowcasePlan.Issue.detail}
                     // Match the original Float32 site, then add the tile transform.
@@ -141,6 +153,11 @@ enum LocalCaptureAncillary {
                     }
                     guard let vertices=VectorBuildingMesh.extrude(rings:polygon,bottom:bottom,height:tall,
                         ground:sourceCityShrink ? 0:ground,maxVertices:120_000-city.count) else {throw ShowcasePlan.Issue.detail}
+                    if sourceCityPriority {
+                        guard logical.include(ringVertices:points.count) else {throw ShowcaseRendering.Issue.mappedCityPriority}
+                        if firstRankedHeight==nil {firstRankedHeight=tall}
+                        lastRankedHeight=tall
+                    }
                     if shrink<1 {shrunkVertices+=vertices.count}
                     if samplePacked != nil {
                         anchoredVertices+=vertices.count
@@ -160,13 +177,20 @@ enum LocalCaptureAncillary {
                     }
                 }
             }
+            if sourceCityPriority {
+                indexedTotal+=logical.indexedVertices
+                if logical.indexedVertices>0 {rankedTiles+=1}
+                if truncated {truncatedTiles+=1}
+            }
         }
         for tile in plan.night {
             guard try open("night",tile.key,"alpha",65536).count==65536 else {throw ShowcasePlan.Issue.detail}
         }
         let groundProof=samplePacked == nil ? nil:GroundEvidence(vertices:anchoredVertices,changedVertices:movedVertices,
             groundRange:anchoredVertices==0 ? []:[lowest,highest])
-        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,harborWetTiles:sourceHarborWetGate ? wetTiles:nil,stamps:stamps,surfacePBF:format=="pbf")
+        let priority=sourceCityPriority ? PriorityEvidence(vertices:city.count,indexedVertices:indexedTotal,tiles:rankedTiles,
+            truncatedTiles:truncatedTiles,firstHeight:firstRankedHeight,lastHeight:lastRankedHeight):nil
+        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,harborWetTiles:sourceHarborWetGate ? wetTiles:nil,cityPriority:priority,stamps:stamps,surfacePBF:format=="pbf")
         try ready.ensure()
         return ready
     }

@@ -679,6 +679,13 @@ projection between refreshes. The visible geometry still uses this
 picture's eye. A failed or partial GPU command cannot seed the cache.
 The option refuses a same-origin secondary cut with no original
 cache-invalidation evidence.
+`--director-city-priority original-browser` selects the original
+height/footprint order and first overflow at 22,000 logical vertices
+per covered tile, rather than relying on PBF record order. Same-weight
+ties keep their file order. This applies only to admitted covered
+footprints: the current native seam-owner check, validated local DEM,
+overall geometry safety cap and shared city geometry consumers stay in
+place. It does not add stock roof equipment or replace provider data.
 `--director-city-shrink original-browser` independently applies the
 original frozen survey distance and building-height fade to admitted
 mapped footprint heights. Visible, shadow and harbor passes share that

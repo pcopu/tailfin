@@ -802,17 +802,17 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             let flags:Set<String>=["--director-cloud-phase","--director-camera-cloud","--video-raster",
                                    "--director-display","--director-bloom","--director-sky","--director-terrain-aerial",
                                    "--director-terrain-sun","--director-land-climate","--director-ground-light",
-                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights","--director-exterior-precipitation","--director-spectral-water","--director-city-aerial","--director-city-curvature","--director-city-shadow-focus","--director-city-shadow-cadence","--director-city-shrink","--director-city-ground","--director-city-irradiance","--director-city-roof-photo","--director-city-street-reflection","--director-harbor-wet-gate","--director-harbor-irradiance","--director-harbor-photo","--director-harbor-solar","--director-harbor-aerial","--director-harbor-cloud-shadow"]
+                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights","--director-exterior-precipitation","--director-spectral-water","--director-city-aerial","--director-city-curvature","--director-city-shadow-focus","--director-city-shadow-cadence","--director-city-shrink","--director-city-ground","--director-city-priority","--director-city-irradiance","--director-city-roof-photo","--director-city-street-reflection","--director-harbor-wet-gate","--director-harbor-irradiance","--director-harbor-photo","--director-harbor-solar","--director-harbor-aerial","--director-harbor-cloud-shadow"]
             guard !a[5].isEmpty,extras.count.isMultiple(of:2),
                   stride(from:0,to:extras.count,by:2).allSatisfy({flags.contains(extras[$0])})
             else {throw ShowcasePlan.Issue.plan}
             let rendering=try ShowcaseRendering(options:([archive.path]+extras)[...],director:true)
             guard rendering.raster != .originalUltra || rendering.sourceDisplay || rendering.sourceSky ||
                     rendering.sourceAerial || rendering.sourceTerrainSun || rendering.sourceLandClimate ||
-                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights || rendering.sourceExteriorPrecipitation || rendering.sourceSpectralWater || rendering.sourceCityAerial || rendering.sourceCityCurvature || rendering.sourceCityShadowFocus || rendering.sourceCityShadowCadence || rendering.sourceCityShrink || rendering.sourceCityGround || rendering.sourceCityIrradiance || rendering.sourceCityRoofPhoto || rendering.sourceCityStreet || rendering.sourceHarborWetGate || rendering.sourceHarborIrradiance || rendering.sourceHarborPhotography || rendering.sourceHarborSolar || rendering.sourceHarborAerial || rendering.sourceHarborCloud
+                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights || rendering.sourceExteriorPrecipitation || rendering.sourceSpectralWater || rendering.sourceCityAerial || rendering.sourceCityCurvature || rendering.sourceCityShadowFocus || rendering.sourceCityShadowCadence || rendering.sourceCityShrink || rendering.sourceCityGround || rendering.sourceCityPriority || rendering.sourceCityIrradiance || rendering.sourceCityRoofPhoto || rendering.sourceCityStreet || rendering.sourceHarborWetGate || rendering.sourceHarborIrradiance || rendering.sourceHarborPhotography || rendering.sourceHarborSolar || rendering.sourceHarborAerial || rendering.sourceHarborCloud
             else {throw ShowcaseRendering.Issue.options}
             let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
-            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus,sourceCityShrink:rendering.sourceCityShrink,sourceCityGround:rendering.sourceCityGround,sourceHarborWetGate:rendering.sourceHarborWetGate)
+            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus,sourceCityShrink:rendering.sourceCityShrink,sourceCityGround:rendering.sourceCityGround,sourceHarborWetGate:rendering.sourceHarborWetGate,sourceCityPriority:rendering.sourceCityPriority)
             var report=take.report
             if rendering.sourceCamera {try take.validateCameraStartup();report.cameraStartupAdmitted=true}
             if rendering.sourceExteriorPrecipitation {report.plannedExteriorPrecipitation=true}
@@ -823,6 +823,7 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence();report.plannedCityShadowCadence=true}
             if rendering.sourceCityShrink {report.plannedShrunkCityVertices=try take.cityShrink();report.plannedCityRestY=try take.cityRestY()}
             if rendering.sourceCityGround {report.plannedPackedCityGround=try take.cityGrounding()}
+            if rendering.sourceCityPriority {report.plannedCityPriority=try take.cityPriority()}
             if rendering.sourceCityIrradiance {report.plannedCityIrradianceVertices=try take.cityIrradianceVertices()}
             if rendering.sourceCityRoofPhoto {report.plannedCityRoofVertices=try take.cityRoofVertices()}
             if rendering.sourceCityStreet {report.plannedCityStreetVertices=try take.cityStreetVertices()}
@@ -8275,7 +8276,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let take:ShowcasePreflight.Take
         if director {
             guard let archive else {throw ShowcasePlan.Issue.detail}
-            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus,sourceCityShrink:rendering.sourceCityShrink,sourceCityGround:rendering.sourceCityGround,sourceHarborWetGate:rendering.sourceHarborWetGate)
+            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus,sourceCityShrink:rendering.sourceCityShrink,sourceCityGround:rendering.sourceCityGround,sourceHarborWetGate:rendering.sourceHarborWetGate,sourceCityPriority:rendering.sourceCityPriority)
         } else {
             take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
         }
@@ -8298,6 +8299,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence()}
         if rendering.sourceCityShrink {_=try take.cityShrink();_=try take.cityRestY()}
         if rendering.sourceCityGround {_=try take.cityGrounding()}
+        if rendering.sourceCityPriority {_=try take.cityPriority()}
         let thermal=try rendering.sourceThermalBasin ? take.packedThermalBasin():nil
         let packed:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
         if let coverage=take.capturedTerrain {

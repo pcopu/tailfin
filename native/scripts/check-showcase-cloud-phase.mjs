@@ -515,6 +515,11 @@ try {
  finally {closeSync(footingFile);}
  const cityArgs=['--showcase-director-preflight',cityPlan,atlas,'24',cityRoot,...cityBaseOptions];
  const cityControl=JSON.parse(execFileSync(cli,cityArgs));
+ const priority=['--director-city-priority','original-browser'];
+ const {plannedCityPriority,...rankControl}=JSON.parse(execFileSync(cli,[...cityArgs,...priority]));
+ assert.deepEqual(rankControl,cityControl);
+ assert.deepEqual(plannedCityPriority,{0:{vertices:counts[3],indexedVertices:20,tiles:1,truncatedTiles:0,firstHeight:60,lastHeight:60}});
+ assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...priority]).status,0);
  const wetGate=['--director-harbor-wet-gate','original-browser'];
  const mirrorLight=['--director-harbor-irradiance','original-browser'];
  const mirrorInputs=[...cityArgs,...wetGate,'--director-ground-light','original-browser','--director-city-irradiance','original-browser'];
@@ -589,6 +594,18 @@ try {
  assert.deepEqual(sameStreet,beforeStreet);assert.deepEqual(plannedCityStreetVertices,{0:counts[3]});
  assert.notEqual(spawnSync(cli,[...cityArgs,...curvature,...light,...cityLight,...street]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...roof,...light,...cityLight,...street]).status,0);
+ const denseItem=tag=>field(2,concat(number(3,3),field(2,[0,tag]),field(4,ring)));
+ const denseTile=field(3,concat(field(1,'building'),number(5,256),number(15,2),field(3,'render_height'),
+   field(4,field(1,'60')),field(4,field(1,'210')),...Array.from({length:1100},()=>denseItem(0)),denseItem(1)));
+ writeFileSync(syntheticBuilding,denseTile);
+ const denseArgs=[...cityArgs,...curvature];
+ const denseControl=JSON.parse(execFileSync(cli,denseArgs));
+ const {plannedCityPriority:densePriority,plannedCityCurvatureVertices:rankedCurved,...denseSame}=JSON.parse(execFileSync(cli,[...denseArgs,...priority]));
+ const {plannedCityCurvatureVertices:priorCurved,...oldDense}=denseControl;
+ assert.deepEqual(oldDense,denseSame);
+ assert.deepEqual(priorCurved,{0:33030});assert.deepEqual(rankedCurved,{0:33000});
+ assert.deepEqual(densePriority,{0:{vertices:33000,indexedVertices:22000,tiles:1,truncatedTiles:1,firstHeight:210,lastHeight:60}});
+ writeFileSync(syntheticBuilding,building);
  const curvedHaze=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption,...curvature]));
  assert.deepEqual(curvedHaze.plannedCityAerialVertices,curvedHaze.plannedCityCurvatureVertices);
  const shadowFocus=['--director-city-shadow-focus','original-browser'];

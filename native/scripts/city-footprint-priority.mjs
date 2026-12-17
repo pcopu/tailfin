@@ -35,6 +35,24 @@ function make(extent,rows) {
   return field(3,b(field(1,'building'),num(5,extent),num(15,2),field(3,'render_height'),
     field(3,'render_min_height'),field(3,'hide_3d'),...values.map(n=>field(4,num(5,n))),...entries));
 }
+const covered=readFileSync('native/Sources/TailfinMetal/LocalCaptureAncillary.swift','utf8');
+assert.match(covered,/sourceCityPriority \? CityFootprintPriority.order\(shapes,meters:tile.meters\):shapes/);
+assert.match(covered,/features: for shape in ordered[\s\S]*?sourceCityPriority && !logical.fits\(ringVertices:points.count\) \{[\s\S]*?truncated=true;break features/);
+assert.match(covered,/let points=polygon.flatMap[\s\S]*?logical.include\(ringVertices:points.count\)/);
+const driver=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+const dryFlags=driver.slice(driver.indexOf('let flags:Set<String>=["--director-cloud-phase"'),driver.indexOf('let rendering=try ShowcaseRendering(options:([archive.path]+extras)'));
+assert.match(dryFlags,/"--director-city-priority"/);
+if(process.argv[2]==='--source-only'){
+  const rows=Array.from({length:1101},(_,i)=>({id:i,type:3,extent:256,bbox:()=>[32,32,96,96],
+    properties:{render_height:i===1100?210:60}}));
+  const rank=reference(rows)(new ArrayBuffer(0),1850,'tile without authored sites');
+  assert.equal(rank[0].height,210);assert.equal(rank[1].feature.id,0);
+  const cap=Number(src.match(/const MAX_VERTICES = ([0-9_]+);/)[1].replaceAll('_',''));
+  const allowed=Math.floor(cap/(4*5));
+  assert.equal(allowed,1100);assert.equal(rank[allowed].feature.id,1099);
+  console.log('Pinned 1,101-feature source fixture keeps the last-but-tallest first, then 1,099 stable ties at the exact 22,000 logical-vertex limit.');
+  process.exit(0);
+}
 const temp=mkdtempSync(join(tmpdir(),'tailfin-city-order-'));
 try {
   const swift=join(temp,'main.swift'),exe=join(temp,'check');
