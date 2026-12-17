@@ -265,6 +265,19 @@ The normal portable sky/aerial probes and the polar option/scope
 sequence exercise source arithmetic and failure cases, not Apple
 rendering.
 
+## Original camera-local curvature on elevation-only Mapzen
+
+Add `--mapzen-curvature original-browser` to a covered elevation-only
+Mapzen launch for the original ground position `max(DEM,0) - r²/(2R)`,
+using the actual current eye and Earth radius 6,371,000 m. This opt-in
+changes only drawn vertices/depth; signed elevations, terrain collision,
+navigation, spectral inputs and the finite admitted footprint are
+unchanged. No imagery/apron or provider permission is implied. A
+disallowed/absent local terrain stream cannot opt into this branch, and
+ordinary Mapzen and non-Mapzen configurations are unchanged. The
+portable source differential checks translated eyes and signed/above-sea
+elevations. It is not a GPU or global coverage result.
+
 ## Opt-in Mapzen raster edge at the poles
 
 Use `--terrain-mapzen LAT,LON --mapzen-polar-edge original-browser` for
