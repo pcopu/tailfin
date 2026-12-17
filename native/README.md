@@ -700,9 +700,14 @@ already-checked recipes on a locked covered city focus. It requires the
 mapped priority, grounding and height options. It replaces overlapping
 admitted footprint geometry only where the source tile's own exclusion
 radius applies and requires real packed terrain at the tower's authored
-datum. Both towers use the same visible, caster and harbor mesh. This
-does not yet port their custom material, add other landmarks or prove
-Apple rendering.
+datum. Both towers use the same visible, caster and harbor mesh.
+`--director-city-manhattan-material original-browser` separately binds
+the source tagged glass, diffuse materials and floodlit/dusk response
+using the authored surface data. It requires the original covered
+roof/street/illuminant path and uses the same geometry and photo inputs.
+The old landmark tint is retained in a reflection without the selected
+original reflected-photo material. Other landmarks and actual Apple
+appearance remain unverified.
 `--director-city-shrink original-browser` independently applies the
 original frozen survey distance and building-height fade to admitted
 mapped footprint heights. Visible, shadow and harbor passes share that

@@ -649,6 +649,18 @@ try {
  assert.equal(authoredManhattan.plannedCityPriority[0].indexedVertices,0);
  assert.deepEqual(authoredManhattan.plannedCityCurvatureVertices,{0:11232});
  assert.equal(authoredManhattan.plannedPackedCityGround[0].vertices,11232);
+ const customTower=['--director-city-manhattan-material','original-browser'];
+ const exactTower=[...plantBase,...curvature,...landmarks,'--director-ground-light','original-browser',
+   '--director-city-irradiance','original-browser','--director-city-roof-photo','original-browser','--director-city-street-reflection','original-browser'];
+ const authoredTintControl=JSON.parse(execFileSync(cli,exactTower));
+ const {plannedCityManhattanMaterials,...unchangedTint}=JSON.parse(execFileSync(cli,[...exactTower,...customTower]));
+ assert.deepEqual(plannedCityManhattanMaterials,{0:11232});
+ assert.deepEqual(unchangedTint,authoredTintControl);
+ assert.notEqual(spawnSync(cli,[...plantBase,...curvature,...landmarks,...customTower]).status,0);
+ const landmarkArgument=exactTower.indexOf(landmarks[0]);
+ assert(landmarkArgument>=0);
+ const noLandmark=[...exactTower.slice(0,landmarkArgument),...exactTower.slice(landmarkArgument+2)];
+ assert.notEqual(spawnSync(cli,[...noLandmark,...customTower]).status,0);
  writeFileSync(join(cityAux,'city',empireKey+'.pbf'),empty);
  writeFileSync(syntheticBuilding,building);
  const curvedHaze=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption,...curvature]));

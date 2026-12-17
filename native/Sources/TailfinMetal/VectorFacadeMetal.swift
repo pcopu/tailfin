@@ -48,6 +48,18 @@ enum VectorFacadeMetal {
     float3 city_srgb(float3 rgb) {
         return select(pow((rgb+.055f)/1.055f,float3(2.4f)),rgb/12.92f,rgb<=.04045f);
     }
+    float cityCustomGlazing(float3 paint) {
+        return smoothstep(.025f,.21f,paint.b-paint.r);
+    }
+    float cityCustomBounce(float localY,float glazing) {
+        return mix(.85f,smoothstep(-125.f,795.f,localY)*.73f+.32f,glazing);
+    }
+    float3 cityCustomFace(float3 patina,float light,float facade,float glazing) {
+        return patina*mix(1.f,light*(facade*.55f+.7f),glazing);
+    }
+    float3 cityCustomNight(float3 patina,float3 interior,float glazing,bool accented) {
+        return patina*(accented ? 3.2f:.095f)+interior*glazing;
+    }
     float3 city_facade(float3 local, float3 normal, float4 m, float2 center, float3 sunDir,float shadow
     #ifdef TAILFIN_CITY_FACADES
         ,float3 world,float3 eye,constant CityFacadeLighting &lightState,texture2d<float> photo
@@ -60,14 +72,20 @@ enum VectorFacadeMetal {
     #endif
     ) {
         bool tagged=m.x<0.f;
+    #ifdef TAILFIN_COVERED_CITY_CUSTOM
+        const bool custom=m.z==5.f;
+    #else
+        const bool custom=false;
+    #endif
+        const bool accented=custom && m.w < -1.5f;
         // Legacy local plant keeps its classification. Covered original
         // equipment uses the actual authored geometry height at each fragment.
         bool equipment=m.z==3.f || (m.z==4.f && tagged && local.y>m.w+.13f);
-        float seed=tagged ? city_hash(floor(center)):fract(m.x);
-        float3 paint=city_paint(tagged ? -m.x-1.f:0.f);
-        float3 patina=pow(paint,float3(2.2f))*(city_noise(local.xz*.24f)*.29f+.86f);
+        float seed=custom ? .273f:(tagged ? city_hash(floor(center)):fract(m.x));
+        float3 paint=city_paint(custom ? m.x:(tagged ? -m.x-1.f:0.f));
+        float3 patina=pow(paint,float3(2.2f))*(accented ? .38f:1.f)*(city_noise(local.xz*.24f)*.29f+.86f);
         float height=max(m.w,1.f), roof=max(0.f,normal.y), relative=clamp(local.y/height,0.f,1.f);
-        float glazing=smoothstep(20.f,130.f,height)*(seed*.75f+.24f)*(tagged ? .39f:1.f);
+        float glazing=custom ? cityCustomGlazing(paint):smoothstep(20.f,130.f,height)*(seed*.75f+.24f)*(tagged ? .39f:1.f);
         float blocks=fract(seed*719.63f);
         float3 masonry=mix(city_srgb(city_paint(float(0x624637))),city_srgb(city_paint(float(0xe9d5b4))),blocks);
         float3 concrete=mix(masonry,city_srgb(city_paint(float(0xaaa598))),fract(seed*5.9f));
@@ -91,12 +109,13 @@ enum VectorFacadeMetal {
         float3 membrane=mix(city_srgb(city_paint(float(0x686663))),city_srgb(city_paint(float(0xc1bfb5))),fract(seed*54.9f));
         float3 top=mix(stone,membrane,.75f)*(city_noise(local.xz*.11f+seed*34.f)*.68f+.66f);
         #ifdef TAILFIN_CITY_FACADES
-        if(!equipment && roof>0.f) top=cityFacadeRoof(top,glazing,world.xz,lightState.bounds,photo);
+        if(!custom && !equipment && roof>0.f) top=cityFacadeRoof(top,glazing,world.xz,lightState.bounds,photo);
         #elif defined(TAILFIN_COVERED_CITY_ROOF)
-        if(!equipment && roof>0.f) top=cityCoveredRoofPhoto(top,glazing,coveredRoofWorld.xz,coveredRoof,roofMid,roofDetail);
+        if(!custom && !equipment && roof>0.f) top=cityCoveredRoofPhoto(top,glazing,coveredRoofWorld.xz,coveredRoof,roofMid,roofDetail);
         #endif
-        float3 face=equipment ? patina*.79f:mix(albedo,top,roof);
-        float bounce=mix(.21f,.96f,relative),direct=max(dot(normal,sunDir),0.f)*shadow;
+        float3 face=custom ? cityCustomFace(patina,light,facade,glazing):(equipment ? patina*.79f:mix(albedo,top,roof));
+        float bounce=custom ? cityCustomBounce(local.y,glazing):mix(.21f,.96f,relative);
+        float direct=max(dot(normal,sunDir),0.f)*shadow;
         #ifdef TAILFIN_CITY_FACADES
         float3 sky=cityFacadeSky(lightState.horizon.xyz,lightState.sky.xyz,bounce,roof);
         float3 lit=face*(sky+lightState.sun.xyz*direct);
@@ -125,7 +144,8 @@ enum VectorFacadeMetal {
             float dusk=1.f-smoothstep(-.126f,.03f,sunDir.y);
             float brightness=mix(facade*.19f,smoothstep(.63f,.99f,lampGrid)*.54f+.016f,visibility);
             float3 lamps=mix(float3(1,.56f,.26f),float3(.71f,.85f,1),blocks)*(brightness*(1.f-roof)*bounce);
-            lit+=lamps*mix(.91f,1.f-frame*.72f,visibility)*dusk;
+            const float3 interior=lamps*mix(.91f,1.f-frame*.72f,visibility);
+            lit+=(custom ? cityCustomNight(patina,interior,glazing,accented):interior)*dusk;
         }
         #ifdef TAILFIN_COVERED_CITY_LIGHT
         lit+=cityCoveredFlash(face,coveredCityLight);

@@ -53,8 +53,8 @@ import TailfinCore
     private(set) var available=false
     var texture:MTLTexture {target}
 
-    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false,sourceSolar:Bool=false,sourceAerial:Bool=false,sourceCloud:Bool=false)throws {
-        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance),(!(sourceSolar || sourceAerial) || sourcePhotography),(!sourceCloud || sourceSolar)
+    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false,sourceSolar:Bool=false,sourceAerial:Bool=false,sourceCloud:Bool=false,sourceCustom:Bool=false)throws {
+        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance),(!(sourceSolar || sourceAerial) || sourcePhotography),(!sourceCloud || sourceSolar),(!sourceCustom || sourcePhotography)
         else {throw CloudRenderGraph.Issue.layout}
         self.sourceIrradiance=sourceIrradiance;self.sourcePhotography=sourcePhotography;self.sourceSolar=sourceSolar;self.sourceAerial=sourceAerial;self.sourceCloud=sourceCloud
         func texture(_ format:MTLPixelFormat, sampled:Bool)throws ->MTLTexture {
@@ -79,8 +79,9 @@ import TailfinCore
             "\n#define TAILFIN_COVERED_HARBOR_SOLAR 1\n"+CityShadowMetal.receiver:""
         let aerialSource=sourceAerial ?
             "\n#define TAILFIN_COVERED_HARBOR_AERIAL 1\n"+TerrainAerialMetal.math+"\n":""
+        let customSource=sourceCustom ? "\n#define TAILFIN_COVERED_CITY_CUSTOM 1\n":""
         let cloudSource=sourceCloud ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled
-        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+solarSource+aerialSource+"\n"+cloudSource+"\n"+VectorFacadeMetal.code+Self.citySource:""),options:nil)
+        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+solarSource+aerialSource+customSource+"\n"+cloudSource+"\n"+VectorFacadeMetal.code+Self.citySource:""),options:nil)
         let p=MTLRenderPipelineDescriptor()
         p.vertexFunction=lib.makeFunction(name:scene==nil ? "cityHarborVertex":"harborVertex")
         p.fragmentFunction=lib.makeFunction(name:scene==nil ? "cityHarborFragment":"harborFragment")
@@ -222,13 +223,20 @@ import TailfinCore
     ) {
         const float3 n=normalize(p.normal);
         float3 light=float3(.35);
-        if(p.paint.z==1) light=pow(city_paint(p.paint.x),float3(2.2f))*(.42f+.58f*max(0.f,dot(n,sun.xyz)));
+        // Exact covered tower material needs the original reflected photos.
+        // Keep the prior simple landmark tint if that independent arm is off.
+    #ifdef TAILFIN_COVERED_CITY_CUSTOM
+        const bool material=p.paint.z>=2.f;
+    #else
+        const bool material=p.paint.z>=2.f && p.paint.z!=5.f;
+    #endif
+        if(p.paint.z==1 || !material && p.paint.z==5.f) light=pow(city_paint(p.paint.x),float3(2.2f))*(.42f+.58f*max(0.f,dot(n,sun.xyz)));
     #ifdef TAILFIN_COVERED_HARBOR_SOLAR
         const float directOcclusion=cityShadowAmount(p.world,mirrorSolar,mirrorCityAtlas)*clamp(CLOUD_DIRECT_SUN(p.world),.2f,1.f);
     #else
         const float directOcclusion=1.f;
     #endif
-        if(p.paint.z>=2) light=city_facade(p.local,n,p.paint,p.site,sun.xyz,directOcclusion
+        if(material) light=city_facade(p.local,n,p.paint,p.site,sun.xyz,directOcclusion
         #ifdef TAILFIN_COVERED_CITY_LIGHT
             ,mirrorLight
         #endif
