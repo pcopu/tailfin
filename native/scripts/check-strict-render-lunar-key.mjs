@@ -1,3 +1,4 @@
+import {beforeVerifiedStrictLunarShafts} from './strict-lunar-shaft-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync} from 'node:fs';
@@ -29,8 +30,43 @@ assert.match(pipeline,/shape:shape, sun:volumeDirection/);
 assert.match(main,/sourceVolumeKey:sourceCloudVolumeKey \|\| sourcePackedLunarCloudShadow \|\| strictLunarKey != nil/);
 assert.match(main,/sharedCache:wantsWaterReflection \|\| wantsCloudSurface \|\| localOcean \|\| harborRenderer != nil/);
 assert.match(main,/strictLunarKey==nil \|\| strictLunarKey==work\.volumeKey/);
+const parent='9aa519decdfa43c4bf4e5b6e9bfce9ef26352b52';
+const older=n=>execFileSync('git',['show',parent+':native/Sources/TailfinMetal/'+n+'.swift'],{encoding:'utf8'});
+assert.equal(beforeVerifiedStrictLunarShafts(main),older('main'));
+for(const [from,to] of [
+ ['weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:bridge.eye.y',
+  'weatherEffects:false,cockpit:cockpit,rawCoverage:rawCoverage,altitude:bridge.eye.y'],
+ ['rainColumn:Float(shaftAtmosphere.rain),imc:Float(shaftAtmosphere.imc)',
+  'rainColumn:0,imc:Float(shaftAtmosphere.imc)'],
+ ['var presentedLight=0.0','var presentedLight=0.1'],
+]) {
+ assert(main.includes(from));
+ assert.throws(()=>assert.equal(beforeVerifiedStrictLunarShafts(main.replace(from,to)),older('main')));
+}
+for(const name of ['CloudRawMetal','CloudGraphInputs','CloudScenePipeline','CloudRenderGraph','CloudNativeCaches',
+ 'CloudTemporalMetal','CloudCompositeMetal','PrecipitationMetal','StrictCloudStormGlow']){
+ assert.equal(readFileSync(join(src,name+'.swift'),'utf8'),older(name));
+}
+const strict=readFileSync(join(src,'StrictRenderLunarKey.swift'),'utf8');
+assert.match(raw,/const float span=end-start,rainColumn=u.history.y;\s*if\(span<=240 \|\| \(u.sun.y<= -0.07f && rainColumn<=0\)\) return float4\(0,0,0,1\)/);
+assert.match(raw,/if\(u.optical.x>0 && airEnd>airStart\+240 && u.history.w<0.05f\)/);
+assert.match(raw,/float4 tailfinAirShafts[\s\S]+?const float3 key=tailfinVolumeLightDir\(u\)/);
+assert.match(uniforms,/sun:vec\(sun,env.skyCover\)/);
+assert.match(uniforms,/history:SIMD4\(0,Float\(env.rain\),Float\(c.lightning\),Float\(env.imc\)\)/);
+assert.match(main,/let shaftAtmosphere=FlightAtmosphere\(weather:weather,cloudsVisible:layers.clouds,\s*weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:bridge.eye.y,\s*sunElevation:solarAngles.x,styleOverride:renderCloudStyle\)/);
+assert.match(main,/return \.init\(sunY:Float\(Daylight.direction\(for:solarAngles\).y\),\s*rainColumn:Float\(shaftAtmosphere.rain\),imc:Float\(shaftAtmosphere.imc\)\)/);
+assert.match(main,/coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:visualCloud,[\s\S]+?styleOverride:renderCloudStyle/);
+assert.match(strict,/words.sunY==Float\(Daylight.direction\(for:solar\).y\),words.excludesShafts/);
+assert.match(strict,/return imc>=0.05 \|\| \(sunY<=\(-0.07\) && rainColumn<=0\)/);
+const F=Math.fround,sunY=e=>F(Math.sin(e*Math.PI/180));
+assert(sunY(-4.01)>F(-0.07) && sunY(-4.02)<=F(-0.07));
+const shaftVisible=(e,rain,imc)=>F(imc)<F(0.05) && !(sunY(e)<=F(-0.07)&&F(rain)<=0);
+assert(shaftVisible(-4.01,0,0) && shaftVisible(-8,0.74,0) && shaftVisible(-8,0.92,0));
+assert(!shaftVisible(-4.02,0,0) && !shaftVisible(-8,0,0) && !shaftVisible(-8,1,1));
+
 console.log(JSON.stringify({directAtNight:compare(-12).color,amplitudeAtMinus8:compare(-8).moonlight,
-  terminator:-4,strictCloudOnly:true,unchangedSolarShafts:true,rendered:false}));
+  sourceTerminator:-4,firstDryCounterexamples:[-4.01,-4.02],wetMoonNegative:[-8,0.74,0.92],
+  strictCloudOnly:true,unchangedSolarShafts:true,rendered:false}));
 if(process.argv.includes('--linked')){
   const build=resolve(process.env.TAILFIN_BUILD??join(native,'.build','debug')),objects=join(build,'TailfinCore.build');
   const temp=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-strict-lunar-')));
@@ -40,15 +76,16 @@ if(process.argv.includes('--linked')){
       '-o',exe,join(src,'StrictRenderCloudPhase.swift'),join(src,'StrictRenderCloudColumn.swift'),join(src,'StrictRenderLunarKey.swift'),
       join(native,'scripts','strict-render-lunar-key-fixture.swift'),
       ...readdirSync(objects).filter(f=>f.endsWith('.swift.o')).map(f=>join(objects,f))],{stdio:'inherit',timeout:55000});
-    const {rows,wiringCombinations,admitted,refusals,lightOnlyRefreshes,cacheFailures,busyControls,rendered}=JSON.parse(
+    const {rows,wiringCombinations,admitted,refusals,lightOnlyRefreshes,cacheFailures,busyControls,shaftWordRows,weatherEffectRows,assemblyRefusals,rendered}=JSON.parse(
       execFileSync(exe,{encoding:'utf8',timeout:45000}));
-    assert.deepEqual([rows.length,wiringCombinations,admitted,refusals,lightOnlyRefreshes,cacheFailures,busyControls,rendered],
-      [17,256,1,11,3,1,2,false]);
+    assert.deepEqual([rows.length,wiringCombinations,admitted,refusals,lightOnlyRefreshes,cacheFailures,busyControls,shaftWordRows,weatherEffectRows,assemblyRefusals,rendered],
+      [17,256,1,11,4,1,2,512,120,3,false]);
     let maxError=0,moonCases=0;
     for(const row of rows){
       const expected=compare(row.elevation);
-      assert.equal(row.direction!==undefined,expected.moonlight>0);
-      if(expected.moonlight>0){
+      const eligible=expected.moonlight>0&&sunY(row.elevation)<=F(-0.07);
+      assert.equal(row.direction!==undefined,eligible);
+      if(eligible){
         const source=[expected.moonlight,...expected.direction,...expected.color];
         moonCases++;
         [row.amplitude,...row.direction,...row.color].forEach((v,i)=>{
@@ -56,8 +93,8 @@ if(process.argv.includes('--linked')){
         });
       }
     }
-    assert.equal(moonCases,10);
+    assert.equal(moonCases,8);
     console.log(JSON.stringify({cases:rows.length,wiringCombinations,admitted,refusals,moonCases,maxError,
-      lightOnlyRefreshes,cacheFailures,busyControls,rendered:false}));
+      lightOnlyRefreshes,cacheFailures,busyControls,shaftWordRows,weatherEffectRows,assemblyRefusals,rendered:false}));
   }finally{rmSync(temp,{recursive:true,force:true});}
 }

@@ -1,3 +1,4 @@
+import {beforeVerifiedStrictLunarShafts} from './strict-lunar-shaft-source.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -30,6 +31,7 @@ const seals={
 const parents=new Map();
 export function beforeVerifiedStrictCockpitWisps(text,name){
  assert(Object.hasOwn(seals,name),'Unknown strict cockpit wisps snapshot');
+ if(name==='main')text=beforeVerifiedStrictLunarShafts(text);
  const [marker,parentHash,spans]=seals[name];
  if(!text.includes(marker))return text;
  let previous=parents.get(name);

@@ -1,3 +1,4 @@
+import {beforeVerifiedStrictLunarShafts} from './strict-lunar-shaft-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync} from 'node:fs';
@@ -21,7 +22,9 @@ const pipeline=readFileSync(join(src,'CloudScenePipeline.swift'),'utf8');
 assert.match(main,/var renderCloudStyle=adjustedStyle/);
 assert.match(main,/renderCloudStyle=strictRenderCloudPhase.renderStyle\(chart:strictWeatherChart,origin:cloudOrigin,weather:weather\)/);
 assert.match(main,/styleOverride:renderCloudStyle,cockpitWispsForward/);
-assert.equal((main.match(/renderCloudStyle/g)||[]).length,3);
+assert.equal((beforeVerifiedStrictLunarShafts(main).match(/renderCloudStyle/g)||[]).length,3);
+assert.equal((main.match(/renderCloudStyle/g)||[]).length,4);
+assert.match(main,/let shaftAtmosphere=FlightAtmosphere\(weather:weather,[\s\S]+?sunElevation:solarAngles.x,styleOverride:renderCloudStyle\)\s*return \.init\(sunY:[^\n]+\s*rainColumn:Float\(shaftAtmosphere.rain\),imc:Float\(shaftAtmosphere.imc\)\)/);
 assert.match(phase,/guard !held\(chart:chart,origin:origin\) else \{return \.hold\}/);
 assert.match(phase,/old.column.advance\(column,seconds:seconds,wind:wind\)/);
 assert.match(pipeline,/drawable.device === base.device,strictCameraSerial<UInt64.max/);

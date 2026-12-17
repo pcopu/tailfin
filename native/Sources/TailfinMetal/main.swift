@@ -9099,7 +9099,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     preview:scenery != nil || showcase != nil || framedWarmup != nil || framedMotion != nil,
                     sharedCache:wantsWaterReflection || wantsCloudSurface || localOcean || harborRenderer != nil,
                     chart:chart,origin:cloudOrigin,phase:strictRenderCloudPhase.cameraPhase(chart:chart,origin:cloudOrigin),
-                    wind:renderWeatherWind,hero:renderWeatherHero,solar:solarAngles)
+                    wind:renderWeatherWind,hero:renderWeatherHero,solar:solarAngles) {
+                    let shaftAtmosphere=FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,
+                        weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:bridge.eye.y,
+                        sunElevation:solarAngles.x,styleOverride:renderCloudStyle)
+                    return .init(sunY:Float(Daylight.direction(for:solarAngles).y),
+                                 rainColumn:Float(shaftAtmosphere.rain),imc:Float(shaftAtmosphere.imc))
+                }
             } else {strictLunarKey=nil}
             let settings=CloudRenderGraph.Conditions(weather:weather,daylight:daylight,solarOverride:flybySun,
                 coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:visualCloud,
