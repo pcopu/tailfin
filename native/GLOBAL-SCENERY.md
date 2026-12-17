@@ -231,6 +231,27 @@ geography, byte-preserving relocation and distinct new source generations.
 native coverage to the pinned source and confirms the prior far field
 still provides terrain 98 km away.
 
+## Original diffuse polar slopes on admitted bands
+
+Set `--polar-macro-normals original-browser` with the standalone
+original-cloud HDR `--polar-coverage original-browser`. Each of the
+three actually bound analytic bands produces the pinned packed X/Z
+normal field, including its known shelf and texel rules. The terrain
+shader blends slopes and rebuilds the original unit normal for dry
+diffuse lighting instead of treating the curvature of the display
+mesh as local terrain slope. Draw geometry, stored heights, photo RGB,
+physics, water classification and existing defaults are unchanged.
+Carry all three verified textures only through the exact translated
+same-cap holdover; resynthesized bands stage all new slope resources
+with the new height/color tuple before commit. An incomplete or
+mismatched set cannot stand in for the old complete scene.
+
+The portable `check-polar-normal-bands.mjs` compares all packed words
+with the exact original CPU functions at native resolution. Source
+resolution/filter limits and Apple lighting/visual verification remain
+open. This flag does not enable the mode for Mapzen's pre-handoff
+raster or introduce imagery.
+
 ## Original Arctic open-lead shading on the analytic cap
 
 For the admitted wide Arctic cap, add `--polar-arctic-water original-browser`.
