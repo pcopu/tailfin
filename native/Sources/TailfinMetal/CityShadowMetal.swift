@@ -33,8 +33,9 @@ final class CityShadowMetal {
         desc.vertexFunction=library.makeFunction(name:"cityShadowVertex");desc.fragmentFunction=library.makeFunction(name:"cityShadowHeight")
         pipeline=try gpu.makeRenderPipelineState(descriptor:desc)
     }
-    func encode(command:MTLCommandBuffer,positions:MTLBuffer,count:Int,params:Params)->Bool {
-        guard count>0,count%3==0 else {return false}
+    func encode(command:MTLCommandBuffer,positions:MTLBuffer,count:Int,first:Int=0,params:Params)->Bool {
+        let limit=positions.length/MemoryLayout<VectorBuildingMesh.Vertex>.stride
+        guard first>=0,first%3==0,first<=limit,count>0,count%3==0,count<=limit-first else {return false}
         let pass=MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture=atlas;pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0);pass.colorAttachments[0].storeAction = .store
@@ -45,7 +46,7 @@ final class CityShadowMetal {
         encoder.setRenderPipelineState(pipeline);encoder.setDepthStencilState(test);encoder.setCullMode(.none)
         encoder.setVertexBuffer(positions,offset:0,index:0)
         encoder.setVertexBytes(&data,length:MemoryLayout<Params>.stride,index:1)
-        encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:count)
+        encoder.drawPrimitives(type:.triangle,vertexStart:first,vertexCount:count)
         encoder.endEncoding();return true
     }
     static let receiver="""

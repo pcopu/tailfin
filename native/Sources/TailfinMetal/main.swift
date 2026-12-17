@@ -1070,6 +1070,25 @@ if CommandLine.arguments.dropFirst()==["--check-brooklyn-bridge"] ||
     do {FileHandle.standardOutput.write(try JSONEncoder().encode(data));exit(0)}
     catch {exit(1)}
 }
+if CommandLine.arguments.dropFirst().first=="--check-world-city-altitude" {
+    struct Row:Encodable {let altitude:Double;let first,count:Int}
+    struct Report:Encodable {let enabled:Bool;let ordinary,authored:Int;let rows:[Row]}
+    do {
+        let a=CommandLine.arguments
+        guard (5...31).contains(a.count),let location=TerrainStart.parse(a[3]) else {throw VectorSurfaceTile.Issue.invalid}
+        let input=try LocalSurfaceInput.open(URL(fileURLWithPath:a[2],isDirectory:true))
+        let surface=try await input.initial(location).surface
+        guard let staged=LiveCityDrawWindow(vertices:surface.buildings) else {throw VectorSurfaceTile.Issue.invalid}
+        let rows=try a.dropFirst(4).map { raw in
+            guard let altitude=Double(raw),let draw=staged.range(altitude:altitude,stock:input.originalCityAltitude)
+            else {throw VectorSurfaceTile.Issue.invalid}
+            return Row(altitude:altitude,first:draw.lowerBound,count:draw.count)
+        }
+        let result=Report(enabled:input.originalCityAltitude,ordinary:staged.ordinaryCount,
+            authored:staged.totalCount-staged.ordinaryCount,rows:rows)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+    } catch {FileHandle.standardError.write(Data("Local city draw range unavailable.\n".utf8));exit(1)}
+}
 if CommandLine.arguments.count==4 && ["--check-vector-building-geometry","--check-vector-building-materials"].contains(CommandLine.arguments[1]) {
     do {
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
@@ -3601,6 +3620,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var queue: MTLCommandQueue?
     private var samples: MTLBuffer?
     private var surfaceInput:LocalSurfaceInput?
+    private var liveCityUpload:(buffer:MTLBuffer,selection:LiveCityDrawWindow?)?
     private var pairedRolling:PairedRollingFlight?
     private var surfaceViewAnchor:GeoAnchor? {pairedRolling?.anchor ?? surfaceInput?.anchor ?? geoAnchor}
     private var initialSurface:SurfaceMetal?
@@ -6050,14 +6070,24 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // Original city uses the unmirrored atmosphere uniform. This input
         // is distinct from the mirror-camera ray used by glazing.
         let sharedHarborAerial=sourcePackedHarborAerial==nil ? nil:cameraAerialSky()
+        let liveCityDraw:Range<Int>?
+        if directedAncillary==nil,surfaceInput?.originalCityAltitude==true,let surface,let buffer=surface.buildingVertices {
+            if liveCityUpload?.buffer !== buffer {
+                liveCityUpload=(buffer,LiveCityDrawWindow(vertices:surface.snapshot.buildings))
+            }
+            liveCityDraw=liveCityUpload?.selection?.range(altitude:flight.position.y,stock:true) ?? (0..<0)
+        } else {
+            liveCityUpload=nil;liveCityDraw=nil
+        }
         func prepareCityAtlas(_ buffer:MTLCommandBuffer)throws->CityShadowMetal.Params {
             stagedCityShadow=nil
             var shadow=CityShadowMetal.Params()
-            let caster:MTLBuffer?,casterCount:Int
+            let caster:MTLBuffer?,casterFirst:Int,casterCount:Int
             if let capture=directedAncillary {
-                caster=capture.buildings;casterCount=capture.count
+                caster=capture.buildings;casterFirst=0;casterCount=capture.count
             } else {
-                caster=surface?.buildingVertices;casterCount=surface?.snapshot.buildings.count ?? 0
+                caster=surface?.buildingVertices;casterFirst=liveCityDraw?.lowerBound ?? 0
+                casterCount=liveCityDraw?.count ?? surface?.snapshot.buildings.count ?? 0
             }
             let cityFocus=sourcePackedCityFocus?[stagedShowcaseCut]
             if sourcePackedCityFocus != nil,
@@ -6086,7 +6116,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 case .draw(let stamp,let active):
                     guard active==projection.active,eye.x.isFinite,eye.z.isFinite else {throw CloudRenderGraph.Issue.layout}
                     let params=CityShadowMetal.Params(projection,curvedEye:SIMD2(eye.x,eye.z))
-                    guard cityShadow.encode(command:buffer,positions:caster,count:casterCount,params:params)
+                    guard cityShadow.encode(command:buffer,positions:caster,count:casterCount,first:casterFirst,params:params)
                     else {throw CloudRenderGraph.Issue.layout}
                     shadow=params
                     stagedCityShadow=(stamp,params)
@@ -6094,7 +6124,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             } else if let cityShadow,let caster,casterCount>0,let projection,projection.active {
                 let curveEye=sourcePackedCityCurvature != nil ? SIMD2(eye.x,eye.z):nil
                 let params=CityShadowMetal.Params(projection,curvedEye:curveEye)
-                if cityShadow.encode(command:buffer,positions:caster,count:casterCount,params:params) {shadow=params}
+                if cityShadow.encode(command:buffer,positions:caster,count:casterCount,first:casterFirst,params:params) {shadow=params}
             }
             if !sourcePackedCityShadowCadence,sourcePackedCityCurvature != nil,casterCount>0,visible.terrain,blend==nil,sun.y>0.035,
                (shadow.origin.w<0.5 || shadow.curvedEye != SIMD4(eye.x,eye.z,1,0)) {
@@ -6648,7 +6678,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
             }
             }
-            if visible.terrain,(!localOcean || cityReflections),blend==nil,let surface,let vertices=directedAncillary?.buildings ?? surface.buildingVertices,
+            if visible.terrain,liveCityDraw?.isEmpty != true,(!localOcean || cityReflections),blend==nil,let surface,let vertices=directedAncillary?.buildings ?? surface.buildingVertices,
                let building=vectorBuildingPipelines {
                 let hdrTarget=target.colorAttachments[0].texture?.pixelFormat == .rgba16Float
                 if hdrTarget,liveCityAerial || sourcePackedCityAerial != nil {
@@ -6697,8 +6727,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
                 var flags=SIMD4<Float>(localOcean && cityReflections ? 1:0,curve ? 1:0,directedAncillary?.restY==true ? 1:0,0)
                 encoder.setVertexBytes(&flags,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
-                let vertexCount=directedAncillary?.count ?? surface.snapshot.buildings.count
-                encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertexCount)
+                let vertexCount=directedAncillary?.count ?? liveCityDraw?.count ?? surface.snapshot.buildings.count
+                encoder.drawPrimitives(type:.triangle,vertexStart:liveCityDraw?.lowerBound ?? 0,vertexCount:vertexCount)
                 if sourcePackedCityAerial != nil,hdrTarget {packedCityAerialVertices=vertexCount}
                 if sourcePackedCityIrradiance != nil,hdrTarget {packedCityLitVertices=vertexCount}
                 if sourcePackedCityRoof != nil,hdrTarget {packedCityRoofVertices=vertexCount}
@@ -7020,7 +7050,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         guard sourcePackedHarborWet==nil else {throw CloudRenderGraph.Issue.layout}
                         harborView=try harborRenderer?.encode(command,camera:bridge,elapsed:elapsed,
                             fov:Double(fov),aspect:Double(aspect),visible:layers.terrain && layers.ocean && (!cityReflections || blend==nil),
-                            surface:cityReflections ? surface:nil,sun:SIMD3(sun.x,sun.y,sun.z))
+                            surface:cityReflections ? surface:nil,surfaceDraw:cityReflections ? liveCityDraw:nil,sun:SIMD3(sun.x,sun.y,sun.z))
                     }
                     return harborView
                 }

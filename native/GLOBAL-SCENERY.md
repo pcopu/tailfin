@@ -75,6 +75,21 @@ control where Tower Bridge is outside the admitted local pad. This is
 portable geometry evidence, not proof of live stock map coverage or GPU
 appearance.
 
+## Original local city altitude threshold
+
+Optional `"vectorCityAltitude":"original-browser"` also requires the local
+z14 original priority mode. The browser checks **aircraft** altitude,
+not camera height: ordinary city blocks stop above 9,500 m, while
+admitted authored landmarks and bridges remain. The same selected range
+feeds the visible geometry, city-shadow caster and dynamic harbor. The
+buffer stays bound at zero; [Metal starts its vertex IDs at the selected first vertex](https://developer.apple.com/documentation/metal/mtlrendercommandencoder/drawprimitives(type:vertexstart:vertexcount:)).
+Returning below the threshold restores ordinary blocks without reloading
+the paired RGB/DEM. The dynamic harbor cache also invalidates when that
+range changes. Static custom harbors, covered director takes and the
+default live path are unchanged. The linked local fixture checks the
+exact threshold, crossing it in both directions and an empty authored
+suffix; this does not change provider caching or prove Apple pixels.
+
 ## Fly the procedural poles
 
 The browser creates its own ice and sea-ice colors beyond 85.05° rather than

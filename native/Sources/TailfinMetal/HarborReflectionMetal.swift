@@ -41,7 +41,7 @@ import TailfinCore
         let count:Int
         let restY:Bool
     }
-    private enum Geometry:Equatable {case live(UInt64), indexed(Int,Bool)}
+    private enum Geometry:Equatable {case live(UInt64,Range<Int>?), indexed(Int,Bool)}
     private let target,depth:MTLTexture
     private let vertices:MTLBuffer?
     private var previousGeometry:Geometry?
@@ -96,22 +96,27 @@ import TailfinCore
     }
     func invalidate() {serial &+= 1;timing.invalidate();available=false}
     func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
-                visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0),
+                visible:Bool,surface:SurfaceMetal?=nil,surfaceDraw:Range<Int>?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0),
                 irradiance:Irradiance?=nil,photos:Photos?=nil,solar:SunAtlas?=nil,aerial:SkyRadiance.Input?=nil,cloud:Cloud?=nil)throws -> View {
         let dynamic=vertices==nil
         guard sourceIrradiance==(irradiance != nil),sourcePhotography==(photos != nil),sourceSolar==(solar != nil),sourceAerial==(aerial != nil),sourceCloud==(cloud != nil),
               aerial.map({$0.camera==camera.eye}) ?? true,
               solar.map({$0.atlas.pixelFormat == .r16Float && $0.atlas.width==Int(CityShadowProjection.pixels) &&
                   $0.atlas.height==Int(CityShadowProjection.pixels) && $0.atlas.mipmapLevelCount==1}) ?? true,
-              !sourceIrradiance || (dynamic && indexed != nil)
+              !sourceIrradiance || (dynamic && indexed != nil),
+              surfaceDraw.map({range in
+                  dynamic && indexed==nil && surface.map {range.lowerBound>=0 && range.lowerBound%3==0 &&
+                      range.upperBound<=$0.snapshot.buildings.count && range.count%3==0}==true
+              }) ?? true
         else {throw CloudRenderGraph.Issue.layout}
         if dynamic {
-            let key=indexed.map {Geometry.indexed($0.cut,$0.restY)} ?? surface.map {Geometry.live($0.snapshot.generation)}
+            let key=indexed.map {Geometry.indexed($0.cut,$0.restY)} ?? surface.map {Geometry.live($0.snapshot.generation,surfaceDraw)}
             if previousGeometry != key {invalidate();previousGeometry=key}
         }
         // An admitted empty indexed cut cannot borrow the live or previous city's geometry.
         let buffer=vertices ?? (indexed == nil ? surface?.buildingVertices:indexed?.vertices)
-        let vertexCount=dynamic ? (indexed?.count ?? surface?.snapshot.buildings.count ?? 0):count
+        let vertexStart=surfaceDraw?.lowerBound ?? 0
+        let vertexCount=dynamic ? (indexed?.count ?? surfaceDraw?.count ?? surface?.snapshot.buildings.count ?? 0):count
         let active=visible && camera.eye.y<9600 && buffer != nil && vertexCount>0
         let fresh=timing.plan(elapsed:elapsed,height:camera.eye.y,fov:fov,aspect:aspect,visible:visible,geometry:vertexCount>0)
         if !active {invalidate();return View(matrix:last,state:.zero)}
@@ -163,7 +168,7 @@ import TailfinCore
                 e.setFragmentTexture(photos.detail,index:20)
             }
         }
-        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertexCount)
+        e.drawPrimitives(type:.triangle,vertexStart:vertexStart,vertexCount:vertexCount)
         e.endEncoding()
         serial &+= 1;let ticket=serial
         command.addCompletedHandler { [weak self] result in

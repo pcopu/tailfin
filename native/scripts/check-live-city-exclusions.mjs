@@ -17,6 +17,10 @@ const projection=(lat,lon)=>{
 };
 const module=get('landmarks/landmark-sites');
 const {SITES,footprintExclusions}=new Function('createGlobalGeoTransform',body(module)+';return {SITES,footprintExclusions};')(projection);
+const city=get('city/city');
+const update=city.slice(city.indexOf('function update(x:'),city.indexOf('function dispose('));
+assert.match(update,/updateMonuments\(x, z\);[\s\S]{1,145}altitude > 9_500/);
+const cutoff=Number(update.match(/altitude > ([0-9_]+)/)[1].replaceAll('_',''));
 const cli='native/.build/debug/TailfinMetal';
 const v=n=>{const a=[];for(;n>=128;n=Math.floor(n/128))a.push(n%128+128);return Buffer.from([...a,n]);};
 const b=(...s)=>Buffer.concat(s);
@@ -75,12 +79,28 @@ function fixture(id,expected,missingAvailable=false){
   assert.equal(before.authored.length,expected);
   if(!expected || radius===0)assert.deepEqual(after,before);
   else assert.deepEqual(after,{...before,shells:{33:30}});
-  for(const bad of [{...opt,vectorCityPriority:undefined},{vectorCityExclusions:'unmatched'},{...opt,vectorSurfaceZoom:13}]){
+  const steps=['12000','9499.999','9500','9500.001','2000','9800','9500'];
+  const draw=extra=>{
+    writeFileSync(config,JSON.stringify({...common,...extra}));
+    return JSON.parse(execFileSync(cli,['--check-world-city-altitude',root,at,...steps]));
+  };
+  const normal=draw(opt),selected=draw({...opt,vectorCityAltitude:'original-browser'});
+  const shells=Object.values(after.shells).reduce((a,b)=>a+b,0);
+  assert.equal(normal.enabled,false);assert.equal(selected.enabled,true);
+  for(const row of [normal,selected])assert.deepEqual([row.ordinary,row.authored],[shells,expected]);
+  assert.deepEqual(normal.rows,steps.map(raw=>({altitude:Number(raw),first:0,count:shells+expected})));
+  assert.deepEqual(selected.rows,steps.map(raw=>{
+    const altitude=Number(raw),first=altitude>cutoff?shells:0;
+    return {altitude,first,count:shells+expected-first};
+  }));
+  assert.equal(spawnSync(cli,['--check-world-city-altitude',root,at,'NaN'],{stdio:'ignore'}).status,1);
+  for(const bad of [{...opt,vectorCityPriority:undefined},{vectorCityExclusions:'unmatched'},{...opt,vectorSurfaceZoom:13},
+    {vectorCityAltitude:'wrong'},{vectorCityAltitude:'original-browser',vectorCityPriority:undefined}]){
     writeFileSync(config,JSON.stringify({...common,...bad}));
     const refusal=spawnSync(cli,['--check-world-base',root,at],{encoding:'utf8'});
     assert.equal(refusal.status,1);assert.equal(refusal.stdout,'');
   }
-  console.log(id+': '+expected+' original local vertices; '+(radius>0&&expected?'one real overlapping shell omitted':'no footprint removed')+'; exact paired land inputs and unchanged authored material words.');
+  console.log(id+': '+expected+' original local vertices; '+(radius>0&&expected?'one real overlapping shell omitted':'no footprint removed')+'; exact paired land inputs, unchanged authored material words, seven original altitude transitions.');
  } finally {rmSync(root,{recursive:true,force:true});}
 }
 fixture('towerBridge',16344);
