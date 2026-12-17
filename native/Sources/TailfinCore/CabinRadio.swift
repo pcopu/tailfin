@@ -51,6 +51,9 @@ public struct CabinRadio:Sendable {
         public init(station:Station,phase:Phase,muted:Bool) {
             self.station=station;self.phase=phase;self.muted=muted
         }
+        public static func mayUnlockOnInput(enabled:Bool,muted:Bool,effectsPlaying:Bool)->Bool {
+            enabled && !muted && !effectsPlaying
+        }
         public static func presentationMuted(outputMuted:Bool,effectsPlaying:Bool,station:Phase)->Bool {
             outputMuted || (!effectsPlaying && station != .playing)
         }

@@ -4083,8 +4083,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         updateQuickControls();updateNavigationBadge()
     }
 
+    private func unlockFlightAudioFromInput() {
+        guard showcase==nil,framedWarmup==nil,scenery==nil else {return}
+        do {try flightSound?.unlockAfterInteraction()}
+        catch {photoStatus="\nAudio unavailable: "+error.localizedDescription}
+    }
+
     private func openFlightMenu(_ page:FlightHubPage?) {
         guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
+        unlockFlightAudioFromInput()
         if let page {hubPage=page}
         quickMenuOpen=true;updateQuickControls()
         defer {quickMenuOpen=false;updateQuickControls();focusFlight()}
@@ -4119,6 +4126,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if !event.isARepeat {super.keyDown(with:event)}
             return
         }
+        // The explicit audio shortcut controls playback itself.
+        if event.keyCode != 32 {unlockFlightAudioFromInput()}
         do {
             if let flightSound,event.keyCode==11 {
                 photoStatus="\n"+flightSound.nextStation()
@@ -4717,7 +4726,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // A click on the flight surface returns keyboard control from a
         // toolbar button. Text inputs in other windows retain their own focus.
         guard showcase==nil,!quickMenuOpen else {return}
-        focusFlight()
+        unlockFlightAudioFromInput();focusFlight()
     }
     override func mouseDragged(with event: NSEvent) {
         guard showcase==nil else {return}
@@ -6470,7 +6479,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var renderingRequested:Bool?,controlRig=false,materialOptics=false,airbusExteriorOptics=false,airbusSelfShadowOptics=false,stormVisual=false,localOcean=false,distantOcean=false,waterReflections=false,livePairedWaterReflection=false,livePairedWaterSun=false,livePairedWetTerrainSun=false,livePairedWaterFlash=false,exteriorRain=false,wingSpill=false,reducedFlashes:Bool?
             var tropicalOverride:Double?,harborFile:URL?
             var courseConfiguration:TimedCourse.Configuration?,handlingURL:URL?
-            var enableAudio=false,internetRadio=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
+            var enableAudio=false,internetRadio=false,originalAudioUnlock=false,audioDirectory:URL?,radioStation:CabinRadio.Station?
             for i in stride(from:0,to:args.count,by:2) {
                 let url=URL(fileURLWithPath:args[i+1])
                 switch args[i] {
@@ -6563,6 +6572,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     radioStation=station
                 case "--flight-audio" where !enableAudio && args[i+1]=="enabled":
                     enableAudio=true
+                case "--audio-unlock" where !originalAudioUnlock && args[i+1]=="original-browser":
+                    originalAudioUnlock=true
                 case "--audio-directory" where audioDirectory == nil:
                     audioDirectory=URL(fileURLWithPath:args[i+1],isDirectory:true)
                 case "--revisit-photo" where photoID == nil:
@@ -6842,7 +6853,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 profile=plan.aircraft
                 chosenPhoto=photo
             } else {chosenPhoto=nil}
-            guard (audioDirectory==nil && radioStation==nil && !internetRadio) || enableAudio else {throw FlightAudioMetal.Issue.asset}
+            guard (audioDirectory==nil && radioStation==nil && !internetRadio && !originalAudioUnlock) || enableAudio else {throw FlightAudioMetal.Issue.asset}
             if liveSourceSky && !FlightDaylightSkyMetal.admitsLive(hdr:renderingRequested==true,originalClouds:originalClouds==true) {
                 throw NSError(domain:"Original sky radiance requires experimental HDR and the original cloud field.",code:3)
             }
@@ -6864,7 +6875,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 guard originalClouds != false else {throw CloudRenderGraph.Issue.layout}
                 originalClouds=true
             }
-            let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory,internetRadio:internetRadio) : nil
+            let sound=enableAudio ? try FlightAudioMetal(localAssets:audioDirectory,internetRadio:internetRadio,originalAudioUnlock:originalAudioUnlock) : nil
             if let cirrusAtlasDirectory {
                 guard let airframeURL,profile != .heavy,materialOptics,controlRig,renderingRequested==true,
                       finishURL==nil,paintDirectory==nil,hangarURL==nil,hubRoot==nil

@@ -47,6 +47,7 @@ private func windSource(format:AVAudioFormat, channel:SlipstreamChannel)->AVAudi
     private var radio=CabinRadio()
     private var radioPlayer:AVAudioPlayer?
     private let internetRadio:Bool
+    private let originalAudioUnlock:Bool
     private var streamPlayer:AVPlayer?
     private var streamMonitor:Task<Void,Never>?
     private var streamNotice:String?
@@ -65,9 +66,9 @@ private func windSource(format:AVAudioFormat, channel:SlipstreamChannel)->AVAudi
     private var muted=false
     enum Issue:Error {case format,asset}
 
-    init(localAssets:URL?,internetRadio:Bool=false)throws {
+    init(localAssets:URL?,internetRadio:Bool=false,originalAudioUnlock:Bool=false)throws {
         self.localAssets=localAssets
-        self.internetRadio=internetRadio
+        self.internetRadio=internetRadio;self.originalAudioUnlock=originalAudioUnlock
         flapAsset=try localAssets.flatMap { base -> URL? in
             let url=base.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("flaps.mp3")
             guard FileManager.default.fileExists(atPath:url.path) else {return nil}
@@ -196,6 +197,12 @@ private func windSource(format:AVAudioFormat, channel:SlipstreamChannel)->AVAudi
         guard let thunderFormat=AVAudioFormat(standardFormatWithSampleRate:24000,channels:2) else {throw Issue.format}
         engine.connect(thunderPlayer,to:engine.mainMixerNode,format:thunderFormat)
         engine.mainMixerNode.outputVolume=0.25
+    }
+
+    func unlockAfterInteraction()throws {
+        guard CabinRadio.MenuSnapshot.mayUnlockOnInput(enabled:originalAudioUnlock,muted:muted,effectsPlaying:playing)
+        else {return}
+        try toggle()
     }
 
     func toggle()throws {

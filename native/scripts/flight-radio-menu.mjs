@@ -17,6 +17,11 @@ const cycleSource=original('app/scene-director.ts').match(/const cycleRadio = \(
 const cycle=Function('RADIO_STATIONS','state','setRadio','callbacks',cycleSource+'\ncycleRadio();');
 assert.match(audio,/onClick=\{\(\) => handle\.setRadio\('off'\)\}/);
 assert.match(audio,/onClick=\{handle\.toggleAudioMute\}/);
+const flight=original('app/create-flight.ts');
+const unlockSource=flight.slice(flight.indexOf('  const tryUnlockAudio'),flight.indexOf("  disposables.listen(window, 'pointerdown'"));
+assert.match(flight,/disposables\.listen\(window, 'pointerdown', tryUnlockAudio/);
+assert.match(flight,/disposables\.listen\(window, 'keydown', tryUnlockAudio/);
+const shouldUnlock=Function('audio','HTMLElement',stripTypeScriptTypes(unlockSource)+'\nreturn tryUnlockAudio;');
 const temp=mkdtempSync(join(tmpdir(),'tailfin-radio-menu-'));
 try {
   const swift=join(temp,'main.swift'),exe=join(temp,'probe');
@@ -44,9 +49,25 @@ precondition(preflight.changesEnginePlaying(current:false,requestedMute:false))
 precondition(preflight.changesEnginePlaying(current:true,requestedMute:true))
 precondition(!preflight.changesEnginePlaying(current:true,requestedMute:false))
 print(String(decoding:try JSONEncoder().encode(rows),as:UTF8.self))
+var unlocks=[Bool]()
+for active in [false,true] {for muted in [false,true] {for playing in [false,true] {
+    unlocks.append(preflight.mayUnlockOnInput(enabled:active,muted:muted,effectsPlaying:playing))
+}}}
+print(String(decoding:try JSONEncoder().encode(unlocks),as:UTF8.self))
 `);
   execFileSync('swiftc',[swift,'native/Sources/TailfinCore/CabinRadio.swift','-o',exe]);
-  const actual=JSON.parse(execFileSync(exe));
+  const [actual,unlocks]=execFileSync(exe,{encoding:'utf8'}).trim().split('\n').map(JSON.parse);
+  class Element {constructor(tagName,isContentEditable=false){Object.assign(this,{tagName,isContentEditable});}}
+  const expectedUnlock=[];
+  for(const active of [false,true])for(const muted of [false,true])for(const playing of [false,true]) {
+    let count=0;
+    const run=shouldUnlock({muted,isUnlocked:playing,unlock:()=>{count++;}},Element);
+    for(const focus of [new Element('INPUT'),new Element('TEXTAREA'),new Element('SELECT'),new Element('DIV',true)])run({target:focus});
+    assert.equal(count,0);
+    run({target:new Element('DIV')});
+    expectedUnlock.push(active&&count===1);
+  }
+  assert.deepEqual(unlocks,expectedUnlock);
   const expected=[];
   for(const before of stations)for(const phase of ['off','connecting','playing','error'])for(const muted of [false,true]) {
     if(before.id==='off'&&phase!=='off')continue;
@@ -69,8 +90,12 @@ print(String(decoding:try JSONEncoder().encode(rows),as:UTF8.self))
   const mixer=readFileSync(metal+'FlightAudioMetal.swift','utf8'),app=readFileSync(metal+'main.swift','utf8');
   const menu=readFileSync(metal+'NativeFlightHub.swift','utf8');
   assert.ok(app.includes('self?.flightSound?.radioMenu(action)'));
+  assert.ok(/case "--audio-unlock" where !originalAudioUnlock && args\[i\+1\]=="original-browser":/.test(app));
+  assert.ok(/guard \(audioDirectory==nil && radioStation==nil && !internetRadio && !originalAudioUnlock\) \|\| enableAudio/.test(app));
+  assert.ok(/func unlockFlightAudioFromInput\(\) \{\s*guard showcase==nil,framedWarmup==nil,scenery==nil/.test(app));
+  assert.ok(/if event\.keyCode != 32 \{unlockFlightAudioFromInput\(\)\}/.test(app));
   assert.ok(/if request\.toggleMute \{[\s\S]+?changesEnginePlaying\(current:playing,requestedMute:requested\)[\s\S]+?else \{muted=requested;applyRadioGain\(\)\}[\s\S]+?if let station=request\.station \{_=selectStation\(station\)\}/.test(mixer));
   assert.ok(/timer,forMode:\.modalPanel/.test(menu)&&/radioStatusTimer\?\.invalidate\(\)/.test(menu));
   assert.ok(menu.includes('radioRetryButton?.isHidden=current.retryKey == nil'));
-  console.log(`${actual.length} exact original radio-menu station, mute, status, retry/fallback and stop/next transitions. No audio playback, URL request or stream permissions exercised.`);
+  console.log(`${actual.length} exact original radio-menu station, mute, status, retry/fallback and stop/next transitions. First-input unlock and four editing exclusions checked. No playback, URL request or stream permissions exercised.`);
 } finally {rmSync(temp,{recursive:true,force:true});}

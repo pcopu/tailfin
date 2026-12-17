@@ -425,7 +425,12 @@ On local real-world terrain, **Shift+J** copies a framed Flyby of the current fl
 
 ### Optional flight sound
 
-Launch with `--flight-audio enabled`, then press **U** to start or pause the Mac audio engine. The procedural fallback uses wind, fan harmonics and a piston surrogate. Supply an optional `--audio-directory DIRECTORY` containing local `piston.mp3` and/or `cabin.mp3` you are entitled to use; either can be omitted. These clips use the upstream overlap loop. No recordings are fetched or bundled. Ordinary launches stay silent.
+Launch with `--flight-audio enabled`, then press **U** to start or pause the Mac audio engine. The procedural fallback uses wind, fan harmonics and a piston surrogate. Supply an optional `--audio-directory DIRECTORY` containing local `piston.mp3` and/or `cabin.mp3` you are entitled to use; either can be omitted. These clips use the upstream overlap loop. No recordings are fetched or bundled. Ordinary launches stay silent. With audio explicitly enabled,
+`--audio-unlock original-browser` optionally starts the local effects engine
+on admitted in-flight pointer/key interaction. No restart after deliberate
+mute; no action from text input or headless frames. Explicit U and the
+ordinary audio defaults are unchanged. The existing internet-radio setting
+is independent; no station is selected by this switch.
 
 `node native/scripts/audio-controls.mjs` compares the actual upstream listener/airframe parameter calls and looped PCM on the Dot. For cockpit isolation, piston, wind, IMC, warning, stereo glazing, thunder and the remaining differences from Web Audio, see [flight soundscape](FLIGHT-SOUNDSCAPE.md). The portable probes do not verify native AV playback.
 
