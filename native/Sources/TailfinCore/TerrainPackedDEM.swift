@@ -18,8 +18,67 @@ public enum TerrainPackedDEM {
     public static func pack(_ input:[Float],size n:Int,span:Double)throws->[UInt16] {
         guard (2...1536).contains(n),input.count==n*n,span.isFinite,span>=2,span<=220001,
               input.allSatisfy({$0.isFinite && (-12000...12000).contains($0)}) else {throw TerrainBaseAtlas.Issue.layout}
+        let cell=span/Double(n-1)
+        let heights=try shelfAdjusted(input,size:n,cell:cell)
+        var out=[UInt16](repeating:0,count:n*n*4)
+        let scale=1/(2*cell)
+        for y in 0..<n {
+            if y%32==0 {try Task.checkCancellation()}
+            for x in 0..<n {
+                let i=y*n+x,h=Double(heights[i])
+                let dx=(Double(heights[y*n+min(x+1,n-1)])-Double(heights[y*n+max(x-1,0)]))*scale
+                let dz=(Double(heights[min(y+1,n-1)*n+x])-Double(heights[max(y-1,0)*n+x]))*scale
+                let inverse=1/sqrt(dx*dx+1+dz*dz)
+                let hIndex=Int(floor((min(9200,max(-450,h))+450)*8+0.5))
+                func index(_ v:Double)->Int {Int(floor((min(0.995,max(-0.995,v))+1)*2048+0.5))}
+                out[i*4]=heightLUT[hIndex]
+                out[i*4+1]=normLUT[index(-dx*inverse)]
+                out[i*4+2]=normLUT[index(-dz*inverse)]
+                out[i*4+3]=normLUT[h>0 ? 4096:2048]
+            }
+        }
+        return out
+    }
+
+    /// Pinned atlas-buffers.ts / cascade-state.ts CPU sampling for a locked
+    /// city survey point, not the render-mesh LOD or half-float texture.
+    public static func cityFocusUV(_ point:SIMD2<Double>,window:CaptureTerrainPlan.Window,tier:Int)->SIMD2<Double>? {
+        guard sizes.indices.contains(tier),window.span.isFinite,window.span>0 else {return nil}
+        let uv=(point-window.origin)/window.span
+        let edge=[0.0,0.03,0.04][tier]
+        return uv.x>edge && uv.x<1-edge && uv.y>edge && uv.y<1-edge ? uv:nil
+    }
+    public static func cityFocusHeight(_ raw:Data,tier:Int,span:Double,uv:SIMD2<Double>)throws->Double {
+        guard sizes.indices.contains(tier),span.isFinite,span>=2,span<=220001,
+              uv.x>0,uv.x<1,uv.y>0,uv.y<1 else {throw TerrainBaseAtlas.Issue.layout}
+        let n=sizes[tier]
+        guard raw.count==n*n*4 else {throw TerrainBaseAtlas.Issue.layout}
+        let p=uv*Double(n-1),x=Int(floor(p.x)),z=Int(floor(p.y))
+        let nextX=min(x+1,n-1),nextZ=min(z+1,n-1)
+        let indices=[z*n+x,z*n+nextX,nextZ*n+x,nextZ*n+nextX]
+        func height(_ data:UnsafeRawBufferPointer,_ i:Int)->Float {
+            Float(bitPattern:UInt32(littleEndian:data.loadUnaligned(fromByteOffset:i*4,as:UInt32.self)))
+        }
+        var values=raw.withUnsafeBytes { data in indices.map {height(data,$0)} }
+        guard values.allSatisfy({(-12000...12000).contains($0)}) else {throw TerrainBaseAtlas.Issue.layout}
+        // Flat dry taps are untouched by the source shelf; all-water taps
+        // are nonpositive regardless of sweep and project the atlas at sea level.
+        if values.allSatisfy({$0<=0}) {return 0}
+        if values.contains(where:{$0<=0}) {
+            let grid=raw.withUnsafeBytes { data in (0..<(n*n)).map {height(data,$0)} }
+            guard grid.allSatisfy({(-12000...12000).contains($0)}) else {throw TerrainBaseAtlas.Issue.layout}
+            let adjusted=try shelfAdjusted(grid,size:n,cell:span/Double(n-1))
+            values=indices.map {adjusted[$0]}
+        }
+        func mix(_ a:Double,_ b:Double,_ t:Double)->Double {a+(b-a)*t}
+        let top=mix(Double(values[0]),Double(values[1]),p.x-Double(x))
+        let bottom=mix(Double(values[2]),Double(values[3]),p.x-Double(x))
+        return max(0,mix(top,bottom,p.y-Double(z)))
+    }
+
+    private static func shelfAdjusted(_ input:[Float],size n:Int,cell:Double)throws->[Float] {
         var heights=input
-        let cell=span/Double(n-1),diag=cell*sqrt(2.0)
+        let diag=cell*sqrt(2.0)
         if heights.contains(where:{$0<=0}) {
             var shelf=[Float](repeating:0,count:n*n)
             for y in 0..<n {
@@ -53,24 +112,7 @@ public enum TerrainPackedDEM {
                 }
             }
         }
-        var out=[UInt16](repeating:0,count:n*n*4)
-        let scale=1/(2*cell)
-        for y in 0..<n {
-            if y%32==0 {try Task.checkCancellation()}
-            for x in 0..<n {
-                let i=y*n+x,h=Double(heights[i])
-                let dx=(Double(heights[y*n+min(x+1,n-1)])-Double(heights[y*n+max(x-1,0)]))*scale
-                let dz=(Double(heights[min(y+1,n-1)*n+x])-Double(heights[max(y-1,0)*n+x]))*scale
-                let inverse=1/sqrt(dx*dx+1+dz*dz)
-                let hIndex=Int(floor((min(9200,max(-450,h))+450)*8+0.5))
-                func index(_ v:Double)->Int {Int(floor((min(0.995,max(-0.995,v))+1)*2048+0.5))}
-                out[i*4]=heightLUT[hIndex]
-                out[i*4+1]=normLUT[index(-dx*inverse)]
-                out[i*4+2]=normLUT[index(-dz*inverse)]
-                out[i*4+3]=normLUT[h>0 ? 4096:2048]
-            }
-        }
-        return out
+        return heights
     }
 
     // three.js's DataUtils drops lower mantissa bits (not nearest-even).

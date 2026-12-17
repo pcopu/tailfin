@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync,openSync,ftruncateSync,closeSync,linkSync} from 'node:fs';
+import {readFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync,openSync,ftruncateSync,closeSync,linkSync,writeSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -446,12 +446,37 @@ try {
    {at:0,call:'setWeather',args:['sky-clear']},{at:0,call:'setTimeOfDay',args:[23,140]}
  ]});
  const cityRoot=join(dir,'city-haze'),cityCut=join(cityRoot,'cut-0'),cityAux=join(cityCut,'ancillary');
- makeArchive(cityRoot,publicCity.lat,publicCity.lon);
- writeFileSync(join(cityCut,'capture.json'),JSON.stringify({far:center,mid:center,focus:center,cityFocus:center}));
+ const fineCityDEM=makeArchive(cityRoot,publicCity.lat,publicCity.lon);
+ const n=1536;
+ const cityFocus=[770.25,764.625].map(x=>(x/(n-1)-.5)*span);
+ const cityMetadata=join(cityCut,'capture.json');
+ writeFileSync(cityMetadata,JSON.stringify({far:center,mid:center,focus:center,cityFocus}));
+ const slots=[764*n+770,764*n+771,765*n+770,765*n+771],values=[391.25,0,-46,190.5];
+ const samples=new Float32Array(n*n);
+ const changed=Buffer.alloc(4),cityFile=openSync(fineCityDEM,'r+');
+ try {for(const [i,slot] of slots.entries()){samples[slot]=values[i];changed.writeFloatLE(values[i]);writeSync(cityFile,changed,0,4,slot*4);}}
+ finally {closeSync(cityFile);}
+ const stitcher=read('src/world/streaming/dem-stitcher.ts');
+ const stitchMath=stitcher.slice(stitcher.indexOf('export function sweepShelfForward'),stitcher.indexOf('export function packDemGridToHalfFloat'));
+ const buffers=read('src/world/streaming/atlas-buffers.ts');
+ const gridSample=buffers.slice(buffers.indexOf('export function sampleDemGridBilinear'),buffers.indexOf('/** Fast bounded-stride'));
+ const math=read('src/world/geo-math.ts'),mix=math.slice(math.indexOf('export function mixCPU'),math.indexOf('export function hash21CPU'));
+ const shadowSource=read('src/world/city/city-shadows.ts');
+ assert.match(shadowSource,/origin.value.set\(snap\(p.x\), snap\(elevation\), snap\(p.y\)\)/);
+ const originalCity=read('src/world/city/city.ts');
+ assert(originalCity.includes('Math.max(0, elevation(p.x, p.y))'));
+ const selector=read('src/world/streaming/cascade-state.ts');
+ assert.match(selector,/detailSlot.activeRect,[\s\S]*?0.04,[\s\S]*?midSlot.activeRect,[\s\S]*?0.03,[\s\S]*?farSlot.activeRect,[\s\S]*?0.0,/);
+ const originalFocus=new Function('h','n','span','point',
+   'const OPEN_OCEAN_BED_Y=-46;'+strip(stitchMath+gridSample+mix,{mode:'strip'}).replaceAll('export ','')+
+   'const scratch=new Float32Array(h.length);sweepShelfForward(h,scratch,n,span,0,n);sweepShelfBackward(h,scratch,n,span,0,n);'+
+   'return Math.max(0,sampleDemGridBilinear(h,n,{minX:-span/2,maxX:span/2,minZ:-span/2,maxZ:span/2},...point,0.04));');
+ const expectedFocusElevation=originalFocus(samples,n,span,cityFocus);
+ assert(expectedFocusElevation>1 && expectedFocusElevation<200,expectedFocusElevation);
  writeFileSync(join(cityRoot,'ancillary-index.json'),'{"version":1}');
  mkdirSync(cityAux,{recursive:true});
  const ancillaryArgs=['--plan-capture-ancillary',String(publicCity.lat),String(publicCity.lon),
-    '0','0','0','0','4000',String(Math.sin(23*Math.PI/180))];
+    '0','0',...cityFocus.map(String),'4000',String(Math.sin(23*Math.PI/180))];
  const sites=JSON.parse(execFileSync(cli,ancillaryArgs));
  assert(sites.city.length>0);
  writeFileSync(join(cityAux,'surface-index.json'),JSON.stringify({transportation:Object.fromEntries(sites.surface.map(t=>[t.key,69]))}));
@@ -489,7 +514,19 @@ try {
  assert.deepEqual(plannedCityCurvatureVertices,{0:counts[3]});
  const curvedHaze=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption,...curvature]));
  assert.deepEqual(curvedHaze.plannedCityAerialVertices,curvedHaze.plannedCityCurvatureVertices);
+ const shadowFocus=['--director-city-shadow-focus','original-browser'];
+ const {plannedCityShadowFocus,...beforeFocus}=JSON.parse(execFileSync(cli,[...cityArgs,...shadowFocus]));
+ assert.deepEqual(beforeFocus,cityControl);
+ const exact=plannedCityShadowFocus[0];
+ assert.equal(exact[0],cityFocus[0]);assert.equal(exact[2],cityFocus[1]);
+ assert(Math.abs(exact[1]-expectedFocusElevation)<1e-10);
+ const focusedCurvature=JSON.parse(execFileSync(cli,[...cityArgs,...curvature,...shadowFocus]));
+ assert.deepEqual(focusedCurvature.plannedCityShadowFocus,plannedCityShadowFocus);
+ assert.deepEqual(focusedCurvature.plannedCityCurvatureVertices,plannedCityCurvatureVertices);
+ assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...shadowFocus]).status,0);
  writeFileSync(syntheticBuilding,empty);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...shadowFocus]).status,0);
+ console.log(`Exact locked city solar-atlas focus on 4 full-detail coastline taps: original elevation ${expectedFocusElevation.toFixed(6)} m, matching native plan; original control unchanged.`);
  assert.notEqual(spawnSync(cli,[...cityArgs,...cityOption]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...curvature]).status,0);
  assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...curvature]).status,0);

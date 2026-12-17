@@ -44,6 +44,7 @@ enum ShowcasePreflight {
         var plannedPackedSpectralWater:Bool?=nil
         var plannedCityAerialVertices:[Int:Int]?=nil
         var plannedCityCurvatureVertices:[Int:Int]?=nil
+        var plannedCityShadowFocus:[Int:[Double]]?=nil
     }
 
     struct Take {
@@ -101,6 +102,17 @@ enum ShowcasePreflight {
         }
         func cityAerialVertices()throws->[Int:Int] {try admittedCityVertices(.mappedCityAerial)}
         func cityCurvatureVertices()throws->[Int:Int] {try admittedCityVertices(.mappedCityCurvature)}
+        func cityShadowFocus()throws->[Int:SIMD3<Double>] {
+            let counts=try admittedCityVertices(.mappedCityShadowFocus)
+            var result=[Int:SIMD3<Double>]()
+            for (cut,n) in counts where n>0 {
+                guard let point=cutTerrain[cut]?.cityShadowFocus,
+                      ancillary[cut]?.cityFocus==SIMD2(point.x,point.z),point.y.isFinite
+                else {throw ShowcaseRendering.Issue.mappedCityShadowFocus}
+                result[cut]=point
+            }
+            return result
+        }
         private func admittedCityVertices(_ issue:ShowcaseRendering.Issue)throws->[Int:Int] {
             guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),
                   !ancillary.values.allSatisfy({$0.city.isEmpty})

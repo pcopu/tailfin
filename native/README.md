@@ -663,6 +663,14 @@ already used by the covered harbor mirror. It does not change
 terrain anchoring, geometry catalog, shadows' refresh policy or
 facade lighting. It requires a mapped take with real admitted
 building geometry, original phase and Ultra.
+`--director-city-shadow-focus original-browser` separately places the
+solar-height atlas at the cut's locked `cityFocus` from its index, not
+at the aircraft. The ground elevation is the original CPU bilinear
+sample from the first fully admitted detail, middle or far Float32
+DEM, after the same coastal shelf adjustment; its value is clamped
+to sea level before the existing six-metre map snap. No outside-grid
+provider fallback or missing render binding is allowed. Original phase,
+Ultra and a complete mapped take with buildings are required.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

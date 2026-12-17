@@ -19,7 +19,7 @@ enum LocalCaptureTerrain {
     struct Result {
         let rings:TerrainCascade,source:RollingAtlasSource,plan:CaptureTerrainPlan,anchor:GeoAnchor
         let epoch:CaptureTerrainEpoch,token:UInt64,stamps:[Stamp]
-        let cityFocus:SIMD2<Double>?
+        let cityFocus:SIMD2<Double>?,cityShadowFocus:SIMD3<Double>?
         func ensure()async throws {
             try await epoch.ensure(token)
             for stamp in stamps where try Stamp(stamp.url) != stamp {throw RollingAtlasSource.Issue.stale}
@@ -32,15 +32,28 @@ enum LocalCaptureTerrain {
         return SIMD2(focus[0],focus[1])
     }
     static func prepare(_ directory:URL,anchor:GeoAnchor,span:Double,subject:SIMD2<Double>,
-                        epoch:CaptureTerrainEpoch,token:UInt64)async throws->Result {
+                        epoch:CaptureTerrainEpoch,token:UInt64,sourceCityShadowFocus:Bool=false)async throws->Result {
         let root=directory.standardizedFileURL
-        let config=try JSONDecoder().decode(Config.self,from:HangarFinishes.read(root.appendingPathComponent("capture.json"),cap:4096))
+        let metadata=root.appendingPathComponent("capture.json")
+        let metadataStamp=try sourceCityShadowFocus ? Stamp(metadata):nil
+        let config=try JSONDecoder().decode(Config.self,from:HangarFinishes.read(metadata,cap:4096))
         guard config.far.count==2,config.mid.count==2 else {throw ShowcasePlan.Issue.detail}
         let plan=try CaptureTerrainPlan(anchor:anchor,span:span,
            far:SIMD2(config.far[0],config.far[1]),mid:SIMD2(config.mid[0],config.mid[1]),target:subject)
         try await checkTiles(root,plan:plan,epoch:epoch,token:token)
         let atlas=try RollingAtlasSource(root.appendingPathComponent("atlases",isDirectory:true))
-        var rings=[TerrainCascade.Ring](),stamps=[Stamp]()
+        let cityFocus:SIMD2<Double>?
+        if let focus=config.cityFocus {
+            guard focus.count==2,focus.allSatisfy(\.isFinite) else {throw ShowcasePlan.Issue.detail}
+            cityFocus=SIMD2(focus[0],focus[1])
+        } else {cityFocus=nil}
+        let shadowLayout:(tier:Int,uv:SIMD2<Double>)? = sourceCityShadowFocus ? cityFocus.flatMap { point in
+            plan.windows.indices.reversed().compactMap { tier in
+                TerrainPackedDEM.cityFocusUV(point,window:plan.windows[tier],tier:tier).map {(tier,$0)}
+            }.first
+        }:nil
+        var shadowFocus:SIMD3<Double>?
+        var rings=[TerrainCascade.Ring](),stamps=metadataStamp.map {[$0]} ?? []
         for i in 0..<3 {
             try await epoch.ensure(token)
             let window=plan.windows[i],key=try RollingAtlasSource.Key(captureTier:i,window:window,level:plan.levels[i])
@@ -48,6 +61,10 @@ enum LocalCaptureTerrain {
             let pair=try [file,atlas.root.appendingPathComponent(key.filename)].map(Stamp.init)
             let dem=try HangarFinishes.read(file,cap:size*size*4)
             guard dem.count==size*size*4 else {throw ShowcasePlan.Issue.detail}
+            if let shadowLayout,shadowLayout.tier==i,let cityFocus {
+                let h=try TerrainPackedDEM.cityFocusHeight(dem,tier:i,span:window.span,uv:shadowLayout.uv)
+                shadowFocus=SIMD3(cityFocus.x,h,cityFocus.y)
+            }
             let rgba=try atlas.read(key)
             let count=i==0 ? 221:i==1 ? 129:(window.span<=12000 ? 33:65)
             let step=window.span/Double(count-1)
@@ -87,12 +104,7 @@ enum LocalCaptureTerrain {
             guard key.filename == (try RollingAtlasSource.Key(captureTier:index,window:plan.windows[index],level:plan.levels[index])).filename
             else {throw ShowcasePlan.Issue.detail}
         }
-        let cityFocus:SIMD2<Double>?
-        if let focus=config.cityFocus {
-            guard focus.count==2,focus.allSatisfy(\.isFinite) else {throw ShowcasePlan.Issue.detail}
-            cityFocus=SIMD2(focus[0],focus[1])
-        } else {cityFocus=nil}
-        let result=Result(rings:complete,source:atlas,plan:plan,anchor:anchor,epoch:epoch,token:token,stamps:stamps,cityFocus:cityFocus)
+        let result=Result(rings:complete,source:atlas,plan:plan,anchor:anchor,epoch:epoch,token:token,stamps:stamps,cityFocus:cityFocus,cityShadowFocus:shadowFocus)
         try await result.ensure()
         return result
     }

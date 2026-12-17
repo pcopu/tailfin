@@ -22,7 +22,7 @@ enum DirectedShowcase {
             }
         }
     }
-    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL,sourcePhase:Bool=false,sourceNightLights:Bool=false)async throws->ShowcasePreflight.Take {
+    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL,sourcePhase:Bool=false,sourceNightLights:Bool=false,sourceCityShadowFocus:Bool=false)async throws->ShowcasePreflight.Take {
         let sequence=try ShowcaseDirector.compile(plan,sourceAtmosphere:sourcePhase)
         let phases=sourcePhase ? try cloudPhase(plan:plan,catalog:catalog,sequence:sequence):nil
         guard let first=sequence.first,sequence.filter({$0.frame.cut}).count<=12 else {throw ShowcasePlan.Issue.plan}
@@ -84,7 +84,7 @@ enum DirectedShowcase {
                     anchor=old
                 }
                 let focus=try LocalCaptureTerrain.captureFocus(root)
-                let packed=try await LocalCaptureTerrain.prepare(root,anchor:anchor,span:span,subject:focus,epoch:epoch,token:token)
+                let packed=try await LocalCaptureTerrain.prepare(root,anchor:anchor,span:span,subject:focus,epoch:epoch,token:token,sourceCityShadowFocus:sourceCityShadowFocus)
                 cuts[f.index]=packed;current=packed;cutIndex=f.index
                 if boot==nil {boot=packed}
                 if f.relocate {
