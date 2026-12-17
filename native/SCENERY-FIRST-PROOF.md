@@ -448,6 +448,27 @@ distinct bodies, non-overlapping receiver bindings and expected
 lighting terms after preprocessing. These are **not** MSL compilation,
 physical rendering or evidence of any visual improvement.
 
+### M2 Golden direct-only result
+
+One physical M2 build of `3e59857` produced verified same-drawable
+receiver and direct-only PNGs. The receiver repeated the prior control
+exactly. On the **same 29,768 independently labeled water interiors**:
+
+| Finite Golden arm | Mean absolute linear RGB error | Native PNG digest prefix |
+|---|---:|---|
+| Older aerial-only control | 0.01578727 | Retained control |
+| Receiver control | 0.01935816 | `5e23b93c` |
+| Receiver + direct cloud sunlight | 0.01645207 | `1ec40670` |
+
+The direct term lowered mean error **15.01% versus the receiver** but
+is still **4.21% worse than the older aerial arm**. P95 stayed
+0.06518569 versus the receiver; the cloud bank and sky
+remain ungraded in this camera. Keep the direct option experimental.
+The reflection branch built but produced no verified same-drawable receipt
+in that session. The isolated MSL reflection fix at `8defd5e` and its
+separate “both” arm still need a verified native same-case capture. No
+stock provider, motion, or visual-parity result follows from these data.
+
 ### Matched original-repeat envelope
 
 Calibrate repeat noise **before** evaluating subsequent candidates. First
