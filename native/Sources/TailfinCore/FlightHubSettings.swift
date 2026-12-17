@@ -53,7 +53,7 @@ public enum FlightPlaybackRate {
 }
 
 public struct FlightHubSettings {
-    public static let weather:[Weather]=[.skyClear,.goldenCumulus,.clearAlpine,.overcastRain,.thunderstorm,.imcStorm]
+    public static let weather=FlightConditions.weatherOrder
     public static let altitudeRange=4000.0...12000.0
     public static let coverageRange=0.05...0.95
     public static let solarRange = -12.0...65.0

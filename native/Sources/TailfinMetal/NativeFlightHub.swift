@@ -69,9 +69,11 @@ import TailfinCore
     private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
     private let library:FlightLibraryStorage
+    private let onConditions:(FlightConditions.Action)->FlightConditions
     private var measuring=false
 
-    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas) {
+    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions) {
+        self.onConditions=onConditions
         self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
@@ -123,8 +125,10 @@ import TailfinCore
         item.view=wrapper;tabs.addTabViewItem(item)
     }
     @objc private func sliderChanged(_ sender:NSSlider) {
-        if sender === elevation || sender === azimuth || sender === coverage {autoAtlasWeather.state = .off}
-        showValues()
+        if sender === elevation {changeConditions(.elevation(sender.doubleValue))}
+        else if sender === azimuth {changeConditions(.direction(sender.doubleValue))}
+        else if sender === coverage {changeConditions(.coverage(sender.doubleValue))}
+        else {showValues()}
     }
     private func showValues() {
         let fmt=NumberFormatter();fmt.locale=Locale(identifier:locale);fmt.maximumFractionDigits=1
@@ -166,7 +170,8 @@ import TailfinCore
         tabs.setAccessibilityLabel(t("menu.settings"))
         for (p,keys) in choices {
             let selected=p.indexOfSelectedItem
-            p.removeAllItems();p.addItems(withTitles:keys.map(t));p.selectItem(at:selected)
+            p.removeAllItems();p.addItems(withTitles:keys.map(t))
+            if selected >= 0 {p.selectItem(at:selected)} else {p.select(nil)}
         }
         let index=rate.indexOfSelectedItem,number=NumberFormatter()
         number.locale=Locale(identifier:locale);number.maximumFractionDigits=2
@@ -189,14 +194,26 @@ import TailfinCore
     @objc private func changedDaylight(){
         let i=daylight.indexOfSelectedItem
         guard Daylight.allCases.indices.contains(i) else {return}
-        let values=Daylight.allCases[i].anglesDegrees
-        elevation.doubleValue=values.x;azimuth.doubleValue=values.y;autoAtlasWeather.state = .off;showValues()
+        changeConditions(.preset(Daylight.allCases[i]))
     }
     @objc private func changedWeather(){
-        autoAtlasWeather.state = .off;updateCoverageAvailability()
+        guard let chosen=FlightHubSettings.weather[safe:weather.indexOfSelectedItem] else {return}
+        changeConditions(.weather(chosen))
     }
-    private func updateCoverageAvailability(){
-        coverage.isEnabled=weather.indexOfSelectedItem != 0;showValues()
+    @objc private func changedAutomatic(){
+        changeConditions(.automaticallyOnArrival(autoAtlasWeather.state == .on))
+    }
+    private func changeConditions(_ action:FlightConditions.Action) {
+        displayConditions(onConditions(action))
+    }
+    private func displayConditions(_ current:FlightConditions) {
+        if let i=FlightHubSettings.weather.firstIndex(of:current.weather) {weather.selectItem(at:i)}
+        if let preset=current.selectedPreset,let i=Daylight.allCases.firstIndex(of:preset) {daylight.selectItem(at:i)}
+        else {daylight.select(nil)}
+        elevation.doubleValue=current.sun.x;azimuth.doubleValue=current.sun.y
+        coverage.doubleValue=current.coverage;coverage.isEnabled=current.canSetCoverage
+        autoAtlasWeather.state=current.automatic ? .on : .off
+        showValues()
     }
     @objc private func manageStorage(){
         guard !measuring else {return}
@@ -248,7 +265,7 @@ import TailfinCore
         toggle(level,"flight.level",original.flight.autoLevel)
         toggle(hud,"flight.hud",original.hud)
         choose(weather,FlightHubSettings.weather.map {"weather."+$0.rawValue},FlightHubSettings.weather.firstIndex(of:original.weather) ?? 0)
-        weather.target=self;weather.action=#selector(changedWeather);updateCoverageAvailability()
+        weather.target=self;weather.action=#selector(changedWeather)
         choose(daylight,Daylight.allCases.map {"time."+$0.rawValue},Daylight.allCases.firstIndex(of:original.daylight) ?? 0)
         daylight.target=self;daylight.action=#selector(changedDaylight)
         choose(flashes,["language.system","sky.reduce","sky.soften"],original.flight.reduceFlashes.map {$0 ? 1 : 2} ?? 0)
@@ -264,6 +281,9 @@ import TailfinCore
                       button("keys.title",action:#selector(openKeyboard))])
         toggle(autoAtlasWeather,"sky.lighting",original.atlasWeather)
         autoAtlasWeather.toolTip=t("sky.onArrival")
+        autoAtlasWeather.target=self;autoAtlasWeather.action=#selector(changedAutomatic)
+        for slider in [elevation,azimuth,coverage] {slider.isContinuous=true}
+        displayConditions(FlightConditions(weather:original.weather,sun:original.sun,coverage:original.coverage,automatic:original.atlasWeather))
         tab("conditions",[row("sky.weather",weather),autoAtlasWeather,row("sky.time",daylight),row("sky.elevation",elevation),
                            row("sky.direction",azimuth),row("sky.cover",coverage),row("sky.reduce",flashes)])
         if original.effects != nil {tab("audio",[row("radio.effects",effects),row("radio.music",music)])}
@@ -316,9 +336,7 @@ import TailfinCore
         else if result == .alertFirstButtonReturn {action = .resume}
         else {return nil}
         guard let mode=mode[safe:trim.indexOfSelectedItem],let wing=flapsValues[safe:flaps.indexOfSelectedItem],
-              let camera=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1),
-              let weather=FlightHubSettings.weather[safe:weather.indexOfSelectedItem],
-              let day=Daylight.allCases[safe:daylight.indexOfSelectedItem] else {return nil}
+              let camera=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1) else {return nil}
         var next=original
         let soft:Bool?=flashes.indexOfSelectedItem==0 ? nil : flashes.indexOfSelectedItem==1
         next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:soft,
@@ -328,14 +346,9 @@ import TailfinCore
         if let speed=FlightPlaybackRate.options[safe:rate.indexOfSelectedItem] {next.rate=speed}
         next.autopilot=autopilot.state == .on;next.flaps=wing
         if altitude.doubleValue != original.altitude {next.altitude=min(12000,max(4000,(altitude.doubleValue/1000).rounded()*1000))}
-        next.camera=camera;next.weather=weather;next.daylight=day
-        next.atlasWeather=autoAtlasWeather.state == .on
-        if elevation.doubleValue != original.sun.x || azimuth.doubleValue != min(359,original.sun.y) {
-            let el=elevation.doubleValue==original.sun.x ? original.sun.x : (elevation.doubleValue*2).rounded()/2
-            let az=azimuth.doubleValue==min(359,original.sun.y) ? original.sun.y : azimuth.doubleValue.rounded()
-            next.setSun(elevation:el,azimuth:az)
-        }
-        if coverage.doubleValue != original.coverage {next.coverage=min(0.95,max(0.05,(coverage.doubleValue*100).rounded()/100))}
+        // Conditions already changed the live scene when operated. Closing,
+        // opening another panel, or cancelling drafts must not replay them.
+        next.camera=camera
         next.hud=hud.state == .on
         next.layers.aircraft=aircraft.state == .on;next.layers.clouds=clouds.state == .on
         next.layers.terrain=terrain.state == .on;next.layers.weatherEffects=weatherFx.state == .on

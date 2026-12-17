@@ -3993,6 +3993,25 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } else if !photographInFlight {photographRequested=true}
         updateQuickControls()
     }
+    @discardableResult
+    private func changeFlightConditions(_ action:FlightConditions.Action)->FlightConditions {
+        var current=FlightConditions(weather:weather,sun:flybySun ?? daylight.anglesDegrees,
+                                     coverage:flybyCoverage ?? 0.51,automatic:atlasWeatherPolicy.automatic)
+        guard let effect=current.apply(action) else {return current}
+        atlasWeatherPolicy.chooseAutomatically(current.automatic)
+        switch effect {
+        case .settleWeather:
+            weather=current.weather
+            settleLiveCloudWeather()
+        case .sun:
+            flybySun=current.sun
+            if let preset=current.selectedPreset {daylight=preset}
+        case .coverage:flybyCoverage=current.coverage
+        case .arrivalOnly:break
+        }
+        return current
+    }
+
     private func openFlightMenu(_ page:FlightHubPage?) {
         guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
         if let page {hubPage=page}
@@ -4014,7 +4033,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
         let menu=NativeFlightHub(draft,library:library,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
-                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage)
+                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions)
         do {
             let result=menu.run();hubPage=menu.chosenPage
             guard let result else {return}
@@ -4043,13 +4062,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if next.flaps != draft.flaps {flight.setFlaps(next.flaps)}
             if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
             if next.camera != draft.camera {cutCamera(next.camera)}
-            if next.atlasWeather != draft.atlasWeather {atlasWeatherPolicy.chooseAutomatically(next.atlasWeather)}
-            let changedWeather=next.weather != draft.weather
-            if changedWeather {weather=next.weather}
-            if next.daylight != draft.daylight {daylight=next.daylight}
-            if next.sun != draft.sun || next.daylight != draft.daylight {flybySun=next.sun}
-            if next.coverage != draft.coverage {flybyCoverage=next.coverage}
-            if changedWeather {settleLiveCloudWeather()}
             if next.hud != draft.hud {hud.isHidden = !next.hud}
             if let flightSound,let effects=next.effects,let music=next.music {
                 if effects != draft.effects {flightSound.changeEffectsVolume(effects)}
@@ -4147,13 +4159,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case .camera(let mode): cutCamera(mode)
         case .autopilot: flight.setAutopilot(!flight.autopilot)
         case .flaps: flight.setFlaps(FlightKeyboard.nextFlaps(flight.flapsTarget))
-        case .daylight:
-            atlasWeatherPolicy.editConditions();flybySun=nil
-            let a=Daylight.allCases; daylight=a[(a.firstIndex(of:daylight)!+1)%a.count]
-        case .weather:
-            atlasWeatherPolicy.editConditions();flybyCoverage=nil
-            let a=Weather.allCases; weather=a[(a.firstIndex(of:weather)!+1)%a.count]
-            settleLiveCloudWeather()
+        case .daylight: changeFlightConditions(.nextTime)
+        case .weather: changeFlightConditions(.nextWeather)
         case .pause: flightPaused.toggle(); keys.clear()
         case .hud: hud.isHidden.toggle()
         case .controls,.showControls: openFlightMenu(nil)
