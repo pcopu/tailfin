@@ -60,6 +60,7 @@ enum ShowcasePreflight {
         var plannedHarborCloudVertices:[Int:Int]?=nil
         var plannedCityPriority:[Int:LocalCaptureAncillary.PriorityEvidence]?=nil
         var plannedCityRoofPlant:[Int:LocalCaptureAncillary.RoofEvidence]?=nil
+        var plannedCityManhattan:[Int:LocalCaptureAncillary.ManhattanEvidence]?=nil
     }
 
     struct Take {
@@ -175,7 +176,7 @@ enum ShowcasePreflight {
                       proof.vertices==n,(0...item.plan.cities.count).contains(proof.tiles),
                       (0...proof.tiles).contains(proof.truncatedTiles),
                       (0...proof.tiles*22_000).contains(proof.indexedVertices),
-                      (n>0)==(proof.firstHeight != nil && proof.lastHeight != nil)
+                      (proof.indexedVertices>0)==(proof.firstHeight != nil && proof.lastHeight != nil)
                 else {throw ShowcaseRendering.Issue.mappedCityPriority}
                 checked[cut]=proof
             }
@@ -195,6 +196,23 @@ enum ShowcasePreflight {
                 result[cut]=proof
             }
             return result
+        }
+        func cityManhattan()throws->[Int:LocalCaptureAncillary.ManhattanEvidence] {
+            _=try cityGrounding()
+            let allowed:Set<String>=["empire","oneWorld"]
+            var checked=[Int:LocalCaptureAncillary.ManhattanEvidence]()
+            for (cut,item) in ancillary {
+                guard let proof=item.manhattan,Set(proof.verticesBySite.keys).isSubset(of:allowed),
+                      proof.verticesBySite.values.allSatisfy({$0>0 && $0%3==0})
+                else {throw ShowcaseRendering.Issue.mappedManhattanSites}
+                let vertices=proof.verticesBySite.values.reduce(0,+)
+                guard vertices<=item.city.count,(0...vertices).contains(proof.seaAnchoredVertices),
+                      proof.excludedFootprints>=0 else {throw ShowcaseRendering.Issue.mappedManhattanSites}
+                checked[cut]=proof
+            }
+            guard checked.values.contains(where:{!$0.verticesBySite.isEmpty})
+            else {throw ShowcaseRendering.Issue.mappedManhattanSites}
+            return checked
         }
         func cityIrradianceVertices()throws->[Int:Int] {try admittedCityVertices(.mappedCityIrradiance)}
         func cityRoofVertices()throws->[Int:Int] {

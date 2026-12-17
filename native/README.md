@@ -694,6 +694,15 @@ before physical fit. Supplies stay within the original fit circle,
 keep tile-local wall normals and authored vertical material height,
 and join the same visible, shadow and mirror geometry. It does not add
 authored landmarks, expanded native caps or verified Apple pixels.
+`--director-city-manhattan original-browser` separately admits the
+original Empire State and One World Trade Center tower geometry from the
+already-checked recipes on a locked covered city focus. It requires the
+mapped priority, grounding and height options. It replaces overlapping
+admitted footprint geometry only where the source tile's own exclusion
+radius applies and requires real packed terrain at the tower's authored
+datum. Both towers use the same visible, caster and harbor mesh. This
+does not yet port their custom material, add other landmarks or prove
+Apple rendering.
 `--director-city-shrink original-browser` independently applies the
 original frozen survey distance and building-height fade to admitted
 mapped footprint heights. Visible, shadow and harbor passes share that

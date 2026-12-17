@@ -22,10 +22,14 @@ enum LocalCaptureAncillary {
         let height,seed,ground,legacyGround:Double
         let shrink:Float
     }
+    struct ManhattanEvidence:Encodable {
+        let verticesBySite:[String:Int]
+        let excludedFootprints,seaAnchoredVertices:Int
+    }
     struct Prepared {
         let plan:CaptureAncillaryPlan,root:URL,city:[VectorBuildingMesh.Vertex]
         let cityFocus:SIMD2<Double>,transportation:[String:Int]
-        let shrunkVertices:Int?,packedGround:GroundEvidence?,harborWetTiles:Int?,cityPriority:PriorityEvidence?,roofPlant:RoofEvidence?
+        let shrunkVertices:Int?,packedGround:GroundEvidence?,harborWetTiles:Int?,cityPriority:PriorityEvidence?,roofPlant:RoofEvidence?,manhattan:ManhattanEvidence?
         let stamps:[LocalCaptureTerrain.Stamp]
         let surfacePBF:Bool
         var counts:[Int] {[plan.surface.count,plan.cities.count,plan.night.count]}
@@ -58,7 +62,7 @@ enum LocalCaptureAncillary {
             root.appendingPathComponent(layer).appendingPathComponent(key+"."+ext)
         }
     }
-    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false)throws->Prepared {
+    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false,sourceCityManhattan:Bool=false)throws->Prepared {
         guard let focus=coverage.cityFocus else {throw ShowcasePlan.Issue.detail}
         let root=coverage.source.root.deletingLastPathComponent().appendingPathComponent("ancillary",isDirectory:true)
         var packed:[TerrainPackedDEM.CityGroundTier]?
@@ -80,13 +84,17 @@ enum LocalCaptureAncillary {
         }:nil
         return try prepare(root,anchor:coverage.anchor,focus:coverage.plan.windows[2].center,cityFocus:focus,
                            altitude:altitude,sunY:sunY,reservesNight:reservesNight,sourceCityShrink:sourceCityShrink,
-                           samplePacked:samplePacked,sourceHarborWetGate:sourceHarborWetGate,sourceCityPriority:sourceCityPriority,sourceCityRoofPlant:sourceCityRoofPlant,height:{coverage.rings.height(at:$0)})
+                           samplePacked:samplePacked,sourceHarborWetGate:sourceHarborWetGate,sourceCityPriority:sourceCityPriority,sourceCityRoofPlant:sourceCityRoofPlant,sourceCityManhattan:sourceCityManhattan,height:{coverage.rings.height(at:$0)})
     }
     static func prepare(_ root:URL,anchor:GeoAnchor,focus:SIMD2<Double>,cityFocus:SIMD2<Double>,altitude:Double,sunY:Double,
-                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false,
+                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false,sourceCityManhattan:Bool=false,
                         height:(SIMD2<Double>)->Double?)throws->Prepared {
         guard !sourceCityRoofPlant || (sourceCityPriority && sourceCityShrink && samplePacked != nil)
         else {throw ShowcaseRendering.Issue.mappedCityRoofPlant}
+        guard !sourceCityManhattan || (sourceCityPriority && sourceCityShrink && samplePacked != nil)
+        else {throw ShowcaseRendering.Issue.mappedManhattanSites}
+        let sites=sourceCityManhattan ? CoveredManhattanSites.active(anchor:anchor,focus:cityFocus):[]
+        var siteCounts=[String:Int](),excludedFootprints=0,seaAnchoredVertices=0
         let index=root.appendingPathComponent("surface-index.json")
         let stamp=try LocalCaptureTerrain.Stamp(index)
         let info=try JSONDecoder().decode(Index.self,from:HangarFinishes.read(index,cap:16384))
@@ -138,8 +146,12 @@ enum LocalCaptureAncillary {
             var queue=VectorRoofPlant.CoveredQueue(),plant=[RoofCandidate]()
             var truncated=false
             let ordered=sourceCityPriority ? CityFootprintPriority.order(shapes,meters:tile.meters):shapes
+            let circles=CoveredManhattanSites.footprintExclusions(tile:tile,sites:sites)
             features: for shape in ordered {
                 guard let tall=shape.buildingHeight,let bottom=shape.buildingBase,CityTileSeams.owner(shape.points) else {continue}
+                if CoveredManhattanSites.excludes(shape,metres:tile.meters,circles:circles) {
+                    excludedFootprints+=1;continue
+                }
                 let rings=shape.points.map {$0.map {tile.origin+$0*tile.meters}}
                 guard let polygons=VectorBuildingMesh.polygons(rings) else {continue}
                 for polygon in polygons {
@@ -230,6 +242,38 @@ enum LocalCaptureAncillary {
                 if truncated {truncatedTiles+=1}
             }
         }
+        for site in sites {
+            try Task.checkCancellation()
+            let raw=site.model.localMesh()
+            guard !raw.isEmpty,raw.count%3==0,raw.count<=120_000-city.count,let samplePacked
+            else {throw ShowcaseRendering.Issue.mappedManhattanSites}
+            var datums=[SIMD2<Float>:SIMD2<Float>]()
+            let origin=SIMD2<Float>(site.position)
+            for item in raw {
+                let local=SIMD2(item.site.x,item.site.y)
+                if datums[local] != nil {continue}
+                let point=local+origin
+                guard let current=try samplePacked(point),current.isFinite,
+                      let legacy=height(SIMD2<Double>(point)),legacy.isFinite
+                else {throw ShowcaseRendering.Issue.mappedManhattanSites}
+                datums[local]=SIMD2(max(0,current),max(0,Float(legacy)))
+            }
+            for item in raw {
+                guard let datum=datums[SIMD2(item.site.x,item.site.y)] else {throw ShowcaseRendering.Issue.mappedManhattanSites}
+                let sea=item.material.y == -1 || item.material.y == -3
+                let ground=sea ? Float(0):datum.x
+                anchoredVertices+=1
+                if !sea,datum.x != datum.y {movedVertices+=1}
+                if sea {seaAnchoredVertices+=1}
+                lowest=min(lowest,ground);highest=max(highest,ground)
+                var v=item
+                // Authored styles bypass the ordinary footprint falloff in the source.
+                v.position=SIMD4(item.position.x+origin.x,item.position.y+ground,item.position.z+origin.y,item.position.y)
+                v.site=SIMD4(origin.x,origin.y,item.site.x,item.site.y)
+                city.append(v)
+            }
+            siteCounts[site.id]=raw.count
+        }
         for tile in plan.night {
             guard try open("night",tile.key,"alpha",65536).count==65536 else {throw ShowcasePlan.Issue.detail}
         }
@@ -239,7 +283,9 @@ enum LocalCaptureAncillary {
             truncatedTiles:truncatedTiles,firstHeight:firstRankedHeight,lastHeight:lastRankedHeight):nil
         let roof=sourceCityRoofPlant ? RoofEvidence(candidates:roofCandidates,roofs:roofModels,vertices:roofVertices,
             restYRange:roofVertices==0 ? []:[roofLow,roofHigh]):nil
-        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,harborWetTiles:sourceHarborWetGate ? wetTiles:nil,cityPriority:priority,roofPlant:roof,stamps:stamps,surfacePBF:format=="pbf")
+        let manhattan=sourceCityManhattan ? ManhattanEvidence(verticesBySite:siteCounts,
+            excludedFootprints:excludedFootprints,seaAnchoredVertices:seaAnchoredVertices):nil
+        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,harborWetTiles:sourceHarborWetGate ? wetTiles:nil,cityPriority:priority,roofPlant:roof,manhattan:manhattan,stamps:stamps,surfacePBF:format=="pbf")
         try ready.ensure()
         return ready
     }
