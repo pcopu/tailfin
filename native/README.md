@@ -199,6 +199,11 @@ the 115 km clear/capped case keep their original behavior. An unavailable or
 unmatched depth input or shader uses the old strict raw path. The source
 differential is not Apple GPU, cloud appearance or terrain coverage evidence.
 
+Without a valid saved Graphics choice, the strict offline interactive
+flight starts in the original Auto mode at High. A saved choice still
+wins. This does not change render budgets, automatic adjustments, failure
+handling, capture presets, or the defaults of other command-line modes.
+
 To check the opening paired data before starting the strict renderer:
 
 ```sh

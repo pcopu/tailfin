@@ -50,6 +50,11 @@ public enum FlightQuality: String,CaseIterable,Sendable {
             if supplied.isEmpty && !explicitHandling {return controller(preference ?? .auto)}
             return controller(preference)
         }
+        /// A strict offline flight is interactive even though its library
+        /// path is explicit. The renderer choice is not a Graphics choice.
+        public static func controllerForStrictInteractiveOffline(_ preference:Self?)->Controller {
+            controller(preference ?? .auto)
+        }
         public static func controller(_ preference:Self?)->Controller {
             if let preference {return Controller(manual:preference.manual)}
             return Controller(manual:.balanced)

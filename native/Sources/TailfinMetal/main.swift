@@ -10578,8 +10578,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let handlingLocation=FlightHandlingLocation.choose(supplied:supplied,explicit:handlingURL,applicationSupport:ordinarySupport)
             view.handlingLocation=handlingLocation
             view.handling=try handlingLocation.load()
-            view.renderQuality=FlightQuality.Preference.controllerForLaunch(view.handling.quality,
-                supplied:supplied,explicitHandling:handlingURL != nil)
+            if offlineRenderer == .strictHDR {
+                view.renderQuality=FlightQuality.Preference.controllerForStrictInteractiveOffline(view.handling.quality)
+            } else {
+                view.renderQuality=FlightQuality.Preference.controllerForLaunch(view.handling.quality,
+                    supplied:supplied,explicitHandling:handlingURL != nil)
+            }
             if let courseConfiguration {
                 guard terrain != nil,chosenPhoto == nil else {throw TimedCourse.Issue.invalid}
                 try view.startCourse(courseConfiguration)
