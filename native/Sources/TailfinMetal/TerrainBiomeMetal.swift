@@ -99,8 +99,11 @@ enum TerrainBiomeMetal {
         float3 bounce=mix(tbColor(0x2d332c),tbColor(0x7ba0c8),snow)*u.sky.xyz;
         float3 hemi=mix(bounce,mix(u.sky.xyz,u.horizon.xyz,.23f)*mix(.89f,1.23f,snow),normal.y*.5f+.5f);
         float3 ambient=mix(albedo,sqrt(max(albedo,0.f))*.61f,.27f)*hemi*ao*mix(.86f,1.1f,snow);
-        float fifth=pow(1.f-ndv,5.f),fresnel=mix(clamp(mix(.008f,.048f,fifth),.008f,.05f),mix(.02f,.62f,fifth),clamp(wet,0.f,1.f));
-        float spec=pow(ndh,mix(14.f,180.f,1.f-rough))*fresnel*mix(.012f,2.1f,wet)*(1.f-snow);
+        // Mapped inland water reduces material wetness above, but still
+        // contributes to the original shared surface Fresnel and specular.
+        const float wetOrWater=clamp(max(wet,inland),0.f,1.f);
+        float fifth=pow(1.f-ndv,5.f),fresnel=mix(clamp(mix(.008f,.048f,fifth),.008f,.05f),mix(.02f,.62f,fifth),wetOrWater);
+        float spec=pow(ndh,mix(14.f,180.f,1.f-rough))*fresnel*mix(.012f,2.1f,wetOrWater)*(1.f-snow);
         spec+=snow*smoothstep(.84f,.98f,b)*pow(ndh,240.f)*.14f;
         float3 delta=p-u.flash.xyz;
         float3 flash=albedo*tbColor(0xb8d4ff)*(u.flash.w/(dot(delta,delta)/40000000.f+1.f))*(.32f+.68f*slope);

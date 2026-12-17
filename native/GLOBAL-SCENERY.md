@@ -766,3 +766,16 @@ the archived director path retain their existing pinned inputs; masks, real
 imagery, coverage and terrain height do not change. The original window and
 receiver arithmetic is exercised by `check-live-terrain-tropics.mjs`; actual
 GPU color at tropical stock holdouts is unverified.
+
+## Original inland specular response
+
+When an existing mapped biome path supplies an inland-water vote, the
+shared land/water material now uses the original greater of wetness and
+inland vote for Fresnel and glossy strength. This is distinct from the
+earlier wetness (albedo/roughness) term. It does not alter bathymetry,
+shore classification, water compositing, geographic coverage, or any
+dry receiver, and does not turn on the experimental biome path.
+`node native/scripts/check-land-inland-spec.mjs` compares the compiled
+Metal equations with pinned original TSL, including partially wet
+receivers and bright grazing glints. Actual paired shoreline rendering
+and stock mapped input parity remain open.
