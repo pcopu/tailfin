@@ -3,7 +3,7 @@ import Metal
 
 enum VectorBuildingsMetal {
     typealias Pipelines=(standard:MTLRenderPipelineState,hdr:MTLRenderPipelineState,facade:MTLRenderPipelineState?)
-    static func pipelines(_ device:MTLDevice,cityShadows:Bool=false,cloudShadows:Bool=false,photoFacades:Bool=false,sourceAerial:Bool=false,sourceCoveredLight:Bool=false)throws->Pipelines {
+    static func pipelines(_ device:MTLDevice,cityShadows:Bool=false,cloudShadows:Bool=false,photoFacades:Bool=false,sourceAerial:Bool=false,sourceCoveredLight:Bool=false,sourceCoveredRoof:Bool=false)throws->Pipelines {
         let lib=try device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows),options:nil)
         func make(_ format:MTLPixelFormat,_ lib:MTLLibrary)throws->MTLRenderPipelineState {
             let desc=MTLRenderPipelineDescriptor()
@@ -13,21 +13,22 @@ enum VectorBuildingsMetal {
             desc.colorAttachments[0].pixelFormat=format
             return try device.makeRenderPipelineState(descriptor:desc)
         }
-        let hdrLibrary=(sourceAerial || sourceCoveredLight) ? try device.makeLibrary(
-            source:code(cityShadows,cloudShadows:cloudShadows,sourceAerial:sourceAerial,sourceCoveredLight:sourceCoveredLight),options:nil):lib
+        let hdrLibrary=(sourceAerial || sourceCoveredLight || sourceCoveredRoof) ? try device.makeLibrary(
+            source:code(cityShadows,cloudShadows:cloudShadows,sourceAerial:sourceAerial,sourceCoveredLight:sourceCoveredLight,sourceCoveredRoof:sourceCoveredRoof),options:nil):lib
         let facade=photoFacades ? try make(.rgba16Float,
             device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows,photoFacades:true,sourceAerial:sourceAerial),options:nil)):nil
         return (try make(.bgra8Unorm,lib),try make(.rgba16Float,hdrLibrary),facade)
     }
-    static func code(_ shadows:Bool,cloudShadows:Bool=false,photoFacades:Bool=false,sourceAerial:Bool=false,sourceCoveredLight:Bool=false)->String {
+    static func code(_ shadows:Bool,cloudShadows:Bool=false,photoFacades:Bool=false,sourceAerial:Bool=false,sourceCoveredLight:Bool=false,sourceCoveredRoof:Bool=false)->String {
         let facadeCode=photoFacades ? "\n#define TAILFIN_CITY_FACADES 1\n"+CityFacadeReflectionMetal.source+"\n":""
         let aerialCode=sourceAerial ? "\n#define TAILFIN_CITY_AERIAL 1\n"+TerrainAerialMetal.math+"\n":""
         let coveredLight=sourceCoveredLight ? "\n#define TAILFIN_COVERED_CITY_LIGHT 1\n":""
+        let coveredRoof=sourceCoveredRoof ? "\n#define TAILFIN_COVERED_CITY_ROOF 1\n":""
         let shadowCode=shadows ? "\n#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver:""
         return """
     #include <metal_stdlib>
     using namespace metal;
-    """+shadowCode+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+facadeCode+aerialCode+coveredLight+VectorFacadeMetal.code+"""
+    """+shadowCode+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+facadeCode+aerialCode+coveredLight+coveredRoof+VectorFacadeMetal.code+"""
     struct Camera {float4 eye, fwd, right, up, lens, grid, sun;};
     struct Building {float4 point, normal, material, site;};
     struct Pixel {float4 clip [[position]];float3 normal; float distance;float4 material [[flat]];float3 local;float2 site [[flat]];float3 world;
@@ -61,6 +62,10 @@ enum VectorBuildingsMetal {
     #ifdef TAILFIN_COVERED_CITY_LIGHT
       ,constant CoveredCityLight &coveredCityLight [[buffer(13)]]
     #endif
+    #ifdef TAILFIN_COVERED_CITY_ROOF
+      ,constant CoveredCityRoof &coveredRoof [[buffer(5)]],
+       texture2d<float> coveredRoofMid [[texture(19)]],texture2d<float> coveredRoofDetail [[texture(20)]]
+    #endif
     #ifdef TAILFIN_CITY_AERIAL
       ,constant TerrainAerial &cityAerial [[buffer(17)]]
     #endif
@@ -84,6 +89,9 @@ enum VectorBuildingsMetal {
         #endif
         #ifdef TAILFIN_COVERED_CITY_LIGHT
             ,coveredCityLight
+        #endif
+        #ifdef TAILFIN_COVERED_CITY_ROOF
+            ,p.world.xz,coveredRoof,coveredRoofMid,coveredRoofDetail
         #endif
         );
         // Like the original city node, transfer the fully lit radiance once,

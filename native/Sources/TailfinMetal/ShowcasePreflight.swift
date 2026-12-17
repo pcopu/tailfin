@@ -50,6 +50,7 @@ enum ShowcasePreflight {
         var plannedCityRestY:[Int:[Float]]?=nil
         var plannedPackedCityGround:[Int:LocalCaptureAncillary.GroundEvidence]?=nil
         var plannedCityIrradianceVertices:[Int:Int]?=nil
+        var plannedCityRoofVertices:[Int:Int]?=nil
     }
 
     struct Take {
@@ -158,6 +159,11 @@ enum ShowcasePreflight {
             return result
         }
         func cityIrradianceVertices()throws->[Int:Int] {try admittedCityVertices(.mappedCityIrradiance)}
+        func cityRoofVertices()throws->[Int:Int] {
+            guard cutTerrain.values.allSatisfy({$0.rings.mid?.opacity==1 && $0.rings.detail?.opacity==1})
+            else {throw ShowcaseRendering.Issue.mappedCityRoofPhoto}
+            return try admittedCityVertices(.mappedCityRoofPhoto)
+        }
         private func admittedCityVertices(_ issue:ShowcaseRendering.Issue)throws->[Int:Int] {
             guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),
                   !ancillary.values.allSatisfy({$0.city.isEmpty})

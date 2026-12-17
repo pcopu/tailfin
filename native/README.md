@@ -701,6 +701,12 @@ lightning to the visible indexed building faces. It requires
 `--director-ground-light original-browser` and fully mapped city
 geometry. It does not change the reflected city's lighting, roof
 photographs, or the older facade material when omitted.
+`--director-city-roof-photo original-browser` independently uses the
+same committed 4,096² sRGB middle and detail photo maps already bound
+by packed terrain. It reads middle mip 0 and detail mip 0.4 and mixes
+them by the original detail feather and roof/glazing term. It refuses
+incomplete, unsealed or mismatched city/terrain resources. No new
+imagery is fetched, and street/reflected-city lighting remains separate.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

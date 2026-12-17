@@ -13,6 +13,23 @@ enum VectorFacadeMetal {
         return face*sourceLight.flash.w*.34f;
     }
     #endif
+    #ifdef TAILFIN_COVERED_CITY_ROOF
+    struct CoveredCityRoof {float4 mid,detail;};
+    float cityRoofDetailWeight(float2 uv) {
+        const float2 centered=abs(uv-.5f)*2.f;
+        const float edge=mix(max(centered.x,centered.y),length(centered),.5f);
+        return 1.f-smoothstep(.72f,.98f,edge);
+    }
+    float3 cityCoveredRoofPhoto(float3 roofTone,float glazing,float2 world,
+        constant CoveredCityRoof &bounds,texture2d<float> midPhoto,texture2d<float> detailPhoto) {
+        constexpr sampler cityRoofColor(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(16));
+        const float2 midUV=(world-bounds.mid.xy)*bounds.mid.z;
+        const float2 nearUV=(world-bounds.detail.xy)*bounds.detail.z;
+        const float3 photo=mix(midPhoto.sample(cityRoofColor,midUV,level(0.f)).rgb,
+            detailPhoto.sample(cityRoofColor,nearUV,level(.4f)).rgb,cityRoofDetailWeight(nearUV));
+        return mix(photo,roofTone,mix(.36f,.68f,glazing));
+    }
+    #endif
     float city_hash(float2 p) {
         float2 wrapped=p-floor(p/512.f)*512.f;
         float3 q=fract(wrapped.xyx*.1031f);
@@ -37,6 +54,9 @@ enum VectorFacadeMetal {
     #endif
     #ifdef TAILFIN_COVERED_CITY_LIGHT
         ,constant CoveredCityLight &coveredCityLight
+    #endif
+    #ifdef TAILFIN_COVERED_CITY_ROOF
+        ,float2 coveredRoofXZ,constant CoveredCityRoof &coveredRoof,texture2d<float> roofMid,texture2d<float> roofDetail
     #endif
     ) {
         bool tagged=m.x<0.f, equipment=m.z==3.f;
@@ -69,6 +89,8 @@ enum VectorFacadeMetal {
         float3 top=mix(stone,membrane,.75f)*(city_noise(local.xz*.11f+seed*34.f)*.68f+.66f);
         #ifdef TAILFIN_CITY_FACADES
         if(!equipment && roof>0.f) top=cityFacadeRoof(top,glazing,world.xz,lightState.bounds,photo);
+        #elif defined(TAILFIN_COVERED_CITY_ROOF)
+        if(!equipment && roof>0.f) top=cityCoveredRoofPhoto(top,glazing,coveredRoofXZ,coveredRoof,roofMid,roofDetail);
         #endif
         float3 face=equipment ? patina*.79f:mix(albedo,top,roof);
         float bounce=mix(.21f,.96f,relative),direct=max(dot(normal,sunDir),0.f)*shadow;

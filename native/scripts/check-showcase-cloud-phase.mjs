@@ -524,6 +524,10 @@ try {
  assert.deepEqual(sameLight,lightControl);assert.deepEqual(plannedCityIrradianceVertices,{0:counts[3]});
  assert.notEqual(spawnSync(cli,[...cityArgs,...cityLight]).status,0);
  assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...light,...cityLight]).status,0);
+ const roof=['--director-city-roof-photo','original-browser'];
+ const {plannedCityRoofVertices,...withoutRoof}=JSON.parse(execFileSync(cli,[...cityArgs,...roof]));
+ assert.deepEqual(withoutRoof,cityControl);assert.deepEqual(plannedCityRoofVertices,{0:counts[3]});
+ assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...roof]).status,0);
  const curvature=['--director-city-curvature','original-browser'];
  const {plannedCityCurvatureVertices,...curvedControl}=JSON.parse(execFileSync(cli,[...cityArgs,...curvature]));
  assert.deepEqual(curvedControl,cityControl);
@@ -585,6 +589,7 @@ try {
  console.log(`Exact locked city solar-atlas focus on 4 full-detail coastline taps: original elevation ${expectedFocusElevation.toFixed(6)} m, matching native plan; original control unchanged.`);
  assert.notEqual(spawnSync(cli,[...cityArgs,...cityOption]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...light,...cityLight]).status,0);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...roof]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...curvature]).status,0);
  assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...curvature]).status,0);
  assert.equal(startup,named);
