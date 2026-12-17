@@ -3,6 +3,7 @@ import TailfinCore
 
 @main struct WitnessFixture {
     typealias W=StrictRenderCameraExposure
+    final class SyntheticIdentity {}
     struct Row:Encodable {
         let settings:String
         let exposure,amount,elapsed,seconds:Double
@@ -13,7 +14,7 @@ import TailfinCore
     }
     struct Report:Encodable {
         let rows:[Row]
-        let negatives:Int
+        let negatives,bindingRefusals:Int
         let rendered=false
     }
     static func main()throws {
@@ -31,6 +32,11 @@ import TailfinCore
         let turrets=W.Settings(weather:.goldenCumulus,visible:true,cockpit:false,coverage:0.73,sun:14)
         var exposure=W(),phase=StrictRenderCloudPhase(),negative=0,rows=[Row]()
         var eyes=[Double](),values=[Double]()
+        var commandProof=StrictRenderExposureProof(),bindingRefusals=0
+        let identities=(0..<20).map {_ in SyntheticIdentity()}
+        let ids=StrictRenderExposureProof.Textures(base:ObjectIdentifier(identities[1]),weather:ObjectIdentifier(identities[2]),
+            detail:ObjectIdentifier(identities[3]),rank:ObjectIdentifier(identities[4]))
+        let wrongIDs=StrictRenderExposureProof.Textures(base:ObjectIdentifier(identities[5]),weather:ids.weather,detail:ids.detail,rank:ids.rank)
         func field(_ camera:NativeCloudCamera,_ sample:StrictRenderCloudPhase.Sample,_ c:W.Settings)->Double? {
             precondition(c.weather == .overcastRain)
             let raw=0.35+camera.eye.y/30000+sin(sample.wind.x/50)*0.075
@@ -59,6 +65,60 @@ import TailfinCore
                 elapsed:input.elapsed,seconds:input.seconds,sun:input.settings.sun,oldEye:old.value.eye.y,
                 newEye:input.camera.value.eye.y,settleSamples:proof.settleSamples,measured:values,sampleEyeY:eyes,
                 cockpit:input.settings.cockpit))
+            let ticket=UInt64(input.ordinal+1)
+            let c=ObjectIdentifier(identities[8+2*input.ordinal]),d=ObjectIdentifier(identities[9+2*input.ordinal])
+            let bad=ObjectIdentifier(identities[7])
+            func graph(command:ObjectIdentifier?=nil,drawable:ObjectIdentifier?=nil,
+                       textures:StrictRenderExposureProof.Textures?=nil,camera:W.Camera?=nil,
+                       settings:W.Settings?=nil,elapsed:Double?=nil,wind:SIMD2<Double>?=nil)->StrictRenderExposureProof.Graph {
+                .init(encoder:ObjectIdentifier(identities[0]),command:command ?? c,drawable:drawable ?? d,
+                      serial:ticket,textures:textures ?? ids,camera:camera ?? input.camera,
+                      settings:settings ?? input.settings,solarAzimuth:335,effects:true,
+                      wind:wind ?? input.after.sample.wind,hero:input.after.sample.hero,elapsed:elapsed ?? input.elapsed)
+            }
+            let exact=graph(),before=commandProof.last
+            let sampler:W.Density={camera,sample,cue in
+                precondition(cue.weather == .overcastRain)
+                return 0.35+camera.eye.y/30000+sin(sample.wind.x/50)*0.075
+            }
+            func reject(_ x:StrictRenderExposureProof.Graph, strict:Bool=true,proofTextures:StrictRenderExposureProof.Textures?=nil) {
+                precondition(commandProof.stage(strict:strict,graph:x,command:c,drawable:d,textures:proofTextures ?? ids,
+                                                frame:input,previous:before,density:sampler)==nil)
+                bindingRefusals+=1
+            }
+            reject(exact,strict:false)
+            reject(graph(command:bad));reject(graph(drawable:bad))
+            reject(exact,proofTextures:wrongIDs)
+            reject(graph(textures:wrongIDs))
+            reject(graph(camera:camera(123)))
+            let changed=W.Settings(weather:input.settings.weather,visible:input.settings.visible,cockpit:input.settings.cockpit,
+                                   coverage:input.settings.coverage,sun:input.settings.sun+0.01)
+            reject(graph(settings:changed));reject(graph(elapsed:input.elapsed+0.001))
+            reject(graph(wind:input.after.sample.wind+SIMD2(0.5,0)))
+            if before != nil {
+                precondition(commandProof.stage(strict:true,graph:exact,command:c,drawable:d,textures:ids,frame:input,
+                                                previous:nil,density:sampler)==nil)
+                bindingRefusals+=1
+            }
+            let attachment=commandProof.stage(strict:true,graph:exact,command:c,drawable:d,textures:ids,
+                                              frame:input,previous:before,density:sampler)!
+            func refuseCompletion(command:ObjectIdentifier?=nil,drawable:ObjectIdentifier?=nil,
+                                  textures:StrictRenderExposureProof.Textures?=nil,observed:StrictRenderExposureProof.Graph?=nil,
+                                  active:W.Phase?=nil,complete:Bool=true) {
+                precondition(!commandProof.complete(attachment,command:command ?? c,drawable:drawable ?? d,textures:textures ?? ids,
+                                                    phase:active,observed:observed,gpuCompleted:complete))
+                precondition(commandProof.last==before);bindingRefusals+=1
+            }
+            refuseCompletion(command:bad,observed:exact,active:bound)
+            refuseCompletion(drawable:bad,observed:exact,active:bound)
+            refuseCompletion(textures:wrongIDs,observed:exact,active:bound)
+            refuseCompletion(observed:graph(settings:changed),active:bound)
+            refuseCompletion(observed:exact)
+            refuseCompletion(observed:exact,active:bound,complete:false)
+            precondition(commandProof.complete(attachment,command:c,drawable:d,textures:ids,
+                                               phase:bound,observed:exact,gpuCompleted:true))
+            precondition(!commandProof.complete(attachment,command:c,drawable:d,textures:ids,
+                                                phase:bound,observed:exact,gpuCompleted:true));bindingRefusals+=1
         }
         func install(_ settings:W.Settings,_ arrival:LiveCloudCoordinates.Arrival) {
             precondition(phase.install(anchor:chart,installed:chart,local:local,origin:origin,wind:settings.wind,arrival:arrival))
@@ -95,7 +155,7 @@ import TailfinCore
         precondition(!turrets.admitted);negative+=1
         precondition(phase.cameraPhase(chart:chart,origin:.zero)==nil);negative+=1
         precondition(W.Camera(.init(eye:.zero,right:.init(-1,0,0),up:.init(0,1,0),forward:.init(0,0,-1),lens:.init(1,1)))==nil);negative+=1
-        let report=Report(rows:rows,negatives:negative)
+        let report=Report(rows:rows,negatives:negative,bindingRefusals:bindingRefusals)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report))
     }
 }

@@ -11,6 +11,15 @@ import TailfinCore
     private let windshield:WindshieldMetal?
     private let bloom:FlightBloomEncoder?
     private let base,weather,rank,detail:MTLTexture
+    // Optional proof bytes come directly from the uploads this graph uses.
+    // Normal and controlled renderers keep their existing lifetime/allocations.
+    private struct StrictCameraSource {
+        let field:CloudField
+        let moisture:CloudMoisture
+        let ids:StrictRenderExposureProof.Textures
+    }
+    private let strictCameraSource:StrictCameraSource?
+    private var strictCameraSerial:UInt64=0
     private var history=CloudHistory()
     private var sourceHistory=LiveCloudHistoryConditions()
     private var previousWind:SIMD2<Double>?
@@ -21,6 +30,7 @@ import TailfinCore
         let displayExposure:Double?
         let bloomMipSizes:[SIMD2<Int>]?
         let volumeKey:CloudVolumeKey?
+        let strictExposure:StrictRenderExposureProof.Graph?
         /// Observe only from the completed command that rendered this work.
         let cloudTemporal:CloudRenderGraph.TemporalState?
         var renderedClouds:Bool {rawSerial != nil}
@@ -34,7 +44,8 @@ import TailfinCore
     var backdropTextures:(weather:MTLTexture,detail:MTLTexture) {(weather,detail)}
 
     init(gpu:MTLDevice,drawableFormat:MTLPixelFormat,lightning:Bool=false,glass:Bool=false,
-         outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,cockpitWisps:Bool=false)throws {
+         outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,cockpitWisps:Bool=false,
+         retainStrictCameraSource:Bool=false)throws {
         guard !sourceBloom || outputTransform == .originalBrowser else {throw Issue.texture}
         targets=try CloudSceneTargets(gpu:gpu,drawableFormat:drawableFormat,transform:outputTransform)
         bloom=sourceBloom ? try FlightBloomEncoder(gpu:gpu) : nil
@@ -63,10 +74,54 @@ import TailfinCore
             }
             return t
         }
-        self.base=try volume(CloudTextures.baseSize,CloudTextures.baseRGBA())
-        self.weather=try two(CloudTextures.weatherSize,CloudTextures.weatherRGBA())
-        self.detail=try volume(CloudTextures.detailSize,CloudTextures.detailRGBA())
-        self.rank=try two(CloudSampling.side,CloudSampling.rankRGBA())
+        if retainStrictCameraSource {
+            let baseBytes=CloudTextures.baseRGBA()
+            let base=try volume(CloudTextures.baseSize,baseBytes)
+            self.base=base
+            let weatherBytes=CloudTextures.weatherRGBA()
+            let weather=try two(CloudTextures.weatherSize,weatherBytes)
+            self.weather=weather
+            let detailBytes=CloudTextures.detailRGBA()
+            let detail=try volume(CloudTextures.detailSize,detailBytes)
+            self.detail=detail
+            let rank=try two(CloudSampling.side,CloudSampling.rankRGBA())
+            self.rank=rank
+            func admits(_ t:MTLTexture,side:Int,volume:Bool)->Bool {
+                t.device === gpu && t.width==side && t.height==side && t.depth==(volume ? side:1) &&
+                    t.textureType==(volume ? .type3D:.type2D) && t.pixelFormat == .rgba8Unorm &&
+                    t.mipmapLevelCount==1 && t.arrayLength==1 && t.sampleCount==1 && t.usage == .shaderRead
+            }
+            if admits(base,side:CloudTextures.baseSize,volume:true),
+               admits(weather,side:CloudTextures.weatherSize,volume:false),
+               admits(detail,side:CloudTextures.detailSize,volume:true),
+               admits(rank,side:CloudSampling.side,volume:false) {
+                strictCameraSource = .init(field:CloudField(base:baseBytes,weather:weatherBytes),
+                    moisture:CloudMoisture(detail:detailBytes),
+                    ids:.init(base:ObjectIdentifier(base),weather:ObjectIdentifier(weather),
+                              detail:ObjectIdentifier(detail),rank:ObjectIdentifier(rank)))
+            } else {strictCameraSource=nil}
+        } else {
+            self.base=try volume(CloudTextures.baseSize,CloudTextures.baseRGBA())
+            self.weather=try two(CloudTextures.weatherSize,CloudTextures.weatherRGBA())
+            self.detail=try volume(CloudTextures.detailSize,CloudTextures.detailRGBA())
+            self.rank=try two(CloudSampling.side,CloudSampling.rankRGBA())
+            strictCameraSource=nil
+        }
+    }
+
+    /// Only this graph's original immutable upload bytes may feed its
+    /// isolated camera witness. No body/moisture state is consulted.
+    func strictCameraDensity(for graph:StrictRenderExposureProof.Graph)->StrictRenderCameraExposure.Density? {
+        guard let source=strictCameraSource,graph.encoder==ObjectIdentifier(self),
+              graph.textures==source.ids else {return nil}
+        return { camera,phase,settings in
+            let env=FlightAtmosphere(weather:settings.weather,cloudsVisible:settings.visible,
+                weatherEffects:false,cockpit:settings.cockpit,rawCoverage:settings.coverage,
+                altitude:camera.eye.y,sunElevation:settings.sun)
+            return source.field.flightDensity(at:camera.eye+SIMD3(phase.wind.x,0,phase.wind.y),
+                enabled:env.enabled,style:settings.weather.style,coverage:env.coverage,
+                hero:phase.hero,heroStrength:env.heroClearance,moisture:source.moisture)
+        }
     }
 
     func resetHistory() {
@@ -121,6 +176,18 @@ import TailfinCore
                   let change=sourceHistory.accept(sourceConditions) else {throw CloudRenderGraph.Issue.layout}
             if change.resets {resetHistory()}
         }
+        func strictExposureGraph()->StrictRenderExposureProof.Graph? {
+            guard let source=strictCameraSource,let view=StrictRenderCameraExposure.Camera(camera),
+                  c.styleOverride==nil,drawable.device === base.device,strictCameraSerial<UInt64.max else {return nil}
+            let graph=StrictRenderExposureProof.Graph(encoder:ObjectIdentifier(self),
+                command:ObjectIdentifier(command),drawable:ObjectIdentifier(drawable),
+                serial:strictCameraSerial+1,textures:source.ids,camera:view,
+                settings:.init(weather:c.weather,visible:c.visible,cockpit:c.cockpit,coverage:c.coverage,sun:solar.x),
+                solarAzimuth:solar.y,effects:c.weatherEffects,wind:c.wind,hero:hero,elapsed:elapsed)
+            guard graph.admitted else {return nil}
+            strictCameraSerial=graph.serial
+            return graph
+        }
         let displayExposure=displayLocalCloud.flatMap {
             targets.transform.exposure(sunElevation:solar.x,cameraInCloud:$0,skyCover:env.skyCover,cockpit:c.cockpit)
         }
@@ -173,7 +240,7 @@ import TailfinCore
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
             let bloomMips=try present(image)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:nil,cloudTemporal:nil,rawSerial:nil,cacheSerial:nil)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:nil,strictExposure:strictExposureGraph(),cloudTemporal:nil,rawSerial:nil,cacheSerial:nil)
         }
         let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
@@ -216,7 +283,7 @@ import TailfinCore
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
             let bloomMips=try present(image)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:baked.volumeKey,cloudTemporal:encoded.temporal,rawSerial:graphTicket,cacheSerial:baked.ticket)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:baked.volumeKey,strictExposure:strictExposureGraph(),cloudTemporal:encoded.temporal,rawSerial:graphTicket,cacheSerial:baked.ticket)
         } catch {
             if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
             if let graphTicket {clouds.abandon(serial:graphTicket)}

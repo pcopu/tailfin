@@ -34,6 +34,20 @@ assert.match(witness,/candidate.frame.after==phase,candidate.frame.camera==camer
 assert.match(phase,/func cameraPhase\(chart:Chart\?,origin:SIMD2<Double>\)->CameraPhase\? \{\s*guard let active=committed,!held/);
 assert(!/aircraftMoisture|flight\.step|rainLocalCloud|weatherTravel|windshield/.test(witness));
 const main=readFileSync(join(src,'main.swift'),'utf8');assert(!main.includes('StrictRenderCameraExposure'));
+assert(!main.includes('retainStrictCameraSource'));
+const graph=readFileSync(join(src,'CloudScenePipeline.swift'),'utf8');
+const proof=readFileSync(join(src,'StrictRenderExposureProof.swift'),'utf8');
+assert(graph.includes('retainStrictCameraSource:Bool=false'));
+assert(graph.includes('guard let source=strictCameraSource,let view=StrictRenderCameraExposure.Camera(camera)'));
+assert.equal((graph.match(/strictExposure:strictExposureGraph\(\)/g)||[]).length,2);
+assert(proof.includes('graph.settings==frame.settings,graph.elapsed==frame.elapsed'));
+assert(proof.includes('observed==graph,graph.command==command,graph.drawable==drawable,graph.textures==textures'));
+assert(proof.includes('previous==last'));
+const oldGraph=execFileSync('git',['show','0f1e2a1d322dd3948855315e65d6da0592ca5ed1:native/Sources/TailfinMetal/CloudScenePipeline.swift'],{encoding:'utf8'});
+const oldUploads=oldGraph.match(/    +self.base=try volume[\s\S]+?CloudSampling.rankRGBA\(\)\)/)[0].trim();
+const defaultUploads=graph.slice(graph.indexOf('        } else {\n            self.base=try volume'),
+    graph.indexOf('    /// Only this graph')).match(/    +self.base=try volume[\s\S]+?CloudSampling.rankRGBA\(\)\)/)[0].trim();
+assert.equal(defaultUploads.replaceAll('\n    ','\n'),oldUploads);
 let manual=0;
 for(let i=0;i<360;i++){
   const start=(i%13)/13,raw=(i%31)/31,seconds=[0,1/60,0.09,0.1,0.45,0.9][i%6];
@@ -52,11 +66,11 @@ if(process.argv.includes('--linked')){
   try{
     const exe=join(tmp,'fixture');
     execFileSync(process.env.SWIFTC??'swiftc',['-parse-as-library','-I',join(build,'Modules'),'-I',join(native,'Sources','CZlib'),
-      '-o',exe,join(src,'StrictRenderCloudPhase.swift'),join(src,'StrictRenderCameraExposure.swift'),
+      '-o',exe,join(src,'StrictRenderCloudPhase.swift'),join(src,'StrictRenderCameraExposure.swift'),join(src,'StrictRenderExposureProof.swift'),
       join(native,'scripts','strict-camera-exposure-fixture.swift'),
       ...readdirSync(objects).filter(f=>f.endsWith('.swift.o')).map(f=>join(objects,f))],{stdio:'inherit',timeout:45000});
-    const {rows,negatives,rendered}=JSON.parse(execFileSync(exe,{encoding:'utf8',timeout:45000}));
-    assert.deepEqual([rows.length,negatives,rendered],[5,29,false]);
+    const {rows,negatives,bindingRefusals,rendered}=JSON.parse(execFileSync(exe,{encoding:'utf8',timeout:45000}));
+    assert.deepEqual([rows.length,negatives,bindingRefusals,rendered],[5,29,84,false]);
     assert.deepEqual(rows.map(r=>r.settleSamples),[0,6,0,6,6]);
     assert.deepEqual(rows[1].sampleEyeY,[4200,4200,4200,4200,4200,4200,9650]);
     assert.deepEqual(rows[2].sampleEyeY,[4200]);
@@ -75,6 +89,6 @@ if(process.argv.includes('--linked')){
       maxAmount=Math.max(maxAmount,Math.abs(expected-r.amount));maxExposure=Math.max(maxExposure,Math.abs(expectedExposure-r.exposure));
     }
     assert(maxAmount<1e-12&&maxExposure<1e-12);
-    console.log(JSON.stringify({accepted:rows.length,negativeControls:negatives,maxAmount,maxExposure,rendered:false}));
+    console.log(JSON.stringify({accepted:rows.length,negativeControls:negatives,bindingRefusals,maxAmount,maxExposure,rendered:false}));
   }finally{rmSync(tmp,{recursive:true,force:true});}
 }

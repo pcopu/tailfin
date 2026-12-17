@@ -8,7 +8,7 @@ struct StrictRenderCloudPhase {
     // not rounded samples of the projection or a geographic tolerance.
     typealias Chart=GeoAnchor
 
-    struct Sample:Equatable {
+    struct Sample:Equatable,Sendable {
         let wind,hero:SIMD2<Double>
     }
 
@@ -80,7 +80,7 @@ struct StrictRenderCloudPhase {
 // Read-only input binding for the isolated camera-exposure witness. None of
 // this changes the renderer phase or needs an aircraft cloud reading.
 extension StrictRenderCloudPhase {
-    struct CameraPhase: Equatable {
+    struct CameraPhase: Equatable, Sendable {
         let chart:Chart
         let origin:SIMD2<Double>
         let sample:Sample

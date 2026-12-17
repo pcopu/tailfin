@@ -94,7 +94,13 @@ spatially varying restores therefore decline without that evidence.
 Clear and IMC permit their original position-independent cases.
 High-coverage Golden needs a separately bound turret timeline.
 The witness is a portable checker, not a live exposure reader or GPU
-receipt and has not been used to alter an image.
+receipt and has not been used to alter an image. The independent renderer
+proof attachment can bind one already encoded HDR command and drawable to
+the exact graph inputs, original immutable texture identities, ordered
+conditions and admitted camera/phase; it does not itself submit or retry a
+draw. Its source observer is off by default and has no live launcher call.
+Ordinary/controlled draws retain their existing output and never publish
+this optional witness. No procedural texture is deduplicated by this step.
 
 For a wholly upward view above the held 10 km Earth terrain envelope and
 the accepted local elevation maximum, strict HDR can use the existing

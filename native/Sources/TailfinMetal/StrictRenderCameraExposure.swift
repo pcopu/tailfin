@@ -5,7 +5,7 @@ import TailfinCore
 /// must supply the same exact phase and camera that the draw used. It owns
 /// no aircraft cloud, icing, rain, moisture history or flight clock state.
 struct StrictRenderCameraExposure {
-    struct Camera: Equatable {
+    struct Camera: Equatable, Sendable {
         let value:NativeCloudCamera
         init?(_ v:NativeCloudCamera) {
             func dot(_ a:SIMD3<Double>,_ b:SIMD3<Double>)->Double {a.x*b.x+a.y*b.y+a.z*b.z}
@@ -24,7 +24,7 @@ struct StrictRenderCameraExposure {
             return a.eye==b.eye && a.right==b.right && a.up==b.up && a.forward==b.forward && a.lens==b.lens && a.near==b.near
         }
     }
-    struct Settings {
+    struct Settings: Equatable, Sendable {
         let weather:Weather
         let visible,cockpit:Bool
         let coverage,sun:Double
@@ -40,14 +40,14 @@ struct StrictRenderCameraExposure {
     }
     typealias Phase=StrictRenderCloudPhase.CameraPhase
     typealias Density=(NativeCloudCamera,StrictRenderCloudPhase.Sample,Settings)->Double?
-    enum Prelude {
+    enum Prelude: Sendable {
         case none
         case geographic
         // Same still-installed chart, exactly one event between draws. A
         // caller unable to prove this ordering must not supply this cue.
         case weather(Settings)
     }
-    struct Frame {
+    struct Frame: Sendable {
         let ordinal:Int
         let elapsed,seconds:Double
         let camera:Camera
@@ -55,7 +55,7 @@ struct StrictRenderCameraExposure {
         let settings:Settings
         let prelude:Prelude
     }
-    struct Candidate {
+    struct Candidate: Sendable {
         let amount,exposure:Double
         let settleSamples:Int
         fileprivate let frame:Frame
