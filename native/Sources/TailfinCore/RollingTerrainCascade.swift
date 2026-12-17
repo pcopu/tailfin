@@ -36,6 +36,7 @@ public actor RollingTerrainCascade {
         fileprivate let touched:[Int]
     }
     public typealias Source=@Sendable (Int,SIMD2<Double>,Double) async throws->TerrainCascade.Ring?
+    public typealias MovingAlpineDetail=@Sendable (SIMD2<Double>,Double,SurfaceDetail.Profile) async throws->TerrainCascade.Ring?
     public typealias AdaptiveSource=@Sendable (Int,SIMD2<Double>,Double,Double,[SurfaceStream.Level]) async throws->TerrainCascade.Ring?
     public typealias SourceSeal=@Sendable ()throws->Void
     public typealias WarmSource=@Sendable (TerrainTilePriority.Tier,SIMD2<Double>,SIMD2<Double>,Double,AdaptiveTerrainLayout,Int) async throws->(reads:Int,hits:Int)
@@ -45,6 +46,7 @@ public actor RollingTerrainCascade {
     public nonisolated let sealedCohesive:Bool
     private let validate:SourceSeal?
     private let adaptive:AdaptiveSource?
+    private let movingAlpineDetail:MovingAlpineDetail?
     private let warm:WarmSource?
     private var lastPump = -Double.infinity, warmed=[false,false,false]
     private var attempts=[Double](repeating:-Double.infinity,count:3)
@@ -52,9 +54,10 @@ public actor RollingTerrainCascade {
     private var current:TerrainCascade
     private var lastProfile:SurfaceDetail.Profile?
     public init(initial:TerrainCascade,adaptive:AdaptiveSource?=nil,cohesive:Bool=false,validate:SourceSeal?=nil,warm:WarmSource?=nil,
-                read:@escaping Source) {
+                movingAlpineDetail:MovingAlpineDetail?=nil,read:@escaping Source) {
         current=initial;self.read=read;self.adaptive=adaptive;self.cohesive=cohesive;self.validate=validate;self.warm=cohesive ? nil:warm
         sealedCohesive=cohesive && validate != nil
+        self.movingAlpineDetail=sealedCohesive && adaptive==nil ? movingAlpineDetail:nil
     }
     private func complete(_ rings:TerrainCascade)->Bool {rings.mid?.opacity==1 && rings.detail?.opacity==1}
     public func snapshot()->TerrainCascade {current}
@@ -78,7 +81,7 @@ public actor RollingTerrainCascade {
             guard ticket==serial else {throw SurfaceStream.Issue.stale}
         }
         let layout=view.latitude.flatMap {AdaptiveTerrainLayout(latitude:$0,profile:plan.detail)}
-        if warm != nil,lastProfile==nil,let detail=prior.detail,
+        if warm != nil || movingAlpineDetail != nil,lastProfile==nil,let detail=prior.detail,
            abs(detail.span-Double(plan.detail.window))<1e-6 {
             let center=detail.mesh.origin+SIMD2(repeating:detail.span*0.5)
             let target=plan.snapped(2)
@@ -131,7 +134,9 @@ public actor RollingTerrainCascade {
             let wanted=refining ? oldCenter ?? plan.snapped(index):plan.snapped(index)
             if refining {warmed[index]=false}
             let candidate:TerrainCascade.Ring?
-            if let adaptive,let layout {
+            if index==2,let movingAlpineDetail {
+                candidate=try await movingAlpineDetail(wanted,plan.snaps[index],plan.detail)
+            } else if let adaptive,let layout {
                 attempts[index]=now
                 candidate=try await adaptive(index,wanted,plan.snaps[index],layout.span(index,profile:plan.detail),layout.levels(index))
             } else {candidate=try await read(index,wanted,plan.snaps[index])}

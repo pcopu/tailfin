@@ -182,7 +182,8 @@ public actor SurfaceStream {
         let natural=nominal*step
         return natural==centered ? [natural]:[natural,centered]
     }
-    private func keys(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,fixed:Bool=true)throws -> [Key] {
+    private func keys(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,fixed:Bool=true,
+                      alpineDetail:SurfaceDetail.Profile?=nil)throws -> [Key] {
         // A complete explicitly authored fixed window may need more read tiles
         // than the persistent working cache. Adaptive admission stays unchanged.
         let limit=fixed ? (fixedLayerLimit ?? capacity/2):capacity/2
@@ -191,13 +192,23 @@ public actor SurfaceStream {
             guard let layout=AdaptiveTerrainLayout(latitude:FlightRegion.swissAlps.reference.x,
                                                    profile:SurfaceDetail.profile(altitude:7000)) else {throw Issue.invalid}
             let exact:Level
-            if abs(span-220_000)<0.01 {exact=Level(dem:layout.far,color:layout.far)}
+            if let profile=alpineDetail {
+                guard abs(span-28_000)<0.01,
+                      abs((end.x-origin.x)-Double(profile.window))<1e-6,
+                      abs((end.y-origin.y)-Double(profile.window))<1e-6,
+                      let detail=AdaptiveTerrainLayout(latitude:FlightRegion.swissAlps.reference.x,profile:profile)
+                else {throw Issue.invalid}
+                exact=Level(dem:detail.detail,color:detail.detailColor)
+            } else if abs(span-220_000)<0.01 {exact=Level(dem:layout.far,color:layout.far)}
             else if abs(span-64_000)<0.01 {exact=Level(dem:layout.mid,color:layout.midColor)}
             else {exact=Level(dem:layout.detail,color:layout.detailColor)}
             guard level==exact else {throw Issue.invalid}
         }
         func tiles(_ zoom:Int)throws->[TerrainStream.Address] {
             if fixed,sealedAlpineSource {
+                if alpineDetail != nil {
+                    return try TerrainStream.alpineMovingDetailInventory(anchor:anchor,zoom:zoom,min:origin,max:end)
+                }
                 return try TerrainStream.localCoverageInventory(anchor:anchor,zoom:zoom,min:origin,max:end)
             }
             return try TerrainStream.addresses(anchor:anchor,zoom:zoom,min:origin,max:end,limit:limit)
@@ -240,6 +251,41 @@ public actor SurfaceStream {
         if let current,current.mesh.height(at:point) != nil {return Result(surface:current,status:.retained)}
         throw Issue.uncovered
     }
+    public struct ExactAlpineDetailPlan:Sendable {
+        public let origin,end:SIMD2<Double>
+        public let level:Level
+        public let tiles:[Key]
+    }
+    /// Select exactly the stock highest local pair for a known optical span.
+    /// This is not the shared adaptive parent/child admission or its LRU cap.
+    public func planExactAlpineDetail(at point:SIMD2<Double>,snap:Double,
+                                        profile:SurfaceDetail.Profile)throws->ExactAlpineDetailPlan {
+        guard sealedAlpineSource,abs(Double(count-1)*spacing-28_000)<0.01,
+              snap==min(500,Double(profile.recenter)*0.5),
+              let layout=AdaptiveTerrainLayout(latitude:FlightRegion.swissAlps.reference.x,profile:profile)
+        else {throw Issue.invalid}
+        let (origin,end)=try footprint(point,snap:snap,window:Double(profile.window))
+        let level=Level(dem:layout.detail,color:layout.detailColor)
+        return try ExactAlpineDetailPlan(origin:origin,end:end,level:level,
+            tiles:keys(origin:origin,end:end,level:level,alpineDetail:profile))
+    }
+
+    public func exactAlpineDetail(at point:SIMD2<Double>,snap:Double,
+                                  profile:SurfaceDetail.Profile)async throws->Snapshot {
+        let plan=try planExactAlpineDetail(at:point,snap:snap,profile:profile)
+        let cell=Double(profile.window)/Double(count-1)
+        generation &+= 1
+        let ticket=generation
+        if let current,current.mesh.origin==plan.origin,current.mesh.spacing==cell,current.level==plan.level {
+            return current
+        }
+        let proposed=try await assemble(origin:plan.origin,end:plan.end,level:plan.level,ticket:ticket,spacing:cell,
+                                        grid:count,alpineDetail:profile)
+        try check(ticket)
+        current=proposed
+        return proposed
+    }
+
     public func adaptive(at point:SIMD2<Double>,snap:Double,window:Double,levels:[Level],spatialDetail:Bool=false)async throws->Snapshot? {
         guard !sealedAlpineSource else {throw Issue.invalid}
         let (origin,end)=try footprint(point,snap:snap,window:window)
@@ -344,9 +390,10 @@ public actor SurfaceStream {
         try Task.checkCancellation()
         guard generation==ticket else {throw Issue.stale}
     }
-    private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64,spacing:Double,grid:Int,fixed:Bool=true)async throws -> Snapshot {
+    private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64,spacing:Double,
+                          grid:Int,fixed:Bool=true,alpineDetail:SurfaceDetail.Profile?=nil)async throws -> Snapshot {
         var heights=[EarthElevation.Key:TerrariumTile](),image=[TerrainStream.Address:Data]()
-        for key in try keys(origin:origin,end:end,level:level,fixed:fixed) {
+        for key in try keys(origin:origin,end:end,level:level,fixed:fixed,alpineDetail:alpineDetail) {
             try check(ticket)
             let bytes:Data
             if let hit=cache[key] {bytes=hit}

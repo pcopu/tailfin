@@ -128,6 +128,22 @@ if CommandLine.arguments.dropFirst().first=="--prepare-alpine-dense-dem" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--plan-alpine-moving-detail" {
+    do {
+        guard CommandLine.arguments.count==2 else {throw SourceAlpineEntry.Issue.localCoverage}
+        FileHandle.standardOutput.write(try JSONEncoder().encode(await AlpineMovingDetail.plan()));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
+if CommandLine.arguments.dropFirst().first=="--check-alpine-moving-detail" {
+    do {
+        let a=CommandLine.arguments
+        guard a.count==3 || (a.count==4 && a[3]=="expect-missing-macro") else {throw SourceAlpineEntry.Issue.localCoverage}
+        let folder=URL(fileURLWithPath:a[2],isDirectory:true)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(await AlpineMovingDetail.check(folder,missingMacro:a.count==4)));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-alpine-source-color" {
     do {
         let args=CommandLine.arguments
@@ -9251,7 +9267,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             var cascadeDirectory:URL?,cascades:TerrainCascade?,clipmap=false,nasaNight=false,cityShadows=false,cityReflections=false,photoFacades=false,cascadeMotion=false,adaptiveCascades=false,cloudSurfaceShadows=false,terrainHorizonShadows=false,terrainBiome=false,hydrothermal=false
             var rollingCascade:RollingTerrainCascade?
             var alpineRequested=false,sealedAlpineSource=false,sourceAlpine:SourceAlpineEntry?
-            var alpineDenseDirectory:URL?,alpinePhotoDirectory:URL?
+            var alpineDenseDirectory:URL?,alpinePhotoDirectory:URL?,movingAlpineDetail=false
             var cascadeCohesion=false,cascadeProgressive=false,cascadeRevision:String?
             var destinationRoot:URL?,destinationID:String?,hubRoot:URL?,atlasFile:URL?,atlasPlace:String?,atlasState:URL?,atlasMode:LocalAtlas.Mode?
             var launchAtlas:LocalAtlas?,atlasLocaleDirectory:URL?,launchAtlasCatalogs:AtlasLocaleCatalogs?
@@ -9289,6 +9305,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 case "--alpine-source-tiles" where !sealedAlpineSource && args[i+1]=="exact-local":sealedAlpineSource=true
                 case "--alpine-dense-relief" where alpineDenseDirectory==nil:alpineDenseDirectory=url
                 case "--alpine-source-color" where alpinePhotoDirectory==nil:alpinePhotoDirectory=url
+                case "--alpine-moving-detail" where !movingAlpineDetail && args[i+1]=="original-browser":movingAlpineDetail=true
                 case "--terrain-cascades-experimental" where cascadeDirectory==nil:
                     cascadeDirectory=url
                 case "--hangar" where hangarURL == nil:
@@ -9643,6 +9660,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                   !waterReflections && rollingAtlasFolder==nil && baseAtlasFile==nil && midAtlasFile==nil &&
                   detailAtlasFile==nil && outerDEMFile==nil && !fixedPhotoMips && !rollingPhotoMips && tropicalOverride==nil)
             else {throw TerrainCascade.Issue.invalid}
+            guard !movingAlpineDetail || (sealedAlpineSource && alpineDenseDirectory==nil && alpinePhotoDirectory==nil)
+            else {throw SourceAlpineEntry.Issue.localCoverage}
             if alpineRequested {
                 guard profile==nil || profile == .light else {throw SourceAlpineEntry.Issue.localCoverage}
                 guard cascadeDirectory != nil,clipmap,renderingRequested==true,originalClouds==true,airframeURL != nil,
@@ -9665,7 +9684,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 terrain=OfflineTerrain.SceneData(anchor:stage.anchor,mesh:stage.rings.far.mesh,spawn:stage.origin,
                     yaw:alpineRequested ? SourceAlpineEntry.yaw:0,route:[],region:alpineRequested ? .swissAlps:nil)
                 worldInitial=stage.rings.far.surface;cascades=stage.rings;cascadeRevision=stage.revision
-                if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage,adaptive:adaptiveCascades,cohesive:cascadeCohesion,progressive:cascadeProgressive)}
+                if cascadeMotion {rollingCascade=try LocalTerrainCascade.rolling(cascadeDirectory,initial:stage,adaptive:adaptiveCascades,cohesive:cascadeCohesion,progressive:cascadeProgressive,
+                    movingAlpineDetail:movingAlpineDetail)}
             }
             guard !explicitStart || abs(geographicStart!.x)<=85.05112878 || mapzenPolarBoundary == .originalBrowserContinuation
             else {throw TerrainStream.Issue.configuration}

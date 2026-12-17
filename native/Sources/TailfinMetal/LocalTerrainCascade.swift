@@ -35,10 +35,13 @@ enum LocalTerrainCascade {
         fileprivate let dataset:Dataset?
         var revision:String? {dataset?.revision}
     }
-    static func rolling(_ root:URL,initial:Prepared,adaptive:Bool=false,cohesive:Bool=false,progressive:Bool=false)throws -> RollingTerrainCascade {
+    static func rolling(_ root:URL,initial:Prepared,adaptive:Bool=false,cohesive:Bool=false,progressive:Bool=false,
+                        movingAlpineDetail:Bool=false)throws -> RollingTerrainCascade {
         let u=root.standardizedFileURL
         guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
         guard !progressive || adaptive && !cohesive else {throw TerrainCascade.Issue.invalid}
+        guard !movingAlpineDetail || (initial.sealedAlpineSource && cohesive && !adaptive && !progressive)
+        else {throw SourceAlpineEntry.Issue.localCoverage}
         guard !initial.sealedAlpineSource || (cohesive && !adaptive && !progressive)
         else {throw SourceAlpineEntry.Issue.localCoverage}
         let validate:RollingTerrainCascade.SourceSeal?
@@ -76,8 +79,17 @@ enum LocalTerrainCascade {
                     at:center,forward:forward,window:window,limit:limit)
             }
         } else {warm=nil}
+        let movingRead:RollingTerrainCascade.MovingAlpineDetail?
+        if movingAlpineDetail,let detail=inputs[2] {
+            movingRead={ center,snap,profile in
+                do { return TerrainCascade.Ring(try await detail.stream.exactAlpineDetail(at:center,snap:snap,profile:profile)) }
+                catch is CancellationError {throw CancellationError()}
+                catch {return nil}
+            }
+        } else {movingRead=nil}
         try validate?()
-        return RollingTerrainCascade(initial:initial.rings,adaptive:adaptiveRead,cohesive:cohesive,validate:validate,warm:warm,read:{ index,center,snap in
+        return RollingTerrainCascade(initial:initial.rings,adaptive:adaptiveRead,cohesive:cohesive,validate:validate,
+                                     warm:warm,movingAlpineDetail:movingRead,read:{ index,center,snap in
             guard let source=inputs[index] else {return nil}
             do {
                 let staged=try await source.stream.request(at:center,base:source.base,detail:index==2 ? source.detail:nil,snap:snap)

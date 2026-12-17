@@ -147,6 +147,8 @@ included or fetched. The operator refuses any missing tile before composition
 and pins the raw file sizes, chart and level order. It exports inputs for the
 existing packed color format. The operator's provenance strings do not prove
 imagery licensing or actual rendered parity.
+`--self-test` instruments the real pinned source draw calls and verifies that
+removing a fine tile changes the parent/edge path; it does not return pixels.
 
 Add `--alpine-source-color PHOTO_DIRECTORY` to the sealed exact-local Alpine
 HDR launch to use the verified three Canvas buffers as a photo-only factor.
@@ -163,8 +165,23 @@ three stock terrain bands at the initial view, not full original worldwide
 streaming. `TAILFIN_CHECK_ALPINE_COLOR=1 node native/scripts/check-alpine-entry.mjs`
 uses author-owned synthetic byte buffers for receipt, hash, rebase and
 missing/stale checks and does not make a Metal draw.
-`--self-test` instruments the real pinned source draw calls and verifies that
-removing a fine tile changes the parent/edge path; it does not return pixels.
+
+An independent `--alpine-moving-detail original-browser` switch now admits
+the source's seven possible detail spans (28, 14, 9.2, 6.65, 3.85, 1.86,
+and 0.92 km) from their exact highest-zoom local DEM/RGB pair as altitude
+or optical survey width changes. It is limited to the sealed exact-local
+Alpine chart. Far/mid keep their current source rules; an incomplete new
+pair leaves the admitted tuple unchanged. Only the sealed moving reader permits at most 24 tiles per axis: the 9.2 km
+stock footprint needs 529 z16 RGB tiles after exact alignment and bilinear
+borders, not a 512-file estimate. Ordinary paired, originally fixed Alpine
+and adaptive stream budgets stay unchanged. This experimental route does not combine with
+the initial-only dense relief or full-size photo receipts, or introduce a
+new imagery source. `--plan-alpine-moving-detail` lists exact local input
+tiles for the seven stock-profile check poses before reading any tile.
+`TAILFIN_CHECK_ALPINE_MOVING=1 node native/scripts/check-alpine-entry.mjs`
+compares all seven plans with the pinned browser, uses synthetic bytes to
+exercise each actual paired width, and removes one macro imagery file to
+verify previous-scene retention. This does not establish rendered motion.
 
 ## Reproduce without network
 

@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -355,6 +355,61 @@ function supplyCase(){
      const stale=inspect();assert.equal(stale.status,1);assert.equal(stale.stdout,'');
      console.log(JSON.stringify({rendered:false,provider:false,photoBytes:outputs.reduce((a,b)=>a+b.bytes,0),
        inputTiles:recipe.tiles.length,verifiedAlignedRebase:true,keptLastComplete:true,sourcePinsAndRefusals:3}));
+   }
+   if(process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'){
+     const ref=new Function('geo','altitude','width',settingLines+'\n'+levelConstants+'\n'+imageryZoom+'\n'+snap+'\n'+
+       strip(read('src/world/streaming/tile-layout.ts').split('const CLOSE =').slice(1).map(x=>'const CLOSE ='+x).join(''))
+        .replaceAll('export ','')+'\nconst p=detailProfile(altitude,width);return {p,layout:tileLayout(geo,p),snapCoord};');
+     const plan=JSON.parse(execFileSync(check,['--plan-alpine-moving-detail'],{encoding:'utf8'}));
+     assert.equal(plan.rendered,false);assert.equal(plan.provider,false);assert.equal(plan.windows.length,7);
+     assert.equal(plan.windows[2].imagery.length,529);
+     for(const band of plan.windows) for(const filenames of [band.elevation,band.imagery]){
+       const xy=filenames.map(p=>p.split('/').at(-1).replace('.rgb','').split('-'));
+       const axes=[new Set(xy.map(p=>p[0])).size,new Set(xy.map(p=>p[1])).size];
+       assert(axes.every(n=>n<=24));assert.equal(filenames.length,axes[0]*axes[1]);
+     }
+     const cases=[[7000,Infinity],[6500,Infinity],[4500,Infinity],[4500,3970],[4500,2120],[4500,1070],[4500,520]];
+     const expectedColor=[],expectedHeight=[];
+     for(let i=0;i<cases.length;i++){
+       const [altitude,width]=cases[i],q=ref(world,altitude,width),profile=q.p,w=plan.windows[i];
+       const step=Math.min(500,profile.recenter*.5);
+       const fwd=[-Math.sin(spec.spawn.yaw),-Math.cos(spec.spawn.yaw)];
+       const aim=width===Infinity?[spec.spawn.x+fwd[0]*profile.bias,spec.spawn.z+fwd[1]*profile.bias]:[-1320,4820];
+       const center=aim.map(x=>q.snapCoord(x,step));
+       assert.deepEqual([w.span,w.center,w.snap,w.dem,w.rgb],[profile.window,center,step,q.layout.detail,q.layout.detailColor]);
+       assert.deepEqual(w.elevation,sourceFiles('detail','elevation',w.dem,world,center,w.span));
+       assert.deepEqual(w.imagery,sourceFiles('detail','imagery',w.rgb,world,center,w.span));
+       const h=w.dem===zooms[2][0]?heightValues[2]:600+w.dem;
+       const c=w.rgb===zooms[2][1]?paint[2]:[w.rgb,42,201];
+       expectedHeight.push(h);expectedColor.push([...c,255]);
+       for(const [layer,paths,signal] of [['height',w.elevation,[128+Math.floor(h/256),h%256,0]],['rgb',w.imagery,c]]){
+         const bits=join(root,'moving-'+layer+'-'+signal.join('-')+'.rgb');
+         if(!existsSync(bits))writeFileSync(bits,Buffer.alloc(tileBytes,Buffer.from(signal)));
+         for(const name of paths){
+           const target=join(local,name);
+           if(!existsSync(target)){
+             mkdirSync(join(target,'..'),{recursive:true});linkSync(bits,target);
+           }
+         }
+       }
+     }
+     const inspect=(...extra)=>spawnSync(check,['--check-alpine-moving-detail',local,...extra],{encoding:'utf8',timeout:240000});
+     const run=inspect();assert.equal(run.status,0,run.stderr);
+     const kept=JSON.parse(run.stdout);
+     assert.deepEqual(kept.spans,[28000,14000,9200,6650,3850,1860,920]);
+     assert.deepEqual(kept.pairs,plan.windows.map(w=>[w.dem,w.rgb]));
+     assert.deepEqual(kept.firstColors,expectedColor);assert.deepEqual(kept.firstHeights,expectedHeight);
+     assert.deepEqual(kept.firstCenter,plan.windows[1].center);
+     assert(kept.coarseUnchanged&&kept.fixedControl&&!kept.previousHeld&&!kept.rendered&&!kept.provider);
+     const earlier=new Set(plan.windows.slice(0,-1).flatMap(w=>w.imagery));
+     const file=join(local,plan.windows.at(-1).imagery.find(p=>!earlier.has(p)));
+     const sample=readFileSync(file);rmSync(file);
+     const blocked=inspect('expect-missing-macro');assert.equal(blocked.status,0,blocked.stderr);
+     const refused=JSON.parse(blocked.stdout);assert(refused.previousHeld&&refused.coarseUnchanged&&refused.fixedControl);
+     assert.deepEqual(refused.spans,kept.spans.slice(0,-1));writeFileSync(file,sample);
+     console.log(JSON.stringify({rendered:false,provider:false,stockDetailSpans:kept.spans,
+        exactSourceZooms:kept.pairs,keptPriorOnMissing:true,fixedLegacyUnchanged:true,
+        pairsRead:plan.windows.reduce((n,w)=>n+w.elevation.length+w.imagery.length,0)}));
    }
    const missing=join(local,plain.bands[2].imagery.required[5]);rmSync(missing);refused();
    console.log(JSON.stringify({rendered:false,provider:false,exactLocalWindows:3,

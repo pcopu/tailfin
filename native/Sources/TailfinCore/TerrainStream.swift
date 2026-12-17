@@ -120,8 +120,17 @@ public actor TerrainStream {
         try addressWindow(anchor:anchor,zoom:zoom,lower:lower,upper:upper,limit:512,maximum:512,polarBoundary:.refuse)
     }
 
+    /// The source Alpine moving profile can be just under 22 tiles wide.
+    /// Its fractional alignment and bilinear endpoints can occupy 24 tiles on
+    /// either axis; only the sealed opt-in reader gets this bounded envelope.
+    static func alpineMovingDetailInventory(anchor:GeoAnchor,zoom:Int,min lower:SIMD2<Double>,
+                                            max upper:SIMD2<Double>)throws->[Address] {
+        try addressWindow(anchor:anchor,zoom:zoom,lower:lower,upper:upper,limit:576,maximum:576,
+                          polarBoundary:.refuse,axisLimit:24)
+    }
+
     private static func addressWindow(anchor:GeoAnchor,zoom:Int,lower:SIMD2<Double>,upper:SIMD2<Double>,
-                                      limit:Int,maximum:Int,polarBoundary:PolarBoundary)throws->[Address] {
+                                      limit:Int,maximum:Int,polarBoundary:PolarBoundary,axisLimit:Int?=nil)throws->[Address] {
         guard lower.x<=upper.x,lower.y<=upper.y,(1...maximum).contains(limit),
               let a=anchor.tileFraction(world:lower,zoom:zoom),let b=anchor.tileFraction(world:upper,zoom:zoom)
         else { throw Issue.configuration }
@@ -152,6 +161,7 @@ public actor TerrainStream {
         guard x.isFinite else { throw Issue.coverage }
         let minX=Int(floor(floor(x)/w)),maxX=Int(floor(ceil(x+dx)/w))
         let minY=Int(floor(floor(southMin)/w)),maxY=Int(floor(ceil(southMax)/w))
+        if let axisLimit,(maxX-minX+1>axisLimit || maxY-minY+1>axisLimit) {throw Issue.configuration}
         var seen=Set<Address>(),result=[Address]()
         for y in minY...maxY {
             for x in minX...maxX {
