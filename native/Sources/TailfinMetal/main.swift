@@ -7,15 +7,25 @@ import FoundationNetworking
 if CommandLine.arguments.dropFirst().first=="--check-polar-surface" {
     do {
         let fields=CommandLine.arguments
-        guard [3,5].contains(fields.count),let mode=PolarSurface(rawValue:fields[2]) else {throw PolarSurface.Issue.launch}
-        var point=SIMD2<Double>.zero
-        if fields.count==5 {
+        guard [3,5,7].contains(fields.count),let mode=PolarSurface(rawValue:fields[2]) else {throw PolarSurface.Issue.launch}
+        var point=SIMD2<Double>.zero,chart:PolarChart?
+        if fields.count>=5 {
             guard let x=Double(fields[3]),let z=Double(fields[4]),abs(x)<=10_000_000,abs(z)<=10_000_000 else {throw PolarSurface.Issue.launch}
             point=SIMD2(x,z)
         }
+        if fields.count==7 {
+            guard fields[5]=="--polar-origin" else {throw PolarSurface.Issue.launch}
+            chart=try mode.chart(fields[6])
+        }
         let snapshot=try mode.generate(at:PolarSurface.center(near:point),generation:1)
-        struct Report:Encodable {let mode:String;let procedural=true;let rendered=false;let surface:FlightCapture.Surface}
-        let report=Report(mode:mode.rawValue,surface:.init(snapshot))
+        struct Report:Encodable {
+            let mode:String;let procedural=true;let rendered=false;let surface:FlightCapture.Surface
+            let origin,position,reprojected:[Double]?
+        }
+        func pair(_ value:SIMD2<Double>?)->[Double]? {value.map {[$0.x,$0.y]}}
+        let location=chart?.coordinates(at:point)
+        let report=Report(mode:mode.rawValue,surface:.init(snapshot),origin:pair(chart?.origin),position:pair(location),
+                          reprojected:pair(location.flatMap {chart?.world(latitude:$0.x,longitude:$0.y)}))
         FileHandle.standardOutput.write(try JSONEncoder().encode(report))
         print("");exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
@@ -3320,6 +3330,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     fileprivate var proceduralPole:PolarSurface? {
         didSet {if let proceduralPole {worldStatus="\nWorld: procedural "+proceduralPole.title}}
     }
+    fileprivate var poleChart:PolarChart?
     private var atlasTask:Task<Void,Never>?,atlasSequence=0
     private var mesh: GroundMesh?
     private var initialMesh:GroundMesh?
@@ -3349,6 +3360,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func flightPosition(at point:SIMD2<Double>)->SIMD2<Double>? {
+        if let poleChart {return poleChart.coordinates(at:point)}
         if mapzenPolarBoundary == .originalBrowserContinuation {
             return geoAnchor?.originalPolarContinuation(at:point)
         }
@@ -4219,7 +4231,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
         let menu=NativeFlightHub(presentation,library:library,wasPaused:wasPaused,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
-                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,sceneryCredits:surfaceInput?.sceneryCredits,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality,onFlightControl:changeLiveFlightControl,onReset:resetForFlightMenu,
+                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,sceneryCredits:surfaceInput?.sceneryCredits,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil || poleChart != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality,onFlightControl:changeLiveFlightControl,onReset:resetForFlightMenu,
                                  onRadio:{[weak self] action in self?.flightSound?.radioMenu(action)},onLanguage:changeFlightLanguage)
         do {
             let next=menu.run();hubPage=menu.chosenPage
@@ -4692,7 +4704,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func showFlybyShare()throws {
-        guard let point=geoAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z)),
+        guard let point=flightPosition(at:SIMD2(flight.position.x,flight.position.z)),
               let code=FlightPlaceCode.share(location:point,altitude:flight.position.y,heading:flight.instruments.headingDegrees,
                  airframe:profile,weather:weather,coverage:flybyCoverage ?? 0.51,sun:flybySun ?? daylight.anglesDegrees,
                  camera:camera,target:geographicSubject()) else {throw FlybyCaption.Issue.input}
@@ -6641,7 +6653,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 return
             }
             guard args.count%2==0, args.count<=52 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
-            let polar=try PolarSurface.option(args)
+            let polarLaunch=try PolarSurface.option(args),polar=polarLaunch?.kind
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
@@ -6839,6 +6851,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 case "--terrain-base-atlas" where baseAtlasFile==nil:
                     baseAtlasFile=url
                 case "--polar-surface" where i==0 && polar != nil:
+                    break
+                case "--polar-origin" where polarLaunch?.chart != nil:
                     break
                 case "--world-rebase" where !pairedRebase && args[i+1]=="experimental":
                     pairedRebase=true
@@ -7256,7 +7270,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,liveGeographicWeather:liveGeographicWeather,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,sourceCloudHistory:sourceCloudHistory,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,sourceCloudVolumeKey:sourceCloudVolumeKey,liveCityAerial:liveCityAerial,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals)
-            view.proceduralPole=polar
+            view.proceduralPole=polar;view.poleChart=polarLaunch?.chart
             view.mapzenDiskCache=streamInput?.diskCache
             if mapzenRebase {try view.enableMapzenRebase()}
             if pairedRebase {try view.enablePairedRebase()}

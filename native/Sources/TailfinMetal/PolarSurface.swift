@@ -13,11 +13,18 @@ enum PolarSurface: String, Sendable {
     enum Issue: LocalizedError {
         case launch
         var errorDescription: String? {
-            "Use --polar-surface arctic|antarctic with only local aircraft, weather, audio or rendering options."
+            "Use --polar-surface arctic|antarctic with only local aircraft, weather, audio or rendering options and an optional in-cap --polar-origin LAT,LON."
         }
     }
 
-    static func option(_ args: [String]) throws -> PolarSurface? {
+    func chart(_ rawOrigin:String)throws->PolarChart {
+        guard let point=TerrainStart.parse(rawOrigin,allowPolar:true),
+              let region=PolarChart(latitude:point.x,longitude:point.y),region.north==(self == .arctic)
+        else {throw Issue.launch}
+        return region
+    }
+
+    static func option(_ args: [String]) throws -> (kind:PolarSurface,chart:PolarChart?)? {
         guard args.contains("--polar-surface") else { return nil }
         guard args.count >= 2, args.count.isMultiple(of: 2), args[0] == "--polar-surface",
               let mode = PolarSurface(rawValue: args[1]) else { throw Issue.launch }
@@ -27,10 +34,12 @@ enum PolarSurface: String, Sendable {
             "--flight-handling", "--flight-audio", "--audio-directory", "--wing-light-spill",
             "--storm-precipitation", "--storm-lightning", "--reduce-flashes", "--cloud-surface-shadows"
         ]
+        var chart:PolarChart?
         for index in stride(from: 2, to: args.count, by: 2) {
-            guard allowed.contains(args[index]) else { throw Issue.launch }
+            if args[index]=="--polar-origin",chart==nil {chart=try mode.chart(args[index+1])}
+            else if !allowed.contains(args[index]) {throw Issue.launch}
         }
-        return mode
+        return (mode,chart)
     }
 
     static func center(near point: SIMD2<Double>) -> SIMD2<Double> {

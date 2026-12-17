@@ -74,17 +74,29 @@ The renderer uses the original ice elevation and 256×256 scratch atlas
 functions at a fixed local 128 m sample spacing. The grid moves by 8,192 m
 on a common lattice to preserve overlapping cells. When a new patch is not
 ready, the aircraft cannot fly off the last complete mesh. Local aircraft,
-rig, optics, weather and sound flags are compatible. A polar flight uses
-local coordinates only: no fake GPS position, no provider, no online
-imagery, no share link or saved album location. The procedural surface is
-labeled as such. This is not an automatic transition from a georeferenced
-route, a multi-resolution atlas, or proof of Apple GPU output.
+rig, optics, weather and sound flags are compatible. Without additional
+options a polar flight uses local coordinates only. An explicit
+`--polar-origin LAT,LON` opts into the original geographic polar chart for
+that hemisphere (strictly beyond 85.05° and at most 90°). For example,
+`TailfinMetal --polar-surface arctic --polar-origin 88.5,180` enables the
+original coordinate and frame-copy controls. Longitude uses the original
+latitude-dependent scale and wraps across the date line; latitude clamps
+at the pole as in the reference. This changes neither the procedural
+source nor the image/height samples. The surface stays labeled
+procedural: no provider, no online imagery and no album write. Automatic
+chart transitions and re-centering, a multi-resolution atlas, and actual
+Apple GPU and clipboard behavior remain open.
 
 With a debug build, run `node native/scripts/polar-surface.mjs` from the
 repository root for eight full patches compared with the pinned browser
 elevation and actual scratch painter, including shifts in both directions.
 The comparison ends at the RGBA input to upscaling, not the browser's
-Canvas resampling or Metal filtering.
+Canvas resampling or Metal filtering. To inspect the geographic transform
+against the same source-only draw input, use for example
+`TailfinMetal --check-polar-surface arctic 1000 -4000 --polar-origin 88.5,180`.
+The probe compares raw native positions to the pinned original
+`worldToGeo`/reprojection at both poles and antimeridians and verifies that
+chart admission cannot change the sampled image or elevations.
 
 ## Opt-in Mapzen raster edge at the poles
 
