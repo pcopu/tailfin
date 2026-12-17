@@ -419,6 +419,27 @@ equivalent, not the browser's full multi-tier survey footprint. The existing
 date-line views, the motion/release decision, and failure retention without
 an imagery provider or Metal rendering.
 
+### Original geographic cloud phase on elevation-only Mapzen
+
+Add `--mapzen-cloud-phase original-browser` to admitted elevation-only
+`--terrain-mapzen LAT,LON --renderer experimental-hdr --cloud-field original`
+with an optional existing cache. The admitted aircraft coordinates
+(including the separate analytic continuation, if requested) now seed the
+same original geographic weather/hero shown by an ordinary geographic
+relocation, without the six weather-restore ticks. The default Mapzen
+weather arm and existing local paired Flyby phase are unchanged. This
+does not invent a photograph, enable a tile provider, or change land,
+water, the cloud profile or its rendering budget. Missing original HDR
+or a disallowed mixed world refuses this arm rather than selecting another
+cloud placement. Reset reuses the proved launch chart; airborne chart
+changes move the weather frame without restarting it. The inverse
+polar handoff uses the aircraft's actual completed translation, not the
+earlier request position, when moving cloud, rain and thunder coordinates.
+
+`node native/scripts/check-mapzen-cloud-phase.mjs` replays exact pinned
+original geographic reset, chart-shift wind and stable hero through
+measured/collar/polar coordinates (no tile requests or Apple proof).
+
 ### Original geographic cloud phase in a local flight
 
 On a real paired `--world-surface`, launch the ordinary app with

@@ -111,7 +111,7 @@ enum PolarSurface: String, Sendable {
     /// new chart before replacing the active procedural cap. Stock can
     /// switch earlier through a mixed band, which this arm leaves open.
     struct ReturnIntent:Sendable {
-        let previous:PolarChart,location:SIMD2<Double>,anchor:GeoAnchor,request:SIMD2<Double>
+        let previous:PolarChart,location:SIMD2<Double>,anchor:GeoAnchor
         static let grid=129,step=125.0,z=10,capacity=36
         private static var radius:Double {Double(grid/2)*step}
 
@@ -123,7 +123,7 @@ enum PolarSurface: String, Sendable {
                   // inside real Mercator rows, not just its center.
                   let addresses=try? Self.addresses(in:next),!addresses.isEmpty
             else {return nil}
-            self.previous=chart;self.location=location;anchor=next;request=point
+            self.previous=chart;self.location=location;anchor=next
         }
 
         private static func addresses(in anchor:GeoAnchor)throws->[TerrainStream.Address] {

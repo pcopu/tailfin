@@ -26,6 +26,16 @@ public struct LiveCloudCoordinates: Sendable {
         normalizedWind=initial/seed.weatherTextureSpan
     }
 
+    /// Mapzen supplies elevation only. Its admitted chart is enough for
+    /// cloud placement; it never implies the presence of color or vectors.
+    public static func mapzenOrigin(anchor:GeoAnchor,local:SIMD2<Double>,boundary:TerrainStream.PolarBoundary)->SIMD2<Double>? {
+        boundary == .originalBrowserContinuation ? anchor.originalPolarContinuation(at:local):anchor.coordinates(at:local)
+    }
+
+    public static func admitsMapzen(hdr:Bool,sourceClouds:Bool,measuredStream:Bool,otherScene:Bool)->Bool {
+        hdr && sourceClouds && measuredStream && !otherScene
+    }
+
     public var hero:SIMD2<Double> {seed.hero}
 
     public mutating func advance(seconds:Double,wind:SIMD2<Double>) {
