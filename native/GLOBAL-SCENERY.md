@@ -1521,3 +1521,35 @@ native math to the original view-space derivative law, including the
 [Three.js WebGPU derivative convention](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgpu/nodes/WGSLNodeBuilder.js).
 The numerical experiment uses synthetic derivatives, not Apple pixels
 or matched real terrain imagery.
+
+### Opt-in bounded original Alpine surface map
+
+`--alpine-surface-map DIRECTORY` adds mapped lakes, rivers and dry bridges to
+the sealed source-land arm above. It requires `--alpine-land-material
+original-browser` and the same three complete dense/photographic HDR bands;
+it cannot be combined with another ocean, harbor or capture surface path.
+The existing Alpine land-only, photo-only and legacy render paths do not read
+this shelf.
+
+Use `--plan-alpine-surface` to get the exact nine 3×3 source keys for the
+initial nominal route focus. The directory must contain `source-revision`
+(equal to the sealed terrain revision), `alpine-surface.json` (version 1,
+the pinned original commit as `upstream`, the same `revision` and sorted
+`inputs` of `{"tile":"Z/X-Y.rgba","sha256":"…"}`), and 9–25 already-held
+1024² RGBA8 surface-map tiles. Byte channels are wet coverage, roads, bridges,
+and the original 16-offset shore-distance payload, not imagery alpha. Every
+tile is independently checked and no service is contacted. Supply Canvas
+outputs you are authorized to use and keep them out of the repository.
+
+The original camera lead or lens target chooses each local 3×3 ring with its
+0.55-tile recenter guard. A changed focus without a full neighborhood disables
+the mapped receiver, rather than substituting a stale slot or additional
+scenery. The relative map origin is reduced before Float32 conversion and
+keeps the same keys across world-coordinate rebases. Trusted wet fragments
+feed the source sea/inland partition, mid-photo mip references, bank distance,
+sun, lightning and filtered bridge shadow. Outside the admitted map and paired
+terrain, the dry land-only arm is retained. This candidate does not port
+moving cloud/harbor reflections, night lights, or the provider fallback.
+`--check-alpine-surface SEALED_TERRAIN SHELF` verifies local admission and
+coverage on CPU; it does not generate a picture, establish data rights, or
+certify actual Metal pixels.

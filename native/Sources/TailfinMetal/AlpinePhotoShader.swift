@@ -10,7 +10,7 @@ enum AlpinePhotoShader {
         const float2 q=2.f*abs(uv-.5f);
         return 1.f-smoothstep(inner,outer,mix(max(q.x,q.y),length(q),radial));
     }
-    struct AlpinePhotoInputs {float3 sharpened;float2 gradient;float farMask,midMask;};
+    struct AlpinePhotoInputs {float3 sharpened,reference;float2 gradient;float farMask,midMask;};
     AlpinePhotoInputs alpineRawPhoto(float2 site,float distance,float4 base,float4 mid,float4 near,
                                     texture2d<float> farImage,texture2d<float> midImage,texture2d<float> nearImage) {
         const float2 a=(site-base.xy)*base.z,b=(site-mid.xy)*mid.z,c=(site-near.xy)*near.z;
@@ -30,7 +30,7 @@ enum AlpinePhotoShader {
         const float strength=clamp(max(nearMask,max(midMask,.45f*farMask)),0.f,1.f);
         gradient=clamp(mix(mix(f.grad*.65f*farMask,m.grad*.82f,midMask),d.grad,nearMask)*strength,-.26f,.26f);
         #endif
-        return {sharpened,gradient,farMask,midMask};
+        return {sharpened,f.center,gradient,farMask,midMask};
     }
     float3 alpineLandPhoto(float3 coarse,float2 site,float distance,float4 base,float4 mid,float4 near,
                            texture2d<float> farImage,texture2d<float> midImage,texture2d<float> nearImage) {

@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -218,6 +218,80 @@ function supplyCase(){
      firstHeight:heightValues[i],firstColor:[...paint[i],255]})));
    const legacy=spawnSync(check,['--check-alpine-entry',local],{encoding:'utf8',timeout:50000});
    assert.equal(legacy.status,1);assert.equal(legacy.stdout,'');
+   if(process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'){
+     const op=read('src/world/streaming/surface-map.ts'),tileSource=read('src/world/streaming/surface-tiles.ts');
+     const msl=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
+     const classifier=readFileSync('native/Sources/TailfinMetal/CaptureAncillaryMetal.swift','utf8');
+     const upstreamTerrain=read('src/world/terrain/terrain-shader.ts');
+     const ocean=read('src/world/terrain/ocean-shader.ts');
+     const ref=new Function('lat','lon','focus',strip(cut(tileSource,'export function surfaceProjection','const TILE_TEMPLATE'))
+        .replaceAll('export function','function')+`
+       const SURFACE_GRID=3;
+       const isValidTileY=(y,z)=>y>=0&&y<2**z,wrapTileX=(x,z)=>(x%2**z+2**z)%2**z,isPolarLatitude=x=>Math.abs(x)>85.05;
+       function createGlobalGeoTransform(lat,lon){
+         const r=lat*(Math.PI/180);
+         return {normX0:(lon+180)/360,normY0:(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)*.5,
+                 normPerMeter:1/(40075016.68557849*Math.cos(r))};
+       }
+       const p=surfaceProjection(lat,lon),center=[Math.floor(p.originX+focus[0]*p.tileScale),Math.floor(p.originY+focus[1]*p.tileScale)];
+       return {p,center,slots:surfaceTiles(p.zoom,...center,1/p.tileScale).map(({key,layer})=>
+         {const [z,x,y]=key.split('/');return {key:z+'/'+x+'-'+y+'.rgba',layer};})};
+     `);
+     const focusText=cut(terrain,'    const lead = Math.min','    // Keep all geographic data').trim();
+     const focus=new Function('input','camX','camZ','acX','acZ','dir','camLookX','camLookZ',
+         'let focusX,focusZ;'+focusText+';return [focusX,focusZ];');
+     const pose=JSON.parse(execFileSync(check,['--plan-alpine-surface'],{encoding:'utf8'}));
+     const fx=-Math.sin(spec.spawn.yaw),fz=-Math.cos(spec.spawn.yaw);
+     const f=focus({aircraftPos:{y:7000}},0,0,spec.spawn.x,spec.spawn.z,{x:fx,z:fz},fx,fz);
+     f.forEach((v,i)=>assert(Math.abs(v-pose.focus[i])<1e-10));
+     const r=ref(...anchor,f);
+     assert.deepEqual(pose.center,r.center);assert.deepEqual(pose.slots,r.slots);
+     assert.equal(pose.zoom,r.p.zoom);assert(Math.abs(pose.scale-r.p.tileScale)<1e-17);
+     assert.match(ocean,/position.xz.add\(u.uOceanOffset\)/);
+     assert.match(denseHost,/oceanColor\(site\+p.cloudOrigin.xy,authored.x/);
+     assert.match(op,/const st = xz.mul\(scale\).add\(bounds.xy\)/);
+     assert.match(op,/Math.abs\(px - cx - 0.5\) < 0.55 && Math.abs\(py - cy - 0.5\) < 0.55/);
+     assert.match(op,/smoothstep\(float\(0.96\), float\(1.47\), max\(edge.x, edge.y\)\)/);
+     assert.match(op,/const bank = max\(float\(0\), value.a.mul\(255\).sub\(SHORE_OFFSET\)\)/);
+     assert.match(msl,/map.transform.w<.5f \|\| any\(abs\(cell\)>1.f\)/);
+     assert.match(msl,/gradient2d\(dx,dy\)/);
+     assert.match(msl,/smoothstep\(\.96f,1\.47f,max\(edge.x,edge.y\)\)/);
+     assert.match(upstreamTerrain,/mapped.water[^]*?marine.oneMinus\(\)[^]*?0.67[^]*?0.92/);
+     assert.match(classifier,/surveyed=mapped.r\*\(1.f-marine\)\*smoothstep\(\.67f,\.92f,slope\)/);
+     for (const tag of ['inputs.farMask>.999f && mapped.a>.001f','level(1.8f)','level(5.05f)',
+         'alpineWet.x,raw,ref,nearRef,survey','surface.shelf.active(renderBasis.source(focus)','texture.arrayLength==mapped.shelf.files.count']) {
+       assert(denseHost.includes(tag));
+     }
+     const dir=join(root,'surface'),index=join(dir,'alpine-surface.json');mkdirSync(dir);
+     writeFileSync(join(dir,'source-revision'),'size-only-test\n');
+     const maskInputs=[];
+     for(const [i,s] of pose.slots.entries()){
+       const bytes=Buffer.alloc(1024*1024*4),wet=i%3===0;
+       for(let j=0;j<bytes.length;j+=4){bytes[j]=wet?255:0;bytes[j+2]=i===3?120:0;bytes[j+3]=wet?64:16;}
+       const filename=join(dir,s.key);mkdirSync(join(dir,String(pose.zoom)),{recursive:true});writeFileSync(filename,bytes);
+       maskInputs.push({tile:s.key,sha256:createHash('sha256').update(bytes).digest('hex')});
+     }
+     maskInputs.sort((a,b)=>Buffer.compare(Buffer.from(a.tile),Buffer.from(b.tile)));
+     const receipt={version:1,upstream:PIN,revision:'size-only-test',inputs:maskInputs};
+     const write=(r=receipt)=>writeFileSync(index,JSON.stringify(r));
+     const run=()=>spawnSync(check,['--check-alpine-surface',local,dir],{encoding:'utf8',timeout:120000});
+     write();
+     const pass=run();assert.equal(pass.status,0,pass.stderr);
+     assert.deepEqual(JSON.parse(pass.stdout),{rendered:false,provider:false,bytes:37_748_736,tiles:9,wetTiles:3,
+       admittedOptions:1,covered:true,edgeRefused:true,rebase:true,heldSmallCrossing:true});
+     let refusals=0;
+     const refuse=()=>{const r=run();assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');refusals++;};
+     write({...receipt,revision:'wrong-revision'});refuse();
+     write({...receipt,inputs:maskInputs.slice(1)});refuse();
+     write({...receipt,inputs:[...maskInputs.slice(0,-1),{tile:maskInputs.at(-1).tile,sha256:'0'.repeat(64)}]});refuse();
+     write();
+     const absent=join(dir,maskInputs.at(-1).tile),bytes=readFileSync(absent);rmSync(absent);refuse();
+     writeFileSync(absent,bytes.fill(0,3,4));
+     const tampered=structuredClone(receipt);tampered.inputs.at(-1).sha256=createHash('sha256').update(bytes).digest('hex');
+     write(tampered);refuse();
+     rmSync(absent);symlinkSync(index,absent);write();refuse();
+     console.log(JSON.stringify({alpineSurface:JSON.parse(pass.stdout),maskRefusals:refusals,pinnedOriginalSlots:r.slots.length}));
+   }
    if(process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'){
      const encoded=x=>{const b=Buffer.alloc(8);b.writeDoubleBE(x);return b.toString('hex');};
      assert.deepEqual([world.normX0,world.normY0,world.normPerMeter].map(encoded),

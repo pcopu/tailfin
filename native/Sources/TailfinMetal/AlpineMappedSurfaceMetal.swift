@@ -1,0 +1,26 @@
+// Original relative 3x3 surface-map sampler, separated from the held capture path.
+enum AlpineMappedSurfaceMetal {
+    static let disabled="#define ALPINE_WATER_ARGS"
+    static let source="""
+    #define TAILFIN_ALPINE_MAPPED_WATER 1
+    struct AlpineMapPlacement {float4 transform;int4 ring,first,second,third;};
+    #define ALPINE_WATER_ARGS ,constant AlpineMapPlacement &alpineMap [[buffer(14)]],texture2d_array<float> alpineMasks [[texture(24)]]
+    float4 alpineMapSample(float2 site,constant AlpineMapPlacement &map,texture2d_array<float> masks,float lod,thread float &bank) {
+        bank=0.f;
+        constexpr sampler tile(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        const float2 st=site*map.transform.z+map.transform.xy;
+        const float2 cell=floor(st),dx=dfdx(st),dy=dfdy(st);
+        // Out-of-neighborhood coordinates must never alias an occupied texture layer.
+        if(map.transform.w<.5f || any(abs(cell)>1.f)) return float4(0.f);
+        const int2 slot=int2(cell)+map.ring.xy;
+        const int i=slot.x%3+(slot.y%3)*3;
+        const int slice=i<4 ? map.first[i] : i<8 ? map.second[i-4] : map.third[0];
+        const float4 value=lod>=0.f ? masks.sample(tile,fract(st),uint(slice),level(lod))
+            : masks.sample(tile,fract(st),uint(slice),gradient2d(dx,dy));
+        const float2 edge=abs(st-.5f);
+        const float trust=(1.f-smoothstep(.96f,1.47f,max(edge.x,edge.y)))*smoothstep(0.f,16.f/255.f,value.a);
+        bank=max(0.f,255.f*value.a-16.f);
+        return float4(value.r,value.g*trust,value.b,trust);
+    }
+    """
+}

@@ -69,6 +69,36 @@ struct CaptureAncillaryMetal {
 #endif
 
 enum CaptureAncillaryShader {
+    static let waterClassification="""
+    float4 captureWaterClass(float4 dem,float3 raw,float3 reference,float base,float tropical,float slope,
+                             float snow,float4 mapped,float mid) {
+        const float h=dem.x,trust=mapped.a;
+        const float3 rgb=mix(raw,float3(dot(raw,float3(.2126f,.7152f,.0722f))),mix(.26f,.12f,tropical));
+        const float luma=dot(rgb,float3(.2126f,.7152f,.0722f));
+        const float evidence=smoothstep(.002f,.042f,min(raw.z,raw.y)-raw.x*1.09f);
+        const float navy=smoothstep(.16f,.41f,(raw.z-max(raw.x,raw.y))/(raw.z+.004f))
+            *smoothstep(.004f,.012f,raw.z)*(1.f-smoothstep(.04f,.12f,raw.x));
+        const float signal=max(evidence,navy)*base;
+        const float cyan=smoothstep(.04f,.16f,min(raw.z,raw.y)-raw.x);
+        const float blue=smoothstep(.002f,.022f,reference.z-reference.x)*(1.f-smoothstep(.006f,.034f,reference.x));
+        const float offshore=max(blue,1.f-smoothstep(.006f,.032f,max(reference.y,reference.x)))
+            *(1.f-smoothstep(.002f,.018f,raw.y-raw.z))*(1.f-smoothstep(.04f,.16f,raw.x-raw.z));
+        const float lagoon=max(max(navy,cyan),offshore)*tropical*(1.f-smoothstep(58.f,148.f,h))*base;
+        const float tidal=1.f-smoothstep(2.f,12.f,h),edge=dem.w+((1.f-signal)-.5f)*.38f;
+        const float spectral=max(1.f-smoothstep(.16f,.84f,edge),max(tidal*signal,lagoon));
+        const float marine=max(1.f-smoothstep(9.f,38.f,h),spectral);
+        const float sea=mix(spectral,mapped.r*marine,trust);
+        const float inferred=(1.f-sea)*smoothstep(.993f,.9998f,slope)*evidence*smoothstep(1.f,9.f,h)
+            *(1.f-smoothstep(.12f,.26f,luma))*(1.f-snow);
+        const float surveyed=mapped.r*(1.f-marine)*smoothstep(.67f,.92f,slope);
+        const float inland=mix(inferred,surveyed,trust),bridge=mapped.b*trust;
+        const float deck=smoothstep(.034f,.107f,raw.x)*(1.f-smoothstep(.012f,.055f,raw.y-raw.x))
+            *(1.f-smoothstep(.02f,.09f,raw.z-raw.x));
+        const float structures=deck*(1.f-evidence)*(1.f-trust)*(1.f-tropical)*mid;
+        const float wet=clamp(sea*(1.f-structures)+inland,0.f,1.f);
+        return float4(inland,bridge*max(wet,mapped.r*trust),wet*(1.f-bridge),deck);
+    }
+    """
     static let source="""
     struct CaptureSurfacePlacement {float4 transform;float4 center;float4 geography;};
     #define TAILFIN_CAPTURE_ANCILLARY 1
@@ -126,35 +156,7 @@ enum CaptureAncillaryShader {
         const float3 local=(b*.78f+a*.14f)*developed+lanes;
         return mix((a+b)*developed,local,mapped.a)*strength;
     }
-    float4 captureWaterClass(float4 dem,float3 raw,float3 reference,float base,float tropical,float slope,
-                             float snow,float4 mapped,float mid) {
-        const float h=dem.x,trust=mapped.a;
-        const float3 rgb=mix(raw,float3(dot(raw,float3(.2126f,.7152f,.0722f))),mix(.26f,.12f,tropical));
-        const float luma=dot(rgb,float3(.2126f,.7152f,.0722f));
-        const float evidence=smoothstep(.002f,.042f,min(raw.z,raw.y)-raw.x*1.09f);
-        const float navy=smoothstep(.16f,.41f,(raw.z-max(raw.x,raw.y))/(raw.z+.004f))
-            *smoothstep(.004f,.012f,raw.z)*(1.f-smoothstep(.04f,.12f,raw.x));
-        const float signal=max(evidence,navy)*base;
-        const float cyan=smoothstep(.04f,.16f,min(raw.z,raw.y)-raw.x);
-        const float blue=smoothstep(.002f,.022f,reference.z-reference.x)*(1.f-smoothstep(.006f,.034f,reference.x));
-        const float offshore=max(blue,1.f-smoothstep(.006f,.032f,max(reference.y,reference.x)))
-            *(1.f-smoothstep(.002f,.018f,raw.y-raw.z))*(1.f-smoothstep(.04f,.16f,raw.x-raw.z));
-        const float lagoon=max(max(navy,cyan),offshore)*tropical*(1.f-smoothstep(58.f,148.f,h))*base;
-        const float tidal=1.f-smoothstep(2.f,12.f,h),edge=dem.w+((1.f-signal)-.5f)*.38f;
-        const float spectral=max(1.f-smoothstep(.16f,.84f,edge),max(tidal*signal,lagoon));
-        const float marine=max(1.f-smoothstep(9.f,38.f,h),spectral);
-        const float sea=mix(spectral,mapped.r*marine,trust);
-        const float inferred=(1.f-sea)*smoothstep(.993f,.9998f,slope)*evidence*smoothstep(1.f,9.f,h)
-            *(1.f-smoothstep(.12f,.26f,luma))*(1.f-snow);
-        const float surveyed=mapped.r*(1.f-marine)*smoothstep(.67f,.92f,slope);
-        const float inland=mix(inferred,surveyed,trust),bridge=mapped.b*trust;
-        const float deck=smoothstep(.034f,.107f,raw.x)*(1.f-smoothstep(.012f,.055f,raw.y-raw.x))
-            *(1.f-smoothstep(.02f,.09f,raw.z-raw.x));
-        const float structures=deck*(1.f-evidence)*(1.f-trust)*(1.f-tropical)*mid;
-        const float wet=clamp(sea*(1.f-structures)+inland,0.f,1.f);
-        return float4(inland,bridge*max(wet,mapped.r*trust),wet*(1.f-bridge),deck);
-    }
-
+    """+"\n"+waterClassification+"\n"+"""
     float3 captureNightShore(float2 p,float3 view,float sunY,float2 midUV,float midScale,float midWeight,
                             constant float4 &nightView,texture2d<float> alpha,texture2d<float> mid,
                             constant CaptureSurfacePlacement &surface,texture2d_array<float> masks) {
