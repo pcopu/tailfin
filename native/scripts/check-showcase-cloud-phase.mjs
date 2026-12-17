@@ -15,6 +15,11 @@ const regionSource=read('src/navigation/region-presets.ts');
 const regions=new Function(regionSource.match(/export const REGION_TO_LANDMARK_ID[^=]+=(\s*\{[^}]+\});/)[1].replace(/^\s*/, 'return '))();
 assert.match(regionSource,/const lm = findLandmarkById\(REGION_TO_LANDMARK_ID\[region\]\);[^]*?lat: lm\.lat,\s+lon: lm\.lon,/);
 assert.match(scene,/teleportToLocation\(buildRegionTeleportInput\(region\)\)/);
+const rawLongitude=scene.match(/const wrappedLon = ([^;]+);/)[1];
+const wrapLongitude=new Function('loc','return '+rawLongitude);
+assert.match(scene,/const headingDeg = \(loc\.headingDeg \?\? 335\) % 360;/);
+assert.match(scene,/loc\.recommendedAltM !== undefined\s*\? snapTargetAltitudeM\(loc\.recommendedAltM\)\s*:\s*state\.currentTargetAltM/);
+
 const recorder=read('scripts/record-showcase.mjs');
 const lock=read('scripts/record-showcase/flight-capture.mjs');
 const viewport=read('src/engine/three/ThreeWebGPUViewport.tsx');
@@ -81,6 +86,7 @@ return {
             if(automatic)settleWeather();
             break;
         case 'setRegion':resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);break;
+        case 'teleportToLocation':resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);break;
         case 'setWeather':setWeather(args[0]);break;
         case 'setCloudCoverage':case 'setTimeOfDay':params.atlasWeather=false;break;
         }
@@ -120,7 +126,12 @@ try {
      {at:.4,call:'setWeather',args:['overcast-rain']},
      {at:.8,call:'setRegion',args:['norwegian-fjords'],spanMeters:14000}
  ]};
- const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),authored,stock,pacific];
+ const coordinates={duration:1,initialShot:1,cues:[
+   {at:0,call:'teleportToLocation',args:[{lat:35.6255,lon:180,label:'Synthetic date-line coordinate'}],spanMeters:14000},
+   {at:.2,call:'setWeather',args:['golden-cumulus']},
+   {at:.5,call:'teleportToLocation',args:[{lat:-25.0684,lon:179.75,label:'Synthetic second cut',headingDeg:-65,recommendedAltM:8200}]}
+ ]};
+ const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),authored,stock,pacific,coordinates];
  let frames=0,warmups=0,max=0,auto=0,manual=0,reset=0;
  const check=(got,want)=>{for(const k of ['wind','hero'])for(let i=0;i<2;i++){
    const e=Math.abs(got[k][i]-want[k][i]);max=Math.max(max,e);assert(e<1e-8,k+' delta '+e);
@@ -142,6 +153,7 @@ try {
        let d;
        if(op==='overfly'){d=args[1]===6?lookup.get(args[0]).direct:lookup.get(args[0]).launch;counters.reset=true;}
        if(op==='setRegion'){d=lookup.get(regions[args[0]]);counters.reset=true;}
+       if(op==='teleportToLocation'){d={...args[0],lon:wrapLongitude(args[0])};counters.reset=true;}
        const n=source.call(op,args,d);
        if(op==='overfly'&&n){assert.equal(n,6);counters.automaticSettles++;}
        if(op==='setWeather'&&n){assert.equal(n,6);counters.manualSettles++;}
@@ -180,13 +192,43 @@ try {
  assert.equal(control.destination,regions['open-ocean']);
  assert.equal(control.weather,'golden-cumulus','Source region command is not an automatic Atlas arrival');
  assert.equal(result.preparedCloudFrames,24);delete result.preparedCloudFrames;assert.deepEqual(result,control);
- rmSync(last);assert.notEqual(spawnSync(cli,preflight).status,0);
+ const poseFile=make({duration:1,initialShot:1,cues:[
+    {at:0,call:'setTargetAltitude',args:[8450]},
+    {at:0,call:'teleportToLocation',args:[{label:'Public fixture',lat:ocean.lat,lon:ocean.lon}],spanMeters:span}
+ ]});
+ const directArgs=['--showcase-director-preflight',poseFile,atlas,'24',archive,'--director-cloud-phase','original-browser'];
+ const direct=JSON.parse(execFileSync(cli,directArgs));
+ assert.equal(direct.destination,'coordinate');assert.equal(direct.preparedCloudFrames,24);
+ assert.equal(direct.poses[0].controls.selectedAltitude,8000);
+ // The first published pose follows eight fixed warmups and one stock
+ // weather/turbulence step. Validate its circular bearing, not a frozen spawn.
+ const bearing=(got,expected)=>assert(Math.abs((got-expected+540)%360-180)<0.025,
+   `warm first-frame bearing ${got} not near requested ${expected}`);
+ bearing(direct.poses[0].heading,335);
+ assert(Math.abs(direct.poses[0].position[1]-8000)<1);
+ const explicit=make({duration:1,initialShot:1,cues:[
+    {at:0,call:'teleportToLocation',
+     args:[{label:'Public fixture',lat:ocean.lat,lon:ocean.lon,headingDeg:-65,recommendedAltM:9260}],spanMeters:span}
+ ]});
+ const pose=JSON.parse(execFileSync(cli,['--showcase-director-preflight',explicit,atlas,'24',archive])).poses[0];
+ assert.equal(pose.controls.selectedAltitude,9000);
+ bearing(pose.heading,295);
+ assert(Math.abs(pose.position[1]-9000)<1);
+ const after=make({duration:1,initialShot:1,cues:[
+    {at:0,call:'teleportToLocation',args:[{label:'Public fixture',lat:ocean.lat,lon:ocean.lon}],spanMeters:span},
+    {at:0,call:'setTargetAltitude',args:[8450]}
+ ]});
+ const post=JSON.parse(execFileSync(cli,['--showcase-director-preflight',after,atlas,'24',archive])).poses[0];
+ assert.equal(post.controls.selectedAltitude,8000);
+ assert(Math.abs(post.position[1]-7000)<7,'Later altitude cue must not change the earlier native spawn');
+ rmSync(last);assert.notEqual(spawnSync(cli,preflight).status,0);assert.notEqual(spawnSync(cli,directArgs).status,0);
  const bad=[
   {duration:2,initialShot:1,cues:[{at:0,call:'setRegion',args:['unknown-region'],spanMeters:12000}]},
   {...authored,cues:authored.cues.filter(c=>c.at!==0)},
   {...authored,cues:[authored.cues[0]]},
-  {...authored,cues:[authored.cues[0],{at:0,call:'overfly',args:['yellowstone-spring',7]},...authored.cues.slice(1)]}
+  {...authored,cues:[authored.cues[0],{at:0,call:'overfly',args:['yellowstone-spring',7]},...authored.cues.slice(1)]},
+  {...coordinates,cues:[coordinates.cues[0],{at:0,call:'setRegion',args:['swiss-alps']},...coordinates.cues.slice(1)]}
  ];
  for(const p of bad){const r=spawnSync(cli,arg(make(p),60));assert.notEqual(r.status,0);assert.equal(r.stdout.length,0);}
- console.log(`${frames} picture and ${warmups} fixed warmup weather ticks vs pinned browser; ${reset} geographic resets, ${auto}/${manual} automatic/manual settles, 4 refusals; max delta ${max} m. Portable phase inputs only, no recorded or GPU evidence.`);
+ console.log(`${frames} picture and ${warmups} fixed warmup weather ticks vs pinned browser; ${reset} geographic resets, ${auto}/${manual} automatic/manual settles, 5 refusals; max delta ${max} m. Portable phase inputs only, no recorded or GPU evidence.`);
 } finally {rmSync(dir,{recursive:true,force:true});}

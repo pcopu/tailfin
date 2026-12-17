@@ -522,8 +522,8 @@ original and native local JPEG-pipe plans on the same synthetic inputs.
 
 The covered multicut path separately supports
 `--director-cloud-phase original-browser` for plans with explicit
-Atlas overflights or one of the original four region destinations,
-exactly one geographic reset per relocation frame and
+Atlas overflights, original region destinations or covered
+`teleportToLocation` coordinates; exactly one geographic reset per relocation frame and
 the same final weather, cloud coverage and solar settings in both
 directors. The native phase uses the source's geographic reset and
 preserves all six original settle steps on an eligible Atlas arrival
@@ -542,7 +542,15 @@ source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
 director's Open Ocean region resolves to the original Bora Bora Atlas
 point. Unlike an automatic Atlas overflight, it keeps current conditions
 until the plan changes them. It needs a complete local archive at that
-point, and does not change the ordinary live region picker.
+point, and does not change the ordinary live region picker. Direct
+coordinate cuts take a label and geographic fix, with optional heading
+and recommended altitude. Without the recommendation they use the
+currently selected altitude; earlier and later altitude cues retain
+their source ordering. The spawn inspects the admitted terrain to
+choose the source safe altitude. Like the original basic teleport, it
+does not trigger automatic Atlas weather. The destination needs a real
+complete local archive and unsupported/multiple relocations fail before
+any render. This does not add online geography.
 This matches the explicit weather-coordinate schedule, not the whole
 browser prehistory/temporal render, recorded imagery, or an Apple run.
 

@@ -5,19 +5,36 @@ public struct ShowcaseDirector {
     public enum Location:Sendable,Equatable {
         case region(FlightRegion)
         case openOcean
+        case coordinate(Fix)
         case overfly(String,LocalAtlas.Mode)
         public var id:String {
             switch self {
             case .region(let r):
                 return [FlightRegion.swissAlps:"jungfrau-swiss-alps",.norwegianFjords:"geirangerfjord",.sanFranciscoBay:"golden-gate-sf-bay"][r]!
             case .openOcean: return "bora-bora"
+            case .coordinate: return "coordinate"
             case .overfly(let id,_): return id
             }
         }
         public var isOverfly:Bool {if case .overfly=self {return true};return false}
+        public var fix:Fix? {if case .coordinate(let fix)=self {return fix};return nil}
         public static func regional(_ region:String)->Self? {
             if region=="open-ocean" {return .openOcean}
             return FlightRegion(rawValue:region).map(Self.region)
+        }
+    }
+    public struct Fix:Sendable,Equatable {
+        public let geographic:SIMD2<Double>
+        public let heading:Double
+        public let recommendedAltitude:Double?
+        static func from(_ values:[ShowcasePlan.Value])throws->Self {
+            guard values.count==1,case .object(let row)=values[0],
+                  let lat=row["lat"]?.number,let lon=row["lon"]?.number
+            else {throw ShowcasePlan.Issue.unsupported}
+            let wrapped=((lon+180).truncatingRemainder(dividingBy:360)+360).truncatingRemainder(dividingBy:360)-180
+            return .init(geographic:SIMD2(lat,wrapped),
+                         heading:(row["headingDeg"]?.number ?? 335).truncatingRemainder(dividingBy:360),
+                         recommendedAltitude:row["recommendedAltM"]?.number)
         }
     }
     public struct Frame:Encodable {
@@ -81,6 +98,9 @@ public struct ShowcaseDirector {
                         let mode:LocalAtlas.Mode=args.last?.number==6 ? .survey:.formation
                         location = .overfly(id,mode);select(mode == .survey ? .survey:.formation);relocate=true
                         cameraReset=true;absoluteLook=false;commands.append(.relocation(shot))
+                    case "teleportToLocation":
+                        location = .coordinate(try Fix.from(args));relocate=true;cameraReset=true
+                        commands.append(.relocation(nil))
                     case "setAircraft":
                         guard index==0,let id=args.first?.string else {throw ShowcasePlan.Issue.unsupported}
                         if id=="sr22t" {profile = .light} else if id=="a350-1000" {profile = .heavy} else {throw ShowcasePlan.Issue.unsupported}
@@ -117,6 +137,12 @@ public struct ShowcaseDirector {
                     guard t>0,t<=8 else {throw ShowcasePlan.Issue.unsupported}
                     scale=t;actions.append("setTimeScale")
                 }
+            }
+            if frame.cues.contains(where:{$0.call=="teleportToLocation"}) {
+                // One real archive per frame; don't collapse two requested
+                // coordinate/region cuts into the same geographic scene.
+                guard commands.filter({if case .relocation=$0 {return true};return false}).count==1
+                else {throw ShowcasePlan.Issue.unsupported}
             }
             let warmup=frame.cut ? 8:0
             let warmupStart=elapsed,warmupDt=(1.0/60.0)*scale,dt=frame.dt*scale

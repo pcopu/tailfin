@@ -75,13 +75,18 @@ public enum ShowcaseCloudPhase {
                 case "setCloudCoverage":
                     guard let raw=cue.args?.first?.number else {throw ShowcasePlan.Issue.unsupported}
                     coverage=min(0.95,max(0.05,raw));policy.editConditions()
-                case "setRegion":
-                    // Pinned buildRegionTeleportInput uses the region's
-                    // catalog landmark but never requests automatic weather.
-                    guard !reset,let text=cue.args?.first?.string,let location=ShowcaseDirector.Location.regional(text)
-                    else {throw ShowcasePlan.Issue.unsupported}
-                    let place=try landmark(location)
-                    guard let coordinate=LiveCloudCoordinates(location:place.geographic,local:.zero,renderOrigin:.zero,
+                case "setRegion", "teleportToLocation":
+                    // Basic original teleports never request automatic Atlas weather.
+                    guard !reset else {throw ShowcasePlan.Issue.unsupported}
+                    let geographic:SIMD2<Double>
+                    if cue.call=="setRegion" {
+                        guard let text=cue.args?.first?.string,let location=ShowcaseDirector.Location.regional(text)
+                        else {throw ShowcasePlan.Issue.unsupported}
+                        geographic=try landmark(location).geographic
+                    } else {
+                        geographic=try ShowcaseDirector.Fix.from(cue.args ?? []).geographic
+                    }
+                    guard let coordinate=LiveCloudCoordinates(location:geographic,local:.zero,renderOrigin:.zero,
                                                                weatherWind:wind(weather),arrival:.geographicOnly)
                     else {throw ShowcasePlan.Issue.detail}
                     axis=coordinate;reset=true

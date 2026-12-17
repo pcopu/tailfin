@@ -9,6 +9,8 @@ enum DirectedShowcase {
             guard let destination=catalog.destinations.first(where:{$0.id==location.id})
             else {throw ShowcasePlan.Issue.detail}
             switch location {
+            case .coordinate:
+                throw ShowcasePlan.Issue.unsupported // handled directly by the phase decoder
             case .region,.openOcean:
                 return .init(geographic:SIMD2(destination.lat,destination.lon))
             case .overfly(_,let mode):
@@ -40,17 +42,23 @@ enum DirectedShowcase {
         for step in sequence {
             try Task.checkCancellation()
             let f=step.frame
-            guard let destination=catalog.destinations.first(where:{$0.id==step.location.id})
-            else {throw ShowcasePlan.Issue.detail}
+            let destination=catalog.destinations.first(where:{$0.id==step.location.id})
+            let fix=step.location.fix
+            guard fix != nil || destination != nil else {throw ShowcasePlan.Issue.detail}
             var launch:PreparedFlyby?
+            var coordinateDeparture:FixedWing?
             let flyby:FlightPlaceCode.Frame?
-            if case .overfly(_,let mode)=step.location {flyby=try destination.frame(step.profile,mode:mode)}
-            else {flyby=nil}
+            if case .overfly(_,let mode)=step.location {
+                guard let destination else {throw ShowcasePlan.Issue.detail}
+                flyby=try destination.frame(step.profile,mode:mode)
+            } else {flyby=nil}
             if let span=f.span {
                 let root=directory.appendingPathComponent("cut-\(f.index)",isDirectory:true)
                 let anchor:GeoAnchor
                 if f.relocate {
-                    guard let next=GeoAnchor(latitude:flyby?.lat ?? destination.lat,longitude:flyby?.lon ?? destination.lon)
+                    guard let lat=flyby?.lat ?? fix?.geographic.x ?? destination?.lat,
+                          let lon=flyby?.lon ?? fix?.geographic.y ?? destination?.lon,
+                          let next=GeoAnchor(latitude:lat,longitude:lon)
                     else {throw ShowcasePlan.Issue.detail}
                     anchor=next
                 } else {
@@ -67,9 +75,30 @@ enum DirectedShowcase {
                         launched=try PreparedFlyby.make(flyby,anchor:anchor,mesh:packed.rings.far.mesh)
                     } else {
                         guard let ground=packed.rings.height(at:.zero) else {throw ShowcasePlan.Issue.detail}
-                        let alt=Altitude.target(selected:destination.recommendedAltM,terrainPeak:ground).selected
-                        launched=PreparedFlyby(anchor:anchor,position:SIMD3(0,max(ground+65,alt),0),
-                            yaw:(-destination.headingDeg * .pi/180).truncatingRemainder(dividingBy:2 * .pi),
+                        let recommendation:Double,heading:Double
+                        if let fix {
+                            heading=fix.heading
+                            var selected=flight?.selectedAltitude ?? 7000
+                            for command in step.commands {
+                                if case .relocation=command {break}
+                                if case .altitude(let requested)=command {
+                                    selected=Altitude.target(selected:requested,terrainPeak:0).selected
+                                }
+                            }
+                            recommendation=fix.recommendedAltitude ?? selected
+                        } else {
+                            guard let destination else {throw ShowcasePlan.Issue.detail}
+                            recommendation=destination.recommendedAltM;heading=destination.headingDeg
+                        }
+                        let yaw=(-heading * .pi/180).truncatingRemainder(dividingBy:2 * .pi)
+                        if fix != nil {
+                            coordinateDeparture=FixedWing.departure(tuning:step.profile.tuning,point:.zero,yaw:yaw,
+                                altitude:recommendation,waypoints:[],elevation:{packed.rings.height(at:$0) ?? .nan},
+                                regionalMax:{packed.rings.far.mesh.maximum(near:$0,radius:$1)})
+                        }
+                        let alt=Altitude.target(selected:recommendation,terrainPeak:ground).selected
+                        let position=coordinateDeparture?.position ?? SIMD3(0,max(ground+65,alt),0)
+                        launched=PreparedFlyby(anchor:anchor,position:position,yaw:yaw,
                             weather:step.weather,sun:step.sun,coverage:step.coverage,camera:step.shot,orbit:nil,subject:nil)
                     }
                     if sourcePhase {
@@ -98,7 +127,12 @@ enum DirectedShowcase {
                     guard let launch else {throw ShowcasePlan.Issue.detail}
                     // Like original spawn: reset trim/flaps/flight pose, but
                     // retain the current autopilot setting across the cut.
-                    state=depart(launch,autopilot:state.autopilot);pointer=nil
+                    if var seed=coordinateDeparture {
+                        seed.setAutopilot(state.autopilot);state=seed
+                    } else {
+                        state=depart(launch,autopilot:state.autopilot)
+                    }
+                    pointer=nil
                     if let mode {
                         cockpitSnap=nil
                         camera.select(mode,cockpitPitchDegrees:step.profile.cockpitPitchDegrees)
