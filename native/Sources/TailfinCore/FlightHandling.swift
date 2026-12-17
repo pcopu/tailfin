@@ -57,6 +57,16 @@ public struct FlightHandling:Codable,Sendable,Equatable {
         if FileManager.default.fileExists(atPath:url.path) {_=try Self.load(url)}
         try JSONEncoder().encode(self).write(to:url,options:.atomic)
     }
+    /// Original browser prefs update the current session even when disk refuses.
+    /// Keep that ordering, with the Mac's explicit System choice still available.
+    public mutating func applyReducedFlashes(_ requested:Bool?,savingAt file:URL?)throws {
+        reduceFlashes=requested
+        if let file {try save(file)}
+    }
+    public func effectiveReducedFlashes(sessionOverride:Bool?,system:Bool)->Bool {
+        sessionOverride ?? reduceFlashes ?? system
+    }
+
     private static func verified(_ file:URL)throws ->URL {
         let url=file.standardizedFileURL,parent=url.deletingLastPathComponent()
         guard url.isFileURL,parent.resolvingSymlinksInPath().path==parent.path,

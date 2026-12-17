@@ -130,7 +130,7 @@ print(String(decoding:try! JSONSerialization.data(withJSONObject:lines),as:UTF8.
   const modal=view.slice(view.indexOf('let result=box.runModal()'));
   assert.match(view,/displayConditions\(onConditions\(action\)\)/);
   assert.match(view,/\[elevation,azimuth,coverage\] \{slider\.isContinuous=true\}/);
-  assert.match(main,/onConditions:changeFlightConditions\)/);
+  assert.ok(/onConditions:changeFlightConditions(?:,|\))/.test(main),"Conditions must reach the live scene");
   assert.match(main,/case \.daylight: changeFlightConditions\(\.nextTime\)/);
   assert.match(main,/case \.weather: changeFlightConditions\(\.nextWeather\)/);
   assert.match(main,/case \.settleWeather:\s+weather=current\.weather\s+settleLiveCloudWeather\(\)/);

@@ -70,10 +70,11 @@ import TailfinCore
     private let tileCache:LocalTileDiskCache?
     private let library:FlightLibraryStorage
     private let onConditions:(FlightConditions.Action)->FlightConditions
+    private let onReducedFlashes:(Bool?)->Void
     private var measuring=false
 
-    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions) {
-        self.onConditions=onConditions
+    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void) {
+        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes
         self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
@@ -200,6 +201,14 @@ import TailfinCore
         guard let chosen=FlightHubSettings.weather[safe:weather.indexOfSelectedItem] else {return}
         changeConditions(.weather(chosen))
     }
+    @objc private func changedReducedFlashes(){
+        switch flashes.indexOfSelectedItem {
+        case 0:onReducedFlashes(nil)
+        case 1:onReducedFlashes(true)
+        case 2:onReducedFlashes(false)
+        default:break
+        }
+    }
     @objc private func changedAutomatic(){
         changeConditions(.automaticallyOnArrival(autoAtlasWeather.state == .on))
     }
@@ -269,6 +278,7 @@ import TailfinCore
         choose(daylight,Daylight.allCases.map {"time."+$0.rawValue},Daylight.allCases.firstIndex(of:original.daylight) ?? 0)
         daylight.target=self;daylight.action=#selector(changedDaylight)
         choose(flashes,["language.system","sky.reduce","sky.soften"],original.flight.reduceFlashes.map {$0 ? 1 : 2} ?? 0)
+        flashes.target=self;flashes.action=#selector(changedReducedFlashes)
         // The third selection explicitly retains full lightning rather than softening it.
         flashes.item(at:2)?.title="Full lightning effects"
         for slider in [altitude,elevation,azimuth,coverage,effects,music] {
@@ -338,8 +348,7 @@ import TailfinCore
         guard let mode=mode[safe:trim.indexOfSelectedItem],let wing=flapsValues[safe:flaps.indexOfSelectedItem],
               let camera=FlightCameraMode(rawValue:camera.indexOfSelectedItem+1) else {return nil}
         var next=original
-        let soft:Bool?=flashes.indexOfSelectedItem==0 ? nil : flashes.indexOfSelectedItem==1
-        next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:soft,
+        next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:original.flight.reduceFlashes,
                                    language:selectedLanguage,quality:original.flight.quality)
         if quality != nil,let option=FlightQuality.Preference.allCases[safe:qualityMenu.indexOfSelectedItem],
            option != (original.flight.quality ?? .balanced) {next.flight.quality=option}
