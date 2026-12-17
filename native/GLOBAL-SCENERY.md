@@ -197,6 +197,32 @@ The probe compares raw native positions to the pinned original
 `worldToGeo`/reprojection at both poles and antimeridians and verifies that
 chart admission cannot change the sampled image or elevations.
 
+## Opt-in wider procedural polar coverage
+
+For a standalone analytic cap, add `--polar-coverage original-browser` to
+`--polar-surface arctic|antarctic --renderer experimental-hdr`. A complete
+220 km far and 64 km mid terrain pair permits covered flight beyond the
+previous 32.64 km square. The established near 256-square source is bit
+identical wherever the same near center is selected. Reuse the existing
+indexed clipmap to avoid reducing nearby relief to the coarse far lattice,
+with fragments clipped to the admitted far rectangle. New far/mid heights
+are original analytic values evaluated at the native grid endpoints; their
+256-square color bytes match the pinned painter's pixel centers. Far/mid
+focus uses the original optical normalization, camera bias, snap and
+strict distance thresholds. A cached region may move only by swapping a
+complete admitted three-band set that covers the active aircraft above
+ground. An incomplete or late update retains the previous buffers and
+the reset returns to the initial set.
+
+No map provider, satellite tile or water classification is used. This
+separate candidate does not claim the original 1024/1536-height textures,
+Canvas upsampling, full directional detail policy, or Apple/visual parity.
+It cannot be combined yet with the separate polar geographic rebase or
+Mapzen handoffs; the default polar drawing is unchanged.
+`node native/scripts/check-polar-coverage.mjs` compares the actual linked
+native coverage to the pinned source and confirms the prior far field
+still provides terrain 98 km away.
+
 ## Opt-in Mapzen raster edge at the poles
 
 Use `--terrain-mapzen LAT,LON --mapzen-polar-edge original-browser` for

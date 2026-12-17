@@ -13,7 +13,7 @@ enum PolarSurface: String, Sendable {
     enum Issue: LocalizedError {
         case launch
         var errorDescription: String? {
-            "Use --polar-surface arctic|antarctic with only local aircraft, weather, audio or rendering options and an optional in-cap --polar-origin LAT,LON."
+            "Use --polar-surface arctic|antarctic with local aircraft, weather, audio or rendering options, optional --polar-origin LAT,LON or --polar-coverage original-browser with HDR."
         }
     }
 
@@ -24,7 +24,7 @@ enum PolarSurface: String, Sendable {
         return region
     }
 
-    static func option(_ args: [String]) throws -> (kind:PolarSurface,chart:PolarChart?,rebase:Bool)? {
+    static func option(_ args: [String]) throws -> (kind:PolarSurface,chart:PolarChart?,rebase:Bool,wide:Bool)? {
         guard args.contains("--polar-surface") else { return nil }
         guard args.count >= 2, args.count.isMultiple(of: 2), args[0] == "--polar-surface",
               let mode = PolarSurface(rawValue: args[1]) else { throw Issue.launch }
@@ -34,14 +34,15 @@ enum PolarSurface: String, Sendable {
             "--flight-handling", "--flight-audio", "--audio-directory", "--wing-light-spill",
             "--storm-precipitation", "--storm-lightning", "--reduce-flashes", "--cloud-surface-shadows"
         ]
-        var chart:PolarChart?,rebase=false
+        var chart:PolarChart?,rebase=false,wide=false
         for index in stride(from: 2, to: args.count, by: 2) {
             if args[index]=="--polar-origin",chart==nil {chart=try mode.chart(args[index+1])}
             else if args[index]=="--polar-rebase",args[index+1]=="original-browser",!rebase {rebase=true}
+            else if args[index]=="--polar-coverage",args[index+1]=="original-browser",!wide {wide=true}
             else if !allowed.contains(args[index]) {throw Issue.launch}
         }
-        guard !rebase || chart != nil else {throw Issue.launch}
-        return (mode,chart,rebase)
+        guard (!rebase || chart != nil),(!wide || !rebase) else {throw Issue.launch}
+        return (mode,chart,rebase,wide)
     }
 
     struct Shift {
@@ -163,6 +164,70 @@ enum PolarSurface: String, Sendable {
             shifted.shiftOrigin(by:point-target)
             return shifted
         }
+    }
+
+    struct Wide:Sendable {
+        let rings:TerrainCascade
+        let farCenter,midCenter,nearCenter:SIMD2<Double>
+        static let farSpan=220_000.0,midSpan=64_000.0
+        private static func snap(_ point:SIMD2<Double>,step:Double)->SIMD2<Double> {
+            SIMD2(floor(point.x/step+0.5),floor(point.y/step+0.5))*step
+        }
+        static func next(point:SIMD2<Double>,direction:SIMD2<Double>,previous:Wide?)->(far:SIMD2<Double>,mid:SIMD2<Double>,near:SIMD2<Double>)? {
+            guard point.x.isFinite,point.y.isFinite,direction.x.isFinite,direction.y.isFinite else {return nil}
+            let d=direction/max(0.68,hypot(direction.x,direction.y)),mid=point+d*9_000
+            let a=previous?.farCenter,b=previous?.midCenter,c=previous?.nearCenter
+            let far=a.flatMap {hypot(point.x-$0.x,point.y-$0.y)<=24_000 ? $0:nil} ?? snap(point,step:6_000)
+            let middle=b.flatMap {hypot(mid.x-$0.x,mid.y-$0.y)<=6_000 ? $0:nil} ?? snap(mid,step:1_500)
+            let near=c.flatMap {max(abs(point.x-$0.x),abs(point.y-$0.y))<PolarSurface.strideMeters ? $0:nil}
+                ?? PolarSurface.center(near:point)
+            return (far,middle,near)
+        }
+    }
+
+    /// Source's separate rectangular windows and scratch pixel centers.
+    /// The far/mid draw is a native 256-sample pilot, not the browser's
+    /// higher-resolution packed DEM/Canvas or its raster filtering.
+    private func wideRing(center:SIMD2<Double>,span:Double,generation:UInt64)throws->TerrainCascade.Ring {
+        let origin=center-SIMD2(repeating:span/2),step=span/Double(Self.side-1)
+        let north=self == .arctic
+        guard let mesh=GroundMesh(count:Self.side,spacing:step,origin:origin,sample:{
+            Task.isCancelled ? nil:PolarTerrain.height(north:north,world:$0)
+        }) else {throw TerrainCascade.Issue.invalid}
+        let extent=span/Double(Self.side)
+        var raw=[UInt8]();raw.reserveCapacity(Self.side*Self.side*4)
+        for y in 0..<Self.side {
+            try Task.checkCancellation()
+            for x in 0..<Self.side {
+                let point=origin+SIMD2(Double(x)+0.5,Double(y)+0.5)*extent
+                let h=PolarTerrain.height(north:north,world:point),drift=PolarTerrain.drift(world:point)
+                let color:SIMD3<Double>
+                if !north || h>0.2 {color=SIMD3(216,228,240)*(0.86+drift*0.14)}
+                else {color=SIMD3(14,36,58)+SIMD3(10,16,22)*drift}
+                raw.append(contentsOf:[UInt8(clamping:Int(color.x.rounded())),UInt8(clamping:Int(color.y.rounded())),
+                                       UInt8(clamping:Int(color.z.rounded())),255])
+            }
+        }
+        guard let ring=TerrainCascade.Ring(.init(mesh:mesh,rgba:raw,level:.init(dem:0,color:0),generation:generation))
+        else {throw TerrainCascade.Issue.invalid}
+        return ring
+    }
+
+    func expanded(point:SIMD2<Double>,direction:SIMD2<Double>,previous:Wide?=nil)throws->Wide? {
+        try Task.checkCancellation()
+        guard let plan=Wide.next(point:point,direction:direction,previous:previous) else {throw TerrainCascade.Issue.invalid}
+        let old=previous?.rings
+        let farStable=plan.far==previous?.farCenter,midStable=plan.mid==previous?.midCenter,nearStable=plan.near==previous?.nearCenter
+        if farStable && midStable && nearStable {return nil}
+        let id=max(old?.far.surface.generation ?? 0,old?.mid?.surface.generation ?? 0,
+                   old?.detail?.surface.generation ?? 0) &+ 1
+        let far=try ((farStable ? old?.far:nil) ?? wideRing(center:plan.far,span:Wide.farSpan,generation:id))
+        let mid=try ((midStable ? old?.mid:nil) ?? wideRing(center:plan.mid,span:Wide.midSpan,generation:id))
+        let detail=try ((nearStable ? old?.detail:nil) ?? TerrainCascade.Ring(generate(at:plan.near,generation:id)))
+        guard let detail else {throw TerrainCascade.Issue.invalid}
+        let rings=try TerrainCascade(far:far,mid:mid,detail:detail)
+        guard rings.flightHeight(at:point) != nil else {throw TerrainCascade.Issue.invalid}
+        return Wide(rings:rings,farCenter:plan.far,midCenter:plan.mid,nearCenter:plan.near)
     }
 
     static func center(near point: SIMD2<Double>) -> SIMD2<Double> {
