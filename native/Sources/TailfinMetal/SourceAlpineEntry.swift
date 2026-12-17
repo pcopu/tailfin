@@ -108,6 +108,16 @@ struct SourceAlpineEntry:Sendable {
             surface.mesh.count==far.mesh.count && surface.mesh.heights==far.mesh.heights && surface.rgba==far.rgba
     }
 
+    /// The source queues geographic windows after the flight tick, using
+    /// the current optical direction (including its steep-view clamp).
+    /// The caller already mapped position/aim back to the stable source chart.
+    static func terrainMovement(at point:SIMD2<Double>,camera:SIMD2<Double>,effectiveAltitude:Double,
+                                lens:(SIMD2<Double>,Double)?,latitude:Double?)->RollingTerrainCascade.Movement {
+        let divisor=max(0.68,hypot(camera.x,camera.y))
+        return .init(position:point,forward:camera/divisor,altitude:effectiveAltitude,
+                     width:lens?.1 ?? .infinity,latitude:latitude,survey:lens?.0)
+    }
+
     static func weatherPhase(_ arrival:LiveCloudCoordinates.Arrival)->LiveCloudCoordinates? {
         let style=Weather.goldenCumulus.style
         return LiveCloudCoordinates(location:reference,local:start,renderOrigin:.zero,

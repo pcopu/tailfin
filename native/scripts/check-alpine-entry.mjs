@@ -18,7 +18,8 @@ const globals=read('src/world/world-constants.ts'),regions=read('src/config/regi
       fixedWing=read('src/simulation/fixed-wing.ts'),cascadeState=read('src/world/streaming/cascade-state.ts'),
       buffers=read('src/world/streaming/atlas-buffers.ts'),lateral=read('src/simulation/lateral-control.ts'),
       atmosphere=read('src/atmosphere/atmosphere-system.ts'),rig=read('src/atmosphere/atmosphere-rig.ts'),
-      uniforms=read('src/atmosphere/atmosphere-uniforms.ts'),presets=read('src/config/weather.presets.ts');
+      uniforms=read('src/atmosphere/atmosphere-uniforms.ts'),presets=read('src/config/weather.presets.ts'),
+      terrain=read('src/world/terrain-world.ts');
 const initial=new Function("DEFAULT_AIRCRAFT",strip(cut(options,"export const DEFAULT_FLIGHT_SETTINGS","\nexport {"))
  .replace('export const','const')+';return DEFAULT_FLIGHT_SETTINGS;')(
   catalog.match(/DEFAULT_AIRCRAFT: AircraftId = '([^']+)'/)[1]);
@@ -70,6 +71,22 @@ const sceneCloudResponse=new Function('rows','styles','blend',`
   ${eyeSource}
   return [currentStyle.cloudTop,localInCloudSmooth];
  });
+`);
+const opticalBlock=cut(terrain,'    const dir = input.cameraDirection;','    if (refreshLights');
+const streamBlock=cut(snippets,'    const farFocusX = acX + viewDirX * FAR_FORWARD_BIAS_M;',
+ '    if (\n      warpedThisFrame ||');
+const sourceFocus=new Function('row',settingLines+'\n'+profile+'\n'+snap+`
+ const [acX,acZ]=row.aircraft,[x,z]=row.forward;
+ const input={cameraDirection:{x,z}},altitude=row.altitude;
+ const aim=row.aim&&{x:row.aim[0],z:row.aim[1],width:row.frameWidth};
+ let profile=detailProfile(altitude,aim?.width);
+ ${opticalBlock}
+ const viewDirX=camLookX,viewDirZ=camLookZ;
+ ${streamBlock}
+ const centers=[[farFocusX,farFocusZ],[midFocusX,midFocusZ],[detailFocusX,detailFocusZ]];
+ const snaps=[FAR_SNAP_METERS,MID_SNAP_METERS,step];
+ return {centers,snaps,snapped:centers.map((p,i)=>p.map(v=>snapCoord(v,snaps[i]))),
+   look:[camLookX,camLookZ],detailSpan:profile.window};
 `);
 const imcShortcut=Number(uniforms.match(/if \(imcCore > 0\.85\) return ([\d.]+);/)[1]);
 const landmark=(driver.match(/\{ x: (-?\d+), z: (-?\d+), elevation: (\d+), fov: (\d+) \}/)??[]).slice(1).map(Number);
@@ -171,6 +188,29 @@ try {
    assert.equal(row.bound,row.filtered);assert.equal(row.control,row.bodyAlpha);
  });
  assert(Math.abs(frame.ground-grounded(frame.position[0],frame.position[2]))<1e-7);
+ const focus=passed.streamFocus;
+ assert.equal(focus.length,9);
+ let maxOldMidDelta=0,maxOldDetailDelta=0;
+ for(const row of focus){
+   assert.deepEqual(row.aircraft,[frame.position[0],frame.position[2]]);
+   const expected=sourceFocus(row);
+   assert.deepEqual(row.snaps,expected.snaps);
+   // The pinned snap preserves signed zero in JS; Swift JSON transports zero.
+   assert.deepEqual(row.snapped,expected.snapped.map(p=>p.map(v=>v===0?0:v)));
+   const keys=['look','centers'];
+   for(const k of keys) assert(row[k].flat().every((v,i)=>Math.abs(v-expected[k].flat()[i])<1e-8));
+   assert.equal(row.detailSpan,expected.detailSpan);
+   const oldProfile=sourceFocus({aircraft:[passed.position[0],passed.position[2]],altitude:passed.selected,forward:[0,-1]});
+   // Original native path used an unnormalized direction and no survey aim on the fixed bands.
+   const oldMid=[0,1].map(i=>passed.position[i*2]+row.forward[i]*9000);
+   const oldDetailBias=Math.hypot(...oldProfile.centers[2].map((v,i)=>v-oldProfile.centers[0][i]));
+   const oldDetail=[0,1].map(i=>passed.position[i*2]+row.forward[i]*oldDetailBias);
+   maxOldMidDelta=Math.max(maxOldMidDelta,Math.hypot(...row.centers[1].map((v,i)=>v-oldMid[i])));
+   maxOldDetailDelta=Math.max(maxOldDetailDelta,Math.hypot(...row.centers[2].map((v,i)=>v-oldDetail[i])));
+ }
+ assert(maxOldMidDelta>2800&&maxOldDetailDelta>5000);
+ assert.equal(focus.find(r=>r.caseID==='down').look.every(v=>v===0),true);
+ assert.equal(focus.find(r=>r.caseID==='macro').detailSpan,920);
  rmSync(join(root,'detail','imagery','0','0-0.rgb'));fail();
  ring('detail',2,{size:13900});fail();
  ring('detail',2,{lon:anchor[1]+.016});fail();
@@ -181,5 +221,6 @@ try {
    openingWind:frame.wind,physicalHeights:frame.physicalHeights,blockedAhead:frame.blockedAhead,
    colorChoices:display.options.length,colorSourceRefusals:display.rejectedSources.length,bloomMips:display.mips,
    cameraChoices:passed.cloudOptions.length,cloudCues:cloudRows.length,imcSensor:cloudRows[4].bound,
-   imcVisualAlpha:cloudRows[4].bodyAlpha,refusals:refused}));
+   imcVisualAlpha:cloudRows[4].bodyAlpha,focusPoses:focus.length,
+   maxOldMidDelta,maxOldDetailDelta,refusals:refused}));
 }finally{rmSync(root,{recursive:true,force:true});}

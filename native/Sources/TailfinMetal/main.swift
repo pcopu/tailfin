@@ -230,6 +230,35 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
             defaultStages:LiveHDRPolicy.stages(cloudy:true).map(\.rawValue),
             mips:bloom?.levels.map {[$0.size.x,$0.size.y]} ?? [],
             bloomStrength:FlightBloomPlan.strength,bloomRadius:FlightBloomPlan.radius,bloomThreshold:FlightBloomPlan.threshold)
+        struct FocusRow:Encodable {
+            let caseID:String
+            let aircraft,forward,look:[Double]
+            let altitude:Double
+            let frameWidth:Double?
+            let aim:[Double]?
+            let centers,snapped:[[Double]]
+            let snaps:[Double]
+            let detailSpan:Int
+        }
+        let fresh=SIMD2(after.position.x,after.position.z)
+        let focusCues:[(String,SIMD2<Double>,Double,(SIMD2<Double>,Double)?)]=[
+            ("chase",SIMD2(-0.33,-0.92),after.effectiveAltitude,nil),
+            ("steep",SIMD2(0.18,-0.22),after.effectiveAltitude,nil),
+            ("optical-clamp",SIMD2(0.408,-0.544),after.effectiveAltitude,nil),
+            ("down",.zero,after.effectiveAltitude,nil),
+            ("lower-command",SIMD2(0.33,0.81),6_499,nil),
+            ("close-command",SIMD2(0.94,-0.24),4_000,nil),
+            ("survey",SIMD2(0.14,0.80),after.effectiveAltitude,(SIMD2(11_380,-2_890),800)),
+            ("macro",SIMD2(0.14,0.80),after.effectiveAltitude,(SIMD2(12_340,1_890),430)),
+            ("establishing",SIMD2(0.76,0.45),after.effectiveAltitude,(SIMD2(-9_715,4_510),3_800))]
+        let focusRows=focusCues.map { name,forward,altitude,lens -> FocusRow in
+            let view=SourceAlpineEntry.terrainMovement(at:fresh,camera:forward,effectiveAltitude:altitude,lens:lens,latitude:nil)
+            let intent=RollingTerrainCascade.Plan(view)
+            return FocusRow(caseID:name,aircraft:point(fresh),forward:point(forward),look:point(view.forward),
+                altitude:altitude,frameWidth:lens?.1,aim:lens.map {point($0.0)},
+                centers:intent.centers.map(point),snapped:(0..<3).map {point(intent.snapped($0))},
+                snaps:intent.snaps,detailSpan:Int(intent.detail.window))
+        }
         struct FirstFrame:Encodable {
             let seconds,elapsed,density,ground:Double
             let waypoint:String
@@ -248,6 +277,7 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
             let display:AlpineDisplay
             let cloudOptions:[Bool]
             let cameraCloudRows:[CameraCloudRow]
+            let streamFocus:[FocusRow]
             let refusesMissingEye:Bool
             let destination,airframe,weather,waypoint:String
             let position,geographic,sun,hero,initialWind,resetWind,eye,target,landmark:[Double]
@@ -256,7 +286,7 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
             let yaw,selected,coverage,fov:Double;let autopilot:Bool
             let routeNames:[String]
         }
-        let report=Report(firstFrame:first,display:display,cloudOptions:cloudOptions,cameraCloudRows:cameraCloudRows,
+        let report=Report(firstFrame:first,display:display,cloudOptions:cloudOptions,cameraCloudRows:cameraCloudRows,streamFocus:focusRows,
                           refusesMissingEye:CloudCameraResponse.sample(camera:nil,body:0.42,original:true)==nil,
                           destination:SourceAlpineEntry.destination,airframe:"sr22t",weather:"golden-cumulus",
                           waypoint:plane.route?.current.name ?? "",position:point3(plane.position),geographic:point(geo),
@@ -6507,10 +6537,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
         nextStreamRequest=now+(adaptiveCascades ? 0.18:1.5)
         let token=resetGeneration
         let basis=renderBasis
-        let movement=RollingTerrainCascade.Movement(position:basis.source(point),forward:direction,altitude:flight.position.y,
-            width:adaptiveCascades ? lens?.1 ?? .infinity:.infinity,
-            latitude:adaptiveCascades ? geoAnchor.flatMap {$0.coordinates(at:$0.center)?.x}:nil,
-            survey:adaptiveCascades ? lens.map {basis.source($0.0)}:nil)
+        let latitude=adaptiveCascades ? geoAnchor.flatMap {$0.coordinates(at:$0.center)?.x}:nil
+        let movement:RollingTerrainCascade.Movement
+        if sourceAlpineEntry != nil {
+            let stepped=SIMD2(flight.position.x,flight.position.z)
+            movement=SourceAlpineEntry.terrainMovement(at:basis.source(stepped),camera:direction,
+                effectiveAltitude:flight.effectiveAltitude,lens:lens.map {(basis.source($0.0),$0.1)},latitude:latitude)
+        } else {
+            movement=RollingTerrainCascade.Movement(position:basis.source(point),forward:direction,altitude:flight.position.y,
+                width:adaptiveCascades ? lens?.1 ?? .infinity:.infinity,latitude:latitude,
+                survey:adaptiveCascades ? lens.map {basis.source($0.0)}:nil)
+        }
         worldTask=Task { [weak self] in
             defer {self?.worldTask=nil}
             do {
@@ -7158,7 +7195,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             else {precipitation=next}
         }
         let horizontal=SIMD2(Double(forward.x),Double(forward.z))
-        let divisor=adaptiveCascades ? max(0.68,hypot(horizontal.x,horizontal.y)):1
+        let divisor=adaptiveCascades && sourceAlpineEntry==nil ? max(0.68,hypot(horizontal.x,horizontal.y)):1
         prepareRollingCascade(around:point,direction:horizontal/divisor,now:now,lens:terrainLens)
         if polarCoverage != nil {
             let subject=polarDetailProfile ? SIMD2(flight.position.x,flight.position.z):point

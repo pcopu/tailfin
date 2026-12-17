@@ -62,6 +62,13 @@ Golden Cumulus top animation; `--cloud-cockpit-wisps original-browser` requires
 the camera response. None changes the native default or uses a measured cloud
 as evidence that a horizon, rain or cockpit view matched the browser.
 
+Moving Alpine requests now use the post-step aircraft location and effective
+altitude together with the original clamped optical look-ahead and survey aim
+in the stable source chart. A fixed authored pack still has fixed raster
+spans: matching the requested focus and snap does not supply resized,
+higher-resolution or wider original terrain. Offline coverage still refuses
+an incomplete replacement and keeps the last complete rings.
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:
