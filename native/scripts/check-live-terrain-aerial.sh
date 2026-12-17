@@ -81,7 +81,7 @@ const w=['--polar-coverage','original-browser'],h=['--renderer','experimental-hd
 const air=['--terrain-aerial','original-browser'],sky=['--sky-radiance','original-browser'];
 for(const kind of ['arctic','antarctic']){
  const p=['--polar-surface',kind],both=check(...p,...w,...h,...air,...sky);
- assert.deepEqual(both,{kind,wide:true,water:false,sky:true,aerial:true,normals:false,rendered:false,provider:false});
+ assert.deepEqual(both,{kind,wide:true,water:false,sky:true,aerial:true,normals:false,terrainSun:false,rendered:false,provider:false});
  assert.equal(check(...p,...h,...sky).aerial,false);
  assert.equal(check(...p,...w,...h).aerial,false);
  fail(...p,...h,...air);fail(...p,...w,...air);fail(...p,...sky);fail(...p,...w,...h,...sky,...sky);

@@ -25,4 +25,24 @@ enum PolarMacroNormalMetal {
         return normalize(float3(slope.x,sqrt(max(1.f-dot(slope,slope),.02f)),slope.y));
     }
     """
+    static let sunShader="""
+    // The same packed red plane supplies receiver and all occluders.
+    // Unlike the browser 1024-square source texture, the admitted analytic
+    // band has 256 samples per side. Preserve its own texel centers.
+    float polarPackedTerrainSun(float2 xz,float3 sun,float4 mid,float weight,texture2d<float> height) {
+        if(weight<=0.f) return 1.f;
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float n=float(height.get_width());
+        const float2 uv=((xz-mid.xy)*mid.z*(n-1.f)+.5f)/n;
+        const float receiver=max(height.sample(linear,uv,level(0)).r,0.f)+5.f;
+        constexpr float distances[8]={125.f,260.f,510.f,950.f,1600.f,2600.f,4100.f,6400.f};
+        float horizon=-1.f;
+        for(uint i=0;i<8;++i) {
+            const float d=distances[i];
+            const float probe=height.sample(linear,uv+(sun.xz*mid.z)*d,level(0)).r;
+            horizon=max(horizon,(probe-receiver)/d);
+        }
+        return mix(1.f,smoothstep(-.055f,.055f,sun.y-horizon),weight*.8f);
+    }
+    """
 }

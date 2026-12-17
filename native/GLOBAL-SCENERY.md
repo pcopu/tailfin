@@ -246,6 +246,23 @@ same-cap holdover; resynthesized bands stage all new slope resources
 with the new height/color tuple before commit. An incomplete or
 mismatched set cannot stand in for the old complete scene.
 
+For low solar angles, optionally add `--polar-terrain-sun original-browser`
+to that same complete packed-normal polar mode. Dry terrain samples the
+original eight-horizon probe distances on the red channel of the
+current admitted 64 km mid band, with endpoint-centered UVs and the
+source mid feather/softening. Its direct diffuse term changes; ambient,
+wet optical inputs, classification, geometry and physics do not.
+The native analytic band is 256², not the browser mid band's 1024²,
+so this verifies source math at a shared finite precision and does not
+claim stock-resolution or Metal pixel parity. No new asset or provider
+request is involved.
+
+`node native/scripts/check-polar-terrain-sun.mjs` compares actual
+linked polar packed planes in both hemispheres, original pinned TSL,
+and emitted MSL arithmetic on a portable CPU shim. It rejects missing
+wide/high/normal prerequisites and overlapping generic terrain shadow,
+and confirms outside-mid and high-sun controls.
+
 The portable `check-polar-normal-bands.mjs` compares all packed words
 with the exact original CPU functions at native resolution. Source
 resolution/filter limits and Apple lighting/visual verification remain
