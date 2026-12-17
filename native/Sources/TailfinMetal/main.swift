@@ -4492,6 +4492,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var rainWeather:Weather?,rainLocalCloud=0.0
     private var hdrPolicy=LiveHDRPolicy()
     private var offlineRenderer:OfflineFlightLibrary.Renderer = .legacy
+    private var strictRenderCloudPhase=StrictRenderCloudPhase()
     private struct StrictSkyFrame {
         let camera:NativeCloudCamera
         let radiance:SkyRadiance.Input
@@ -4510,6 +4511,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             throw NSError(domain:"Strict offline launch needs a local paired scene and available original-cloud Metal HDR. No legacy frame was submitted.",code:3)
         }
         offlineRenderer=renderer
+        restartStrictRenderCloudPhase(anchor:openingFlyby?.anchor ?? surfaceViewAnchor,
+            arrival:openingFlyby == nil ? .geographicOnly:openingWeatherArrival)
         // Optional source background. A missing encoder keeps HDR, never
         // enables the legacy fallback or changes the cloud graph.
         if let gpu=device {strictSkyBackdrop=try? FlightDaylightSkyEncoder(device:gpu,celestial:true)}
@@ -6393,8 +6396,26 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                     arrival:reset ? .restoredWeather:.geographicOnly,preserveSourceChart:true)
     }
 
+    private var strictRenderCloudChart:StrictRenderCloudPhase.Chart? {
+        guard offlineRenderer == .strictHDR,scenery==nil,showcase==nil,framedMotion==nil,
+              pairedRolling==nil,mapzenRolling==nil,terrainCascade==nil,
+              let source=surfaceInput,source.acceptsFramingWindow,let surface,surface.heights === samples
+        else {return nil}
+        return source.anchor
+    }
+
+    private func restartStrictRenderCloudPhase(anchor:GeoAnchor?,arrival:LiveCloudCoordinates.Arrival) {
+        guard offlineRenderer == .strictHDR,let anchor else {return}
+        let style=weather.style
+        strictRenderCloudPhase.install(anchor:anchor,installed:strictRenderCloudChart,
+            local:SIMD2(flight.position.x,flight.position.z),origin:cloudOrigin,
+            wind:SIMD2(style.windX,style.windZ),arrival:arrival)
+    }
+
     private func restartLiveCloudCoordinates(anchor:GeoAnchor?,knownLocation:SIMD2<Double>?=nil,
-                                             arrival:LiveCloudCoordinates.Arrival,preserveSourceChart:Bool=false) {
+                                             arrival:LiveCloudCoordinates.Arrival,preserveSourceChart:Bool=false,
+                                             strictArrival:LiveCloudCoordinates.Arrival?=nil) {
+        restartStrictRenderCloudPhase(anchor:anchor,arrival:strictArrival ?? arrival)
         guard liveGeographicWeather else {return}
         let position=SIMD2(flight.position.x,flight.position.z)
         let location:SIMD2<Double>?
@@ -6435,6 +6456,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func settleLiveCloudWeather() {
+        if offlineRenderer == .strictHDR {
+            let style=weather.style
+            strictRenderCloudPhase.settle(chart:strictRenderCloudChart,origin:cloudOrigin,
+                wind:SIMD2(style.windX,style.windZ))
+        }
         guard var phase=liveCloudCoordinates else {return}
         let style=weather.style
         let offsets=phase.settle(wind:SIMD2(style.windX,style.windZ),
@@ -6471,14 +6497,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         return amount
     }
 
-    private func applyFlyby(_ flyby:PreparedFlyby,cloudArrival:LiveCloudCoordinates.Arrival = .restoredWeather) {
+    private func applyFlyby(_ flyby:PreparedFlyby,cloudArrival:LiveCloudCoordinates.Arrival = .restoredWeather,
+                            strictArrival:LiveCloudCoordinates.Arrival?=nil) {
         sourceAlpineOpening=SourceAlpineEntry.OpeningStep()
         flight=FixedWing(tuning:profile.tuning,position:flyby.position,yaw:flyby.yaw,altitude:flyby.position.y)
         weather=flyby.weather;flybyCoverage=flyby.coverage;flybySun=flyby.sun
         camera.select(flyby.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
         if let orbit=flyby.orbit {camera.restoreFlyby(orbit,mode:flyby.camera)}
         surveySubject=flyby.subject
-        restartLiveCloudCoordinates(anchor:flyby.anchor,arrival:cloudArrival)
+        restartLiveCloudCoordinates(anchor:flyby.anchor,arrival:cloudArrival,strictArrival:strictArrival)
     }
 
     private var flashShutterAvailable:Bool {
@@ -6530,9 +6557,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
         survey=SurveyCamera();surveySubject=nil
         clearFlightInput();flybySun=nil;flybyCoverage=nil
-        if let openingFlyby {applyFlyby(openingFlyby,cloudArrival:openingWeatherArrival)}
+        // The original Reset settles weather even after keeping the local
+        // opening scene in the strict library. Only render phase uses it.
+        if let openingFlyby {applyFlyby(openingFlyby,cloudArrival:openingWeatherArrival,strictArrival:.restoredWeather)}
         else if sourceAlpineEntry != nil {activateSourceAlpine(reset:true)}
-        else {restartLiveCloudCoordinates(anchor:surfaceViewAnchor,arrival:.geographicOnly)}
+        else {restartLiveCloudCoordinates(anchor:surfaceViewAnchor,arrival:.geographicOnly,strictArrival:.restoredWeather)}
     }
     private func cutCamera(_ mode:FlightCameraMode) {
         // Source setShot resets temporal history even for an explicit repeat,
@@ -7111,7 +7140,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else {warmup=nil}
         let captureIndex=warmup == nil ? plannedFrame:nil
         if framedMotion == nil,scenery==nil {shiftRollingOrigin()}
-        if invalidateLayerHistory {hdr?.resetHistory();invalidateLayerHistory=false}
+        let strictWeatherChart=strictRenderCloudChart
+        if offlineRenderer != .strictHDR && invalidateLayerHistory {
+            hdr?.resetHistory();invalidateLayerHistory=false
+        }
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
         if let locked=framedDrawable {
@@ -7184,7 +7216,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if showcase==nil,hdrPolicy.enabled,!flightPaused,let previous=last {
             let old=renderQuality.level
             _=renderQuality.observe((now-previous)*1000)
-            if renderQuality.level != old {hdr?.resetHistory()}
+            if renderQuality.level != old {
+                if offlineRenderer == .strictHDR {invalidateLayerHistory=true}
+                else {hdr?.resetHistory()}
+            }
         }
         last=now
         let axes=FlightKeyboard.axes(keys.sample(dt:dt,paused:flightPaused))
@@ -7745,6 +7780,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             return shadow
         }
+        // Renderer-only values: the body, instruments, weather controls and
+        // physical coast/terrain continue to consume weatherTravel/weatherHero.
+        var renderWeatherWind=weatherTravel,renderWeatherHero=weatherHero
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil,
@@ -7889,7 +7927,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                       frame.weather.mipmapLevelCount==1,frame.detail.mipmapLevelCount==1,
                       StrictOfflineSkyBackdrop.upward(frame.camera),
                       StrictOfflineSkyBackdrop.matches(frame.radiance,palette:palette,
-                          sun:Daylight.direction(for:solarAngles),wind:weatherTravel,elapsed:elapsed)
+                          sun:Daylight.direction(for:solarAngles),wind:renderWeatherWind,elapsed:elapsed)
                 else {return false}
                 if strictSkyPeak?.heightBuffer !== surface.heights {
                     guard let peak=surface.snapshot.mesh.heights.max(),peak.isFinite else {return false}
@@ -7963,7 +8001,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let strictDryAerialPSO,let atmosphere=strictBackground,
                    atmosphere.camera.eye==SIMD3<Double>(eye),
                    StrictOfflineSkyBackdrop.matches(atmosphere.radiance,palette:palette,
-                        sun:Daylight.direction(for:solarAngles),wind:weatherTravel,elapsed:elapsed),
+                        sun:Daylight.direction(for:solarAngles),wind:renderWeatherWind,elapsed:elapsed),
                    StrictOfflineDryMaterial.admitsAerial(dry:true,hdr:true,globalAerial:sourceTerrainAerial,
                         eye:atmosphere.camera.eye,sky:atmosphere.radiance) {
                     encoder.setRenderPipelineState(strictDryAerialPSO)
@@ -8812,7 +8850,22 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var rasterProof:FlightCapture.Raster?
         var bloomMipSizes:[[Int]]?
         var motionTemporal:FramedMotion.Temporal?
+        if offlineRenderer == .strictHDR {
+            switch strictRenderCloudPhase.advance(chart:strictWeatherChart,origin:cloudOrigin,
+                                                  seconds:dt,wind:SIMD2(style.windX,style.windZ)) {
+            case .unchanged:break
+            case .source(let frame):renderWeatherWind=frame.wind;renderWeatherHero=frame.hero
+            case .hold:
+                // Flight state and sensors have already advanced normally.
+                // Do not feed a mismatched coordinate history or submit fallback.
+                return
+            }
+        }
         if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {
+            if offlineRenderer == .strictHDR {
+                let reset=strictRenderCloudPhase.takeHistoryReset(chart:strictWeatherChart,origin:cloudOrigin)
+                if invalidateLayerHistory || reset {hdr.resetHistory();invalidateLayerHistory=false}
+            }
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
             let detailField=originalCloudField,travel=weatherTravel,hero=weatherHero
@@ -8832,7 +8885,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             } else {mistForward=nil}
             let settings=CloudRenderGraph.Conditions(weather:weather,daylight:daylight,solarOverride:flybySun,
                 coverage:rawCoverage,visible:layers.clouds,cockpit:cockpit,weatherEffects:layers.weatherEffects,inCloud:visualCloud,
-                wind:weatherTravel,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
+                wind:renderWeatherWind,flashPosition:lightningCell?.center ?? .zero,flashAxis:lightningCell?.axis ?? .zero,
                 portPosition:wing.port,starboardPosition:wing.starboard,lightning:transient?.intensity ?? 0,strobe:effectivePulse,wingLights:wing.enabled ? 1 : 0,styleOverride:adjustedStyle,cockpitWispsForward:mistForward,
                 sourceVolumeKey:sourceCloudVolumeKey || sourcePackedLunarCloudShadow)
             let glass:WindshieldMetal.Frame?=rainFrame.flatMap { frame in
@@ -8967,7 +9020,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     }
                 } else {beforeBake=nil}
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
-                                     hero:weatherHero,quality:quality,flash:transient,
+                                     hero:renderWeatherHero,quality:quality,flash:transient,
                                      waterReflection:(waterReflections || livePairedWaterReflection || goldenReflection || directedAncillary != nil || polarWaterClouds || alpineReflection) && layers.ocean,
                                      cloudSurfaceShadow:wantsCloudSurface,glass:glass,elapsed:elapsed,
                                      displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil || directedCloudSample != nil,

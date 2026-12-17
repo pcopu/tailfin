@@ -74,6 +74,16 @@ the legacy renderer. Clear weather or a hidden cloud layer is still valid.
 This does not download scenery, modify preference selection, or certify
 global coverage or rendered parity.
 
+For a committed local paired chart, strict HDR also uses the original
+geographic cloud seed, hero origin and clamped advection for the cloud draw.
+Restored views, Reset and weather changes use the original six weather-only
+steps; these never advance flight time or alter the aircraft cloud sample,
+icing, rain sensors or instruments. If the installed chart or render origin
+does not match the committed phase, the renderer holds the last drawable
+and does not consume cloud history while the simulation continues.
+Ordinary launch and controlled capture retain their existing behavior.
+Portable checks verify chart admission and timing, not Metal pixels.
+
 For a wholly upward view above the held 10 km Earth terrain envelope and
 the accepted local elevation maximum, strict HDR can use the existing
 original source backdrop (horizon/solar scattering and celestial/cirrus

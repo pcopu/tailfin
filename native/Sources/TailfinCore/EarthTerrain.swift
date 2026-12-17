@@ -1,7 +1,7 @@
 // Swift port of the geographic projection and Terrarium decode in Felix Yang's MIT Tailfin.
 import Foundation
 
-public struct GeoAnchor: Sendable {
+public struct GeoAnchor: Sendable, Equatable {
     public let center: SIMD2<Double>
     private let origin: SIMD2<Double>
     private let normalizedPerMeter: Double
