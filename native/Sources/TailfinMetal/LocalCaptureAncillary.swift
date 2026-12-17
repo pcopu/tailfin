@@ -34,12 +34,17 @@ enum LocalCaptureAncillary {
         let vertices,groundAnchoredVertices,seaAnchoredVertices,excludedFootprints:Int
         let groundRange,restYRange:[Float]
     }
+    struct MaterialEvidence:Encodable {
+        let vertices,accentedVertices,seaDatumVertices:Int
+        let paintRange:[Int]
+    }
     struct Prepared {
         let plan:CaptureAncillaryPlan,root:URL,city:[VectorBuildingMesh.Vertex]
         let cityFocus:SIMD2<Double>,transportation:[String:Int]
         let shrunkVertices:Int?,packedGround:GroundEvidence?,harborWetTiles:Int?,cityPriority:PriorityEvidence?,roofPlant:RoofEvidence?,manhattan:ManhattanEvidence?,brooklyn:BrooklynEvidence?,coveredBridges:[String:BrooklynEvidence]?,coveredMonuments:[String:MonumentEvidence]?
         let stamps:[LocalCaptureTerrain.Stamp]
         let surfacePBF:Bool
+        let customVertexRanges:[String:Range<Int>]
         var counts:[Int] {[plan.surface.count,plan.cities.count,plan.night.count]}
         var restYRange:[Float]? {
             guard shrunkVertices != nil else {return nil}
@@ -71,7 +76,7 @@ enum LocalCaptureAncillary {
         }
     }
     static let authoredVertexBudget=160_000
-    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false,sourceCityManhattan:Bool=false,sourceCityManhattanMaterial:Bool=false,sourceCityBrooklyn:Bool=false,sourceCityBridges:Bool=false,sourceCityMonuments:Bool=false)throws->Prepared {
+    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false,sourceCityManhattan:Bool=false,sourceCityManhattanMaterial:Bool=false,sourceCityBrooklyn:Bool=false,sourceCityBridges:Bool=false,sourceCityMonuments:Bool=false,sourceCityAuthoredMaterial:Bool=false)throws->Prepared {
         guard let focus=coverage.cityFocus else {throw ShowcasePlan.Issue.detail}
         let root=coverage.source.root.deletingLastPathComponent().appendingPathComponent("ancillary",isDirectory:true)
         var packed:[TerrainPackedDEM.CityGroundTier]?
@@ -93,10 +98,10 @@ enum LocalCaptureAncillary {
         }:nil
         return try prepare(root,anchor:coverage.anchor,focus:coverage.plan.windows[2].center,cityFocus:focus,
                            altitude:altitude,sunY:sunY,reservesNight:reservesNight,sourceCityShrink:sourceCityShrink,
-                           samplePacked:samplePacked,sourceHarborWetGate:sourceHarborWetGate,sourceCityPriority:sourceCityPriority,sourceCityRoofPlant:sourceCityRoofPlant,sourceCityManhattan:sourceCityManhattan,sourceCityManhattanMaterial:sourceCityManhattanMaterial,sourceCityBrooklyn:sourceCityBrooklyn,sourceCityBridges:sourceCityBridges,sourceCityMonuments:sourceCityMonuments,height:{coverage.rings.height(at:$0)})
+                           samplePacked:samplePacked,sourceHarborWetGate:sourceHarborWetGate,sourceCityPriority:sourceCityPriority,sourceCityRoofPlant:sourceCityRoofPlant,sourceCityManhattan:sourceCityManhattan,sourceCityManhattanMaterial:sourceCityManhattanMaterial,sourceCityBrooklyn:sourceCityBrooklyn,sourceCityBridges:sourceCityBridges,sourceCityMonuments:sourceCityMonuments,sourceCityAuthoredMaterial:sourceCityAuthoredMaterial,height:{coverage.rings.height(at:$0)})
     }
     static func prepare(_ root:URL,anchor:GeoAnchor,focus:SIMD2<Double>,cityFocus:SIMD2<Double>,altitude:Double,sunY:Double,
-                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false,sourceCityManhattan:Bool=false,sourceCityManhattanMaterial:Bool=false,sourceCityBrooklyn:Bool=false,sourceCityBridges:Bool=false,sourceCityMonuments:Bool=false,
+                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false,sourceCityManhattan:Bool=false,sourceCityManhattanMaterial:Bool=false,sourceCityBrooklyn:Bool=false,sourceCityBridges:Bool=false,sourceCityMonuments:Bool=false,sourceCityAuthoredMaterial:Bool=false,
                         height:(SIMD2<Double>)->Double?)throws->Prepared {
         guard !sourceCityRoofPlant || (sourceCityPriority && sourceCityShrink && samplePacked != nil)
         else {throw ShowcaseRendering.Issue.mappedCityRoofPlant}
@@ -105,7 +110,7 @@ enum LocalCaptureAncillary {
         guard !sourceCityManhattanMaterial || sourceCityManhattan else {throw ShowcaseRendering.Issue.mappedManhattanMaterial}
         let sites=CoveredManhattanSites.active(anchor:anchor,focus:cityFocus,towers:sourceCityManhattan,brooklyn:sourceCityBrooklyn,allBridges:sourceCityBridges,allMonuments:sourceCityMonuments)
         var siteCounts=[String:Int](),excluded=[String:Int](),seaAnchoredVertices=0
-        var bridges=[String:BrooklynEvidence](),monuments=[String:MonumentEvidence]()
+        var bridges=[String:BrooklynEvidence](),monuments=[String:MonumentEvidence](),customVertexRanges=[String:Range<Int>]()
         let index=root.appendingPathComponent("surface-index.json")
         let stamp=try LocalCaptureTerrain.Stamp(index)
         let info=try JSONDecoder().decode(Index.self,from:HangarFinishes.read(index,cap:16384))
@@ -260,6 +265,9 @@ enum LocalCaptureAncillary {
         for site in sites {
             try Task.checkCancellation()
             let raw=site.model.localMesh(),bridge=site.model.isBridge
+            let custom = (sourceCityManhattanMaterial && site.model.isManhattan) ||
+                (sourceCityAuthoredMaterial && (bridge ? (sourceCityBridges || sourceCityBrooklyn) : sourceCityMonuments))
+            let first=city.count
             let failure:ShowcaseRendering.Issue = bridge ? .mappedCoveredBridges :
                 (sourceCityMonuments ? .mappedCoveredMonuments : .mappedManhattanSites)
             let remaining=sourceCityMonuments ? authoredVertexBudget-(city.count-beforeAuthored) : 120_000-city.count
@@ -311,15 +319,16 @@ enum LocalCaptureAncillary {
                 // Authored styles bypass the ordinary footprint falloff in the source.
                 v.position=SIMD4(item.position.x+origin.x,item.position.y+ground,item.position.z+origin.y,item.position.y)
                 v.site=SIMD4(origin.x,origin.y,item.site.x,item.site.y)
-                if sourceCityManhattanMaterial && site.model.isManhattan {
-                    guard (2...16_777_215).contains(item.material.x),item.material.y.isFinite
-                    else {throw ShowcaseRendering.Issue.mappedManhattanMaterial}
+                if custom {
+                    guard (2...16_777_215).contains(item.material.x),item.material.x.rounded()==item.material.x,item.material.y.isFinite
+                    else {throw sourceCityAuthoredMaterial ? ShowcaseRendering.Issue.mappedAuthoredCityMaterials : ShowcaseRendering.Issue.mappedManhattanMaterial}
                     // Dedicated covered material tag. Preserve the raw authored datum
                     // (including floodlit/beacon markers), not the ground sample.
                     v.material.z=5;v.material.w=item.material.y
                 }
                 city.append(v)
             }
+            if custom {customVertexRanges[site.id]=first..<city.count}
             if bridge {
                 bridges[site.id]=BrooklynEvidence(vertices:bridgeVertices,seaLevelVertices:bridgeVertices-bridgeBeacons,
                     beacons:bridgeBeacons,excludedFootprints:excluded[site.id,default:0],
@@ -347,7 +356,7 @@ enum LocalCaptureAncillary {
             seaAnchoredVertices:seaAnchoredVertices):nil
         let inactiveBridge=BrooklynEvidence(vertices:0,seaLevelVertices:0,beacons:0,excludedFootprints:0,restYRange:[])
         let brooklyn=sourceCityBrooklyn ? (bridges["brooklyn"] ?? inactiveBridge):nil
-        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,harborWetTiles:sourceHarborWetGate ? wetTiles:nil,cityPriority:priority,roofPlant:roof,manhattan:manhattan,brooklyn:brooklyn,coveredBridges:sourceCityBridges ? bridges:nil,coveredMonuments:sourceCityMonuments ? monuments:nil,stamps:stamps,surfacePBF:format=="pbf")
+        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,harborWetTiles:sourceHarborWetGate ? wetTiles:nil,cityPriority:priority,roofPlant:roof,manhattan:manhattan,brooklyn:brooklyn,coveredBridges:sourceCityBridges ? bridges:nil,coveredMonuments:sourceCityMonuments ? monuments:nil,stamps:stamps,surfacePBF:format=="pbf",customVertexRanges:customVertexRanges)
         try ready.ensure()
         return ready
     }

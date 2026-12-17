@@ -65,6 +65,7 @@ enum ShowcasePreflight {
         var plannedCoveredBrooklyn:[Int:LocalCaptureAncillary.BrooklynEvidence]?=nil
         var plannedCoveredBridges:[Int:[String:LocalCaptureAncillary.BrooklynEvidence]]?=nil
         var plannedCoveredMonuments:[Int:[String:LocalCaptureAncillary.MonumentEvidence]]?=nil
+        var plannedCoveredAuthoredMaterials:[Int:[String:LocalCaptureAncillary.MaterialEvidence]]?=nil
     }
 
     struct Take {
@@ -224,12 +225,56 @@ enum ShowcasePreflight {
             var checked=[Int:Int]()
             for (cut,proof) in source {
                 guard let item=ancillary[cut] else {throw ShowcaseRendering.Issue.mappedManhattanMaterial}
-                let custom=item.city.lazy.filter{$0.material.z==5}.count
-                guard custom==proof.verticesBySite.values.reduce(0,+)
-                else {throw ShowcaseRendering.Issue.mappedManhattanMaterial}
-                checked[cut]=custom
+                let original=try customCityMaterials(item,.mappedManhattanMaterial)
+                for (site,n) in proof.verticesBySite where original[site]?.vertices != n {
+                    throw ShowcaseRendering.Issue.mappedManhattanMaterial
+                }
+                checked[cut]=proof.verticesBySite.values.reduce(0,+)
             }
             return checked
+        }
+        private func customCityMaterials(_ item:LocalCaptureAncillary.Prepared,
+                                         _ failure:ShowcaseRendering.Issue)throws->[String:LocalCaptureAncillary.MaterialEvidence] {
+            let ordered=item.customVertexRanges.sorted {$0.value.lowerBound<$1.value.lowerBound}
+            var result=[String:LocalCaptureAncillary.MaterialEvidence](),last=0,count=0
+            for (id,span) in ordered {
+                guard span.lowerBound>=last,span.upperBound<=item.city.count,!span.isEmpty,span.count%3==0
+                else {throw failure}
+                last=span.upperBound;count+=span.count
+                var low=16_777_215,high=0,accented=0,sea=0
+                for v in item.city[span] {
+                    let m=v.material
+                    guard m.z==5,(2...16_777_215).contains(m.x),m.x.rounded()==m.x,m.w.isFinite else {throw failure}
+                    let paint=Int(m.x)
+                    low=min(low,paint);high=max(high,paint)
+                    if m.w < -1.5 {accented+=1}
+                    if m.w == -1 || m.w == -3 {sea+=1}
+                }
+                result[id] = .init(vertices:span.count,accentedVertices:accented,seaDatumVertices:sea,paintRange:[low,high])
+            }
+            guard count==item.city.lazy.filter({$0.material.z==5}).count else {throw failure}
+            return result
+        }
+        func cityAuthoredMaterials()throws->[Int:[String:LocalCaptureAncillary.MaterialEvidence]] {
+            _=try cityStreetVertices()
+            var result=[Int:[String:LocalCaptureAncillary.MaterialEvidence]]()
+            for (cut,item) in ancillary {
+                let all=try customCityMaterials(item,.mappedAuthoredCityMaterials)
+                var expected=(item.coveredMonuments ?? [:]).mapValues(\.vertices)
+                for (key,shape) in item.coveredBridges ?? [:] {expected[key]=shape.vertices}
+                if let brooklyn=item.brooklyn,brooklyn.vertices>0 {expected["brooklyn"]=brooklyn.vertices}
+                var receipts=[String:LocalCaptureAncillary.MaterialEvidence]()
+                for (id,n) in expected {
+                    guard let proof=all[id],proof.vertices==n else {throw ShowcaseRendering.Issue.mappedAuthoredCityMaterials}
+                    receipts[id]=proof
+                }
+                for id in all.keys where expected[id]==nil && item.manhattan?.verticesBySite[id] != all[id]?.vertices {
+                    throw ShowcaseRendering.Issue.mappedAuthoredCityMaterials
+                }
+                result[cut]=receipts
+            }
+            guard result.values.contains(where:{!$0.isEmpty}) else {throw ShowcaseRendering.Issue.mappedAuthoredCityMaterials}
+            return result
         }
         func cityBrooklyn()throws->[Int:LocalCaptureAncillary.BrooklynEvidence] {
             _=try cityGrounding()

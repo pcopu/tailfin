@@ -41,9 +41,10 @@ assert.match(read('LocalCaptureAncillary'),/v.material.z=5;v.material.w=item.mat
 assert.match(read('VectorBuildingsMetal'),/sourceCoveredCustom \? "\\n#define TAILFIN_COVERED_CITY_CUSTOM 1\\n":""/);
 assert.match(read('HarborReflectionMetal'),/sourceCustom \? "\\n#define TAILFIN_COVERED_CITY_CUSTOM 1\\n":""/);
 const main=read('main');
-assert.match(main,/sourceCustom:sourcePackedCityManhattanMaterial && sourcePackedHarborPhoto != nil/);
+assert.match(main,/sourceCustom:sourcePackedCityCustomMaterial && sourcePackedHarborPhoto != nil/);
 const dryFlags=main.slice(main.indexOf('let flags:Set<String>=["--director-cloud-phase"'),main.indexOf('let rendering=try ShowcaseRendering(options:([archive.path]+extras)'));
 assert.match(dryFlags,/"--director-city-manhattan-material"/);
+assert.match(dryFlags,/"--director-city-authored-material"/);
 let rows=0,max=0;
 for(const [r,b] of [[.1,.03],[.36,.36],[.41,.436],[.64,.72],[.023,.71],[.95,1]])
  for(const datum of [0,-1,-2,-3,14])for(const height of [-300,-125,0,44,400,795,900])
@@ -56,3 +57,23 @@ for(const [r,b] of [[.1,.03],[.36,.36],[.41,.436],[.64,.72],[.023,.71],[.95,1]])
   }
 assert(max<1e-12,max);
 console.log(rows+' source custom paint/glass/canopy/bounce/night rows, max arithmetic delta '+max+'. No Apple or appearance assertion.');
+if(process.argv.includes('--linked')){
+  const cli='native/.build/debug/TailfinMetal';
+  const run=(...args)=>JSON.parse(execFileSync(cli,args,{maxBuffer:32*1024*1024}));
+  const bridge=new Set(['towerBridge','brooklyn','harbour','gate']);
+  const catalog=run('--check-authored-landmark-catalog');
+  assert.equal(catalog.length,32);
+  let total=0,accented=0,minPaint=0xffffff,maxPaint=0;
+  for(const [id] of catalog){
+    const b=bridge.has(id),raw=run(b?'--check-bridge-landmark':'--check-city-landmark',id),stride=b?8:10;
+    for(let i=0;i<raw.length;i+=stride){
+      const paint=raw[i+(b?6:9)],datum=raw[i+(b?7:8)];
+      assert(Number.isInteger(paint) && paint>1 && paint<=0xffffff && Number.isFinite(datum));
+      // The original uses site.w > 1 for every such vertex, regardless of city.
+      if(datum < -1.5)accented++;
+      minPaint=Math.min(minPaint,paint);maxPaint=Math.max(maxPaint,paint);total++;
+    }
+  }
+  assert.deepEqual([total,accented,minPaint,maxPaint],[491646,34284,1611945,16768413]);
+  console.log(catalog.length+' original sites / '+total+' typed custom surface vertices; '+accented+' original accent vertices.');
+}

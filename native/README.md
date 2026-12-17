@@ -707,6 +707,15 @@ using the authored surface data. It requires the original covered
 roof/street/illuminant path and uses the same geometry and photo inputs.
 The old landmark tint is retained in a reflection without the selected
 original reflected-photo material.
+`--director-city-authored-material original-browser` selects that same
+source custom surface for other covered original landmark geometry:
+monuments, all bridges, or the independent Brooklyn arm. It requires
+the complete covered city roof/street/illuminant inputs, retains the
+source packed RGB and original datum, and does not style ordinary city
+shells. Reflection uses the custom branch only with the selected
+original reflected-photo inputs. Scoped portable linked receipts
+include the 58,188 Singapore monument and 70,140 Golden Gate vertices;
+actual Apple material appearance remains unverified.
 `--director-city-brooklyn original-browser` independently admits the
 pinned Brooklyn Bridge deck, towers, cables and beacons at source sea
 datum, not a local terrain elevation. It requires original mapped city

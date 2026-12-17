@@ -71,11 +71,19 @@ try {
  const result=run([...check,...flag]),group=result.plannedCoveredMonuments[0];
  assert.deepEqual(Object.keys(group).sort(),['flyer','marina']);
  let authored=0;
+ const authoredMaterial={};
  for(const [id,n] of [['flyer',14292],['marina',43896]]){
    const raw=run(['--check-city-landmark',id]),witness=group[id];
    assert.equal(raw.length,n*10);
-   let sea=0,low=Infinity,high=-Infinity;
-   for(let i=0;i<raw.length;i+=10){if(raw[i+8]===-1||raw[i+8]===-3)sea++;low=Math.min(low,raw[i+1]);high=Math.max(high,raw[i+1]);}
+   let sea=0,low=Infinity,high=-Infinity,accented=0,minPaint=0xffffff,maxPaint=0;
+   for(let i=0;i<raw.length;i+=10){
+     if(raw[i+8]===-1||raw[i+8]===-3)sea++;
+     if(raw[i+8]<-1.5)accented++;
+     assert(raw[i+9]>1 && Number.isInteger(raw[i+9]));
+     minPaint=Math.min(minPaint,raw[i+9]);maxPaint=Math.max(maxPaint,raw[i+9]);
+     low=Math.min(low,raw[i+1]);high=Math.max(high,raw[i+1]);
+   }
+   authoredMaterial[id]={vertices:n,accentedVertices:accented,seaDatumVertices:sea,paintRange:[minPaint,maxPaint]};
    assert.deepEqual([witness.vertices,witness.groundAnchoredVertices,witness.seaAnchoredVertices,witness.excludedFootprints],[n,n-sea,sea,0]);
    assert.deepEqual(witness.groundRange,[sea?0:100,sea===n?0:100]);
    assert(Math.abs(witness.restYRange[0]-low)<1e-4 && Math.abs(witness.restYRange[1]-high)<1e-4);
@@ -89,6 +97,16 @@ try {
    delete other[k];delete control[k];
  }
  assert.deepEqual(other,control);
+ const photos=['--director-ground-light','original-browser','--director-city-irradiance','original-browser',
+   '--director-city-roof-photo','original-browser','--director-city-street-reflection','original-browser'];
+ const custom=['--director-city-authored-material','original-browser'];
+ assert.equal(spawnSync(cli,[...check,...flag,...custom],{stdio:'ignore'}).status,1);
+ assert.equal(spawnSync(cli,[...check,...photos,...custom],{stdio:'ignore'}).status,1);
+ const legacy=run([...check,...flag,...photos]);
+ const {plannedCoveredAuthoredMaterials,...sameGeometry}=run([...check,...flag,...photos,...custom]);
+ assert.deepEqual(plannedCoveredAuthoredMaterials,{0:authoredMaterial});
+ assert.deepEqual(sameGeometry,legacy);
+ console.log('Both Singapore landmarks use the original paint/datum material branch; all ordinary city vertices and unchanged photo inputs are excluded from the new receipt.');
  // Four mapped tiles alone would stage 132,000 expanded vertices. The
  // separate authored allowance must never raise the ordinary city limit.
  for(const t of service.city.slice(2,4))writeFileSync(join(aux,'city',t.key+'.pbf'),dense);

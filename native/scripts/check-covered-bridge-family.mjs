@@ -153,6 +153,24 @@ function testSealed(id,location,expectedSea,expectedBeacon,rest,cli='native/.bui
    assert.deepEqual(shared.plannedCoveredBrooklyn[0],receipt);
    delete shared.plannedCoveredBrooklyn;assert.deepEqual(shared,planned);
  }
+ if(id==='gate'){
+   const photos=['--director-ground-light','original-browser','--director-city-irradiance','original-browser',
+     '--director-city-roof-photo','original-browser','--director-city-street-reflection','original-browser'];
+   const finalArgs=[...plantBase,'--director-city-curvature','original-browser',...landmarks,...photos];
+   const old=run(finalArgs),custom=['--director-city-authored-material','original-browser'];
+   const {plannedCoveredAuthoredMaterials,...otherwise}=run([...finalArgs,...custom]);
+   const raw=JSON.parse(execFileSync(cli,['--check-bridge-landmark',id],{maxBuffer:32000000}));
+   let sea=0,accented=0,lo=0xffffff,hi=0;
+   for(let i=0;i<raw.length;i+=8){
+     const paint=raw[i+6],datum=raw[i+7];
+     if(datum===-1||datum===-3)sea++;
+     if(datum<-1.5)accented++;
+     lo=Math.min(lo,paint);hi=Math.max(hi,paint);
+   }
+   assert.deepEqual(plannedCoveredAuthoredMaterials,{0:{gate:{vertices:total,accentedVertices:accented,seaDatumVertices:sea,paintRange:[lo,hi]}}});
+   assert.deepEqual(otherwise,old);
+   console.log('Golden Gate original custom material has '+accented+' accent vertices, all '+sea+' at source sea datum; shell and geometry unchanged.');
+ }
  console.log(id+': sealed archive retains '+total+' sea/beacon vertices over a 100m DEM, ordinary shell '+(excluded?'removed at source exclusion':'retained; radius zero')+'. Default and unrelated fields unchanged.');
  } finally {rmSync(home,{recursive:true,force:true});}
 }
