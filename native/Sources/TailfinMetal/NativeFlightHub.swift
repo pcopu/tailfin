@@ -71,10 +71,11 @@ import TailfinCore
     private let library:FlightLibraryStorage
     private let onConditions:(FlightConditions.Action)->FlightConditions
     private let onReducedFlashes:(Bool?)->Void
+    private let onLayerVisibility:(FlightLayers.Layer,Bool)->Void
     private var measuring=false
 
-    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void) {
-        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes
+    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void) {
+        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility
         self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
@@ -192,6 +193,16 @@ import TailfinCore
         }
         showValues()
     }
+    @objc private func changedLayer(_ button:NSButton) {
+        let layer:FlightLayers.Layer
+        if button === aircraft {layer = .aircraft}
+        else if button === clouds {layer = .clouds}
+        else if button === terrain {layer = .terrain}
+        else if button === ocean && localOcean {layer = .ocean}
+        else if button === weatherFx {layer = .weatherEffects}
+        else {return}
+        onLayerVisibility(layer,button.state == .on)
+    }
     @objc private func changedDaylight(){
         let i=daylight.indexOfSelectedItem
         guard Daylight.allCases.indices.contains(i) else {return}
@@ -304,6 +315,9 @@ import TailfinCore
         var renderingControls:[NSView]=[hud,row("graphics.rendering",NSTextField(labelWithString:rendering)),
                                         label("graphics.layers"),aircraft,clouds,terrain,weatherFx]
         if localOcean {toggle(ocean,"layers.ocean",original.layers.ocean);renderingControls.append(ocean)}
+        for button in [aircraft,clouds,terrain,ocean,weatherFx] {
+            button.target=self;button.action=#selector(changedLayer(_:))
+        }
         if let quality {
             let options=FlightQuality.Preference.allCases,active=original.flight.quality ?? .balanced
             choose(qualityMenu,options.map {"quality."+$0.rawValue},options.firstIndex(of:active) ?? 2)
@@ -337,8 +351,8 @@ import TailfinCore
         let result=box.runModal()
         let slot=tabs.selectedTabViewItem.map {tabs.indexOfTabViewItem($0)}
         chosenPage=slot.flatMap {pages.indices.contains($0) ? pages[$0] : nil} ?? opening
-        // Opening a second panel is a commit path too. Otherwise a language,
-        // camera or weather edit vanishes just when Atlas/Share needs it.
+        // Opening a second panel still commits the unrelated draft choices.
+        // Conditions and layer controls already operated on the live scene.
         let action:Action
         if let localAction {action=localAction}
         else if let shareButton,let slot=box.buttons.firstIndex(where:{$0 === shareButton}),
@@ -359,9 +373,6 @@ import TailfinCore
         // opening another panel, or cancelling drafts must not replay them.
         next.camera=camera
         next.hud=hud.state == .on
-        next.layers.aircraft=aircraft.state == .on;next.layers.clouds=clouds.state == .on
-        next.layers.terrain=terrain.state == .on;next.layers.weatherEffects=weatherFx.state == .on
-        if localOcean {next.layers.ocean=ocean.state == .on}
         if original.effects != nil {next.effects=effects.doubleValue;next.music=music.doubleValue}
         return Result(settings:next,action:action)
     }

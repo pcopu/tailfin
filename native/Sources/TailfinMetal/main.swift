@@ -4020,6 +4020,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         updateQuickControls()
     }
 
+    private func changeFlightLayer(_ layer:FlightLayers.Layer,_ visible:Bool) {
+        guard layer != .ocean || localOcean else {return}
+        guard let edit=layers.set(layer,visible:visible) else {return}
+        if edit.resetCloudHistory {invalidateLayerHistory=true}
+        if edit.stopWeatherEffects {flightSound?.clearThunder(stop:true)}
+        if !flashShutterAvailable {shutter.cancel()}
+        updateQuickControls()
+    }
+
     private func openFlightMenu(_ page:FlightHubPage?) {
         guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
         if let page {hubPage=page}
@@ -4041,7 +4050,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
         let menu=NativeFlightHub(draft,library:library,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
-                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes)
+                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer)
         do {
             let result=menu.run();hubPage=menu.chosenPage
             guard let result else {return}
@@ -4059,11 +4068,6 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 handling=saved
             }
             flightRate=next.rate
-            if layers.clouds != next.layers.clouds {invalidateLayerHistory=true}
-            if layers.weatherEffects && !next.layers.weatherEffects {
-                flightSound?.clearThunder(stop:true);shutter.cancel()
-            }
-            layers=next.layers
             if next.autopilot != draft.autopilot {flight.setAutopilot(next.autopilot)}
             if next.flaps != draft.flaps {flight.setFlaps(next.flaps)}
             if next.altitude != draft.altitude {flight.selectAltitude(next.altitude)}
