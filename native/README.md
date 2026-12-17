@@ -235,6 +235,19 @@ local, and do not add them to the repository or expose their hashes
 through preflight output. An absent, unsupported or mismatched supplement,
 or a different or transitioning pair, never selects the material.
 
+If every observation in that exact closed mask domain is positively dry,
+strict HDR can also apply the original shared five-tap derivative/mip
+footprint to the same held RGB. The mip texture is separate from ordinary
+color and comes only from those sealed RGB bytes with clamp-to-edge
+sampling and the original linear-light odd-size resampling. This does not
+reconstruct raw observations or change imagery sources: the existing
+producer attestation still has to cover the entire footprint. One wet,
+mixed, unknown, missing or mismatched input, unavailable texture, or missing
+matching pipeline leaves the original single-level material intact. The
+old positive-interior draw gate still applies, including at the border,
+and filtering does not change terrain or lighting order. This bounded arm
+does not help mixed coast packs and has no rendered Apple evidence.
+
 On these same admitted dry pixels only, a matched HDR frame can apply
 the original altitude-integrated aerial transport once, after the dry
 material and before cloud composition. Missing or incompatible aerial

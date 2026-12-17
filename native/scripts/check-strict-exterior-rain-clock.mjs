@@ -30,7 +30,17 @@ const paths=[
 ];
 for(const path of paths){
  const now=readFileSync(join(native,'../',path),'utf8');
- assert.equal(now,read(path,'2521e99b175e6c94a3fa760803b05aaa3a8237e9'));
+ const old=read(path,'2521e99b175e6c94a3fa760803b05aaa3a8237e9');
+ if(path.endsWith('/main.swift')){
+   for(const [a,b] of [
+    ['        var rainFrame:FlightPrecipitation.Frame?', '        let horizontal=SIMD2(Double(forward.x),Double(forward.z))'],
+    ['            let rainOrigin=(pendingPrecipitation ?? precipitation).particleOrigin','        var submitted=command'],
+    ['        let strictExposureBefore=offlineRenderer == .strictHDR ?', '        if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {']
+   ]){
+    const block=(s)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
+    assert(block(old).length>0);assert.equal(block(now),block(old));
+   }
+ } else {assert.equal(now,old);}
  assert(!now.includes('StrictExteriorRainClock'));
 }
 const get=k=>Number(constants.match(new RegExp('const '+k+' = ([\\d.]+);'))[1]);
@@ -64,7 +74,7 @@ assert.deepEqual(warm,[376,184.80000000000007,4.800000000000182]);
 assert.deepEqual(six,[358,179.4000000000002,16.800000000000182]);
 assert.deepEqual(zero,[366,186.60000000000002,12]);
 console.log(JSON.stringify({sourceScrollRows:rows.length,sourceArithmeticError:0,hiddenClearWrap:warm,
- weatherSettlesWithoutReset:six,geographicResetAndSettle:zero,hostUnchanged:true,rendered:false}));
+ weatherSettlesWithoutReset:six,geographicResetAndSettle:zero,rainHostUnchanged:true,rendered:false}));
 if(process.argv.includes('--linked')) {
  const build=resolve(process.env.TAILFIN_BUILD??join(native,'.build','debug')),objects=join(build,'TailfinCore.build');
  const tmp=mkdtempSync(join(tmpdir(),'tailfin-strict-exterior-rain-clock-'));

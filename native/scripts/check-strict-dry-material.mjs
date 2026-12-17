@@ -48,7 +48,7 @@ assert(/let aerial=sourceTerrainAerial \? TerrainAerialMetal.enabled : TerrainAe
 assert(/static let strictDrySource = math/.test(transport));
 assert(/#define TERRAIN_AERIAL\(color,s\) \(color\)/.test(transport));
 assert(/strictDryPSO != nil,!sourceTerrainAerial,\s*let haze=try\? makeScene\(false,false,strictDry:true,strictAerial:true\)/.test(main));
-assert(/if let strictDryAerialPSO,let atmosphere=strictBackground,[\s\S]+?globalAerial:sourceTerrainAerial,[\s\S]+?else \{encoder.setRenderPipelineState\(strictDryAerialPSO\)\}\s*TerrainAerialMetal.bind\(encoder,sky:atmosphere.radiance\)[\s\S]+?else \{encoder.setRenderPipelineState\(strictDryPSO\)\}/.test(main));
+assert(/if let strictDryAerialPSO,let atmosphere=strictBackground,[\s\S]+?globalAerial:sourceTerrainAerial,[\s\S]+?else \{bindDry\(strictDryAerialPSO,photoOption:strictDryPhotoAerialPSO\)\}\s*TerrainAerialMetal.bind\(encoder,sky:atmosphere.radiance\)[\s\S]+?else \{bindDry\(strictDryPSO,photoOption:strictDryPhotoPSO\)\}/.test(main));
 const positive=dry.match(/return (a\.x==[^;]+);/)?.[1];
 assert(positive);
 assert(dry.includes('const float2 q=uv*size-.5f;'));
@@ -100,6 +100,7 @@ assert(main.includes('strictDryPSO=try? pso("terrain","hdrLandscape",in:material
 assert(main.includes('hdrScenePSO=try pso("terrain","hdrLandscape")'));
 assert(/strictHDR:offlineRenderer == \.strictHDR,[\s\S]+?sameResources:dry\.heights === samples && dry\.heights === surface\.heights && dry\.photo === surface\.color,[\s\S]+?matchesGrid\(anchor:anchor,mesh:surface\.snapshot\.mesh\)/.test(main));
 assert(/if useLegacy \{\s*if offlineRenderer.frame\(hdrEncoded:false\) == \.withhold \{[^}]*return/.test(main));
+assert.match(main,/func bindDry\(_ baseline:MTLRenderPipelineState,photoOption:MTLRenderPipelineState\?\)[\s\S]+?else \{encoder.setRenderPipelineState\(baseline\)\}/);
 console.log(JSON.stringify({classificationArms:dryCases,exactMaskBranchDryChanged:dryChanged,exactBaselineSelections:baselineRetained,singleAerialSelections:aerialApplied,untouchedOrDryOnlyAerialControls:aerialExcluded,layoutAndRendererSeparation:true,rendered:false}));
 if(process.argv.includes('--linked')){
   const build=resolve(process.env.TAILFIN_BUILD??join(native,'.build','debug')),objects=join(build,'TailfinCore.build');

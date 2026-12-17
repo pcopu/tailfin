@@ -53,7 +53,8 @@ function same(start,end){
 same('    private func settleLiveCloudWeather(', '    private func liveCameraCloud(');
 same('    func draw(in view: MTKView)', '        let rawCoverage=flybyCoverage ?? 0.51');
 same('        let rawCoverage=flybyCoverage ?? 0.51','            func encodeStrictBackdrop()->Bool {');
-same('            encoder.setDepthStencilState(skyDepth)',
+same('            encoder.setDepthStencilState(skyDepth)', '                    boundCloud=shadow');
+same('                if cloudBound,let basis=strictDryShadowBasis,let shadow=boundCloud {',
      '        if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {');
 same('    private func restartStrictRenderCloudPhase(', '    private func prepareLiveCameraPrelude(');
 console.log(JSON.stringify({pinnedSolarMoves:moves.length,resets,batchedSubthreshold:3,strictOnly:true,rendered:false}));

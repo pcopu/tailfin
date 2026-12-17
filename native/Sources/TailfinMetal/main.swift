@@ -3741,7 +3741,11 @@ private enum Scene {
     #define PACKED_THERMAL_SHADING(col) (col)
     #endif
     fragment half4 hdrLandscape(Surface s [[stage_in]],constant Pose &p [[buffer(0)]],
-                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY CAPTURE_WATER_REFLECTIONS LIVE_PAIRED_REFLECTION_ARGS TERRAIN_AERIAL_ARGS PAIRED_WATER_SUN_ARGS PAIRED_PHOTO_ARGS PAIRED_TERRAIN_NORMAL_ARGS PAIRED_SHORE_ARGS LIVE_PHOTO_MIP_ARGS LIVE_WATER_FLASH_ARGS FIXED_PHOTO_MIP_ARGS PAIRED_LAND_FLASH_ARGS FIXED_NORMAL_ARGS POLAR_WATER_INPUTS POLAR_NORMAL_ARGS POLAR_LAND_ARGS POLAR_WATER_CLOUD_ARGS POLAR_PACKED_FAR_PHASE ALPINE_PHOTO_ARGS ALPINE_MATERIAL_ARGS ALPINE_WATER_ARGS ALPINE_NIGHT_ARGS STRICT_DRY_ARGS STRICT_DRY_AERIAL_ARGS) {
+                                texture2d<float> current [[texture(5)]],texture2d<float> previous [[texture(6)]] CASCADE_ARGS NIGHT_ARGS CITY_SHADOW_ARGS CLOUD_SURFACE_SHADOW_ARGS TERRAIN_HORIZON_ARGS TERRAIN_BIOME_ARGS PACKED_FT CAPTURE_ANCILLARY CAPTURE_WATER_REFLECTIONS LIVE_PAIRED_REFLECTION_ARGS TERRAIN_AERIAL_ARGS PAIRED_WATER_SUN_ARGS PAIRED_PHOTO_ARGS PAIRED_TERRAIN_NORMAL_ARGS PAIRED_SHORE_ARGS LIVE_PHOTO_MIP_ARGS LIVE_WATER_FLASH_ARGS FIXED_PHOTO_MIP_ARGS PAIRED_LAND_FLASH_ARGS FIXED_NORMAL_ARGS POLAR_WATER_INPUTS POLAR_NORMAL_ARGS POLAR_LAND_ARGS POLAR_WATER_CLOUD_ARGS POLAR_PACKED_FAR_PHASE ALPINE_PHOTO_ARGS ALPINE_MATERIAL_ARGS ALPINE_WATER_ARGS ALPINE_NIGHT_ARGS STRICT_DRY_ARGS STRICT_DRY_AERIAL_ARGS
+    #ifdef TAILFIN_STRICT_DRY_PHOTO
+                                ,texture2d<float> strictDryPhoto [[texture(29)]]
+    #endif
+                                ) {
         #ifdef TAILFIN_SCENERY_FAR
         // The existing 0.08 m reversed-Z near depth remains compatible with
         // cloud depth reconstruction. Only physical ground uses the far clip.
@@ -3829,7 +3833,11 @@ private enum Scene {
         #ifdef TAILFIN_STRICT_DRY_MATERIAL
         // Evaluate all derivative-based terms coherently before per-fragment admission.
         const float2 dryUV=((s.world.xz-p.grid.xy)/p.grid.z+.5f)/p.grid.w;
+        #ifdef TAILFIN_STRICT_DRY_PHOTO
+        const TerrainImageTaps dryTap=terrainAtlasTaps(dryUV,p.grid.w,strictDryPhoto);
+        #else
         const TerrainImageTaps dryTap=terrainTaps(dryUV,p.grid.w,current,current,1.f);
+        #endif
         const float dryDistance=length(s.world-p.eye.xyz);
         const float3 dryReflectance=dryTap.center*(1.f+dryTap.detail*pairedLandSharpWeight(dryDistance));
         const float dryHeight=pairedWetHeight(s.world.xz,p.grid,pairedWetElevations);
@@ -4514,6 +4522,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var strictSkyPeak:(heightBuffer:MTLBuffer,maximum:Double)?
     private let strictDryPair:(pair:StrictOfflineDryMaterial.Pair,heights:MTLBuffer,photo:MTLTexture,mask:MTLTexture)?
     private var strictDryPSO,strictDryAerialPSO,strictDryCloudPSO,strictDryCloudAerialPSO:MTLRenderPipelineState?
+    private let strictDryPhotograph:StrictDryPhotoFootprint.Immutable?
+    private var strictDryPhotoPSO,strictDryPhotoAerialPSO,strictDryPhotoCloudPSO,strictDryPhotoCloudAerialPSO:MTLRenderPipelineState?
 
     fileprivate func requireStrictOfflineRenderer()throws {
         let renderer=OfflineFlightLibrary.Renderer.strictHDR
@@ -5388,7 +5398,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
            !distantOcean,!waterReflections,!cityShadows,!cityReflections,!cloudSurfaceShadows,!terrainHorizonShadows,
            !nasaNight,!livePairedLand,!livePairedNormals,let mask=dry.upload(gpu) {
             strictDryPair=(dry.pair,world.heights,world.color,mask)
-        } else {strictDryPair=nil}
+            strictDryPhotograph=worldInput.flatMap {
+                StrictDryPhotoFootprint.Immutable(dry,anchor:$0.anchor,surface:world,gpu:gpu)
+            }
+        } else {strictDryPair=nil;strictDryPhotograph=nil}
         if world != nil {worldStatus="\nWorld: base tiles · local"}
         let dummy=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:1,height:1,mipmapped:false)
         dummy.storageMode = .shared;dummy.usage = .shaderRead
@@ -5443,7 +5456,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false,strictDry:Bool=false,
-                       strictAerial:Bool=false,strictDryCloud:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
+                       strictAerial:Bool=false,strictDryCloud:Bool=false,strictDryMips:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let source=Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil || mapzenWidePolar,
                 clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,alpineDense:initialAlpineDense != nil,alpinePhoto:initialAlpinePhoto != nil,alpineLand:sourceAlpineLand,alpineMappedWater:alpineMappedSurface != nil,alpineInferredWater:alpineInferredWater,alpineWaterClouds:alpineWaterClouds,alpineNight:alpineNightLights != nil,alpineNightWater:alpineNightWater,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection || scenery?.goldenLight?.reflectedClouds==true,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,fixedPhotoMips:photoField,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:normalField,tierGeometricBump:tierGeometricBump || sourcePackedGeometricBump || polarLandMaterial,ridgeWaterReceiver:scenery?.ridgeWaterReceiver==true,sourcePackedTerrainSun:sourcePackedTerrainSun,sourcePackedCloudShadow:sourcePackedCloudShadow,sourcePackedThermal:sourcePackedThermal != nil,sourcePackedSpectralWater:sourcePackedSpectralWater,polarLandMaterial:polarLandMaterial,polarWaterClouds:polarWaterClouds,mapzenCapWater:mapzenCapWater,polarPackedMid:startingPolarPackedMid != nil,polarPackedDetail:startingPolarPackedDetail != nil,polarPackedFar:startingPolarPackedFar != nil,strictDryMaterial:strictDry,strictDryAerial:strictAerial,strictDryCloud:strictDryCloud)
@@ -5457,6 +5470,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if polarTerrainSun {inletPrefix+="#define TAILFIN_POLAR_TERRAIN_SUN 1\n"}
             if sourcePackedPolarWater {inletPrefix+="#define TAILFIN_POLAR_PACKED_WATER 1\n"}
             if mapzenCurvature {inletPrefix+="#define TAILFIN_MAPZEN_CURVATURE 1\n"}
+            if strictDry && strictDryMips {inletPrefix+="#define TAILFIN_STRICT_DRY_PHOTO 1\n"}
             if scenery?.ridgePhotoLand == .original { inletPrefix+="#define TAILFIN_RIDGE_PHOTO_LAND_MATERIAL 1\n" }
             if let factor=scenery?.goldenLight {
                 if factor.directSun { inletPrefix+="#define TAILFIN_HELD_DIRECT_SUN 1\n" }
@@ -5634,6 +5648,20 @@ private final class FlightView: MTKView, MTKViewDelegate {
                        let shadedHaze=try? makeScene(false,false,strictDry:true,strictAerial:true,strictDryCloud:true) {
                         strictDryCloudAerialPSO=try? pso("terrain","hdrLandscape",in:shadedHaze.0)
                     }
+                }
+                // Keep the exact already-admitted no-mip variants. Failure
+                // to allocate or compile an optional photo cannot replace them.
+                if strictDryPhotograph != nil,strictDryPSO != nil {
+                    func filtered(_ baseline:MTLRenderPipelineState?,aerial:Bool,cloud:Bool)->MTLRenderPipelineState? {
+                        guard baseline != nil,
+                              let lib=try? makeScene(false,false,strictDry:true,strictAerial:aerial,
+                                                    strictDryCloud:cloud,strictDryMips:true).0 else {return nil}
+                        return try? pso("terrain","hdrLandscape",in:lib)
+                    }
+                    strictDryPhotoPSO=filtered(strictDryPSO,aerial:false,cloud:false)
+                    strictDryPhotoAerialPSO=filtered(strictDryAerialPSO,aerial:true,cloud:false)
+                    strictDryPhotoCloudPSO=filtered(strictDryCloudPSO,aerial:false,cloud:true)
+                    strictDryPhotoCloudAerialPSO=filtered(strictDryCloudAerialPSO,aerial:true,cloud:true)
                 }
                 if sceneryOuter != nil {sceneryOuterPSO=try pso("sceneryOuterVertex","sceneryOuterFragment")}
                 if sceneryFineTerrain != nil {sceneryFineTerrainPSO=try pso("sceneryFineTerrainVertex","hdrLandscape")}
@@ -8054,6 +8082,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                  far:ObjectIdentifier(shadow.farLight),basis:basis) {
                     boundCloud=shadow
                 }
+                let dryPhotograph=target.colorAttachments[0].texture.flatMap {
+                    strictDryPhotograph?.matched(surface,samples:samples,device:$0.device)
+                }
+                func bindDry(_ baseline:MTLRenderPipelineState,photoOption:MTLRenderPipelineState?) {
+                    if let dryPhotograph,let photoOption {
+                        encoder.setRenderPipelineState(photoOption)
+                        encoder.setFragmentTexture(dryPhotograph,index:StrictDryPhotoFootprint.textureSlot)
+                    } else {encoder.setRenderPipelineState(baseline)}
+                }
                 var cloudBound=false
                 if let strictDryAerialPSO,let atmosphere=strictBackground,
                    atmosphere.camera.eye==SIMD3<Double>(eye),
@@ -8062,12 +8099,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                    StrictOfflineDryMaterial.admitsAerial(dry:true,hdr:true,globalAerial:sourceTerrainAerial,
                         eye:atmosphere.camera.eye,sky:atmosphere.radiance) {
                     if boundCloud != nil,let strictDryCloudAerialPSO {
-                        encoder.setRenderPipelineState(strictDryCloudAerialPSO);cloudBound=true
-                    } else {encoder.setRenderPipelineState(strictDryAerialPSO)}
+                        bindDry(strictDryCloudAerialPSO,photoOption:strictDryPhotoCloudAerialPSO);cloudBound=true
+                    } else {bindDry(strictDryAerialPSO,photoOption:strictDryPhotoAerialPSO)}
                     TerrainAerialMetal.bind(encoder,sky:atmosphere.radiance)
                 } else if boundCloud != nil,let strictDryCloudPSO {
-                    encoder.setRenderPipelineState(strictDryCloudPSO);cloudBound=true
-                } else {encoder.setRenderPipelineState(strictDryPSO)}
+                    bindDry(strictDryCloudPSO,photoOption:strictDryPhotoCloudPSO);cloudBound=true
+                } else {bindDry(strictDryPSO,photoOption:strictDryPhotoPSO)}
                 if cloudBound,let basis=strictDryShadowBasis,let shadow=boundCloud {
                     var receiver=CloudReceiverUniform(eyeBase:SIMD4(Float(basis.eye.x),Float(basis.eye.z),Float(basis.base),0),
                         windTop:SIMD4(Float(basis.wind.x),Float(basis.wind.y),Float(basis.top),0),

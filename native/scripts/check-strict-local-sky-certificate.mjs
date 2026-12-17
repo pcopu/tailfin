@@ -25,7 +25,9 @@ assert.equal(ground,old(meshPath));
 assert.match(ground,/for j in 0\.\.<count \{\s*for i in 0\.\.<count \{[\s\S]+?guard let value = sample\(world\), value\.isFinite[^}]+\}[\s\S]+?heights\.append\(height\)/);
 const previous=old('native/Sources/TailfinMetal/main.swift');
 const extract=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
-assert.equal(extract(host,'    static func shader(useOriginalClouds:','    private var strictSkyBackdrop'),
+const withoutDryMips=s=>s.replace(/STRICT_DRY_AERIAL_ARGS\s*#ifdef TAILFIN_STRICT_DRY_PHOTO\s*,texture2d<float> strictDryPhoto \[\[texture\(29\)\]\]\s*#endif\s*\) \{/,'STRICT_DRY_AERIAL_ARGS) {')
+ .replace(/        #ifdef TAILFIN_STRICT_DRY_PHOTO\n        const TerrainImageTaps dryTap=terrainAtlasTaps[^\n]+\n        #else\n(        const TerrainImageTaps dryTap=terrainTaps[^\n]+\n)        #endif\n/,'$1');
+assert.equal(withoutDryMips(extract(host,'    static func shader(useOriginalClouds:','    private var strictSkyBackdrop')),
              extract(previous,'    static func shader(useOriginalClouds:','    private var strictSkyBackdrop'));
 assert.match(helper,/mesh\.heights\.count==n\*n,rgbaCount==n\*n\*4/);
 assert.match(helper,/guard grid==drawGrid,/);

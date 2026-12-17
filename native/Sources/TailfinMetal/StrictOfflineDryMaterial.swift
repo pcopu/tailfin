@@ -14,7 +14,7 @@ struct StrictOfflineDryMaterial:Sendable {
         let spacing:Double
         let scope,heightSHA256,rgbaSHA256,maskSHA256:String
     }
-    struct Pair:Sendable {
+    struct Pair:Equatable,Sendable {
         let origin,chart:[Double]
         let columns,demZoom,imageryZoom:Int
         let spacing:Double
