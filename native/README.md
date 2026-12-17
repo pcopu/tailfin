@@ -582,8 +582,14 @@ itself. Add `--director-bloom original-browser` to that command to
 use the original five-mip bloom before ACES. Both drawable axes must
 be at least 32 pixels, and every encoded chain must match the planned
 sizes exactly. This does not enable the browser's airframe-only FXAA
-or verify Apple pixel values and decoded movie color. Geographic wind/hero
-state is isolated from terrain, water, and kinematic coordinate origins.
+or verify Apple pixel values and decoded movie color. Separately,
+`--director-sky original-browser` requires original cloud phase and
+the full Ultra raster. It enables the original daytime sky, cirrus and
+celestial backdrop in covered views using that frame's eye, light and
+weather. It neither depends on the display/bloom switches nor labels
+missing terrain as sky. The sampled render is still unverified on Apple.
+Geographic wind/hero state is isolated from terrain, water, and
+kinematic coordinate origins.
 Unknown region cuts or missing local archives fail before export. Leave the option off to
 reproduce the prior native weather behavior; the legacy path does not
 accept the new Atlas policy cue silently.
@@ -594,9 +600,12 @@ caller-supplied local destination catalog.
 `--showcase-director-preflight PLAN ATLAS FPS ARCHIVES --director-cloud-phase original-browser`
 also verifies admission of a complete covered terrain take. Append
 `--director-camera-cloud original-browser --video-raster original-ultra --director-display original-browser`
-in that order to validate camera startup and report the planned display
-choice. Append `--director-bloom original-browser` to include its planned
-bloom choice; the preflight writes no movie and does not admit a drawable.
+to validate camera startup and report the planned display choice. Add
+`--director-bloom original-browser` to include its planned bloom choice.
+The independent sky path only needs phase, Ultra and
+`--director-sky original-browser`. These graph options use the same
+admission as export and may be reordered. Preflight writes no movie and
+does not admit a drawable.
 The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
 director's Open Ocean region resolves to the original Bora Bora Atlas
 point. Unlike an automatic Atlas overflight, it keeps current conditions

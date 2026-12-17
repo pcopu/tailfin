@@ -20,6 +20,8 @@ assert.match(host,/!writer\.admitsBloom\(work\.bloomMipSizes\)[\s\S]*?throw Show
 const bloomWitness=writer.match(/func admitsBloom\(_ actual:\[SIMD2<Int>\]\?\)->Bool \{[^\n]+\}/)?.[0];
 assert(bloomWitness);
 assert.match(writer,/scene.pixelFormat == \.rgba16Float,depth.pixelFormat == \.depth32Float/);
+assert.match(host,/if showcase != nil,liveSourceSky,skyProof==nil \{\s*throw CloudRenderGraph.Issue.layout/);
+assert.match(host,/liveSourceSky:rendering.sourceSky,showcaseCamera:rendering.sourceCamera/);
 assert.match(writer,/guard size.width==CGFloat\(policy.width\),size.height==CGFloat\(policy.height\)/);
 assert.match(writer,/CMSampleBufferGetPresentationTimeStamp\(frame\)/);
 const values=[0,1,2,15,16,640,720,1080,1082,1440,1920,1922,2160,2162,2560,3840,4096,8192,8194];
@@ -35,7 +37,7 @@ struct MovieBloomWitness {
     ${bloomWitness}
 }
 let normal=try ShowcaseRendering(options:[],director:false)
-precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom)
+precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky)
 let ultra=try ShowcaseRendering(options:["/local/held-archive","--renderer","experimental-hdr","--video-raster","original-ultra"][...],director:false)
 precondition(ultra.raster == .originalUltra && ultra.hdr && !ultra.sourceCamera)
 let camera=try ShowcaseRendering(options:["/local/held-archive","--director-cloud-phase","original-browser",
@@ -54,6 +56,19 @@ let originalBloom=try ShowcaseRendering(options:(held+bloom+display+raster+phase
 precondition(originalBloom.sourceBloom && originalBloom.sourceDisplay)
 precondition(originalBloom.summary(displayPolicy).contains("bloom=original-browser (five mips)"))
 precondition(!sourceDisplay.summary(displayPolicy).contains("bloom="))
+let sky=["--director-sky","original-browser"]
+let originalSky=try ShowcaseRendering(options:(held+sky+raster+phase)[...],director:true)
+precondition(originalSky.sourceSky && !originalSky.sourceDisplay && !originalSky.sourceCamera && !originalSky.sourceBloom)
+let originalScenic=try ShowcaseRendering(options:(held+sky+bloom+display+raster+phase+eye)[...],director:true)
+precondition(originalScenic.sourceSky && originalScenic.sourceDisplay && originalScenic.sourceCamera && originalScenic.sourceBloom)
+precondition(originalSky.summary(displayPolicy).contains("sky=original-browser"))
+precondition(!originalBloom.summary(displayPolicy).contains("sky="))
+let skyRefusals:[([String],Bool)]=[(held+sky+raster,true),(held+sky+phase,true),(held+sky+raster+phase,false),
+                                   (held+sky+sky+raster+phase,true),
+                                   (held+["--director-sky","true"]+raster+phase,true)]
+for (options,director) in skyRefusals {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected sky option accept")}catch{}
+}
 let expectedBloom=[SIMD2(1000,650),SIMD2(500,325),SIMD2(250,162),SIMD2(125,81),SIMD2(62,40)]
 precondition(FlightBloomPlan(width:2000,height:1300)?.levels.map(\\.size)==expectedBloom)
 let liveWitness=MovieBloomWitness(expectedBloom:expectedBloom)
@@ -118,5 +133,5 @@ while let line=readLine(){
     assert.equal(output[i],allowed?`${mode?'ultra':'balanced'} ${stride} ${stride*height}`:'-');
     if(allowed){if(mode)ultra++;else legacy++}
   });
-  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom requests. Real GPU/AVFoundation export not run.`);
+  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky requests. Real GPU/AVFoundation export not run.`);
 } finally {rmSync(tmp,{recursive:true,force:true})}
