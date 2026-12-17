@@ -9122,6 +9122,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         wind:settings.wind,hero:renderWeatherHero,solar:appliedSolar)
                     if strictSolarAttempt != nil,!strictBaseHistoryReset {hdr.resetHistory()}
                 } else {strictSolarPhase=nil}
+                let strictCloudPreview:CloudScenePipeline.StrictCloudPreview?
+                if offlineRenderer == .strictHDR,visible.clouds,let phase=strictSolarPhase {
+                    strictCloudPreview={ [self] graph,density in
+                        strictExposureObserver.previewCloud(graph:graph,command:ObjectIdentifier(command),
+                            drawable:ObjectIdentifier(drawable.texture),camera:StrictRenderCameraExposure.Camera(bridge),
+                            before:strictExposureBefore,after:phase,elapsed:elapsed,seconds:dt,density:density)
+                    }
+                } else {strictCloudPreview=nil}
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:renderWeatherHero,quality:quality,flash:transient,
                                      waterReflection:wantsWaterReflection,
@@ -9132,7 +9140,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      pairedVolumeSurface:((sourceCloudVolumeKey && livePairedWaterSun) || sourcePackedLunarCloudShadow ||
                                          alpineLunarClouds) && wantsCloudSurface,
                                      strictDryCloud:strictDryShadowBasis != nil,
-                                     sourceConditions:sourceConditions,beforeBake:beforeBake,renderScene:{ target,palette,cloudSurface in
+                                     sourceConditions:sourceConditions,strictCloudPreview:strictCloudPreview,
+                                     beforeBake:beforeBake,renderScene:{ target,palette,cloudSurface in
                     if let writer=showcaseWriter,
                        !writer.admitsHDR(scene:target.colorAttachments[0].texture,depth:target.depthAttachment.texture,
                                          drawable:drawable.texture) {throw ShowcaseExportPolicy.Issue.sequence}

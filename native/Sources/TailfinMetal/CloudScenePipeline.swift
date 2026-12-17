@@ -38,6 +38,8 @@ import TailfinCore
         fileprivate let cacheSerial:UInt64?
     }
 
+    typealias StrictCloudPreview=(StrictRenderExposureProof.Graph,StrictRenderCameraExposure.Density)->StrictRenderExposureObserver.CloudPreview?
+
     var canEncode:Bool { !clouds.isEncoding && !caches.isEncoding }
     // Borrow the exact immutable weather/cirrus inputs owned by this graph.
     // This does not alter graph work, order, history or compositing.
@@ -150,7 +152,7 @@ import TailfinCore
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
                 displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
                 pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,strictDryCloud:Bool=false,
-                sourceConditions:LiveCloudHistoryConditions.Key?=nil,
+                sourceConditions:LiveCloudHistoryConditions.Key?=nil,strictCloudPreview:StrictCloudPreview?=nil,
                 beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
@@ -176,7 +178,7 @@ import TailfinCore
                   let change=sourceHistory.accept(sourceConditions) else {throw CloudRenderGraph.Issue.layout}
             if change.resets {resetHistory()}
         }
-        func strictExposureGraph()->StrictRenderExposureProof.Graph? {
+        func strictExposureGraph(consume:Bool=true)->StrictRenderExposureProof.Graph? {
             guard let source=strictCameraSource,let view=StrictRenderCameraExposure.Camera(camera),
                   c.styleOverride==nil,drawable.device === base.device,strictCameraSerial<UInt64.max else {return nil}
             let graph=StrictRenderExposureProof.Graph(encoder:ObjectIdentifier(self),
@@ -185,7 +187,9 @@ import TailfinCore
                 settings:.init(weather:c.weather,visible:c.visible,cockpit:c.cockpit,coverage:c.coverage,sun:solar.x),
                 solarAzimuth:solar.y,effects:c.weatherEffects,wind:c.wind,hero:hero,elapsed:elapsed)
             guard graph.admitted else {return nil}
-            strictCameraSerial=graph.serial
+            // For a preview the exact serial is proposed but never moved.
+            // The unchanged completion witness gets its serial after encoding.
+            if consume {strictCameraSerial=graph.serial}
             return graph
         }
         let displayExposure=displayLocalCloud.flatMap {
@@ -267,7 +271,13 @@ import TailfinCore
             history.advect(x:wind.x,z:wind.y)
             let snapshot=history.begin(position:camera.eye,rotation:camera.rotation,viewProjection:camera.viewProjection)
             previousWind=c.wind
-            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:c,caches:baked,volumeKey:baked.volumeKey)
+            var rawResolve=c
+            if let strictCloudPreview,targets.transform == .nativeLinear,bloom==nil,
+               let graph=strictExposureGraph(consume:false),let density=strictCameraDensity(for:graph),
+               let witnessed=strictCloudPreview(graph,density) {
+                rawResolve.inCloud=witnessed.rawResolveAmount(for:graph,baseline:c.inCloud)
+            }
+            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:rawResolve,caches:baked,volumeKey:baked.volumeKey)
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base)
             guard let encoded=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,

@@ -57,6 +57,34 @@ struct StrictRenderExposureObserver {
         return .init(revision:revision,graph:graph,candidate:candidate)
     }
 
+    struct CloudPreview:Sendable {
+        fileprivate let graph:FrameProof.Graph
+        fileprivate let amount:Double
+
+        /// Accept only the same immutable graph that generated the CPU sample.
+        /// Returns the original input unchanged if two independently passed
+        /// identity/condition sets disagree or the graph is not admitted.
+        func rawResolveAmount(for current:FrameProof.Graph?,baseline:Double)->Double {
+            guard let current,current==graph,current.admitted,current.settings.enabled,
+                  (0...1).contains(amount) else {return baseline}
+            return amount
+        }
+    }
+
+    /// Read-only preview. Booking a result for the existing observer stays
+    /// after encode, and finishing it still requires the real completion.
+    func previewCloud(graph:FrameProof.Graph,command:ObjectIdentifier,drawable:ObjectIdentifier,
+                      camera:Witness.Camera?,before:Witness.Phase?,after:Witness.Phase?,
+                      elapsed:Double,seconds:Double,density:Witness.Density)->CloudPreview? {
+        guard graph.settings.enabled else {return nil}
+        let check=withoutActuallyEscaping(density) { sample in
+            stage(graph:graph,command:command,drawable:drawable,camera:camera,before:before,
+                  after:after,elapsed:elapsed,seconds:seconds,density:sample)
+        }
+        guard check.graph==graph,let value=check.candidate?.cameraAmount,(0...1).contains(value) else {return nil}
+        return CloudPreview(graph:graph,amount:value)
+    }
+
     @discardableResult mutating func finish(_ attempt:Attempt,command:ObjectIdentifier,drawable:ObjectIdentifier,
                                           phase:Witness.Phase?,gpuCompleted:Bool)->Bool {
         // Late work cannot install an old witness or clear a new event.

@@ -29,6 +29,7 @@ struct StrictRenderExposureProof {
     struct Candidate:Sendable {
         fileprivate let graph:Graph
         fileprivate let witness:Witness.Candidate
+        var cameraAmount:Double {witness.amount}
     }
 
     private var witness=Witness()

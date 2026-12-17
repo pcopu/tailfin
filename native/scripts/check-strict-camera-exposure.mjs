@@ -72,10 +72,11 @@ if(process.argv.includes('--linked')){
       '-o',exe,join(src,'StrictRenderCloudPhase.swift'),join(src,'StrictRenderCloudColumn.swift'),join(src,'StrictRenderCameraExposure.swift'),join(src,'StrictRenderExposureProof.swift'),join(src,'StrictRenderExposureObserver.swift'),
       join(native,'scripts','strict-camera-exposure-fixture.swift'),
       ...readdirSync(objects).filter(f=>f.endsWith('.swift.o')).map(f=>join(objects,f))],{stdio:'inherit',timeout:45000});
-    const {rows,negatives,bindingRefusals,observerRefusals,observerCompletions,observerBytes,attemptBytes,rendered}=JSON.parse(execFileSync(exe,{encoding:'utf8',timeout:45000}));
+    const {rows,negatives,bindingRefusals,observerRefusals,observerCompletions,observerBytes,attemptBytes,cloudPreviews,cloudPreviewRefusals,cloudBindingFallbacks,rendered}=JSON.parse(execFileSync(exe,{encoding:'utf8',timeout:45000}));
     assert.deepEqual([rows.length,negatives,bindingRefusals,observerRefusals,observerCompletions,rendered],
                      [5,29,84,35,5,false]);
     assert(observerBytes>0&&observerBytes<4096&&attemptBytes>0&&attemptBytes<4096);
+    assert.deepEqual([cloudPreviews,cloudPreviewRefusals,cloudBindingFallbacks],[4,41,32]);
     assert.deepEqual(rows.map(r=>r.settleSamples),[0,6,0,6,6]);
     assert.deepEqual(rows[1].sampleEyeY,[4200,4200,4200,4200,4200,4200,9650]);
     assert.deepEqual(rows[2].sampleEyeY,[4200]);
@@ -94,6 +95,6 @@ if(process.argv.includes('--linked')){
       maxAmount=Math.max(maxAmount,Math.abs(expected-r.amount));maxExposure=Math.max(maxExposure,Math.abs(expectedExposure-r.exposure));
     }
     assert(maxAmount<1e-12&&maxExposure<1e-12);
-    console.log(JSON.stringify({accepted:rows.length,negativeControls:negatives,bindingRefusals,observerRefusals,observerCompletions,observerBytes,attemptBytes,maxAmount,maxExposure,rendered:false}));
+    console.log(JSON.stringify({accepted:rows.length,negativeControls:negatives,bindingRefusals,observerRefusals,observerCompletions,observerBytes,attemptBytes,cloudPreviews,cloudPreviewRefusals,cloudBindingFallbacks,maxAmount,maxExposure,rendered:false}));
   }finally{rmSync(tmp,{recursive:true,force:true});}
 }

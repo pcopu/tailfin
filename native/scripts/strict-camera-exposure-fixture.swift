@@ -15,6 +15,7 @@ import TailfinCore
     struct Report:Encodable {
         let rows:[Row]
         let negatives,bindingRefusals,observerRefusals,observerCompletions,observerBytes,attemptBytes:Int
+        let cloudPreviews,cloudPreviewRefusals,cloudBindingFallbacks:Int
         let rendered=false
     }
     static func main()throws {
@@ -34,6 +35,7 @@ import TailfinCore
         var eyes=[Double](),values=[Double]()
         var commandProof=StrictRenderExposureProof(),bindingRefusals=0
         var observer=StrictRenderExposureObserver(),observerRefusals=0,observerCompletions=0
+        var cloudPreviews=0,cloudPreviewRefusals=0,cloudBindingFallbacks=0
         let identities=(0..<20).map {_ in SyntheticIdentity()}
         let ids=StrictRenderExposureProof.Textures(base:ObjectIdentifier(identities[1]),weather:ObjectIdentifier(identities[2]),
             detail:ObjectIdentifier(identities[3]),rank:ObjectIdentifier(identities[4]))
@@ -125,6 +127,42 @@ import TailfinCore
             case .weather(let cue): observer.weather(cue);precondition(!observer.available)
             case .none: precondition(observer.available)
             }
+            // Generating a raw/resolve preview must not consume or install
+            // anything in the original independent exposure observer.
+            let originalAvailable=observer.available,baseline=0.013
+            func preview(_ sampleGraph:StrictRenderExposureProof.Graph,command:ObjectIdentifier?=nil,
+                         image:ObjectIdentifier?=nil,view:W.Camera?=nil,missingAfter:Bool=false,missingBefore:Bool=false,
+                         elapsed:Double?=nil,seconds:Double?=nil)->StrictRenderExposureObserver.CloudPreview? {
+                observer.previewCloud(graph:sampleGraph,command:command ?? c,drawable:image ?? d,camera:view ?? input.camera,
+                    before:missingBefore ? nil:input.before,after:missingAfter ? nil:input.after,
+                    elapsed:elapsed ?? input.elapsed,seconds:seconds ?? input.seconds,density:sampler)
+            }
+            if input.settings.enabled {
+                let response=preview(exact)!
+                precondition(response.rawResolveAmount(for:exact,baseline:baseline)==proof.amount)
+                precondition(preview(exact)!.rawResolveAmount(for:exact,baseline:baseline)==proof.amount)
+                cloudPreviews+=1
+                let alternatives:[StrictRenderExposureProof.Graph?]=[nil,graph(command:bad),graph(drawable:bad),
+                    graph(textures:wrongIDs),graph(camera:camera(123)),graph(settings:changed),
+                    graph(elapsed:input.elapsed+0.001),graph(wind:input.after.sample.wind+SIMD2(0.5,0))]
+                for alternative in alternatives {
+                    precondition(response.rawResolveAmount(for:alternative,baseline:baseline).bitPattern==baseline.bitPattern)
+                    cloudBindingFallbacks+=1
+                }
+            } else {
+                precondition(preview(exact)==nil)
+                cloudPreviewRefusals+=1
+            }
+            let disallowed=W.Settings(weather:.goldenCumulus,visible:true,cockpit:false,coverage:0.73,sun:input.settings.sun)
+            precondition(preview(graph(settings:disallowed))==nil);cloudPreviewRefusals+=1
+            precondition(preview(exact,command:bad)==nil);cloudPreviewRefusals+=1
+            precondition(preview(exact,image:bad)==nil);cloudPreviewRefusals+=1
+            precondition(preview(exact,view:camera(123))==nil);cloudPreviewRefusals+=1
+            precondition(preview(exact,missingAfter:true)==nil);cloudPreviewRefusals+=1
+            precondition(preview(exact,missingBefore:true)==nil);cloudPreviewRefusals+=1
+            precondition(preview(exact,elapsed:input.elapsed+0.001)==nil);cloudPreviewRefusals+=1
+            precondition(preview(exact,seconds:-1)==nil);cloudPreviewRefusals+=1
+            precondition(observer.available==originalAvailable)
             let run=observer.stage(graph:exact,command:c,drawable:d,camera:input.camera,
                 before:input.before,after:input.after,elapsed:input.elapsed,seconds:input.seconds,density:sampler)
             var invalid=observer
@@ -190,7 +228,8 @@ import TailfinCore
         let report=Report(rows:rows,negatives:negative,bindingRefusals:bindingRefusals,
             observerRefusals:observerRefusals,observerCompletions:observerCompletions,
             observerBytes:MemoryLayout<StrictRenderExposureObserver>.stride,
-            attemptBytes:MemoryLayout<StrictRenderExposureObserver.Attempt>.stride)
+            attemptBytes:MemoryLayout<StrictRenderExposureObserver.Attempt>.stride,
+            cloudPreviews:cloudPreviews,cloudPreviewRefusals:cloudPreviewRefusals,cloudBindingFallbacks:cloudBindingFallbacks)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report))
     }
 }

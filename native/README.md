@@ -150,6 +150,18 @@ one in-flight attempt. No procedural texture is deduplicated by this step.
 Portable replay verifies admission/ordering; a completed Metal sample has
 not been exercised on Apple here.
 
+With an exact currently admitted camera, phase, base weather style and
+immutable texture set, strict HDR can preview that source camera density
+and feed only the raw cloud raymarch and temporal resolve. When a preview
+is unavailable, or its graph identity no longer agrees, those passes use
+their previous input. A preview creates no retained filter or receipt and
+cannot advance the existing exposure witness; the existing observer still
+accepts only its own completed draw. Camera density does not replace the
+aircraft's weather, sensors, rain, glass, or display settings. Golden
+Cumulus above .72 and other unbound styles keep the existing raw/resolve
+input. This is a portable admission and arithmetic check, not rendered
+evidence.
+
 For a wholly upward view above the held 10 km Earth terrain envelope and
 the accepted local elevation maximum, strict HDR can use the existing
 original source backdrop (horizon/solar scattering and celestial/cirrus
