@@ -123,6 +123,17 @@ precondition(originalLunar.cloudShadow?.admitsMappedCuts([0,30],packed:cutSet)==
 precondition(originalLunar.cloudShadow?.admitsMappedCuts([0,30,102],packed:cutSet)==false)
 precondition(originalCloudShadow.cloudShadow?.admitsMappedCuts(cutSet,packed:cutSet)==true)
 precondition(originalLunar.summary(displayPolicy).contains("cloud-shadow=original-browser"))
+let thermal=["--director-thermal-basin","original-browser"]
+let thermalOptions=held+thermal+terrainSun+ground+lunar+raster+phase
+let originalThermal=try ShowcaseRendering(options:thermalOptions[...],director:true)
+precondition(originalThermal.sourceThermalBasin && originalThermal.sourceLunarCloudShadow && originalThermal.sourceTerrainSun)
+precondition(originalThermal.summary(displayPolicy).contains("thermal-basin=original-resolved-surface"))
+precondition(!originalLunar.sourceThermalBasin)
+for (options,director) in [(held+thermal+lunar+raster+phase,true),
+                           (held+thermal+terrainSun+ground+cloudShadow+raster+phase,true),
+                           (thermalOptions+thermal,true),(thermalOptions,false)] {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected basin option accept")}catch{}
+}
 let cloudRefusals:[([String],Bool)]=[(held+cloudShadow+raster,true),(held+cloudShadow+phase,true),(held+cloudShadow+raster+phase,false),
                                      (held+cloudShadow+cloudShadow+raster+phase,true),
                                      (held+lunar+cloudShadow+raster+phase,true),

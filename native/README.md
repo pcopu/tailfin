@@ -624,6 +624,13 @@ from the packed DEM macro normal. It needs phase, Ultra and three exact
 packed elevation tiers on each cut/draw. The packed normal still drives
 classification and the macro light; resolution, terrain geometry,
 coverage and water optics do not change.
+`--director-thermal-basin original-browser` restores the source Midway
+Basin tint and steam *after* mapped land/water/night composition and
+before aerial perspective. It requires original terrain sun, ground
+light and cloud shadow, with the entire 280 m receiver covered by the
+current detail DEM/imagery window. Unrelated cuts remain unchanged;
+a take with no fully covered basin refuses. This uses the caller's same
+authorized source photography, no inserted stock color map.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
@@ -648,7 +655,7 @@ and/or `--director-terrain-sun original-browser` and
 Add `--director-cloud-shadow original-daylight` for a daytime
 cloud-shadow plan, or `original-browser` for a supported lunar
 take with complete mapped cuts or no mapped cuts. Add `--director-geometric-bump original-browser`
-to admit the planned geometric bump path. These graph options use the same admission as export and may be
+to admit the planned geometric bump path. The independent thermal-basin option additionally reports exactly which accepted cuts cover its receiver. These graph options use the same admission as export and may be
 reordered. Preflight writes no movie and
 does not admit a drawable.
 The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The

@@ -315,12 +315,12 @@ try {
  const ocean=lookup.get(regions['open-ocean']),archive=join(dir,'ocean');
  const center=[0,0],span=14000;
  function sparse(path,bytes){const fd=openSync(path,'wx');try{ftruncateSync(fd,bytes);}finally{closeSync(fd);}}
- function makeArchive(root,lat,lon) {
+ function makeArchive(root,lat,lon,sceneSpan=span,focus=center) {
   const cutDir=join(root,'cut-0');
   const tiles=JSON.parse(execFileSync(cli,['--plan-capture-archive',String(lat),String(lon),
-     String(span),'0','0','0','0','0','0']));
+     String(sceneSpan),'0','0','0','0',...focus.map(String)]));
   mkdirSync(join(cutDir,'atlases'),{recursive:true});
-  writeFileSync(join(cutDir,'capture.json'),JSON.stringify({far:center,mid:center,focus:center}));
+  writeFileSync(join(cutDir,'capture.json'),JSON.stringify({far:center,mid:center,focus}));
   let last;
   for(const [i,name] of tiles.files.entries()){
     const n=[2048,1024,4096,1024,4096,1536][i];last=join(cutDir,'atlases',name);sparse(last,n*n*4);
@@ -446,6 +446,25 @@ try {
  assert.equal(lunar.plannedLunarCloudKey,true);assert.equal(lunar.plannedDaylightCloudShadow,undefined);
  const {plannedLunarCloudKey,...lunarControl}=lunar;assert.deepEqual(lunarControl,normalNight);
  assert.notEqual(spawnSync(cli,[...preflight,...lunarOptions.slice(0,4)]).status,0);
+ // Genuine stock Yellowstone pose and thermal site's bounds; all tiles
+ // themselves are explicit synthetic test inputs, never a rendered claim.
+ const basin=JSON.parse(readFileSync('examples/yellowstone.json'));
+ const {lat:basinLat,lon:basinLon,target}=lookup.get('yellowstone-spring').launch;
+ const basinSpan=basin.cues.find(c=>c.call==='overfly').spanMeters;
+ const basinFile=make(basin),basinArchive=join(dir,'basin'),offBasinArchive=join(dir,'off-basin');
+ makeArchive(basinArchive,basinLat,basinLon,basinSpan,[target.x,target.z]);
+ makeArchive(offBasinArchive,basinLat,basinLon,basinSpan,[target.x+2200,target.z]);
+ const thermalFlag=['--director-thermal-basin','original-browser'];
+ const thermalPrerequisites=[...lunarOptions,...terrainSunOptions,...groundOptions];
+ const basinArgs=['--showcase-director-preflight',basinFile,atlas,'24',basinArchive,...thermalPrerequisites];
+ const basinControl=JSON.parse(execFileSync(cli,basinArgs));
+ const {plannedThermalBasinCuts,...thermalControl}=JSON.parse(execFileSync(cli,[...basinArgs,...thermalFlag]));
+ assert.equal(thermalControl.destination,'yellowstone-spring');
+ assert.deepEqual(plannedThermalBasinCuts,[0]);
+ assert.deepEqual(thermalControl,basinControl);
+ assert.notEqual(spawnSync(cli,['--showcase-director-preflight',basinFile,atlas,'24',offBasinArchive,
+    ...thermalPrerequisites,...thermalFlag]).status,0);
+ assert.notEqual(spawnSync(cli,[...preflight,...thermalPrerequisites,...thermalFlag]).status,0);
 
  const poseFile=make({duration:1,initialShot:1,cues:[
     {at:0,call:'setTargetAltitude',args:[8450]},

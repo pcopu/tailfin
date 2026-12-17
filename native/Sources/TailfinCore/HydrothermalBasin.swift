@@ -6,6 +6,16 @@ public enum HydrothermalBasin {
         anchor.world(latitude:44.525075,longitude:-110.83818)
     }
 
+    /// A locked showcase must own the entire source 280 m receiver on its
+    /// current detail tile, including its circumscribed square at the seam.
+    public static func coveredOrigin(in anchor:GeoAnchor,rings:TerrainCascade)->SIMD2<Double>? {
+        guard let point=origin(in:anchor),let detail=rings.detail,detail.opacity==1 else {return nil}
+        for dx in [-280.0,280.0] { for dz in [-280.0,280.0] {
+            guard detail.weight(at:point+SIMD2(dx,dz))>0 else {return nil}
+        }}
+        return point
+    }
+
     public static func shade(local:SIMD2<Double>,photo:SIMD3<Double>,lit:SIMD3<Double>,
                              view:SIMD3<Double>,sky:SIMD3<Double>,sunColor:SIMD3<Double>,
                              sunY:Double,transmission:Double,footprint:Double,elapsed:Double,wind:Double)->SIMD3<Double> {

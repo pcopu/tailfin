@@ -38,6 +38,7 @@ enum ShowcasePreflight {
         var plannedLunarCloudKey:Bool?=nil
         var plannedMappedLunarReflection:Bool?=nil
         var plannedPackedGeometricBump:Bool?=nil
+        var plannedThermalBasinCuts:[Int]?=nil
     }
 
     struct Take {
@@ -70,6 +71,23 @@ enum ShowcasePreflight {
             guard !scheduled.isEmpty,Set(cutTerrain.keys)==scheduled,
                   cutTerrain.values.allSatisfy({$0.rings.mid?.opacity==1 && $0.rings.detail?.opacity==1})
             else {throw ShowcasePlan.Issue.detail}
+        }
+        func packedThermalBasin()throws->[Int:SIMD2<Double>] {
+            guard let cloudPhase,!cloudPhase.isEmpty else {throw ShowcasePlan.Issue.detail}
+            var admitted=[Int:SIMD2<Double>]()
+            for (index,cut) in cutTerrain {
+                guard let point=HydrothermalBasin.origin(in:cut.anchor) else {throw ShowcasePlan.Issue.detail}
+                let span=SIMD2<Double>(repeating:280),far=cut.rings.far
+                let upper=far.mesh.origin+SIMD2(repeating:far.span)
+                // Cut is geographically unrelated; no feature in this scene.
+                if (point+span).x<far.mesh.origin.x || (point+span).y<far.mesh.origin.y ||
+                   (point-span).x>upper.x || (point-span).y>upper.y {continue}
+                guard let exact=HydrothermalBasin.coveredOrigin(in:cut.anchor,rings:cut.rings)
+                else {throw ShowcasePlan.Issue.detail}
+                admitted[index]=exact
+            }
+            guard !admitted.isEmpty else {throw ShowcasePlan.Issue.detail}
+            return admitted
         }
         func validateCameraStartup()throws {
             guard let phase=cloudPhase?.first,

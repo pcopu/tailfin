@@ -1,8 +1,17 @@
+const {readFileSync}=require("node:fs");
 const assert=require('node:assert/strict'),{execFileSync}=require('node:child_process'),{stripTypeScriptTypes}=require('node:module');
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=p=>execFileSync('git',['show',pin+':src/world/terrain/'+p+'.ts'],{encoding:'utf8'});
 const src=read('terrain-shader'),geo=read('terrain-geometry');
 const cut=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b));
+assert(src.indexOf('resolved.assign(mix(resolved, water, waterMask))')<src.indexOf('shadeThermalBasin(\n'));
+assert(src.indexOf('shadeThermalBasin(\n')<src.indexOf('return applyAerialPerspective(resolved, wp)'));
+const native=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+const receiver=readFileSync('native/Sources/TailfinMetal/PackedThermalBasinMetal.swift','utf8');
+assert.match(native,/#ifndef TAILFIN_DIRECTOR_PACKED_THERMAL\s+const float2 basin=/);
+assert.match(native,/TERRAIN_AERIAL\(PACKED_THERMAL_SHADING\(shadedMappedWater \? mix\(land,mappedWaterColor,waterClass.z\):land\),s\)/);
+assert.match(receiver,/thermalBasin\(local,photo,resolved,view,light,footprint,elapsed,u.thermal.z\)/);
+assert.match(receiver,/u.sky.xyz\*\.41f\+u.sun.xyz\*max\(sunY,0.f\)\*transmission/);
 
 const basin=execFileSync('git',['show',pin+':src/world/landmarks/hydrothermal.ts'],{encoding:'utf8'});
 const code=cut(geo,'export const hash21TSL','export function createClipmapGeometry')+basin.slice(basin.indexOf('function vapour'));
