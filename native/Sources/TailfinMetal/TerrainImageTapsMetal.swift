@@ -29,7 +29,8 @@ enum TerrainImageTapsMetal {
     static func admitsFixedSampling(hdr:Bool,sourceClouds:Bool,biome:Bool,far:Int?,mid:Int?,detail:Int?,otherSource:Bool)->Bool {
         hdr && sourceClouds && biome && !otherSource && [far,mid,detail].allSatisfy {$0==129 || $0==257}
     }
-    static let source="""
+    static let source=taps+"\n"+outer
+    static let taps="""
     struct TerrainImageTaps {float3 center;float detail;float2 grad;};
     TerrainImageTaps terrainTaps(float2 uv,float size,texture2d<float> now,texture2d<float> previous,float blend) {
         constexpr sampler sampleImage(coord::normalized,address::clamp_to_edge,filter::linear);
@@ -55,6 +56,8 @@ enum TerrainImageTapsMetal {
         const float luma=dot(c,w),avg=dot((n+s+e+west)*.25f,w);
         return {c,clamp((luma-avg)/(luma+.028f)*.61f,-.16f,.24f),float2(dot(e-west,w),dot(s-n,w))};
     }
+    """
+    private static let outer="""
     float3 terrainOuterTint(texture2d<float> image,float2 xz) {
         constexpr sampler regional(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
         const float3 mip8=image.sample(regional,float2(.5f),level(8.f)).rgb;

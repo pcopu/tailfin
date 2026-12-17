@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -305,6 +305,56 @@ function supplyCase(){
      linkSync(join(root,'1-elevation-uniform.rgb'),missingDEM);
      console.log(JSON.stringify({rendered:false,provider:false,sourceDenseSamples:count,dimensions:details,
        changedFloats,maxDelta,cappedLow,cappedHigh,retainedExistingAndRefusedMissing:true}));
+   }
+   if(process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'){
+     const reference=read('src/world/terrain/terrain-imagery.ts');
+     const ms=readFileSync('native/Sources/TailfinMetal/AlpinePhotoShader.swift','utf8');
+     const main=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+     const degree=[...ms.matchAll(/smoothstep\((\d+)\.f,(\d+)\.f,distance\)/g)].map(a=>a.slice(1).map(Number));
+     const stock=[...reference.matchAll(/smoothstep\(float\(([\d_]+)\.0\), float\(([\d_]+)\.0\), camDist\)/g)]
+       .map(a=>a.slice(1).map(x=>Number(x.replaceAll('_','')))).reverse();
+     assert.deepEqual(degree,stock);
+     assert.match(reference,/sharpBlended.mul\(vec3\(1\.07, 1\.035, 1\.02\)\)/);
+     assert.match(ms,/nearSharp,nearMask\)\*float3\(1\.07f,1\.035f,1\.02f\)/);
+     assert.match(ms,/return mix\(coarse,stock,farMask\);/);
+     assert.match(main,/s\.coastal\.z<\.5f \? resolvedPhoto:lowLandPhoto;/);
+     assert.match(main,/encoder\.setFragmentTexture\(band\.value,index:slot\)/);
+     assert.match(main,/stagedPhoto:[^]*?source\.stageGPU\([^]*?await rollingCascade\.admit\([^]*?self\.alpinePhoto=stagedPhoto/);
+     const recipe=JSON.parse(execFileSync(process.execPath,['native/scripts/prepare-alpine-color.mjs','--plan'],{encoding:'utf8'}));
+     const atlas=join(root,'stock-photo-synthetic');
+     mkdirSync(atlas);
+     const stamp=join(atlas,'source-revision'),proofFile=join(atlas,'alpine-color-receipt.json');
+     writeFileSync(stamp,'size-only-test\n');
+     const rgb=[[204,51,119,255],[64,179,28,255],[12,106,214,255]];
+     const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+     const input=hash('author-owned synthetic oriented source fixture');
+     const outputs=[];
+     for(let i=0;i<recipe.bands.length;i++){
+       const band=recipe.bands[i],bytes=Buffer.alloc(band.bytes,Buffer.from(rgb[i]));
+       const file=join(atlas,band.filename);
+       writeFileSync(file,bytes);
+       outputs.push({file:band.filename,bytes:bytes.length,sha256:hash(bytes),
+         inputs:band.tiles.map(tile=>({tile,sha256:input}))});
+     }
+     const receipt={...recipe,revision:'size-only-test',browser:'Offline synthetic Canvas artifact fixture, no browser',composited:true,outputs};
+     const save=()=>writeFileSync(proofFile,JSON.stringify(receipt));
+     const inspect=()=>spawnSync(check,['--check-alpine-source-color',local,atlas],{encoding:'utf8',timeout:290000});
+     save();
+     const fine=inspect();assert.equal(fine.status,0,fine.stderr);
+     const accepted=JSON.parse(fine.stdout);
+     assert.equal(accepted.rendered,false);assert.equal(accepted.provider,false);
+     assert.equal(accepted.translatedPlacement,true);assert.equal(accepted.retainedOnMissing,true);assert.equal(accepted.reused,true);
+     assert.deepEqual(accepted.bands,outputs.map((b,i)=>({tier:i,name:b.file,bytes:b.bytes,corner:rgb[i]})));
+     receipt.outputs[0].sha256='0'.repeat(64);save();
+     const wrongDigest=inspect();assert.equal(wrongDigest.status,1);assert.equal(wrongDigest.stdout,'');
+     receipt.outputs[0].sha256=hash(readFileSync(join(atlas,outputs[0].file)));
+     receipt.outputs[1].inputs[0].sha256='1'.repeat(64);save();
+     const crossBand=inspect();assert.equal(crossBand.status,1);assert.equal(crossBand.stdout,'');
+     receipt.outputs[1].inputs[0].sha256=input;save();
+     writeFileSync(stamp,'stale\n');
+     const stale=inspect();assert.equal(stale.status,1);assert.equal(stale.stdout,'');
+     console.log(JSON.stringify({rendered:false,provider:false,photoBytes:outputs.reduce((a,b)=>a+b.bytes,0),
+       inputTiles:recipe.tiles.length,verifiedAlignedRebase:true,keptLastComplete:true,sourcePinsAndRefusals:3}));
    }
    const missing=join(local,plain.bands[2].imagery.required[5]);rmSync(missing);refused();
    console.log(JSON.stringify({rendered:false,provider:false,exactLocalWindows:3,

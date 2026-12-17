@@ -145,8 +145,24 @@ revision marker, and input/output-hash receipt into a new directory. A local
 authorized stock cache is required. No private data, real tile, or key is
 included or fetched. The operator refuses any missing tile before composition
 and pins the raw file sizes, chart and level order. It exports inputs for the
-existing packed color format; it does not activate stock Alpine full-resolution
-color in Metal or prove actual Canvas or rendered pixel parity.
+existing packed color format. The operator's provenance strings do not prove
+imagery licensing or actual rendered parity.
+
+Add `--alpine-source-color PHOTO_DIRECTORY` to the sealed exact-local Alpine
+HDR launch to use the verified three Canvas buffers as a photo-only factor.
+The receipt with all three output hashes and consistent common source tile
+hashes is required; opaque bytes are data, not a water mask. The textured
+footprint uses the original five-tap anisotropic filter, image-size-specific
+gradients, distance smoothing, RGB trim and Alpine desaturation. It does not
+invent photos beyond the verified area, change native terrain material
+lighting, or change physical geometry. Dense relief can be selected separately
+or combined with the photo option. Missing moving companions keep the last
+complete tuple; paired low-resolution color, unclassified water, and the
+default non-opt-in path remain unchanged. The current receipt supports the
+three stock terrain bands at the initial view, not full original worldwide
+streaming. `TAILFIN_CHECK_ALPINE_COLOR=1 node native/scripts/check-alpine-entry.mjs`
+uses author-owned synthetic byte buffers for receipt, hash, rebase and
+missing/stale checks and does not make a Metal draw.
 `--self-test` instruments the real pinned source draw calls and verifies that
 removing a fine tile changes the parent/edge path; it does not return pixels.
 
