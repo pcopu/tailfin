@@ -383,6 +383,17 @@ try {
  assert.equal(entire.plannedTerrainAerial,true);assert.equal(entire.plannedSourceSky,true);
  assert.equal(entire.plannedSourceBloom,true);assert.equal(entire.plannedDisplayTransform,'original-browser');
  assert.notEqual(spawnSync(cli,[...preflight,...aerialOptions]).status,0);
+ const terrainSunOptions=['--director-terrain-sun','original-browser'];
+ const sunPreflight=[...preflight,...terrainSunOptions,'--video-raster','original-ultra','--director-cloud-phase','original-browser'];
+ const packedSun=JSON.parse(execFileSync(cli,sunPreflight));
+ assert.equal(packedSun.plannedPackedTerrainSun,true);
+ assert.equal(packedSun.plannedTerrainAerial,undefined);assert.equal(packedSun.cameraStartupAdmitted,undefined);
+ const {plannedPackedTerrainSun,...sunControl}=packedSun;
+ assert.deepEqual(sunControl,result);
+ const fullyScenic=JSON.parse(execFileSync(cli,[...cameraPreflight,...displayOptions,...skyOptions,...bloomOptions,...aerialOptions,...terrainSunOptions]));
+ assert.equal(fullyScenic.plannedPackedTerrainSun,true);assert.equal(fullyScenic.plannedTerrainAerial,true);
+ assert.equal(fullyScenic.plannedSourceSky,true);assert.equal(fullyScenic.plannedSourceBloom,true);
+ assert.notEqual(spawnSync(cli,[...preflight,...terrainSunOptions]).status,0);
  const startup=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setWeather',args:['golden-cumulus']}]});
  const unknown=spawnSync(cli,cameraPreflight,{encoding:'utf8'});
  assert.notEqual(unknown.status,0);assert.match(unknown.stderr,/needs an admitted previous camera/);
@@ -390,6 +401,7 @@ try {
  assert.notEqual(unknownDisplay.status,0);assert.match(unknownDisplay.stderr,/needs an admitted previous camera/);
  assert.equal(JSON.parse(execFileSync(cli,skyPreflight)).plannedSourceSky,true);
  assert.equal(JSON.parse(execFileSync(cli,aerialPreflight)).plannedTerrainAerial,true);
+ assert.equal(JSON.parse(execFileSync(cli,sunPreflight)).plannedPackedTerrainSun,true);
  assert.notEqual(spawnSync(cli,[...preflight,'--director-camera-cloud','original-browser']).status,0);
  assert.equal(startup,named);
 

@@ -591,8 +591,13 @@ missing terrain as sky. The independent `--director-terrain-aerial original-brow
 uses original height-dependent aerial perspective on the covered packed
 terrain, with that frame's eye and weather. It too needs original phase
 and the full Ultra raster. Missing packed tiers or an unbound HDR terrain
-pass abort the take. This does not extend terrain coverage, add building
-haze or verify Apple pixels.
+pass abort the take. `--director-terrain-sun original-browser` separately
+uses the source mountain-horizon shadows from the same admitted 1024²
+packed middle DEM, including when the optional mapped scene pack is
+absent. It needs phase and Ultra, not the sky/aerial/display switches.
+It uses no coarse shadow grid and preserves the old mapped-scene path.
+These options do not extend terrain coverage, add building haze or
+verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.
 Unknown region cuts or missing local archives fail before export. Leave the option off to
@@ -609,8 +614,9 @@ to validate camera startup and report the planned display choice. Add
 `--director-bloom original-browser` to include its planned bloom choice.
 The independent sky path only needs phase, Ultra and
 `--director-sky original-browser`; use `--director-terrain-aerial original-browser`
-instead or in addition for the planned ground effect. These graph options
-use the same admission as export and may be reordered. Preflight writes no movie and
+and/or `--director-terrain-sun original-browser` for the planned ground
+effects. These graph options use the same admission as export and may be
+reordered. Preflight writes no movie and
 does not admit a drawable.
 The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
 director's Open Ocean region resolves to the original Bora Bora Atlas
