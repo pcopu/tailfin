@@ -192,7 +192,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_AERIAL==='1'||process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+ if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP_WIDE==='1'||process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_AERIAL==='1'||process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -245,7 +245,7 @@ function supplyCase(){
      assert.match(metal,/try note\(\.bake\)[^]*?if sceneNeedsCurrentCaches[^]*?renderScene\(buffer.pass\(clear:sky\),light,baked\)/);
      console.log(JSON.stringify({alpineWaterCloudGates:cliProof,sameCommandSceneBinding:true}));
    }
-   if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+   if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP_WIDE==='1'||process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
      const op=read('src/world/streaming/surface-map.ts'),tileSource=read('src/world/streaming/surface-tiles.ts');
      const msl=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
      const classifier=readFileSync('native/Sources/TailfinMetal/CaptureAncillaryMetal.swift','utf8');
@@ -306,6 +306,66 @@ function supplyCase(){
      const pass=run();assert.equal(pass.status,0,pass.stderr);
      assert.deepEqual(JSON.parse(pass.stdout),{rendered:false,provider:false,bytes:37_748_736,tiles:9,wetTiles:3,
        admittedOptions:1,covered:true,edgeRefused:true,rebase:true,heldSmallCrossing:true});
+     if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP_WIDE==='1') {
+       const planWide=JSON.parse(execFileSync(check,['--plan-alpine-surface','overlap-wide'],{encoding:'utf8',timeout:15_000}));
+       const planned=new Set();
+       const stockSlots=center=>{
+         const world=center.map((c,i)=>(c+.5-[r.p.originX,r.p.originY][i])/r.p.tileScale);
+         return ref(...anchor,world).slots;
+       };
+       for(const dx of [-1,0,1])for(const dy of [-1,0,1])
+         for(const slot of stockSlots([pose.center[0]+dx,pose.center[1]+dy]))planned.add(slot.key);
+       const initial=new Set(maskInputs.map(x=>x.tile)),optional=[...planned].filter(k=>!initial.has(k)).sort();
+       assert.equal(planned.size,25);assert.equal(optional.length,16);
+       assert.deepEqual(planWide.slots,pose.slots);assert.deepEqual(planWide.optionalOverlapKeys,optional);
+       const supply=join(root,'wide-raw'),sparse=join(root,'wide-sparse'),whole=join(root,'wide-whole'),failed=join(root,'wide-unpublished');
+       mkdirSync(join(supply,String(pose.zoom)),{recursive:true});
+       writeFileSync(join(supply,'source-revision'),receipt.revision+'\n');
+       for(const name of initial)linkSync(join(dir,name),join(supply,name));
+       const backing=join(dir,maskInputs[0].tile);
+       for(const name of optional.slice(0,-1))linkSync(backing,join(supply,name));
+       const ignored=stockSlots([pose.center[0]+4,pose.center[1]])[0].key;
+       assert(!planned.has(ignored));
+       symlinkSync(join(root,'unknown-unrequested'),join(supply,ignored));
+       const runWide=out=>spawnSync(check,['--prepare-alpine-ancillary',local,supply,out,'surface-overlap-wide'],
+         {encoding:'utf8',timeout:120_000});
+       const verify=(out,want)=>{
+         const run=runWide(out);assert.equal(run.status,0,run.stderr);
+         const proof=JSON.parse(run.stdout),shelf=JSON.parse(readFileSync(join(out,'alpine-surface.json'),'utf8'));
+         assert.equal(proof.rendered,false);assert.equal(proof.provider,false);assert.equal(proof.verifiedProvenance,false);
+         assert.equal(proof.tiles,want.size);assert.equal(proof.totalBytes,want.size*1024*1024*4);
+         assert.equal(shelf.retainKnownOverlap,true);assert.equal(shelf.revision,receipt.revision);
+         const all=[...want].sort();
+         assert.deepEqual(shelf.inputs.map(x=>x.tile),all);
+         assert.deepEqual(proof.values,shelf.inputs.map(x=>({file:x.tile,sha256:x.sha256})));
+         assert(!existsSync(join(out,ignored)));
+         return shelf;
+       };
+       const want=new Set(planned);
+       const missing=optional.at(-1);want.delete(missing);
+       const sparseProof=verify(sparse,want);
+       const missingPath=join(supply,missing);
+       symlinkSync(join(root,'never-created'),missingPath);
+       const deny=runWide(failed);
+       assert.equal(deny.status,1,deny.stderr);assert.equal(deny.stdout,'');assert(!existsSync(failed));
+       assert(!readdirSync(root).some(n=>n.startsWith('.tailfin-alpine-ancillary-')));
+       rmSync(missingPath);linkSync(backing,missingPath);
+       const completeProof=verify(whole,planned);
+       assert.deepEqual(completeProof.inputs.filter(x=>want.has(x.tile)),sparseProof.inputs);
+       const verifySlots=JSON.parse(execFileSync(check,['--check-alpine-surface-overlap',local,whole],
+         {encoding:'utf8',timeout:120_000}));
+       assert(verifySlots.rebased&&verifySlots.retainsKnownOverlap);
+       let sampled=0;
+       for(const row of verifySlots.rows) {
+         const expected=Array(9).fill(null);
+         for(const slot of stockSlots(row.center))if(planned.has(slot.key))expected[slot.layer]=slot.key;
+         assert.deepEqual(row.keys,expected);sampled+=expected.filter(Boolean).length;
+       }
+       assert.equal(sampled,66);
+       console.log(JSON.stringify({alpineOverlapWide:{initial:9,optional:16,sparsePacked:sparseProof.inputs.length,
+         fullyPacked:completeProof.inputs.length,bytes:104857600,opaqueSyntheticSlotsChecked:90,
+         exactKnownReads:sampled,optionalLinkRefused:true,unrequestedIgnored:true,rendered:false,provider:false}}));
+     }
      if(process.env.TAILFIN_CHECK_ALPINE_OVERLAP==='1') {
        const next=join(root,'source-overlap');
        const make=JSON.parse(execFileSync(check,['--prepare-alpine-ancillary',local,dir,next,'surface-overlap'],

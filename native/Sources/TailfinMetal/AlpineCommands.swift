@@ -206,8 +206,10 @@ enum AlpineCommands {
         }
         if CommandLine.arguments.dropFirst().first=="--plan-alpine-surface" {
             do {
-                guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}
-                FileHandle.standardOutput.write(try JSONEncoder().encode(AlpineMappedSurface.plan()));exit(0)
+                let args=CommandLine.arguments
+                let wide=args.count==3 && args[2]=="overlap-wide"
+                guard args.count==2 || wide else {throw AlpineMappedSurface.Issue.invalid}
+                FileHandle.standardOutput.write(try JSONEncoder().encode(AlpineMappedSurface.plan(wide:wide)));exit(0)
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
         if CommandLine.arguments.dropFirst().first=="--check-alpine-surface-overlap" {

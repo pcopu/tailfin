@@ -64,15 +64,28 @@ struct AlpineMappedSurface: Sendable {
         let inputs:[Pin]
         let retainKnownOverlap:Bool?
     }
-    struct Plan:Encodable {let zoom:Int;let origin,focus:[Double];let center:[Int];let scale:Double;let slots:[Slot]}
+    struct Plan:Encodable {
+        let zoom:Int;let origin,focus:[Double];let center:[Int];let scale:Double;let slots:[Slot]
+        let optionalOverlapKeys:[String]?
+    }
     let projection:Projection,files:[Pin]
     let retainKnownOverlap:Bool
     private let root:URL,revisionFile:URL,indexFile:URL,seal:Data,revisionBytes:Data
     private static func digest(_ value:String)->Bool {value.utf8.count==64 && value.utf8.allSatisfy {(48...57).contains($0)||(97...102).contains($0)}}
-    static func plan()throws->Plan {
+    static func plan(wide:Bool=false)throws->Plan {
         let p=try Projection(.originalAlpineAtlas),f=openingFocus()
         guard let c=p.cell(f) else {throw Issue.invalid}
-        return Plan(zoom:p.zoom,origin:[p.origin.x,p.origin.y],focus:[f.x,f.y],center:[c.x,c.y],scale:p.scale,slots:p.keys(c))
+        let slots=p.keys(c)
+        var overlap:[String]?
+        if wide {
+            let nearby=(-1...1).flatMap { dz in (-1...1).flatMap { dx in p.keys(SIMD2(c.x+dx,c.y+dz)).map(\.key) }}
+            let all=Set(nearby)
+            let initial=Set(slots.map(\.key))
+            guard all.count==maxTiles,initial.count==9 else {throw Issue.invalid}
+            overlap=all.subtracting(initial).sorted()
+        }
+        return Plan(zoom:p.zoom,origin:[p.origin.x,p.origin.y],focus:[f.x,f.y],center:[c.x,c.y],scale:p.scale,
+            slots:slots,optionalOverlapKeys:overlap)
     }
     init(_ root:URL,revision:String)throws {
         let revisionFile=root.appendingPathComponent("source-revision"),indexFile=root.appendingPathComponent("alpine-surface.json")

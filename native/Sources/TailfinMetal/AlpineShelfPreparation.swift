@@ -12,9 +12,10 @@ import Glibc
 
 enum AlpineShelfPreparation {
     enum Kind:String {
-        case surface,surfaceOverlap="surface-overlap"
+        case surface,surfaceOverlap="surface-overlap",surfaceOverlapWide="surface-overlap-wide"
         case nightAlpha="night-alpha",nightPNG="night-png"
-        var isSurface:Bool {self == .surface || self == .surfaceOverlap}
+        var hasOverlap:Bool {self == .surfaceOverlap || self == .surfaceOverlapWide}
+        var isSurface:Bool {self == .surface || hasOverlap}
         var index:String {isSurface ? "alpine-surface.json":"alpine-night.json"}
     }
     enum Issue:LocalizedError {
@@ -75,8 +76,22 @@ enum AlpineShelfPreparation {
         guard directory(terrain),directory(source),directory(parent),!related(out,source),!related(out,terrain),
               out.isFileURL,out.standardizedFileURL.path==out.path,vacant()
         else {throw Issue.unsafe}
+        var keys:[String]
+        if kind.isSurface {
+            let map=try AlpineMappedSurface.plan(wide:kind == .surfaceOverlapWide)
+            keys=map.slots.map(\.key)
+            if let extensions=map.optionalOverlapKeys {
+                for key in extensions {
+                    let file=source.appendingPathComponent(key).path
+                    if fm.fileExists(atPath:file) || (try? fm.destinationOfSymbolicLink(atPath:file)) != nil {keys.append(key)}
+                }
+            }
+        } else {keys=try AlpineNightLights.plan().slots.map(\.file)}
+        keys.sort()
+        let maxKeys=kind == .surfaceOverlapWide ? AlpineMappedSurface.maxTiles:9
+        guard (9...maxKeys).contains(keys.count),Set(keys).count==keys.count else {throw Issue.source}
         let space=try fm.attributesOfFileSystem(forPath:parent.path)
-        let reserve:Int64=(kind.isSurface ? 48:8)*1024*1024
+        let reserve:Int64=kind.isSurface ? Int64(keys.count*AlpineMappedSurface.bytes+12*1024*1024):8*1024*1024
         guard let free=space[.systemFreeSize] as? NSNumber,free.int64Value>=reserve else {throw Issue.space}
         let manifests=["far","mid","detail"].map {terrain.appendingPathComponent($0).appendingPathComponent("surface.json")}
         let pinnedTerrain=try manifests.map {try HangarFinishes.read($0,cap:16_384)}
@@ -85,8 +100,6 @@ enum AlpineShelfPreparation {
         let local=try await LocalTerrainCascade.load(terrain,cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
         guard let rev=local.revision,String(data:revisionBytes,encoding:.utf8)?.trimmingCharacters(in:.whitespacesAndNewlines)==rev
         else {throw Issue.source}
-        let keys=try (kind.isSurface ? AlpineMappedSurface.plan().slots.map(\.key):AlpineNightLights.plan().slots.map(\.file)).sorted()
-        guard keys.count==9,Set(keys).count==9 else {throw Issue.source}
         let stage=parent.appendingPathComponent(".tailfin-alpine-ancillary-"+UUID().uuidString,isDirectory:true)
         try fm.createDirectory(at:stage,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer {try? fm.removeItem(at:stage)}
@@ -109,7 +122,7 @@ enum AlpineShelfPreparation {
         }
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
         let manifest:Data=kind.isSurface ? try encoder.encode(Index(revision:rev,inputs:pins.map{SurfacePin(tile:$0.file,sha256:$0.sha256)},
-            retainKnownOverlap:kind == .surfaceOverlap ? true:nil))
+            retainKnownOverlap:kind.hasOverlap ? true:nil))
             : try encoder.encode(Index(revision:rev,inputs:pins,retainKnownOverlap:nil))
         try manifest.write(to:stage.appendingPathComponent(kind.index),options:.withoutOverwriting)
         try Data((rev+"\n").utf8).write(to:stage.appendingPathComponent("source-revision"),options:.withoutOverwriting)

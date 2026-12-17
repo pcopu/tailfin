@@ -1575,7 +1575,24 @@ An entirely unobserved neighborhood retains the recenter hysteresis but draws
 no mapped water, and no new imagery or stale slot is substituted.
 `TAILFIN_CHECK_ALPINE_OVERLAP=1 node native/scripts/check-alpine-entry.mjs`
 compares the exact layer addresses to the pinned original update over a held
-synthetic shelf, independent of live providers or a rendered result. The relative map origin is reduced before Float32 conversion and
+synthetic shelf, independent of live providers or a rendered result.
+
+To use more already-held original water/roads/bridges pixels without new data
+requests, list the outer keys with `--plan-alpine-surface overlap-wide`, then
+use `--prepare-alpine-ancillary SEALED_TERRAIN RAW_DIR NEW_DIR surface-overlap-wide`.
+This explicit mode includes any valid supplied outer canonical keys (16
+optional) around the mandatory starting nine. A full shelf has 25 tiles
+(100 MiB raw), or about 33.62 km of nominal square coverage on this source
+chart versus 20.17 km for the nine-tile shelf. That is classification extent,
+not terrain imagery, visibility or an original render. Linked, malformed or
+incorrect-size files inside the requested footprint cause refusal if present;
+files outside the listed keys are never read. The existing `surface` and
+`surface-overlap` modes still prepare just the initial nine.
+`TAILFIN_CHECK_ALPINE_OVERLAP_WIDE=1 node native/scripts/check-alpine-entry.mjs`
+checks the true pinned 25-address inventory, sparse and full preparation, a
+dangling optional link, and exact loaded associations after rebase.
+
+The relative map origin is reduced before Float32 conversion and
 keeps the same keys across world-coordinate rebases. Trusted wet fragments
 feed the source sea/inland partition, mid-photo mip references, bank distance,
 sun, lightning and filtered bridge shadow. Outside the admitted map and paired
