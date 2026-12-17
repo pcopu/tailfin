@@ -34,6 +34,7 @@ enum ShowcasePreflight {
         var plannedPackedTerrainSun:Bool?=nil
         var plannedGeographicLandClimate:Bool?=nil
         var plannedGroundIlluminant:Bool?=nil
+        var plannedDaylightCloudShadow:Bool?=nil
     }
 
     struct Take {
@@ -47,6 +48,13 @@ enum ShowcasePreflight {
         var cutTerrain:[Int:LocalCaptureTerrain.Result]=[:]
         var ancillary:[Int:LocalCaptureAncillary.Prepared]=[:]
         var cloudPhase:[ShowcaseCloudPhase.Frame]?=nil
+        // Original atmosphere-rig.ts switches its single volume key to
+        // the moon below -4°. The covered solar cache is not that receiver.
+        func validateDaylightCloudShadow()throws {
+            guard let cloudPhase,!cloudPhase.isEmpty,
+                  cloudPhase.allSatisfy({(-4...90).contains($0.conditions.sun.x)})
+            else {throw ShowcaseRendering.Issue.nightCloudShadow}
+        }
         func validateCameraStartup()throws {
             guard let phase=cloudPhase?.first,
                   ShowcaseCameraCloud.admitsStartup(cues:phase.cameraCues,conditions:phase.conditions)

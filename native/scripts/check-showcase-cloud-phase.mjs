@@ -402,6 +402,14 @@ try {
  const {plannedGroundIlluminant,...groundControl}=ground;
  assert.deepEqual(groundControl,result);
  assert.notEqual(spawnSync(cli,[...preflight,...groundOptions]).status,0);
+ const cloudShadowOpts=['--director-cloud-shadow','original-daylight','--video-raster','original-ultra',
+                        '--director-cloud-phase','original-browser'];
+ const cloudShadowPreflight=[...preflight,...cloudShadowOpts];
+ const cloudShadow=JSON.parse(execFileSync(cli,cloudShadowPreflight));
+ assert.equal(cloudShadow.plannedDaylightCloudShadow,true);
+ const {plannedDaylightCloudShadow,...shadowControl}=cloudShadow;
+ assert.deepEqual(shadowControl,result);
+ assert.notEqual(spawnSync(cli,[...preflight,...cloudShadowOpts.slice(0,4)]).status,0);
  const startup=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setWeather',args:['golden-cumulus']}]});
  const unknown=spawnSync(cli,cameraPreflight,{encoding:'utf8'});
  assert.notEqual(unknown.status,0);assert.match(unknown.stderr,/needs an admitted previous camera/);
@@ -412,6 +420,15 @@ try {
  assert.equal(JSON.parse(execFileSync(cli,sunPreflight)).plannedPackedTerrainSun,true);
  assert.notEqual(spawnSync(cli,[...preflight,'--director-camera-cloud','original-browser']).status,0);
  assert.equal(startup,named);
+
+ const limit=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setTimeOfDay',args:[-4,238]}]});
+ assert.equal(limit,named);
+ assert.equal(JSON.parse(execFileSync(cli,cloudShadowPreflight)).plannedDaylightCloudShadow,true);
+ const night=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setTimeOfDay',args:[-4.25,238]}]});
+ assert.equal(night,named);
+ const deniedShadow=spawnSync(cli,cloudShadowPreflight,{encoding:'utf8'});
+ assert.notEqual(deniedShadow.status,0);assert.match(deniedShadow.stderr,/covered lunar cache path is not available/);
+ assert.deepEqual(JSON.parse(execFileSync(cli,[...preflight,'--director-cloud-phase','original-browser'])).sun,[-4.25,238]);
 
  const poseFile=make({duration:1,initialShot:1,cues:[
     {at:0,call:'setTargetAltitude',args:[8450]},

@@ -44,7 +44,7 @@ struct MovieBloomWitness {
     ${bloomWitness}
 }
 let normal=try ShowcaseRendering(options:[],director:false)
-precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky && !normal.sourceAerial && !normal.sourceTerrainSun && !normal.sourceLandClimate && !normal.sourceGroundLight)
+precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky && !normal.sourceAerial && !normal.sourceTerrainSun && !normal.sourceLandClimate && !normal.sourceGroundLight && !normal.sourceCloudShadow)
 let ultra=try ShowcaseRendering(options:["/local/held-archive","--renderer","experimental-hdr","--video-raster","original-ultra"][...],director:false)
 precondition(ultra.raster == .originalUltra && ultra.hdr && !ultra.sourceCamera)
 let camera=try ShowcaseRendering(options:["/local/held-archive","--director-cloud-phase","original-browser",
@@ -95,6 +95,20 @@ precondition(originalGround.sourceGroundLight && !originalGround.sourceTerrainSu
              !originalGround.sourceBloom && !originalGround.sourceLandClimate)
 precondition(originalGround.summary(displayPolicy).contains("ground-light=original-surface-sun"))
 precondition(!originalLand.sourceGroundLight && !originalLand.summary(displayPolicy).contains("ground-light="))
+let cloudShadow=["--director-cloud-shadow","original-daylight"]
+let originalCloudShadow=try ShowcaseRendering(options:(held+cloudShadow+raster+phase)[...],director:true)
+precondition(originalCloudShadow.sourceCloudShadow && !originalCloudShadow.sourceGroundLight &&
+             !originalCloudShadow.sourceTerrainSun && !originalCloudShadow.sourceSky && !originalCloudShadow.sourceAerial &&
+             !originalCloudShadow.sourceDisplay && !originalCloudShadow.sourceCamera && !originalCloudShadow.sourceBloom &&
+             !originalCloudShadow.sourceLandClimate)
+precondition(originalCloudShadow.summary(displayPolicy).contains("cloud-shadow=original-daylight"))
+precondition(!originalGround.sourceCloudShadow && !originalGround.summary(displayPolicy).contains("cloud-shadow="))
+let cloudRefusals:[([String],Bool)]=[(held+cloudShadow+raster,true),(held+cloudShadow+phase,true),(held+cloudShadow+raster+phase,false),
+                                     (held+cloudShadow+cloudShadow+raster+phase,true),
+                                     (held+["--director-cloud-shadow","original-browser"]+raster+phase,true)]
+for (options,director) in cloudRefusals {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected cloud shadow option accept")}catch{}
+}
 let groundRefusals:[([String],Bool)]=[(held+ground+raster,true),(held+ground+phase,true),(held+ground+raster+phase,false),
                                       (held+ground+ground+raster+phase,true),(held+["--director-ground-light","true"]+raster+phase,true)]
 for (options,director) in groundRefusals {
@@ -187,5 +201,5 @@ while let line=readLine(){
     assert.equal(output[i],allowed?`${mode?'ultra':'balanced'} ${stride} ${stride*height}`:'-');
     if(allowed){if(mode)ultra++;else legacy++}
   });
-  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial/terrain sun/land climate/ground light requests. Real GPU/AVFoundation export not run.`);
+  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial/terrain sun/land climate/ground light/daylight cloud shadow requests. Real GPU/AVFoundation export not run.`);
 } finally {rmSync(tmp,{recursive:true,force:true})}

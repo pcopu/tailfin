@@ -605,6 +605,13 @@ surface sun input: the weather scale and dusk ramp without applying
 camera sun-visibility a second time. This feeds captured packed terrain
 and mapped water, not sky or aircraft lighting, and does not change the
 independent mountain-shadow option.
+`--director-cloud-shadow original-daylight` enables the original
+sunlit cloud receiver on the admitted packed ground even without a
+mapped scene pack. It uses the current near/far cloud caches and actual
+packed height on the same draw, with a neutral receiver when clouds
+are disabled or the solar direction is not above the horizon. Original
+phase and Ultra are required; any cue below −4° is refused because the
+original uses a lunar key there.
 These options do not extend terrain coverage, add building haze or
 verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
@@ -626,7 +633,8 @@ The independent sky path only needs phase, Ultra and
 and/or `--director-terrain-sun original-browser` and
 `--director-land-climate original-browser` or
 `--director-ground-light original-browser` for the planned ground effects.
-These graph options use the same admission as export and may be
+Add `--director-cloud-shadow original-daylight` for a daytime
+cloud-shadow plan. These graph options use the same admission as export and may be
 reordered. Preflight writes no movie and
 does not admit a drawable.
 The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
