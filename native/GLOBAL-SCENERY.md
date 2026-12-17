@@ -250,6 +250,21 @@ literal Metal partition against the pinned source at exact generated
 Arctic probes, both sides of the coast, weight transitions and the live
 scope guards. Real Apple visual comparison is separate.
 
+## Original polar sky and finite-terrain aerial transfer
+
+Use `--sky-radiance original-browser` for the original altitude, sunward,
+limb and celestial sky in explicit original-cloud polar HDR. This is
+independent of terrain. On the separately admitted complete
+`--polar-coverage original-browser` clipmap, select
+`--terrain-aerial original-browser` to integrate atmospheric distance
+using the actual curved receiver and camera. The same final transfer
+applies to the optional Arctic lead composition, only within supported
+terrain. It does not create pixels beyond the finite rectangle, change
+weather or source depths, or affect default or nonpolar admission.
+The normal portable sky/aerial probes and the polar option/scope
+sequence exercise source arithmetic and failure cases, not Apple
+rendering.
+
 ## Opt-in Mapzen raster edge at the poles
 
 Use `--terrain-mapzen LAT,LON --mapzen-polar-edge original-browser` for
