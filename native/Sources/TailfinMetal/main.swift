@@ -5571,7 +5571,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 surveySubject=surveySubject.map {.init(point:$0.point-shift,elevation:$0.elevation,fov:$0.fov)}
                 cloudOrigin+=shift;thunder.shiftOrigin(by:shift);precipitation.shiftOrigin(shift)
                 if let center=lightningCell?.center {lightningCell?.center=center-SIMD3(shift.x,0,shift.y)}
-                invalidateLayerHistory=true;nextStreamRequest=0
+                // This held raster and flight moved by one pure translation.
+                // Scheduling the new chart-native raster is a distinct event.
+                if !sourceCloudHistory || hdr?.rebaseTranslatedHistory(translation:shift,scale:1,
+                                                                        resetPending:invalidateLayerHistory) != true {
+                    invalidateLayerHistory=true
+                }
+                nextStreamRequest=0
                 worldStatus="\nWorld: procedural "+kind.title+" · chart recentered"
             } catch {worldStatus="\nWorld: procedural "+kind.title+" · retaining prior chart"}
             return
@@ -5740,6 +5746,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 // Both arrays move together on the same anchored lattice.
                 let uploaded=try SurfaceMetal(next,gpu:gpu)
                 self.surface=uploaded;self.samples=uploaded.heights;self.mesh=next.mesh
+                // Re-synthesizing in the new geographic chart changes real
+                // depth support. Do not reuse an old camera's cloud resolve
+                // across that replacement, even though the field continues.
+                if chartShifted,self.sourceCloudHistory {self.invalidateLayerHistory=true}
                 self.polarPatchChangedChart=false
                 self.worldStatus="\nWorld: procedural "+kind.title
             } catch {

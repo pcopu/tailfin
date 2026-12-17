@@ -74,9 +74,13 @@ import TailfinCore
     /// the chart translation. Re-express the previous camera and prior
     /// wind offset together so the next resolve sees only real advection.
     func rebaseTranslatedHistory(_ shift:TerrainOriginRebase,resetPending:Bool)->Bool {
-        guard canEncode,let wind=LiveCloudHistoryConditions.translatedWind(previousWind,shift:shift.origin,
-                 scale:shift.scale,resetPending:resetPending) else {return false}
-        history.rebase(x:shift.origin.x,z:shift.origin.y)
+        rebaseTranslatedHistory(translation:shift.origin,scale:shift.scale,resetPending:resetPending)
+    }
+
+    func rebaseTranslatedHistory(translation:SIMD2<Double>,scale:Double,resetPending:Bool)->Bool {
+        guard canEncode,let wind=LiveCloudHistoryConditions.translatedWind(previousWind,shift:translation,
+                 scale:scale,resetPending:resetPending) else {return false}
+        history.rebase(x:translation.x,z:translation.y)
         previousWind=wind
         return true
     }

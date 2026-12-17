@@ -2,7 +2,7 @@
 // native admission + CloudHistory's previous exposure, wind and sequence.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes} from 'node:module';
 import {join} from 'node:path';
@@ -34,6 +34,12 @@ move(32000,-16);
 assert.deepEqual(calls,['offset','particles','flash','history']);
 assert.deepEqual(uniforms.uWindOffset.value,{x:32000,y:-16});
 assert.deepEqual(uniforms.uLightningPos.value,{x:-31993,z:25});
+const native=readFileSync(join(root,'native/Sources/TailfinMetal/main.swift'),'utf8');
+const host=native.slice(native.indexOf('        if poleRebase,let kind=proceduralPole'),
+                        native.indexOf('        if let pairedRolling {',native.indexOf('        if poleRebase,let kind=proceduralPole')));
+assert.match(host,/surface\.relocated\(staged\.surface,gpu:gpu\)[^]*cloudOrigin\+=shift[^]*if !sourceCloudHistory \|\| hdr\?\.rebaseTranslatedHistory\(translation:shift,scale:1,[\s]*resetPending:invalidateLayerHistory\) != true/);
+const regenerate=native.slice(native.indexOf('    private func preparePole('),native.indexOf('    private func prepareWorldSurface('));
+assert.match(regenerate,/admitsReplacement[^]*let uploaded=try SurfaceMetal\(next,gpu:gpu\)[^]*self\.surface=uploaded[^]*if chartShifted,self\.sourceCloudHistory \{self\.invalidateLayerHistory=true\}/);
 const tmp=mkdtempSync(join(tmpdir(),'tailfin-original-live-history-'));
 try{
  const sample=join(tmp,'main.swift'),app=join(tmp,'check');

@@ -176,8 +176,15 @@ origin change **inside the same polar cap**: shift the active mesh, RGB
 and flight together without reupload or kinematic change, then admit the
 new procedural patch only once the active location remains covered and
 above ground. The old patch is retained if generation or admission fails.
-Transitions between the polar chart and measured providers, a multi-tier
-atlas, and Apple GPU/clipboard behavior remain open.
+With original-cloud HDR and the existing `--cloud-history original-browser`
+opt-in, carry the last available cloud resolve camera and wind only through
+that byte-identical same-cap translation. Missing/in-flight history or a
+pending invalidation still resets; installing genuinely resynthesized
+chart-native terrain invalidates history again rather than carrying old
+screen depth. The new source atmospheric offset is not reset. This does
+not change the default history or the separate guarded Mapzen transitions
+below. Multi-tier polar rendering, stock mixed-band transition timing,
+and Apple GPU/clipboard behavior remain open.
 
 With a debug build, run `node native/scripts/polar-surface.mjs` from the
 repository root for eight full patches compared with the pinned browser
