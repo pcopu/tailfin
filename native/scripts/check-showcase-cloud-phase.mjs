@@ -347,9 +347,19 @@ try {
  assert.equal(camera.cameraStartupAdmitted,true);
  assert.equal(control.cameraStartupAdmitted,undefined);
  assert.equal(result.cameraStartupAdmitted,undefined);
+ const displayOptions=['--video-raster','original-ultra','--director-display','original-browser'];
+ const display=JSON.parse(execFileSync(cli,[...cameraPreflight,...displayOptions]));
+ assert.equal(display.plannedDisplayTransform,'original-browser');
+ assert.equal(camera.plannedDisplayTransform,undefined);
+ const {plannedDisplayTransform,...unchanged}=display;
+ assert.deepEqual(unchanged,camera);
+ assert.notEqual(spawnSync(cli,[...cameraPreflight,...displayOptions.slice(2)]).status,0);
+ assert.notEqual(spawnSync(cli,[...preflight,...displayOptions]).status,0);
  const startup=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setWeather',args:['golden-cumulus']}]});
  const unknown=spawnSync(cli,cameraPreflight,{encoding:'utf8'});
  assert.notEqual(unknown.status,0);assert.match(unknown.stderr,/needs an admitted previous camera/);
+ const unknownDisplay=spawnSync(cli,[...cameraPreflight,...displayOptions],{encoding:'utf8'});
+ assert.notEqual(unknownDisplay.status,0);assert.match(unknownDisplay.stderr,/needs an admitted previous camera/);
  assert.notEqual(spawnSync(cli,[...preflight,'--director-camera-cloud','original-browser']).status,0);
  assert.equal(startup,named);
 

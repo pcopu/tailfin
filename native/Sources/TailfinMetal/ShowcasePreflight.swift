@@ -27,6 +27,7 @@ enum ShowcasePreflight {
         var verifiedAncillary:[Int:[Int]]?=nil
         var preparedCloudFrames:Int?=nil
         var cameraStartupAdmitted:Bool?=nil
+        var plannedDisplayTransform:FlightDisplayTransform?=nil
     }
 
     struct Take {

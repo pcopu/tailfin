@@ -707,11 +707,15 @@ if CommandLine.arguments.dropFirst().first=="--showcase-cloud-phase-plan" {
 if ["--showcase-director-plan","--showcase-director-preflight"].contains(CommandLine.arguments.dropFirst().first ?? "") {
     do {
         let a=CommandLine.arguments,plansOnly=a[1]=="--showcase-director-plan"
-        let extras=a.dropFirst(6)
-        let sourcePhase = !plansOnly && extras.starts(with:["--director-cloud-phase","original-browser"])
-        let sourceCamera = sourcePhase && Array(extras.dropFirst(2))==["--director-camera-cloud","original-browser"]
-        guard a.count==(plansOnly ? 4:(sourceCamera ? 10:sourcePhase ? 8:6)),let fps=Double(a[plansOnly ? 3:4])
-        else {throw ShowcasePlan.Issue.plan}
+        let extras=Array(a.dropFirst(6))
+        let phaseOptions=["--director-cloud-phase","original-browser"]
+        let cameraOptions=phaseOptions+["--director-camera-cloud","original-browser"]
+        let displayOptions=cameraOptions+["--video-raster","original-ultra","--director-display","original-browser"]
+        let sourceDisplay = extras==displayOptions
+        let sourceCamera = extras==cameraOptions || sourceDisplay
+        let sourcePhase = extras==phaseOptions || sourceCamera
+        guard (plansOnly ? a.count==4 : a.count>=6 && (extras.isEmpty || sourcePhase)),
+              let fps=Double(a[plansOnly ? 3:4]) else {throw ShowcasePlan.Issue.plan}
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
         if plansOnly {
             let frames=try ShowcaseDirector.compile(plan).map(\.frame)
@@ -722,6 +726,7 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
                 archives:URL(fileURLWithPath:a[5],isDirectory:true),sourcePhase:sourcePhase)
             var report=take.report
             if sourceCamera {try take.validateCameraStartup();report.cameraStartupAdmitted=true}
+            if sourceDisplay {report.plannedDisplayTransform = .originalBrowser}
             FileHandle.standardOutput.write(try JSONEncoder().encode(report))
         }
         exit(0)
@@ -6451,7 +6456,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     right:SIMD4(r*cos(bank)-up*sin(bank),0),up:SIMD4(up*cos(bank)+r*sin(bank),0),forward:SIMD4(f,0))
             }
             let displayLocalCloud:Double?
-            if outputTransform == .originalBrowser,let phase=framedCloudPhase,let detailField,let moisture=aircraftMoisture {
+            if outputTransform == .originalBrowser,showcase != nil {
+                // Covered movie display uses this drawable's ordered eye
+                // sample only, never the legacy/live body proxy.
+                guard let amount=stagedCameraCloud?.amount else {
+                    showcaseWriter?.fail(ShowcaseCameraCloud.Issue.missingEvidence);return
+                }
+                displayLocalCloud=amount
+            } else if outputTransform == .originalBrowser,let phase=framedCloudPhase,let detailField,let moisture=aircraftMoisture {
                 let solar=flybySun ?? daylight.anglesDegrees
                 let env=FlightAtmosphere(weather:weather,cloudsVisible:settings.visible,weatherEffects:settings.weatherEffects,
                                          cockpit:cockpit,rawCoverage:rawCoverage,altitude:bridge.eye.y,sunElevation:solar.x)
@@ -6516,6 +6528,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let exposure=work.displayExposure,let displayLocalCloud {
                     outputTransfer=FlightCapture.Output(exposure:exposure,settledCameraDensity:displayLocalCloud)
                 }
+                if showcase != nil,outputTransform == .originalBrowser {
+                    guard let outputTransfer,let amount=stagedCameraCloud?.amount,outputTransfer.settledCameraDensity==amount
+                    else {throw ShowcaseCameraCloud.Issue.missingEvidence}
+                }
                 if let sizes=work.bloomMipSizes {
                     bloomMipSizes=sizes.map {[$0.x,$0.y]}
                 }
@@ -6576,6 +6592,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if framedWarmup != nil {abortCapture("Frozen HDR frame encoding failed: "+error.localizedDescription)}
                 hdrPolicy.finish(ticket,succeeded:false)
                 harborRenderer?.invalidate()
+                if showcase != nil,outputTransform == .originalBrowser {showcaseWriter?.fail(error);return}
                 hdrStatus="\nExperimental HDR failed · using legacy renderer"
                 guard let retry=queue.makeCommandBuffer() else {return}
                 submitted=retry
@@ -7623,7 +7640,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard (9...25).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...27).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
@@ -7661,6 +7678,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             useOriginalClouds:true,openingFlyby:start,experimentalHDR:rendering.hdr,controlRig:rendering.rig,
             worldInitial:take.surface,materialOptics:rendering.optics,
             terrainCascade:take.capturedTerrain?.rings,clipmap:packed != nil,terrainBiome:packed != nil,
+            outputTransform:rendering.sourceDisplay ? .originalBrowser:.nativeLinear,
             startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary,showcaseCamera:rendering.sourceCamera)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()

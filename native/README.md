@@ -564,9 +564,23 @@ without substituting the aircraft/body density. Startup refuses when
 in-cloud settling needs a previous eye that has not been admitted;
 the default recorder still uses its previous path. Reported linked
 portable results establish cue/filter/admission behavior, not rendered
-Apple pixels, exposure matching, or source pre-roll equivalence. Geographic wind/hero state is isolated from
-terrain, water, and kinematic coordinate origins. Unknown region cuts or
-missing local archives fail before export. Leave the option off to
+Apple pixels or source pre-roll equivalence. The separate
+`--director-display original-browser` switch requires that camera path
+and `--video-raster original-ultra`. For example:
+
+```sh
+TailfinMetal --record-showcase-director-experimental PLAN.json ATLAS.json SURFACE_DIR AIRFRAME.glb NEW_OUTPUT.mp4 60 2000 1300 ARCHIVES \
+  --video-raster original-ultra --director-cloud-phase original-browser \
+  --director-camera-cloud original-browser --director-display original-browser
+```
+
+This feeds the same staged camera sample into the original Three.js r187
+ACES/sRGB drawable transform on every covered draw. A missing sample or
+legacy fallback aborts the take. The default, codecs and audio behavior
+are unchanged. The display switch does not enable original bloom/FXAA
+or verify Apple pixel values and decoded movie color. Geographic wind/hero
+state is isolated from terrain, water, and kinematic coordinate origins.
+Unknown region cuts or missing local archives fail before export. Leave the option off to
 reproduce the prior native weather behavior; the legacy path does not
 accept the new Atlas policy cue silently.
 
@@ -574,7 +588,10 @@ accept the new Atlas policy cue silently.
 planned wind/hero states without loading terrain imagery or rendering. It reads the
 caller-supplied local destination catalog.
 `--showcase-director-preflight PLAN ATLAS FPS ARCHIVES --director-cloud-phase original-browser`
-also verifies admission of a complete covered terrain take. The
+also verifies admission of a complete covered terrain take. Append
+`--director-camera-cloud original-browser --video-raster original-ultra --director-display original-browser`
+in that order to validate camera startup and report the planned display
+choice. It writes no movie and does not preflight a drawable. The
 source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
 director's Open Ocean region resolves to the original Bora Bora Atlas
 point. Unlike an automatic Atlas overflight, it keeps current conditions
