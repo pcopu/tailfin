@@ -109,10 +109,22 @@ The raw little-endian Float32 files use the existing packed terrain consumer's
 canonical names; that consumer applies its existing shelf/normal/half-float
 packing. The tool creates a new directory atomically and never modifies the
 raw input. It does not write a color atlas or replace the normal renderer.
-A complete packed render still needs independent source-bound RGB atlases and
-Apple evidence. `TAILFIN_CHECK_ALPINE_DENSE=1 node native/scripts/check-alpine-entry.mjs`
+Add `--alpine-dense-relief DENSE_DIRECTORY` to the already sealed exact-local
+Alpine launch to bind that matching revision's three elevation lattices to the
+HDR terrain vertex pass only. It uses the original lookup and half-float
+packing's height channel, a real 1024² / 1024² / 1536² lattice, and separates
+this experiment from RGB, material, collision/altitude and cached source inputs.
+The current coarse surface is unchanged outside the complete elevation support;
+its existing coast policy and photography are not replaced. An incomplete
+rolling window keeps the last complete RGB/coarse/dense tuple. Rebase retains
+the source-basis data and moves only its placement; Reset restores the complete
+initial inputs. This explicit option refuses legacy fallback, not ordinary
+launches. A complete packed appearance still needs independent source-bound
+RGB atlases and actual Apple evidence.
+`TAILFIN_CHECK_ALPINE_DENSE=1 node native/scripts/check-alpine-entry.mjs`
 compares the entire prepared elevation set to the pinned original sampler on
-synthetic gradients, including native and original clamp boundaries.
+synthetic gradients and tests the portable binding inputs and missing-window
+refusal. It does not make a Metal draw.
 
 ## Reproduce without network
 

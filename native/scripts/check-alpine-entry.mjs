@@ -21,6 +21,23 @@ const globals=read('src/world/world-constants.ts'),regions=read('src/config/regi
       atmosphere=read('src/atmosphere/atmosphere-system.ts'),rig=read('src/atmosphere/atmosphere-rig.ts'),
       uniforms=read('src/atmosphere/atmosphere-uniforms.ts'),presets=read('src/config/weather.presets.ts'),
       terrain=read('src/world/terrain-world.ts');
+const denseSource=readFileSync('native/Sources/TailfinMetal/TerrainPackedDEMMetal.swift','utf8')
+  .split('static let alpineVertexOnly=')[1].split('static let sampling=')[0];
+const denseHost=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+const demSampler=read('src/world/terrain/terrain-dem-sampler.ts');
+assert.match(denseSource,/#define PACKED_FT\n/);
+assert.match(denseSource,/if\(w<=0.f\) return coarse;/);
+assert.match(denseHost,/lead=alpineDenseHeight\(h,[^]*?#endif\n[^]*?float coast=smoothstep\(-1.f,1.f,h\)/);
+assert.match(denseHost,/encoder.setVertexTexture\(band.value,index:21\+i\)/);
+assert.match(denseHost,/let stagedDense:[^]*?AlpineDenseTexture.stage\([^]*?await rollingCascade.admit\([^]*?self.alpineDense=stagedDense/);
+assert.match(denseSource,/clamp\(uv,pad,1.f-pad\)\*\(n-1.f\)\+\.5f\)\/n,level\(0\)\).r/);
+assert.match(demSampler,/return uv.mul\(\(size - 1\) \/ size\).add\(0.5 \/ size\);/);
+const denseWeights=[...denseSource.matchAll(/=alpineDenseWeight\([abc],([.\d]+)f,([.\d]+)f,([.\d]+)f\)/g)]
+  .map(a=>a.slice(1).map(Number));
+const sourceWeights=[...demSampler.matchAll(/(?:baseEdge|edgeDist) = mix\([^,]+, [^,]+, float\(([.\d]+)\)\);\s*const (?:inBase|featherMask) = smoothstep\(float\(([.\d]+)\), float\(([.\d]+)\)/g)]
+  .map(a=>a.slice(1).map(Number));
+assert.deepEqual(denseWeights,[sourceWeights[2],sourceWeights[0],sourceWeights[1]]);
+
 const initial=new Function("DEFAULT_AIRCRAFT",strip(cut(options,"export const DEFAULT_FLIGHT_SETTINGS","\nexport {"))
  .replace('export const','const')+';return DEFAULT_FLIGHT_SETTINGS;')(
   catalog.match(/DEFAULT_AIRCRAFT: AircraftId = '([^']+)'/)[1]);
@@ -254,6 +271,32 @@ function supplyCase(){
      }
      assert.deepEqual(readdirSync(dir).sort(),expectedNames.sort());
      assert(cappedLow>0&&cappedHigh>0);
+     const readDense=archive=>spawnSync(check,['--check-alpine-dense-relief',local,archive],{encoding:'utf8',timeout:150000});
+     const loaded=readDense(dir);assert.equal(loaded.status,0,loaded.stderr);
+     const drawInput=JSON.parse(loaded.stdout);
+     assert.equal(drawInput.rendered,false);assert.equal(drawInput.provider,false);assert.equal(drawInput.hasColor,false);
+     assert.equal(drawInput.reused,true);assert.equal(drawInput.translatedPlacement,true);assert.equal(drawInput.refusedMissing,true);
+     const half=x=>{const b=Buffer.alloc(4);b.writeFloatLE(x);const w=b.readUInt32LE();
+       return ((w>>>16)&0x8000)|((((w>>>23)&255)-112)<<10)|((w>>>13)&1023);};
+     for(let i=0;i<3;i++){
+       const side=details[i],raw=readFileSync(join(dir,manifest.bands[i].file));
+       const taps=[side+13,2*side+33,(side/2)*side+side/2];
+       const words=taps.map(j=>{
+         const v=raw.readFloatLE(j*4);
+         assert(v>0&&v<=9200);
+         return half(Math.floor(v*8+.5)/8);
+       });
+       assert.deepEqual(drawInput.bands[i],{tier:i,side,count:side*side,words});
+     }
+     const stale=join(root,'stale-archive');mkdirSync(stale);
+     writeFileSync(join(stale,'source-revision'),'wrong-revision\n');
+     const staleLoad=readDense(stale);assert.equal(staleLoad.status,1);assert.equal(staleLoad.stdout,'');
+     const missingDense=join(dir,manifest.bands[0].file);
+     const saved=readFileSync(missingDense);rmSync(missingDense);
+     const incomplete=readDense(dir);assert.equal(incomplete.status,1);assert.equal(incomplete.stdout,'');
+     writeFileSync(missingDense,saved);
+     console.log(JSON.stringify({rendered:false,provider:false,denseVertexWords:count,
+       rebaseRetainsPackedInputs:drawInput.translatedPlacement,missingWindowKeepsPrior:drawInput.refusedMissing}));
      const duplicate=prepare(local,dir);assert.equal(duplicate.status,1);assert.equal(duplicate.stdout,'');
      assert.deepEqual(readdirSync(dir).sort(),expectedNames.sort());
      const missingDEM=join(local,plain.bands[1].elevation.required[11]);rmSync(missingDEM);

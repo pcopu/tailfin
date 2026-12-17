@@ -4,6 +4,33 @@ enum TerrainPackedDEMMetal {
     #define PACKED_VT ,texture2d<float> farDEM [[texture(21)]],texture2d<float> midDEM [[texture(22)]],texture2d<float> detailDEM [[texture(23)]]
     #define PACKED_FT PACKED_VT
     """ + "\n" + sampling
+    // Separate geometry-only arm. Keep the existing coarse surface at and
+    // beyond the observed edge; no extrapolated replacement surface.
+    static let alpineVertexOnly="""
+    #define TAILFIN_ALPINE_DENSE_VERTEX 1
+    #define PACKED_VT ,texture2d<float> farDEM [[texture(21)]],texture2d<float> midDEM [[texture(22)]],texture2d<float> detailDEM [[texture(23)]]
+    #define PACKED_FT
+    float alpineDenseTap(texture2d<float> tex,float2 uv,float pad) {
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float n=float(tex.get_width());
+        return tex.sample(linear,(clamp(uv,pad,1.f-pad)*(n-1.f)+.5f)/n,level(0)).r;
+    }
+    float alpineDenseWeight(float2 uv,float radial,float inner,float outer) {
+        const float2 q=2.f*abs(uv-.5f);
+        return 1.f-smoothstep(inner,outer,mix(max(q.x,q.y),length(q),radial));
+    }
+    float alpineDenseHeight(float coarse,float2 p,float4 base,float4 mid,float4 detail,
+                           texture2d<float> farDEM,texture2d<float> midDEM,texture2d<float> detailDEM) {
+        const float2 a=(p-base.xy)*base.z,b=(p-mid.xy)*mid.z,c=(p-detail.xy)*detail.z;
+        const float w=alpineDenseWeight(a,.65f,.76f,.96f);
+        if(w<=0.f) return coarse;
+        float dense=alpineDenseTap(farDEM,a,.0005f);
+        const float m=alpineDenseWeight(b,.5f,.72f,.98f),d=alpineDenseWeight(c,.5f,.72f,.98f);
+        if(m>0.f) dense=mix(dense,alpineDenseTap(midDEM,b,.0008f),m);
+        if(d>0.f) dense=mix(dense,alpineDenseTap(detailDEM,c,.0008f),d);
+        return mix(coarse,dense,w);
+    }
+    """
     static let sampling="""
     float4 packedDEMSample(texture2d<float> tex,float2 uv,float2 pad) {
         constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);

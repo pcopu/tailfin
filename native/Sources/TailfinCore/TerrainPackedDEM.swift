@@ -9,6 +9,16 @@ public enum TerrainPackedDEM {
         let n=sizes[tier]
         return try pack(readGrid(file,size:n),size:n,span:span)
     }
+    // Same red-channel shelf and lookup as the full RGBA packed terrain.
+    public static func loadHeightWords(_ file:URL,tier:Int,span:Double)throws->[UInt16] {
+        guard sizes.indices.contains(tier),span.isFinite,span>=2,span<=220001
+        else {throw TerrainBaseAtlas.Issue.layout}
+        let n=sizes[tier],input=try readGrid(file,size:n)
+        guard input.allSatisfy({(-12000...12000).contains($0)}) else {throw TerrainBaseAtlas.Issue.layout}
+        let heights=try shelfAdjusted(input,size:n,cell:span/Double(n-1))
+        try Task.checkCancellation()
+        return heights.map {heightWord(Double($0))}
+    }
     private static func readGrid(_ file:URL,size n:Int)throws->[Float] {
         let bytes=n*n*4,raw=try HangarFinishes.read(file.standardizedFileURL,cap:bytes)
         guard raw.count==bytes else {throw TerrainBaseAtlas.Issue.layout}
