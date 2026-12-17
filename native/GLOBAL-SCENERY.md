@@ -317,8 +317,17 @@ water classification, direct glint, coastline, land, or fallback sky.
 `node native/scripts/check-cloud-water-key.mjs` checks both source keys,
 the literal original band composition, and the no-intersection control.
 
-The opt-in still refuses frozen captures, solar-only surface/cloud-shadow
-receivers, the alternate reflective terrain material, or unavailable
+The paired surface transmission can also use the staged volume key when
+explicitly selected with `--cloud-surface-shadows experimental` and
+`--ocean-cloud-sun original-browser` on that regular classified pair. The
+source's directional visibility test uses the same positive-altitude
+moon at low sun angles, without replacing the geometric sun/terrain
+horizon or direct-light color. Disabled clouds are still neutral.
+`node native/scripts/cloud-surface-transmission.cjs original-volume-key`
+checks the real native receiver against the original sampling equations.
+
+The opt-in still refuses frozen captures, the generic solar-only scene
+receiver, the alternate reflective terrain material, or unavailable
 original-cloud HDR. It is not in the locked Golden/Ridge runs. This does not make
 moonlit photos, surfaces, cloud history, diurnal motion or the full
 original light graph verified. Compare separately on real Apple hardware

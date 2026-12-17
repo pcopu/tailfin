@@ -1302,10 +1302,13 @@ if CommandLine.arguments == [CommandLine.arguments[0],"--check-cloud-shadow-sche
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(rows));exit(0)
 }
-if CommandLine.arguments == [CommandLine.arguments[0],"--check-cloud-surface-transmission"] {
+if CommandLine.arguments.dropFirst().first=="--check-cloud-surface-transmission",
+   CommandLine.arguments.count==2 || CommandLine.arguments.last=="original-volume-key" && CommandLine.arguments.count==3 {
+    let sourceVolume=CommandLine.arguments.count==3
     struct Probe:Encodable {
         let p,wind,eye,sun,n,f:[Double]
         let base:Double,enabled:Bool,light:Double,nearCalls,farCalls:Int
+        let solarElevation:Double?
     }
     var probes=[Probe]()
     let eye=SIMD2(1100.0,-1500),wind=SIMD2(620.0,-300),base=1500.0
@@ -1313,8 +1316,12 @@ if CommandLine.arguments == [CommandLine.arguments[0],"--check-cloud-surface-tra
     let far=CloudCascade(layout:.far,focus:eye+wind,cloudBase:base,cloudTop:4300)
     func map(_ c:CloudCascade)->[Double] {[c.center.x,c.center.y,c.layout.span,c.base,c.height]}
     for x in [-124_000.0,-106_000,-18_600,-13_900,-11_500,10,11_500,13_900,18_600,106_000,124_000] {
-        for sunY in [-0.05,0,0.01,0.038,0.6] {for y in [0.0,700,1590,3200] {for enabled in [true,false] {
-            let p=SIMD3(x,y,1100),sun=SIMD3(0.38,sunY,-0.51)
+        let cases:[Double]=sourceVolume ? [-22,-11,-6,-4.001,-4,-0.1,0,7,14]:[-0.05,0,0.01,0.038,0.6]
+        for angle in cases {for y in [0.0,700,1590,3200] {for enabled in [true,false] {
+            let p=SIMD3(x,y,1100)
+            let sun=sourceVolume
+                ? (CloudVolumeKey.originalNight(elevation:angle)?.direction ?? Daylight.direction(for:SIMD2(angle,238)))
+                : SIMD3(0.38,angle,-0.51)
             var nc=0,fc=0,light=1.0
             func sample(_ v:SIMD3<Double>)->SIMD4<Double> {
                 func clamp(_ u:Double)->Double {min(1,max(0,u))}
@@ -1324,7 +1331,8 @@ if CommandLine.arguments == [CommandLine.arguments[0],"--check-cloud-surface-tra
                 light=CloudSurfaceTransmission.blend(q,near:{nc+=1;return sample($0)},far:{fc+=1;return sample($0)})
             }
             probes.append(Probe(p:[x,y,1100],wind:[wind.x,wind.y],eye:[eye.x,eye.y],sun:[sun.x,sun.y,sun.z],
-                n:map(near),f:map(far),base:base,enabled:enabled,light:light,nearCalls:nc,farCalls:fc))
+                n:map(near),f:map(far),base:base,enabled:enabled,light:light,nearCalls:nc,farCalls:fc,
+                solarElevation:sourceVolume ? angle:nil))
         }}}
     }
     FileHandle.standardOutput.write(try JSONEncoder().encode(probes));exit(0)
@@ -3526,7 +3534,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.liveCloudCamera=liveCloudCamera
         guard !sourceCloudVolumeKey || CloudVolumeKey.admits(hdr:experimentalHDR,originalClouds:useOriginalClouds,
             frozen:scenery != nil || openingFlyby != nil,
-            sharedPreviewCache:cloudSurfaceShadows || waterReflections || livePairedWaterSun ||
+            sharedPreviewCache:(cloudSurfaceShadows && !livePairedWaterSun) || waterReflections ||
                 startingAncillary != nil) else {throw CloudRenderGraph.Issue.layout}
         self.sourceCloudVolumeKey=sourceCloudVolumeKey
         self.liveCockpitWisps=liveCockpitWisps
@@ -5395,10 +5403,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
             guard let encoder=buffer.makeRenderCommandEncoder(descriptor:target) else {throw CloudRenderGraph.Issue.encoder}
             if cloudSurfaceShadows {
                 let admitted=palette == nil ? nil:cloudSurface
-                let active=admitted != nil && sun.y>0
+                let daylightKey=SIMD3(sun.x,sun.y,sun.z)
+                let receiverKey=livePairedWaterSun ? (admitted?.volumeKey.map {SIMD3<Float>($0.direction)} ?? daylightKey):daylightKey
+                let active=admitted != nil && receiverKey.y>0
                 var receiver=CloudReceiverUniform(eyeBase:SIMD4(eye.x,eye.z,Float(style.cloudBase),0),
                     windTop:SIMD4(Float(weatherTravel.x),Float(weatherTravel.y),Float(style.cloudTop),0),
-                    solarActive:SIMD4(sun.x,sun.y,sun.z,active ? 1:0),
+                    solarActive:SIMD4(receiverKey,active ? 1:0),
                     nearPlacement:admitted?.nearPlacement ?? .zero,farPlacement:admitted?.farPlacement ?? .zero)
                 encoder.setFragmentBytes(&receiver,length:MemoryLayout<CloudReceiverUniform>.stride,index:11)
                 encoder.setFragmentTexture(admitted?.nearLight ?? cloudTexture,index:16)
@@ -6035,13 +6045,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let sourceConditions=sourceCloudHistory ? LiveCloudHistoryConditions.Key(
                     aircraft:profile.rawValue,weather:weather.rawValue,camera:camera.mode.rawValue,
                     region:sourceHistoryRegion,cloudActive:visible.clouds,solar:solarAngles):nil
+                let wantsCloudSurface=LivePairedWaterSunMetal.needsCloudCache(receiver:cloudSurfaceShadows,
+                    terrainVisible:visible.terrain,waterVisible:localOcean && layers.ocean,waterSun:livePairedWaterSun)
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:weatherHero,quality:quality,flash:transient,
-                                     waterReflection:(waterReflections || livePairedWaterReflection || goldenReflection || directedAncillary != nil) && layers.ocean,cloudSurfaceShadow:LivePairedWaterSunMetal.needsCloudCache(receiver:cloudSurfaceShadows,
-                                        terrainVisible:visible.terrain,waterVisible:localOcean && layers.ocean,
-                                        waterSun:livePairedWaterSun),glass:glass,elapsed:elapsed,
+                                     waterReflection:(waterReflections || livePairedWaterReflection || goldenReflection || directedAncillary != nil) && layers.ocean,
+                                     cloudSurfaceShadow:wantsCloudSurface,glass:glass,elapsed:elapsed,
                                      displayLocalCloud:displayLocalCloud,observeTemporal:framedMotion != nil || scenery != nil,
                                      pairedVolumeWater:sourceCloudVolumeKey && livePairedWaterReflection && layers.ocean,
+                                     pairedVolumeSurface:sourceCloudVolumeKey && livePairedWaterSun && wantsCloudSurface,
                                      sourceConditions:sourceConditions,renderScene:{ target,palette,cloudSurface in
                     if let locked=framedDrawable {
                         guard let color=target.colorAttachments[0].texture,let depth=target.depthAttachment.texture,
@@ -6930,7 +6942,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 throw NSError(domain:"Original photography filter requires --terrain-land-light original-browser on a regular classified local pair.",code:3)
             }
             if sourceCloudVolumeKey && !CloudVolumeKey.admits(hdr:renderingRequested==true,originalClouds:originalClouds==true,
-                frozen:flyby != nil,sharedPreviewCache:cloudSurfaceShadows || waterReflections || livePairedWaterSun) {
+                frozen:flyby != nil,sharedPreviewCache:(cloudSurfaceShadows && !livePairedWaterSun) || waterReflections) {
                 throw NSError(domain:"Original cloud moon key requires live original-cloud HDR without the solar-only surface cache receivers.",code:3)
             }
             if sourceCloudHistory && !LiveCloudHistoryConditions.admits(hdr:renderingRequested==true,

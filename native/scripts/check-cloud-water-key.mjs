@@ -26,8 +26,8 @@ assert.match(host,/reflectedVolumeKey=admittedLiveWaterReflection \? admitted\?\
 assert.match(host,/lightColor:v\(reflectedVolumeKey\?\.color \?\? palette\?\.sun \?\? \.zero\),\s+lightDir:v\(reflectedVolumeKey\?\.direction \?\? light\)/);
 assert.match(host,/pairedVolumeWater:sourceCloudVolumeKey && livePairedWaterReflection && layers.ocean/);
 assert.match(host,/p\.sun\.xyz,p\.waterSun\.xyz,p\.waterHorizon\.xyz/);
-assert.match(pipeline,/!pairedVolumeWater \|\| \(c\.sourceVolumeKey && waterReflection && !cloudSurfaceShadow\)/);
-assert.match(pipeline,/sun:sourceKey\?\.direction \?\? sun,[\s\S]+?volumeKey:sourceKey/);
+assert.match(pipeline,/!pairedVolumeWater \|\| \(c\.sourceVolumeKey && waterReflection\)/);
+assert.match(pipeline,/sun:volumeDirection,[\s\S]+?volumeKey:sourceKey/);
 assert.match(cache,/\$0\.direction==sun/);
 const build=resolve(process.argv[2]??join(native,'.build','debug')),objects=join(build,'TailfinCore.build');
 const temp=mkdtempSync(join(tmpdir(),'tailfin-moon-reflection-'));

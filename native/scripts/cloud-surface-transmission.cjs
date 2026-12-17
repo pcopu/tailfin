@@ -31,8 +31,20 @@ const oracle=new Function('near','far','offset','u',`
  near.uvw=p=>new N(near.coords(p.v));far.uvw=p=>new N(far.coords(p.v));
  offset=new N(offset);u=Object.fromEntries(Object.entries(u).map(([k,v])=>[k,new N(v)]));
  `+stripTypeScriptTypes(code,{mode:'strip'})+';return (x,z,y)=>surfaceLight(vec2(x,z),float(y)).v;');
-const rows=JSON.parse(execFileSync('native/.build/debug/TailfinMetal',['--check-cloud-surface-transmission']));
-for(const {p,wind,eye,sun,base,enabled,n,f,light,nearCalls,farCalls} of rows){
+const mode=process.argv.slice(2);
+assert(mode.length===0||(mode.length===1&&mode[0]==='original-volume-key'));
+const rows=JSON.parse(execFileSync('native/.build/debug/TailfinMetal',['--check-cloud-surface-transmission',...mode]));
+const moon=[-.53,.29,-.795],ln=Math.hypot(...moon);
+let activeMoon=0,stagedMoon=0;
+for(const {p,wind,eye,sun,base,enabled,n,f,light,nearCalls,farCalls,solarElevation} of rows){
+ if(mode.length){
+  assert(Number.isFinite(solarElevation));
+  if(solarElevation< -4){
+   assert(sun.every((v,i)=>Math.abs(v-moon[i]/ln)<1e-14));
+   activeMoon++;
+   if(enabled&&light<1)stagedMoon++;
+  }
+ }else{assert.equal(solarElevation,undefined);}
  let nc=0,fc=0;
  function cache(v,near){return {coords:p=>[(p[0]-v[0])/v[2]+.5,(p[2]-v[1])/v[2]+.5,(p[1]-v[3])/v[4]],
  light:([x,y,z])=>{if(near)nc++;else fc++;const q=(u)=>Math.min(1,Math.max(0,u));
@@ -40,4 +52,7 @@ for(const {p,wind,eye,sun,base,enabled,n,f,light,nearCalls,farCalls} of rows){
  const sample=oracle(cache(n,true),cache(f,false),wind,{uCameraPos:[eye[0],0,eye[1]],uLightDir:sun,uCloudBase:base,uCloudsEnabled:enabled?1:0});
  assert(Math.abs(sample(p[0],p[2],p[1])-light)<1e-12);assert.equal(nc,nearCalls);assert.equal(fc,farCalls);
 }
-console.log(rows.length+' original cloud-surface receiver transmissions and precise cascade sample counts');
+if(mode.length){assert.equal(rows.length,792);assert.equal(activeMoon,352);assert(stagedMoon>90);}
+else{assert.equal(rows.length,440);}
+console.log(rows.length+' original cloud-surface receiver transmissions and precise cascade sample counts'
+    +(mode.length?'; '+activeMoon+' lunar cases, '+stagedMoon+' nonneutral enabled lunar receivers':''));

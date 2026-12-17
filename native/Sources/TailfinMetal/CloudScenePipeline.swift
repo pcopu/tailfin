@@ -85,7 +85,8 @@ import TailfinCore
     /// No partial command may be committed if encoding throws.
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
-                displayLocalCloud:Double?=nil,observeTemporal:Bool=false,pairedVolumeWater:Bool=false,
+                displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
+                pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
@@ -95,12 +96,15 @@ import TailfinCore
         let c=conditions,s=c.style
         let solar=c.solarOverride ?? c.daylight.anglesDegrees
         let sun=Daylight.direction(for:solar)
-        guard !pairedVolumeWater || (c.sourceVolumeKey && waterReflection && !cloudSurfaceShadow) else {
+        guard !pairedVolumeWater || (c.sourceVolumeKey && waterReflection),
+              !pairedVolumeSurface || (c.sourceVolumeKey && cloudSurfaceShadow) else {
             throw CloudRenderGraph.Issue.layout
         }
-        guard !c.sourceVolumeKey || ((!waterReflection || pairedVolumeWater) && !cloudSurfaceShadow &&
+        guard !c.sourceVolumeKey || ((!waterReflection || pairedVolumeWater) &&
+              (!cloudSurfaceShadow || pairedVolumeSurface) &&
               solar.x.isFinite && (-90...90).contains(solar.x)) else {throw CloudRenderGraph.Issue.layout}
         let sourceKey=c.sourceVolumeKey ? CloudVolumeKey.originalNight(elevation:solar.x):nil
+        let volumeDirection=sourceKey?.direction ?? sun
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x,styleOverride:c.styleOverride)
         if let sourceConditions {
@@ -114,7 +118,7 @@ import TailfinCore
         if targets.transform == .originalBrowser && displayExposure == nil {throw CloudRenderGraph.Issue.layout}
         let flashActive=discharge != nil && (flash?.intensity ?? 0)>0.0005
         let wet=glass.flatMap {$0.strength>0.01 && $0.wetness>0.005 && windshield != nil ? $0 : nil}
-        let wantsSurfaceShadow=cloudSurfaceShadow && Daylight.direction(for:solar).y>0
+        let wantsSurfaceShadow=cloudSurfaceShadow && volumeDirection.y>0
         let sceneNeedsCurrentCaches=waterReflection || wantsSurfaceShadow
         var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive,waterReflection:waterReflection,cloudSurfaceShadow:wantsSurfaceShadow,windshield:wet != nil,bloom:bloom != nil)
         func note(_ stage:LiveHDRPolicy.Stage)throws {
@@ -162,7 +166,7 @@ import TailfinCore
             overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
         let focus=SIMD2(camera.eye.x,camera.eye.z)+c.wind
         try note(.bake)
-        guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:sourceKey?.direction ?? sun,
+        guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:volumeDirection,
                                           sigma:env.density*env.sigma,noise:base,weather:weather,volumeKey:sourceKey)
         else {return nil}
         var graphTicket:UInt64?
