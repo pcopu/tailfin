@@ -37,10 +37,11 @@ if ["--check-polar-water-option","--check-polar-atmosphere-option"].contains(Com
         guard let polar=try PolarSurface.option(a) else {throw PolarSurface.Issue.launch}
         struct Report:Encodable {
             let kind:String;let wide,water,aerial,sky,normals,terrainSun,landMaterial,detailProfile,waterClouds:Bool
-            let history,cloudPhase:Bool?
+            let history,cloudPhase,display,bloom:Bool?
             let rendered=false;let provider=false
         }
-        let value=Report(kind:polar.kind.rawValue,wide:polar.wide,water:polar.water,aerial:polar.aerial,sky:polar.sky,normals:polar.normals,terrainSun:polar.terrainSun,landMaterial:polar.landMaterial,detailProfile:polar.detailProfile,waterClouds:polar.waterClouds,history:polar.history ? true:nil,cloudPhase:polar.cloudPhase ? true:nil)
+        let value=Report(kind:polar.kind.rawValue,wide:polar.wide,water:polar.water,aerial:polar.aerial,sky:polar.sky,normals:polar.normals,terrainSun:polar.terrainSun,landMaterial:polar.landMaterial,detailProfile:polar.detailProfile,waterClouds:polar.waterClouds,history:polar.history ? true:nil,cloudPhase:polar.cloudPhase ? true:nil,
+                         display:polar.display ? true:nil,bloom:polar.bloom ? true:nil)
         FileHandle.standardOutput.write(try JSONEncoder().encode(value));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -349,6 +350,7 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-cloud-phase" {
             let rendered=false;let provider=false
             let location,wind:[Double]
             let samples:[Shot];let reset:Shot
+            let displayAdmissions:[Bool]
         }
         func pair(_ p:SIMD2<Double>)->[Double] {[p.x,p.y]}
         func shot(_ phase:LiveCloudCoordinates,_ origin:SIMD2<Double>)throws->Shot {
@@ -367,7 +369,13 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-cloud-phase" {
               let reset=LiveCloudCoordinates(location:resetLocation,local:plane,renderOrigin:origin,
                                               weatherWind:wind,arrival:.geographicOnly)
         else {throw PolarSurface.Issue.launch}
-        let report=Report(location:pair(location),wind:pair(wind),samples:shots,reset:try shot(reset,origin))
+        let displayAdmissions=(0..<256).map { mask in
+            FlightDisplayTransform.admitsLive(output:mask&1 != 0,bloom:mask&2 != 0,hdr:mask&4 != 0,
+                originalClouds:mask&8 != 0,localPair:mask&16 != 0,geographicWeather:mask&32 != 0,
+                mapzenPhase:mask&64 != 0,polarPhase:mask&128 != 0)
+        }
+        let report=Report(location:pair(location),wind:pair(wind),samples:shots,reset:try shot(reset,origin),
+                          displayAdmissions:displayAdmissions)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -4502,8 +4510,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard !liveSourceDisplay || (scenery==nil && outputTransform == .originalBrowser &&
               FlightDisplayTransform.admitsLive(output:true,bloom:sourceBloom,hdr:experimentalHDR,
                   originalClouds:useOriginalClouds,localPair:worldInitial != nil && worldInput?.acceptsFramingWindow==true,
-                  geographicWeather:liveGeographicWeather || mapzenCloudBoundary != nil,
-                  mapzenPhase:mapzenCloudBoundary != nil)) else {throw CloudRenderGraph.Issue.layout}
+                  geographicWeather:liveGeographicWeather || mapzenCloudBoundary != nil || standalonePolarCloudChart != nil,
+                  mapzenPhase:mapzenCloudBoundary != nil,polarPhase:standalonePolarCloudChart != nil))
+        else {throw CloudRenderGraph.Issue.layout}
         self.liveSourceDisplay=liveSourceDisplay
         self.liveCloudCamera=liveCloudCamera
         guard !sourceCloudVolumeKey || CloudVolumeKey.admits(hdr:experimentalHDR,originalClouds:useOriginalClouds,
@@ -5027,7 +5036,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             throw NSError(domain:"Original cloud moon key requires an available HDR renderer.",code:3)
         }
         if let standalonePolarCloudChart {
-            guard hdr != nil,originalCloudField != nil else {throw PolarSurface.Issue.launch}
+            guard hdr != nil,originalCloudField != nil,(!liveSourceDisplay || aircraftMoisture != nil)
+            else {throw PolarSurface.Issue.launch}
             poleChart=standalonePolarCloudChart
         }
         if let openingFlyby {applyFlyby(openingFlyby)}
@@ -9097,8 +9107,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             if !FlightDisplayTransform.admitsLive(output:liveSourceDisplay,bloom:liveSourceBloom,hdr:renderingRequested==true,
                 originalClouds:originalClouds==true,localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,
-                geographicWeather:liveGeographicWeather || mapzenCloudPhase,mapzenPhase:mapzenCloudPhase && stream != nil && terrain != nil) {
-                throw NSError(domain:"Live original color requires original-cloud HDR and admitted geographic phase on the local pair or elevation-only Mapzen; bloom also requires original color.",code:3)
+                geographicWeather:liveGeographicWeather || mapzenCloudPhase || polarLaunch?.cloudPhase==true,
+                mapzenPhase:mapzenCloudPhase && stream != nil && terrain != nil,
+                polarPhase:polarLaunch?.cloudPhase==true && polarLaunch?.chart != nil && worldInitial != nil) {
+                throw NSError(domain:"Live original color requires original-cloud HDR and admitted local, Mapzen or named polar geographic phase; bloom also requires original color.",code:3)
             }
             if liveTerrainAerial && !TerrainAerialMetal.admitsLive(hdr:renderingRequested==true,originalClouds:originalClouds==true,
                 localPair:worldDirectory != nil && worldInput?.acceptsFramingWindow==true && worldInitial != nil,

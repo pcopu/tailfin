@@ -336,6 +336,13 @@ camera and is off by default. The linked source comparison for
 `check-mapzen-cloud-phase.mjs` covers both caps and zeros/advects
 without rendering them.
 
+With that named phase active, standalone polar flight can also select
+`--output-transform original-browser` and optionally `--source-bloom original-browser`. These use the same source camera-density smoothing,
+exposure, ACES/sRGB and linear bloom as the existing HDR receiver,
+not an aircraft measurement or a constant exposure. The default remains
+native linear. Launch refuses missing original-cloud/HDR/moisture
+inputs, and the linked admission proof is not a GPU color comparison.
+
 `node native/scripts/check-polar-detail-layout.mjs` executes the pinned
 profile and recenter source, compares the resulting source-generated
 height and RGB hashes to the built native path under both caps, and
