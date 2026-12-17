@@ -3832,9 +3832,13 @@ private enum Scene {
                     const float4 cast=alpineMapSampleLevel(site+p.sun.xz*(41.f/p.sun.y),alpineMap,alpineMasks,.68f,unused);
                     waterColor*=1.f-cast.b*cast.a*cast.r*direct*.38f;
                 }
+                #endif
                 #ifdef TAILFIN_ALPINE_NIGHT_SHORE
                 if(mappedPair) waterColor+=alpineNightWater(site,view,p.sun.y,uv,rings.mid.z,inputs.midMask,
-                    alpineNightView,alpineNightAlpha,alpineMidPhoto,alpineMap,alpineMasks);
+                    alpineNightView,alpineNightAlpha,alpineMidPhoto ALPINE_SHORE_VECTOR_ARGS);
+                #if defined(TAILFIN_ALPINE_UNMAPPED_NIGHT) && defined(TAILFIN_ALPINE_INFERRED_WATER)
+                else if(alphaPair && inferredPair) waterColor+=alpineNightWater(site,view,p.sun.y,uv,rings.mid.z,inputs.midMask,
+                    alpineNightView,alpineNightAlpha,alpineMidPhoto ALPINE_SHORE_VECTOR_ARGS);
                 #endif
                 #endif
                 land=mix(land,waterColor,alpineWet.z);
@@ -4893,7 +4897,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         else {throw AlpineMappedSurface.Issue.invalid}
         guard AlpineNightMetal.admitsGroundAtlas(requested:alpineUnmappedNight,source:sourceAlpineLand,
             mosaic:alpineNightLights != nil,mapShelf:alpineMappedSurface != nil,shore:alpineNightWater,
-            isolated:!nasaNight && startingAncillary==nil)
+            isolated:!nasaNight && startingAncillary==nil,waterInference:alpineInferredWater)
         else {throw AlpineNightLights.Issue.local}
         guard !alpineNightWater || (!localOcean && !waterReflections)
         else {throw AlpineNightLights.Issue.local}
@@ -9656,7 +9660,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             else {throw AlpineMappedSurface.Issue.invalid}
             guard AlpineNightMetal.admitsGroundAtlas(requested:alpineUnmappedNight,source:sourceAlpineLand && alpineRequested,
                 mosaic:alpineNightDirectory != nil,mapShelf:alpineSurfaceDirectory != nil,shore:alpineNightWater,
-                isolated:!nasaNight)
+                isolated:!nasaNight,waterInference:alpineInferredWater)
             else {throw AlpineNightLights.Issue.local}
             if alpineRequested {
                 guard profile==nil || profile == .light else {throw SourceAlpineEntry.Issue.localCoverage}

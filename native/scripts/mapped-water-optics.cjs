@@ -80,6 +80,33 @@ for(const [name,h,coverage,raw,reference,slope,snow] of cases){
 assert.deepEqual(profiles.map(x=>x.seen),[128,128,128,0,0,0]);
 console.log(JSON.stringify({sourceCases:768,knownPairedOnly:true,mapWeight:0,changed,unchanged,profiles,rendered:false,provider:false}));
 
+let checked=0,litWhenNoVectors=0,zeroControls=0,peak=0,err=0;
+const sm=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
+for(const c of [0,1,2,3])for(const sun of [-.11,-.06,0,.024,.025,.1])
+for(const vy of [.11,.26,.54,.88])for(const alpha of [0,.15,.55,.9]){
+ const world=[0,0],view=[.33,vy,-.52],mid=[.51,.49],scale=1/64000,weight=.93,ripple=.61;
+ const srgb=[[.17,.21],[.03,.08],[.23,.22],[.12,.117]][c];
+ const sampled=sun>=.025?[]:[20,58,158,345].map((h,i)=>{
+   const dx=view[0]*(-h)/Math.max(vy,.075),dz=view[2]*(-h)/Math.max(vy,.075);
+   return [dx,dz,mid[0]+dx*scale,mid[1]+dz*scale,...srgb,alpha*(1-i*.18),0,0,0];
+ });
+ const value=reflection({world,view,mid,scale,weight,ripple,sun,sampled},expect);
+ const candidates=[.43,.32,.18,.07],fall=Math.max(vy,.075),dry=sm(.032,.14,srgb[0])*(1-sm(.02,.11,srgb[1]-srgb[0]));
+ const coast=sampled.reduce((n,t,i)=>n+dry*t[6]*candidates[i],0);
+ const expected=Math.min(coast,1)*weight*(Math.max(.0,1-fall)*.29+.018)*(ripple*ripple+.04)*(1-sm(-.11,.025,sun));
+ const d=Math.max(...value.map((x,i)=>Math.abs(x-[1,.58,.28][i]*expected)));err=Math.max(err,d);
+ assert(d<1e-14);
+ if(value[0]>0){litWhenNoVectors++;peak=Math.max(peak,value[0]);} else zeroControls++;
+ checked++;
+}
+assert(checked===384&&litWhenNoVectors===144&&zeroControls===240);
+console.log(JSON.stringify({checked,litWhenNoVectors,zeroControls,maxLinearRed:peak,err,rendered:false,provider:false}));
+
+  const nightSource=readFileSync('native/Sources/TailfinMetal/AlpineNightMetal.swift','utf8');
+  assert.match(nightSource,/#else\s*#define ALPINE_SHORE_VECTOR_DECL\s*#define ALPINE_SHORE_VECTOR_ARGS\s*#endif/);
+  assert.match(nightSource,/#else\s*const float4 mapped=float4\(0.f\);\s*#endif\s*coast\+=max/);
+  assert.match(host,/#if defined\(TAILFIN_ALPINE_UNMAPPED_NIGHT\) && defined\(TAILFIN_ALPINE_INFERRED_WATER\)\s*else if\(alphaPair && inferredPair\) waterColor\+=alpineNightWater/);
+
   if(process.argv[2]==='--alpine-linked') {
     const bin=process.env.TAILFIN_METAL??'native/.build/debug/TailfinMetal';
     const result=JSON.parse(execFileSync(bin,['--check-alpine-unmapped-water'],{encoding:'utf8',timeout:10000}));

@@ -467,6 +467,11 @@ function supplyCase(){
        if(process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
          const water=JSON.parse(execFileSync(check,['--check-alpine-night-water'],{encoding:'utf8',timeout:10000}));
          assert.deepEqual(water,{rendered:false,provider:false,cases:320,admitted:8});
+         const inferred=JSON.parse(execFileSync(check,['--check-alpine-night-water','inferred-coverage'],
+           {encoding:'utf8',timeout:10000}));
+         assert.deepEqual(inferred,{rendered:false,provider:false,claimsSurveyed:false,choices:128,
+           mapped:4,inferred:1,refused:59});
+         console.log(JSON.stringify({inferredAlpineShore:inferred}));
          assert(host.includes('waterColor+=alpineNightWater(site,view,p.sun.y,uv,rings.mid.z,inputs.midMask'));
          assert(host.includes('if nasaNight || alpineNightLights != nil {view.enableNASACredits'));
          console.log(JSON.stringify({alpineShoreGates:water}));

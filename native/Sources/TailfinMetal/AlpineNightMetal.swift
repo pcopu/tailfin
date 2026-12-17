@@ -1,7 +1,8 @@
 // Source day/night ground emission on a sealed Alpine scene. No live light provider.
 enum AlpineNightMetal {
-    static func admitsGroundAtlas(requested:Bool,source:Bool,mosaic:Bool,mapShelf:Bool,shore:Bool,isolated:Bool)->Bool {
-        guard !shore || (mosaic && mapShelf) else {return false}
+    static func admitsGroundAtlas(requested:Bool,source:Bool,mosaic:Bool,mapShelf:Bool,shore:Bool,
+                                 isolated:Bool,waterInference:Bool=false)->Bool {
+        guard !shore || (mosaic && (mapShelf || (requested && waterInference))) else {return false}
         guard mosaic || requested else {return true}
         return source && isolated && mosaic && (mapShelf || requested)
     }
@@ -21,10 +22,16 @@ enum AlpineNightMetal {
     }
     static let shore="""
     #define TAILFIN_ALPINE_NIGHT_SHORE 1
+    #ifdef TAILFIN_ALPINE_MAPPED_WATER
+    #define ALPINE_SHORE_VECTOR_DECL ,constant AlpineMapPlacement &map,texture2d_array<float> masks
+    #define ALPINE_SHORE_VECTOR_ARGS ,alpineMap,alpineMasks
+    #else
+    #define ALPINE_SHORE_VECTOR_DECL
+    #define ALPINE_SHORE_VECTOR_ARGS
+    #endif
     // Source shore-light reflection only inside all held photo/alpha support.
     float3 alpineNightWater(float2 site,float3 view,float sunY,float2 uvMid,float midScale,float midWeight,
-                           constant float4 &night,texture2d<float> alpha,texture2d<float> mid,
-                           constant AlpineMapPlacement &map,texture2d_array<float> masks) {
+                           constant float4 &night,texture2d<float> alpha,texture2d<float> mid ALPINE_SHORE_VECTOR_DECL) {
         if(sunY>=.025f || midWeight<=.001f || night.w<.5f) return float3(0);
         constexpr sampler nearTap(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
         constexpr float heights[]={20.f,58.f,158.f,345.f},weights[]={.43f,.32f,.18f,.07f};
@@ -37,8 +44,12 @@ enum AlpineNightMetal {
             const float3 shore=mid.sample(nearTap,at,level(.5f)).rgb;
             const float dry=smoothstep(.032f,.14f,shore.r)*(1.f-smoothstep(.02f,.11f,shore.g-shore.r));
             const float lamp=alpha.sample(nearTap,uv,level(0.f)).r;
+            #ifdef TAILFIN_ALPINE_MAPPED_WATER
             float unused;
             const float4 mapped=alpineMapSampleLevel(site+delta,map,masks,1.6f,unused);
+            #else
+            const float4 mapped=float4(0.f);
+            #endif
             coast+=max(dry*(1.f-mapped.a*mapped.r),mapped.g*2.8f)*lamp*weights[i];
         }
         const float ripple=nightNoise(site*float2(.32f,.09f));

@@ -1623,8 +1623,8 @@ Cloud reflections require the separate switch and a complete current pair.
 The inferred arm never reads a clamped out-of-support sample or paints
 the procedural apron. This is inferred from the admitted local inputs, not a
 surveyed water label or global data coverage. Land must remain enabled;
-water-only display still requires surveyed coverage and separate night lighting
-and bridge shadows keep their existing surveyed gate. The ordinary default
+water-only display and bridge shadows still require surveyed coverage.
+The separate night shoreline mode requires its own explicit options and held alpha. The ordinary default
 does not use this inference.
 `node native/scripts/mapped-water-optics.cjs --alpine-source-only` compares
 the pinned classifier's marine, lake, steep shadow, dry ground and glacier
@@ -1672,8 +1672,7 @@ and complete paired DEM/photography are still required. The fallback uses
 only admitted alpha inside its measured rebase-aligned extent; no fabricated
 street or bridge signals enter the zero-map branch. Steep slopes and daytime
 keep the source emission rules. It does not enable water classification,
-night shore reflection, or the live imagery route. The separate stock
-mapped shore switch still requires a complete mapped shelf.
+night shore reflection on its own, or the live imagery route.
 
 `--plan-alpine-night` lists the finite original 3×3 window and each file's
 destination cell. Supply `source-revision`, `alpine-night.json` (version 1,
@@ -1691,9 +1690,13 @@ without any surface-map data, plus the alpha-only option and support gates.
 These are portable facts, not an Apple render or delivery/right assertion.
 The ground emitter remains independent of `--alpine-night-water
 original-browser`. This separate switch requires the same complete local
-alpha mosaic, admitted map and stock photo bands, and adds the four original
-view-directed night shoreline samples only to already-classified wet
-fragments near dusk. It uses the original middle-photo mip 0.5, mapped-surface
+alpha mosaic and stock photo bands, and adds the four original view-directed
+night shoreline samples only to already-classified wet fragments near dusk.
+Without a mapped shelf, both `--alpine-unmapped-water original-browser`
+and `--alpine-unmapped-night original-browser` must be enabled, with
+Land visible and the same paired photo/DEM and alpha support. Inferred
+night shoreline uses the photographic term and real alpha, no invented maps,
+bank, streets or Wet-only draws. It uses the original middle-photo mip 0.5, mapped-surface
 mip 1.6 and bounded alpha sample. A tap outside the locked alpha or
 photo support contributes nothing; missing or daylight inputs do not generate
 a reflected lamp. The ground emitter and old source/night-disabled paths

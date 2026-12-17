@@ -280,7 +280,26 @@ enum AlpineCommands {
         }
         if CommandLine.arguments.dropFirst().first=="--check-alpine-night-water" {
             do {
-                guard CommandLine.arguments.count==2 else {throw AlpineNightLights.Issue.local}
+                let args=CommandLine.arguments
+                if args.count==3 && args[2]=="inferred-coverage" {
+                    struct Probe:Encodable {let rendered=false,provider=false,claimsSurveyed=false,choices,mapped,inferred,refused:Int}
+                    var mapped=0,inferred=0,refused=0
+                    for state in 0..<128 {
+                        func b(_ i:Int)->Bool {state & (1<<i) != 0}
+                        let ground=b(0),material=b(1),mosaic=b(2),map=b(3),shore=b(4),isolated=b(5),water=b(6)
+                        let active=AlpineNightMetal.admitsGroundAtlas(requested:ground,source:material,mosaic:mosaic,
+                            mapShelf:map,shore:shore,isolated:isolated,waterInference:water)
+                        if shore {
+                            guard active==[62,63,119,126,127].contains(state) else {throw AlpineNightLights.Issue.local}
+                            if active && map {mapped+=1}
+                            if active && !map {inferred+=1}
+                            if !active {refused+=1}
+                        }
+                    }
+                    FileHandle.standardOutput.write(try JSONEncoder().encode(
+                        Probe(choices:128,mapped:mapped,inferred:inferred,refused:refused)));exit(0)
+                }
+                guard args.count==2 else {throw AlpineNightLights.Issue.local}
                 struct Report:Encodable {
                     let rendered=false,provider=false,cases,admitted:Int
                 }
