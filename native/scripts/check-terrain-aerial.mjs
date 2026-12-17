@@ -13,6 +13,18 @@ const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const original=path=>execFileSync('git',['show',pin+':'+path],{cwd:root,encoding:'utf8'});
 const app=original('src/world/terrain/terrain-shader.ts');
 assert.match(app,/return applyAerialPerspective\(resolved, wp\)/);
+const originalCity=original('src/world/city/city-material.ts');
+assert.match(originalCity,/lit\.addAssign\(face\.mul\(u\.uLightningFlash\)\.mul\(0\.34\)\);\s+return params\.applyAerialPerspective\(lit, wp\);/);
+const cityShader=read('native/Sources/TailfinMetal/VectorBuildingsMetal.swift');
+assert.match(cityShader,/return \(try make\(\.bgra8Unorm,lib\),try make\(\.rgba16Float,hdrLibrary\),facade\)/);
+const cityDip=cityShader.match(/const float dip=geometryFlags.x>\.5f \? ([^;]+):0\.f;/)[1]
+  .replace('dot(d.xz,d.xz)','(d.x*d.x+d.z*d.z)');
+const cityPoint=cityShader.match(/,(float3\(v.point.x,v.point.y-dip,v.point.z\))/)[1].replaceAll('v.point','p');
+assert.match(cityShader,/TerrainAerial &cityAerial \[\[buffer\(17\)\]\]/);
+assert.match(cityShader,/#ifdef TAILFIN_CITY_AERIAL\s+return half4\(half3\(terrainAerial\(rgb,p\.aerialPoint,cityAerial,0\.f\)\),1\);\s+#else\s+float fade=/);
+const cityHost=read('native/Sources/TailfinMetal/main.swift');
+assert.match(cityHost,/if hdrTarget,liveCityAerial \{[\s\S]+?guard admittedAerial,surface.heights === samples else/);
+assert.match(original('src/world/city/city-shadows.ts'),/const curvature = dot\(offset, offset\)\.div\(2 \* 6_371_000\)/);
 const sky=original('src/atmosphere/sky-shader.ts');
 const graph=stripTypeScriptTypes(sky.slice(sky.indexOf('export function createSkyRadianceEval')),{mode:'strip'}).replaceAll('export ','');
 const support=read('native/scripts/replay-parity.mjs');
@@ -82,6 +94,12 @@ for flags in 0..<32 {
         precondition(use==(hdr && original && !horizon && (pair || flags==7)))
     }
 }
+for flags in 0..<16 {
+    let terrain = (flags & 1) != 0, vectors = (flags & 2) != 0
+    let buildings = (flags & 4) != 0, draws = (flags & 8) != 0
+    precondition(TerrainAerialMetal.admitsCity(liveAerial:terrain,localVectors:vectors,
+        hasBuildings:buildings,drawsBuildings:draws)==(flags==15))
+}
 precondition(TerrainAerialMetal.admission(live:true,hdr:false,paired:false,visibleLand:true,blending:false) == .inactive)
 precondition(TerrainAerialMetal.admission(live:true,hdr:true,paired:false,visibleLand:true,blending:false) == .refuse)
 precondition(TerrainAerialMetal.admission(live:false,hdr:true,paired:true,visibleLand:true,blending:true) == .refuse)
@@ -105,6 +123,14 @@ FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
       }
     }
     probes.push({k,xyz:[p[0]+12000,18,p[2]+27000],rgb:[.125,.375,.75],apron:1});
+  }
+  const terrainPoints=probes.length;
+  for(const [k,[cam]] of uniforms.entries()){
+    for(const d of [170,2700,9800,18700,48800,127000]) for(const h of [2,164,730,1655]) {
+      for(const rgb of [[.03,.044,.041],[.48,.32,.21],[3.18,1.72,.6]]) {
+        for(const curved of [0,1]) probes.push({k,xyz:[cam[0]+d*.8,h,cam[2]+d*.6],rgb,apron:0,city:curved+1});
+      }
+    }
   }
   writeFileSync(f('aerial.cpp'),`
 #include <cmath>
@@ -133,15 +159,17 @@ int main(){
   TerrainAerial u[${uniforms.length}];
   for(auto &t:u)t={read4(),read4(),read4(),read4(),read4(),read4(),read4(),read4()};
   while(std::cin>>k){
-    float3 p,c;float apron;
-    std::cin>>p.x>>p.y>>p.z>>c.x>>c.y>>c.z>>apron;
-    auto output=terrainAerial(c,p,u[k],apron);
+    float3 p,c;float apron;int city;
+    std::cin>>p.x>>p.y>>p.z>>c.x>>c.y>>c.z>>apron>>city;
+    const float3 d=p-u[k].camera.xyz;
+    const float dip=city==2 ? ${cityDip}:0.f;
+    auto output=terrainAerial(c,city ? ${cityPoint}:p,u[k],apron);
     std::cout<<output.x<<' '<<output.y<<' '<<output.z<<'\\n';
   }
 }
 `);
   execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off',f('aerial.cpp'),'-o',f('aerial')]);
-  const input=uniforms.map(x=>x.flat().join(' ')).concat(probes.map(p=>[p.k,...p.xyz,...p.rgb,p.apron].join(' '))).join('\n');
+  const input=uniforms.map(x=>x.flat().join(' ')).concat(probes.map(p=>[p.k,...p.xyz,...p.rgb,p.apron,p.city||0].join(' '))).join('\n');
   const result=execFileSync(f('aerial'),{input,encoding:'utf8',maxBuffer:2_000_000}).trim().split('\n').map(s=>s.split(' ').map(Number));
   const {vector,node}=oracle;
   const source=uniforms.map(([camera,sun,solar,zenith,mid,horizon,warm,base])=>{
@@ -152,21 +180,28 @@ int main(){
       uSunVisibility:node(solar[3]),uCirrusStrength:node(0),uAerialExtinction:node(camera[3])});
   });
   assert.equal(result.length,probes.length);
-  let delta=0,apronCases=0;
-  for(const [i,{k,xyz,rgb,apron}] of probes.entries()){
-    const expected=apron?rgb:source[k](vector(...rgb),vector(...xyz)).v;
+  let delta=0,cityDelta=0,apronCases=0;
+  for(const [i,{k,xyz,rgb,apron,city}] of probes.entries()){
+    const cam=uniforms[k][0];
+    const curvature=city===2 ? ((xyz[0]-cam[0])**2+(xyz[2]-cam[2])**2)/(2*6371000):0;
+    const expected=apron?rgb:source[k](vector(...rgb),vector(xyz[0],xyz[1]-curvature,xyz[2])).v;
     if(apron){apronCases++;assert.deepEqual(result[i],rgb);}
-    result[i].forEach((v,j)=>{assert(Number.isFinite(v));delta=Math.max(delta,Math.abs(v-expected[j]));});
+    result[i].forEach((v,j)=>{
+      assert(Number.isFinite(v));
+      if(city)cityDelta=Math.max(cityDelta,Math.abs(v-expected[j]));
+      else delta=Math.max(delta,Math.abs(v-expected[j]));
+    });
   }
-  assert(delta<3e-5,delta);
-  console.log(probes.length+' terrain/water sample points / '+(3*probes.length)+' color components compared to executed original TSL, max delta '+delta+'.');
+  assert(delta<3e-5,delta);assert(cityDelta<3e-5,cityDelta);
+  console.log(terrainPoints+' terrain/water sample points / '+(3*terrainPoints)+' color components compared to executed original TSL, max delta '+delta+'.');
+  console.log((probes.length-terrainPoints)+' lit city sample points, projected or planar; original final transfer max delta '+cityDelta+'. This does not compare building meshes/materials.');
   for (const [k,label] of ['frozen Golden camera altitude','clear showcase frame 90 replay eye'].entries()){
     const i=probes.findIndex(p=>p.k===k && Math.abs(Math.hypot(p.xyz[0]-uniforms[k][0][0],p.xyz[2]-uniforms[k][0][2])-9800)<1e-7
       && p.xyz[1]===680 && p.rgb[0]===.03);
     const p=probes[i],baseline=p.rgb.map(x=>x.toFixed(4)),next=result[i].map(x=>x.toFixed(4));
     console.log(label+' example 9.8 km dark land: '+baseline.join('/')+' → '+next.join('/')+' linear RGB; not observed imagery.');
   }
-  console.log(apronCases+' synthetic apron passthroughs unchanged; 512 conservative single-pair/fixed-tier admission cases. No Apple shader or GPU pixel claims.');
+  console.log(apronCases+' synthetic apron passthroughs unchanged; 512 conservative single-pair/fixed-tier and 16 city admission cases. No Apple shader or GPU pixel claims.');
 } finally {
   rmSync(work,{recursive:true,force:true});
 }

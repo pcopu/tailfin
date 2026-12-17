@@ -465,6 +465,24 @@ are outside this control; the ordinary single-pair and frozen paths keep
 their former checks. This is one source optical factor, not identical
 world coverage, provider data, Metal output or performance.
 
+## Original final atmospheric transfer on local buildings
+
+With `--terrain-aerial original-browser` enabled for an original-cloud HDR
+local world, add `--city-aerial original-browser` to apply the same atmospheric
+transfer once, after facade illumination, to the exact projected building
+point. It replaces only the native constant-color distance fog. Ordinary and
+photo-facade HDR pipelines use the same current paired flight uniforms;
+legacy rendering and launches without the new switch are unchanged.
+The option refuses a start without admitted local vector building geometry or
+with city drawing disabled. No transfer is reported on a frame without a city
+draw. Nothing acquires provider data, expands coverage, changes facade
+materials, or modifies frozen capture recipes.
+
+`node native/scripts/check-terrain-aerial.mjs` compares the unchanged terrain
+vectors and projected/flat already-lit building RGB, including bright night
+emission, against executed original TSL. The proof is for the final source
+transform, not Apple pixels or general building/Manhattan parity.
+
 ## Original water phase through paired local rebases
 
 The original browser carries ocean coordinates across an origin move.

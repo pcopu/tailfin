@@ -10,6 +10,10 @@ enum TerrainAerialMetal {
         hdr && originalClouds && (localPair || fixedCascade) && !proceduralHorizon
     }
 
+    static func admitsCity(liveAerial:Bool,localVectors:Bool,hasBuildings:Bool,drawsBuildings:Bool)->Bool {
+        liveAerial && localVectors && hasBuildings && drawsBuildings
+    }
+
     /// Aerial extinction integrates the actual current fragment/eye path.
     /// It does not read either terrain texture or absolute geographic origin,
     /// so the aperture is valid during an existing finite paired crossfade.
