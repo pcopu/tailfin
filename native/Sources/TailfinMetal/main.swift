@@ -31,6 +31,42 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-surface" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-polar-rebase" {
+    do {
+        let a=CommandLine.arguments
+        guard a.count==7,let x=Double(a[4]),let z=Double(a[5]),let altitude=Double(a[6]),
+              abs(x)<=1_000_000,abs(z)<=1_000_000,(0...12_000).contains(altitude),
+              let launch=try PolarSurface.option(["--polar-surface",a[2],"--polar-origin",a[3],"--polar-rebase","original-browser"]),
+              let chart=launch.chart,launch.rebase else {throw PolarSurface.Issue.launch}
+        let at=SIMD2(x,z)
+        let snapshot=try launch.kind.generate(at:PolarSurface.center(near:at),generation:1)
+        let aircraft=FixedWing(tuning:FlightAirframe.light.tuning,position:SIMD3(x,altitude,z),yaw:0.55,altitude:altitude)
+        struct Report:Encodable {
+            let rendered=false
+            let shifted,unchangedTerrain,unchangedFlight,newFieldAccepted,staleFieldRejected:Bool
+            let origin,position,bounds:[Double]
+        }
+        guard let next=try launch.kind.shift(chart:chart,flight:aircraft,holding:snapshot) else {
+            FileHandle.standardOutput.write(try JSONEncoder().encode(Report(shifted:false,unchangedTerrain:true,
+                unchangedFlight:true,newFieldAccepted:false,staleFieldRejected:true,
+                origin:[chart.origin.x,chart.origin.y],position:[x,altitude,z],bounds:[snapshot.mesh.origin.x,snapshot.mesh.origin.y])))
+            exit(0)
+        }
+        let replacement=try launch.kind.generate(at:.zero,generation:2)
+        let valid=launch.kind.admitsReplacement(replacement,after:next.surface,flight:next.flight,chartShifted:true)
+        let refused = !launch.kind.admitsReplacement(snapshot,after:next.surface,flight:next.flight,chartShifted:true)
+        let ground=next.surface.mesh
+        let same=next.flight.velocity==aircraft.velocity && next.flight.yaw==aircraft.yaw &&
+                 next.flight.bank==aircraft.bank && next.flight.engine.rpm==aircraft.engine.rpm &&
+                 next.flight.autopilot==aircraft.autopilot && next.flight.selectedAltitude==aircraft.selectedAltitude
+        let report=Report(shifted:true,unchangedTerrain:ground.heights==snapshot.mesh.heights && next.surface.rgba==snapshot.rgba,
+            unchangedFlight:same,newFieldAccepted:valid,staleFieldRejected:refused,
+            origin:[next.chart.origin.x,next.chart.origin.y],position:[next.flight.position.x,next.flight.position.y,next.flight.position.z],
+            bounds:[ground.origin.x,ground.origin.y])
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-framed-motion" {
     do {
         let motion=try await FramedMotion.prepare(Array(CommandLine.arguments.dropFirst(2)))
@@ -3330,7 +3366,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     fileprivate var proceduralPole:PolarSurface? {
         didSet {if let proceduralPole {worldStatus="\nWorld: procedural "+proceduralPole.title}}
     }
-    fileprivate var poleChart:PolarChart?
+    fileprivate var poleChart:PolarChart? {didSet {if startPolarChart==nil {startPolarChart=poleChart}}}
+    private var startPolarChart:PolarChart?
+    fileprivate var poleRebase=false
+    private var polarPatchChangedChart=false
     private var atlasTask:Task<Void,Never>?,atlasSequence=0
     private var mesh: GroundMesh?
     private var initialMesh:GroundMesh?
@@ -4825,6 +4864,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         navigationStatus=initialNavigationStatus;atlasWeatherPolicy=AtlasWeatherPolicy();updateNavigationBadge()
         airframeTask?.cancel();mesh=initialMesh;samples=initialSamples
         showMapzenPolarEdge(samples:initialPolarSamples)
+        poleChart=startPolarChart;polarPatchChangedChart=false
         worldTask?.cancel()
         if mapzenRolling != nil,let startingAnchor,let initialMesh {
             streamTask?.cancel();mapzenRolling?.reset(anchor:startingAnchor,mesh:initialMesh)
@@ -4897,6 +4937,21 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     /// A frame boundary is the only place where a new world basis becomes visible.
     private func shiftRollingOrigin() {
+        if poleRebase,let kind=proceduralPole,let chart=poleChart {
+            guard worldTask==nil,!polarPatchChangedChart,let surface,let gpu=device else {return}
+            do {
+                guard let staged=try kind.shift(chart:chart,flight:flight,holding:surface.snapshot) else {return}
+                let old=try surface.relocated(staged.surface,gpu:gpu),shift=staged.origin
+                self.poleChart=staged.chart;self.surface=old;self.mesh=old.snapshot.mesh
+                samples=old.heights;flight=staged.flight;polarPatchChangedChart=true
+                surveySubject=surveySubject.map {.init(point:$0.point-shift,elevation:$0.elevation,fov:$0.fov)}
+                cloudOrigin+=shift;thunder.shiftOrigin(by:shift);precipitation.shiftOrigin(shift)
+                if let center=lightningCell?.center {lightningCell?.center=center-SIMD3(shift.x,0,shift.y)}
+                invalidateLayerHistory=true;nextStreamRequest=0
+                worldStatus="\nWorld: procedural "+kind.title+" · chart recentered"
+            } catch {worldStatus="\nWorld: procedural "+kind.title+" · retaining prior chart"}
+            return
+        }
         if let pairedRolling {
             guard showcase==nil,worldTask==nil,surfaceBlend==nil,!photographInFlight,let gpu=device,let surface else {return}
             do {
@@ -4995,8 +5050,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard let surface,worldTask==nil,now>=nextStreamRequest,let gpu=device else {return}
         let mesh=surface.snapshot.mesh
         let oldCenter=mesh.origin+SIMD2(repeating:Double(mesh.count-1)*mesh.spacing/2)
-        let delta=point-oldCenter
-        guard max(abs(delta.x),abs(delta.y))>=PolarSurface.strideMeters else {return}
+        let delta=point-oldCenter,chartShifted=polarPatchChangedChart
+        guard chartShifted || max(abs(delta.x),abs(delta.y))>=PolarSurface.strideMeters else {return}
         let nextCenter=PolarSurface.center(near:point),token=resetGeneration
         let nextID=surface.snapshot.generation &+ 1
         nextStreamRequest=now+1
@@ -5007,13 +5062,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     try kind.generate(at:nextCenter,generation:nextID)
                 }.value
                 guard let self,self.resetGeneration==token,!Task.isCancelled else {return}
-                let here=SIMD2(self.flight.position.x,self.flight.position.z)
-                guard let a=mesh.height(at:here),let b=next.mesh.height(at:here),abs(a-b)<1e-5 else {
-                    throw PolarSurface.Issue.launch
-                }
+                guard kind.admitsReplacement(next,after:surface.snapshot,flight:self.flight,chartShifted:chartShifted)
+                else {throw PolarSurface.Issue.launch}
                 // Both arrays move together on the same anchored lattice.
                 let uploaded=try SurfaceMetal(next,gpu:gpu)
                 self.surface=uploaded;self.samples=uploaded.heights;self.mesh=next.mesh
+                self.polarPatchChangedChart=false
                 self.worldStatus="\nWorld: procedural "+kind.title
             } catch {
                 if let self,self.resetGeneration==token,!Task.isCancelled {
@@ -6854,6 +6908,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     break
                 case "--polar-origin" where polarLaunch?.chart != nil:
                     break
+                case "--polar-rebase" where polarLaunch?.rebase==true:
+                    break
                 case "--world-rebase" where !pairedRebase && args[i+1]=="experimental":
                     pairedRebase=true
                 case "--world-surface" where worldDirectory == nil:
@@ -7270,7 +7326,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
                 stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,liveGeographicWeather:liveGeographicWeather,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,sourceCloudHistory:sourceCloudHistory,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,sourceCloudVolumeKey:sourceCloudVolumeKey,liveCityAerial:liveCityAerial,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals)
-            view.proceduralPole=polar;view.poleChart=polarLaunch?.chart
+            view.proceduralPole=polar;view.poleChart=polarLaunch?.chart;view.poleRebase=polarLaunch?.rebase==true
             view.mapzenDiskCache=streamInput?.diskCache
             if mapzenRebase {try view.enableMapzenRebase()}
             if pairedRebase {try view.enablePairedRebase()}

@@ -29,6 +29,14 @@ public struct PolarChart: Sendable {
         return SIMD2(latitude,longitude)
     }
 
+    /// Exact source origin threshold; leaving this analytic cap instead
+    /// requires a separately admitted real-world terrain transaction.
+    public func rebase(at local:SIMD2<Double>)->Self? {
+        guard hypot(local.x,local.y)>30_000,let point=coordinates(at:local),
+              let next=Self(latitude:point.x,longitude:point.y),next.north==north else {return nil}
+        return next
+    }
+
     public func world(latitude:Double,longitude:Double)->SIMD2<Double>? {
         guard (-90...90).contains(latitude),(-180...180).contains(longitude) else {return nil}
         return SIMD2(Self.wrap(longitude-origin.y)*Self.longitudeMeters(latitude:latitude),

@@ -58,7 +58,10 @@ public enum FlightThunder {
         public private(set) var point:SIMD3<Double>?
         public private(set) var state=FlightThunder.flash(0)
         public init(){}
-        public mutating func shiftOrigin(_ shift:TerrainOriginRebase) {point=point.map(shift.translated)}
+        public mutating func shiftOrigin(_ shift:TerrainOriginRebase) {shiftOrigin(by:shift.origin)}
+        public mutating func shiftOrigin(by offset:SIMD2<Double>) {
+            point=point.map {$0-SIMD3(offset.x,0,offset.y)}
+        }
         public mutating func step(elapsed:Double,active:Bool,inside:Bool,position:SIMD3<Double>,
                                   velocity:SIMD3<Double>,forward:SIMD2<Double>,base:Double,top:Double)->SIMD3<Double>? {
             if active != enabled || inside != imc || elapsed<start {

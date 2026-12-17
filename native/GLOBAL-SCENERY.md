@@ -83,9 +83,14 @@ original coordinate and frame-copy controls. Longitude uses the original
 latitude-dependent scale and wraps across the date line; latitude clamps
 at the pole as in the reference. This changes neither the procedural
 source nor the image/height samples. The surface stays labeled
-procedural: no provider, no online imagery and no album write. Automatic
-chart transitions and re-centering, a multi-resolution atlas, and actual
-Apple GPU and clipboard behavior remain open.
+procedural: no provider, no online imagery and no album write. A separate
+`--polar-rebase original-browser` additionally uses the pinned 30 km
+origin change **inside the same polar cap**: shift the active mesh, RGB
+and flight together without reupload or kinematic change, then admit the
+new procedural patch only once the active location remains covered and
+above ground. The old patch is retained if generation or admission fails.
+Transitions between the polar chart and measured providers, a multi-tier
+atlas, and Apple GPU/clipboard behavior remain open.
 
 With a debug build, run `node native/scripts/polar-surface.mjs` from the
 repository root for eight full patches compared with the pinned browser

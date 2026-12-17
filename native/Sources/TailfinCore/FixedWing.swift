@@ -88,9 +88,11 @@ public struct FixedWing: Sendable {
 
     /// The upstream active actor translates without changing kinematics and
     /// leaves a scenic tour for heading hold in the new local world.
-    public mutating func shiftOrigin(_ shift:TerrainOriginRebase) {
+    public mutating func shiftOrigin(_ shift:TerrainOriginRebase) {shiftOrigin(by:shift.origin)}
+
+    public mutating func shiftOrigin(by offset:SIMD2<Double>) {
         if route != nil {heading=lateral.trackYaw;route=nil}
-        position=shift.translated(position)
+        position-=SIMD3(offset.x,0,offset.y)
     }
 
     /// A fresh scenic departure starts at the regional minimum safe altitude, not below it.

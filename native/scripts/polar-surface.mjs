@@ -97,6 +97,42 @@ for(const [mode,origin] of [['arctic','-88,0'],['antarctic','88,0'],['arctic','8
     assert.equal(refused.status,1);
 }
 assert(clamped>0);
+let moves=0,held=0,below=0;
+for (const [mode,side] of [['arctic',1],['antarctic',-1]]) {
+    for(const origin of [[side*85.05000001,180],[side*88.7,-179.95],[side*89.999,179.999]]) {
+        for(const [x,z,altitude] of [[29999.99,0,6000],[30000,0,6200],[30000.01,0,6700],[-31999,0,6600],
+             [21000,side*22000,6100],[0,-side*80000,6300],[0,side*30100,6400],[32999,-side*1,0]]) {
+            const native=JSON.parse(execFileSync(cli,['--check-polar-rebase',mode,origin.join(','),x,z,altitude],{cwd,encoding:'utf8'}));
+            const og=globalChart(...origin),next=worldToGeo(og,x,z);
+            const allowed=Math.hypot(x,z)>30_000 && Math.abs(next.lat)>85.05 && Math.sign(next.lat)===side;
+            assert.equal(native.shifted,allowed);
+            assert.equal(native.rendered,false);assert(native.staleFieldRejected);
+            assert(native.unchangedTerrain && native.unchangedFlight);
+            const cx=Math.sign(x)*Math.round(Math.abs(x/8192))*8192;
+            const cz=Math.sign(z)*Math.round(Math.abs(z/8192))*8192;
+            const edge=(side,step)=>((side-1)*step/2);
+            if(allowed){
+                const newChart=globalChart(next.lat,next.lon);
+                const reprojected=reproject(og,newChart)(x,z);
+                assert(Math.abs(reprojected.x)<1e-8 && Math.abs(reprojected.z)<1e-8);
+                assert(Math.abs(native.origin[0]-next.lat)<1e-12 && Math.abs(native.origin[1]-next.lon)<1e-12);
+                assert.deepEqual(native.position,[0,altitude,0]);
+                assert.deepEqual(native.bounds,[cx-edge(256,128)-x,cz-edge(256,128)-z]);
+                assert.equal(native.newFieldAccepted,altitude>0);
+                if(altitude===0) below++;
+                moves++;
+            } else {
+                assert.deepEqual(native.origin,origin);
+                assert.deepEqual(native.position,[x,altitude,z]);
+                assert.deepEqual(native.bounds,[cx-edge(256,128),cz-edge(256,128)]);
+                assert.equal(native.newFieldAccepted,false);
+                held++;
+            }
+        }
+    }
+}
+assert(moves>20 && held>12 && below===6);
+console.log(JSON.stringify({sourceOriginMoves:moves,sourceHolds:held,belowTerrainReplacementRefused:below,provider:false,rendered:false}));
 console.log('Polar flight: '+heights+' Float32 elevations and '+colors+
     ' original scratch RGBA bytes matched, '+shared+' shared samples stable.');
 console.log(JSON.stringify({poses,clamped,maxDegrees,maxMeters,invalid:9,rendered:false,provider:false}));

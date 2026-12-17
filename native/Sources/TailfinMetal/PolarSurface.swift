@@ -24,7 +24,7 @@ enum PolarSurface: String, Sendable {
         return region
     }
 
-    static func option(_ args: [String]) throws -> (kind:PolarSurface,chart:PolarChart?)? {
+    static func option(_ args: [String]) throws -> (kind:PolarSurface,chart:PolarChart?,rebase:Bool)? {
         guard args.contains("--polar-surface") else { return nil }
         guard args.count >= 2, args.count.isMultiple(of: 2), args[0] == "--polar-surface",
               let mode = PolarSurface(rawValue: args[1]) else { throw Issue.launch }
@@ -34,12 +34,47 @@ enum PolarSurface: String, Sendable {
             "--flight-handling", "--flight-audio", "--audio-directory", "--wing-light-spill",
             "--storm-precipitation", "--storm-lightning", "--reduce-flashes", "--cloud-surface-shadows"
         ]
-        var chart:PolarChart?
+        var chart:PolarChart?,rebase=false
         for index in stride(from: 2, to: args.count, by: 2) {
             if args[index]=="--polar-origin",chart==nil {chart=try mode.chart(args[index+1])}
+            else if args[index]=="--polar-rebase",args[index+1]=="original-browser",!rebase {rebase=true}
             else if !allowed.contains(args[index]) {throw Issue.launch}
         }
-        return (mode,chart)
+        guard !rebase || chart != nil else {throw Issue.launch}
+        return (mode,chart,rebase)
+    }
+
+    struct Shift {
+        let origin:SIMD2<Double>,chart:PolarChart,flight:FixedWing,surface:SurfaceStream.Snapshot
+    }
+
+    /// Preserve the active raster and aircraft, changing only chart metadata
+    /// and their frame of reference. A later source patch can replace it.
+    func shift(chart:PolarChart,flight:FixedWing,holding previous:SurfaceStream.Snapshot)throws->Shift? {
+        try Task.checkCancellation()
+        let at=SIMD2(flight.position.x,flight.position.z)
+        guard chart.north==(self == .arctic),let nextChart=chart.rebase(at:at) else {return nil}
+        guard previous.level.dem==0,previous.level.color==0,previous.mesh.count==Self.side,
+              previous.mesh.spacing==Self.step,previous.buildings.isEmpty,
+              let oldHeight=previous.mesh.height(at:at) else {throw Issue.launch}
+        let translated=try TerrainOriginRebase.convert(previous,origin:at,scale:1)
+        guard let newHeight=translated.mesh.height(at:.zero),abs(newHeight-oldHeight)<1e-8
+        else {throw Issue.launch}
+        var plane=flight
+        plane.shiftOrigin(by:at)
+        return .init(origin:at,chart:nextChart,flight:plane,surface:translated)
+    }
+
+    func admitsReplacement(_ next:SurfaceStream.Snapshot,after previous:SurfaceStream.Snapshot,
+                           flight:FixedWing,chartShifted:Bool)->Bool {
+        let point=SIMD2(flight.position.x,flight.position.z)
+        guard next.generation==previous.generation &+ 1,next.level.dem==0,next.level.color==0,
+              let a=previous.mesh.height(at:point),let b=next.mesh.height(at:point) else {return false}
+        if !chartShifted {return abs(a-b)<1e-5}
+        // A new chart uses source coordinates again, so its procedural field
+        // will not equal the held translated pixels. Keep the held patch if
+        // replacement is incomplete or would position the plane underground.
+        return flight.position.y>max(0,b)
     }
 
     static func center(near point: SIMD2<Double>) -> SIMD2<Double> {
