@@ -83,7 +83,8 @@ console.log(JSON.stringify({sourceCases:768,knownPairedOnly:true,mapWeight:0,cha
   if(process.argv[2]==='--alpine-linked') {
     const bin=process.env.TAILFIN_METAL??'native/.build/debug/TailfinMetal';
     const result=JSON.parse(execFileSync(bin,['--check-alpine-unmapped-water'],{encoding:'utf8',timeout:10000}));
-    assert.deepEqual(result,{rendered:false,provider:false,options:32,enabled:1,untouched:16,cases:4608,admitted:9});
+    assert.deepEqual(result,{rendered:false,provider:false,options:32,enabled:2,untouched:16,cases:4608,admitted:9,
+      unmappedOptions:1,unmappedWetPasses:0});
     console.log(JSON.stringify({linkedAlpineFallback:result}));
   }
   process.exit(0);

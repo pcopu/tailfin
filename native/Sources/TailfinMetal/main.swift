@@ -2791,7 +2791,7 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,alpineDense:Bool=false,alpinePhoto:Bool=false,alpineLand:Bool=false,alpineMappedWater:Bool=false,alpineWaterClouds:Bool=false,alpineNight:Bool=false,alpineNightWater:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false,shoreSurvey:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,tierGeometricBump:Bool=false,ridgeWaterReceiver:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedThermal:Bool=false,sourcePackedSpectralWater:Bool=false,polarLandMaterial:Bool=false,polarWaterClouds:Bool=false,mapzenCapWater:Bool=false,polarPackedMid:Bool=false,polarPackedDetail:Bool=false,polarPackedFar:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,alpineDense:Bool=false,alpinePhoto:Bool=false,alpineLand:Bool=false,alpineMappedWater:Bool=false,alpineInferredWater:Bool=false,alpineWaterClouds:Bool=false,alpineNight:Bool=false,alpineNightWater:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false,shoreSurvey:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,tierGeometricBump:Bool=false,ridgeWaterReceiver:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedThermal:Bool=false,sourcePackedSpectralWater:Bool=false,polarLandMaterial:Bool=false,polarWaterClouds:Bool=false,mapzenCapWater:Bool=false,polarPackedMid:Bool=false,polarPackedDetail:Bool=false,polarPackedFar:Bool=false)->String {
         let aerial=sourceTerrainAerial ? TerrainAerialMetal.enabled : TerrainAerialMetal.disabled
         let waterSun=(sourceOceanTerrainSun || sourcePairedLand || ridgeWaterReceiver) ? PairedWaterSunMetal.source : PairedWaterSunMetal.disabled
         let waterSwitch=(sourcePairedLand || ridgeWaterReceiver) && !sourceOceanTerrainSun ? "\n#undef TAILFIN_PAIRED_WATER_TERRAIN_SUN\n":""
@@ -2852,7 +2852,9 @@ private enum Scene {
             (alpineDense ? TerrainPackedDEMMetal.alpineVertexOnly:
                 packedDEM && biome ? TerrainPackedDEMMetal.source:TerrainPackedDEMMetal.disabled), "\n",
             (alpineLand ? TerrainPackedDEMMetal.sampling+"\n"+AlpineLandMaterialMetal.source:AlpineLandMaterialMetal.disabled), "\n",
-            (alpineMappedWater ? AlpineMappedSurfaceMetal.source+"\n"+CaptureAncillaryShader.waterClassification:AlpineMappedSurfaceMetal.disabled), "\n",
+            (alpineMappedWater ? AlpineMappedSurfaceMetal.source:AlpineMappedSurfaceMetal.disabled), "\n",
+            (alpineInferredWater ? AlpineMappedSurfaceMetal.inference:""), "\n",
+            (alpineMappedWater || alpineInferredWater ? CaptureAncillaryShader.waterClassification:""), "\n",
             (alpineWaterClouds ? AlpineMappedSurfaceMetal.clouds:""),
             (sourcePackedTerrainSun && packedDEM && biome ? "#define TAILFIN_DIRECTOR_PACKED_TERRAIN_SUN 1\n":""),
             (sourcePackedCloudShadow && packedDEM && biome ? "#define TAILFIN_DIRECTOR_PACKED_CLOUD_SHADOW 1\n":""),
@@ -2869,7 +2871,7 @@ private enum Scene {
             (clipmap ? "#define TAILFIN_TERRAIN_CLIPMAP 1\n" : ""),
             (cascades ? "#define TAILFIN_TERRAIN_CASCADES 1\n" : ""),
             (useOriginalClouds ? "#define TAILFIN_ORIGINAL_CLOUD_FIELD 1\n"+CloudFieldMetal.source+"\n"+CloudMoistureMetal.source+"\n" : ""),
-            (localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : (captureAncillary || mapzenCapWater || alpineMappedWater) ? OceanMetal.source+"\n" : ""),
+            (localOcean ? "#define TAILFIN_LOCAL_OCEAN 1\n"+OceanMetal.source+"\n" : (captureAncillary || mapzenCapWater || alpineMappedWater || alpineInferredWater) ? OceanMetal.source+"\n" : ""),
             (reflections ? "#define TAILFIN_WATER_REFLECTIONS 1\n" : ""),
             ((reflections || captureAncillary || livePairedWaterReflection || polarWaterClouds || alpineWaterClouds) ? CloudWaterReflectionMetal.source+"\n" : ""),
             (polarWaterClouds ? PolarWaterMetal.clouds+"\n":PolarWaterMetal.noClouds),
@@ -3741,7 +3743,7 @@ private enum Scene {
         const float direct=clamp(CLOUD_DIRECT_SUN(float3(site.x,max(authored.x,0.f),site.y)),.24f,1.f)*
             packedMidTerrainSun(site,p.sun.xyz,rings.mid,alpineMidDEM);
         float4 alpineWet=float4(0.f);
-        #if defined(TAILFIN_ALPINE_MAPPED_WATER) || defined(TAILFIN_ALPINE_UNMAPPED_NIGHT)
+        #if defined(TAILFIN_ALPINE_MAPPED_WATER) || defined(TAILFIN_ALPINE_INFERRED_WATER) || defined(TAILFIN_ALPINE_UNMAPPED_NIGHT)
         const float distance=length(p.eye.xyz-s.world);
         const float footprint=max(length(dfdx(site)),length(dfdy(site)));
         const float3 raw=clamp(inputs.sharpened*float3(1.07f,1.035f,1.02f),0.f,1.f);
@@ -3751,6 +3753,12 @@ private enum Scene {
         #ifdef TAILFIN_ALPINE_MAPPED_WATER
         float bank;
         const float4 mapped=alpineMapSample(site,alpineMap,alpineMasks,-1.f,bank);
+        #else
+        // No surveyed tile: exact zero trust and no bridge/bank features.
+        const float bank=0.f;
+        const float4 mapped=float4(0.f);
+        #endif
+        #if defined(TAILFIN_ALPINE_MAPPED_WATER) || defined(TAILFIN_ALPINE_INFERRED_WATER)
         const float luma=dot(rgb,float3(.2126f,.7152f,.0722f));
         const float hi=max(rgb.x,max(rgb.y,rgb.z)),lo=min(rgb.x,min(rgb.y,rgb.z));
         const float ridge=1.f-abs(2.f*tbNoise(site*.026f+float2(-7.3f,5.9f))-1.f);
@@ -3767,9 +3775,8 @@ private enum Scene {
         const bool alpineOpticalPair=mappedPair || inferredPair;
         if(alpineOpticalPair) alpineWet=captureWaterClass(authored,raw,inputs.reference,inputs.farMask,0.f,
             slope,snow,mapped,inputs.midMask);
-        #elif defined(TAILFIN_ALPINE_UNMAPPED_NIGHT)
+        #else
         const bool mappedPair=false;
-        const float4 mapped=float4(0.f);
         #endif
         #endif
         const float3 styled=biomeLand(s.world,authored.x,inputs.sharpened,macro,p.eye.xyz,p.up.xyz,p.sun.xyz,
@@ -3797,7 +3804,7 @@ private enum Scene {
             land+=alpineGroundLamps(site,rgb,inputs.gradient,slope,p.sun.y,footprint,receiver,network,radiance);
         }
         #endif
-        #ifdef TAILFIN_ALPINE_MAPPED_WATER
+        #if defined(TAILFIN_ALPINE_MAPPED_WATER) || defined(TAILFIN_ALPINE_INFERRED_WATER)
         if(alpineOpticalPair) {
             if(mix(p.ocean.x,p.ocean.y,alpineWet.z)<.5f) discard_fragment();
             if(alpineWet.z>.001f) {
@@ -3819,6 +3826,7 @@ private enum Scene {
                 const float3 alpineReflectance=water.sky;
                 #endif
                 float3 waterColor=oceanComposite(water,alpineReflectance)+oceanSRGB(float3(182,214,255)/255.f)*flash*(water.fresnel*.65f+.04f);
+                #ifdef TAILFIN_ALPINE_MAPPED_WATER
                 if(mappedPair && p.sun.y>.08f) {
                     float unused;
                     const float4 cast=alpineMapSampleLevel(site+p.sun.xz*(41.f/p.sun.y),alpineMap,alpineMasks,.68f,unused);
@@ -3827,6 +3835,7 @@ private enum Scene {
                 #ifdef TAILFIN_ALPINE_NIGHT_SHORE
                 if(mappedPair) waterColor+=alpineNightWater(site,view,p.sun.y,uv,rings.mid.z,inputs.midMask,
                     alpineNightView,alpineNightAlpha,alpineMidPhoto,alpineMap,alpineMasks);
+                #endif
                 #endif
                 land=mix(land,waterColor,alpineWet.z);
             }
@@ -4783,7 +4792,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let alpineMappedSurface:AlpineMappedSurfaceTexture?
     private let alpineWaterClouds:Bool
     private let alpineNightLights:AlpineNightTexture?
-    private let alpineUnmappedNight:Bool
+    private let alpineUnmappedNight,alpineInferredWater:Bool
     private let alpineNightWater:Bool
     private var alpineSurfaceCell:SIMD2<Int>?
     private let sourceAlpineEntry:SourceAlpineEntry?
@@ -4888,10 +4897,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard !alpineNightWater || (!localOcean && !waterReflections)
         else {throw AlpineNightLights.Issue.local}
         guard AlpineMappedSurfaceMetal.admitsInference(requested:alpineInferredWater,source:sourceAlpineLand,
-            map:alpineMappedSurface != nil,hdr:experimentalHDR,clouds:useOriginalClouds)
+            hdr:experimentalHDR,clouds:useOriginalClouds)
         else {throw AlpineMappedSurface.Issue.invalid}
         self.alpineNightWater=alpineNightWater
         self.alpineNightLights=alpineNightLights;self.alpineUnmappedNight=alpineUnmappedNight
+        self.alpineInferredWater=alpineInferredWater
         self.alpineWaterClouds=alpineWaterClouds
         self.alpineMappedSurface=alpineMappedSurface
         self.sourceAlpineLand=sourceAlpineLand
@@ -5262,12 +5272,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let source=Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil || mapzenWidePolar,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,alpineDense:initialAlpineDense != nil,alpinePhoto:initialAlpinePhoto != nil,alpineLand:sourceAlpineLand,alpineMappedWater:alpineMappedSurface != nil,alpineWaterClouds:alpineWaterClouds,alpineNight:alpineNightLights != nil,alpineNightWater:alpineNightWater,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection || scenery?.goldenLight?.reflectedClouds==true,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,fixedPhotoMips:photoField,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:normalField,tierGeometricBump:tierGeometricBump || sourcePackedGeometricBump || polarLandMaterial,ridgeWaterReceiver:scenery?.ridgeWaterReceiver==true,sourcePackedTerrainSun:sourcePackedTerrainSun,sourcePackedCloudShadow:sourcePackedCloudShadow,sourcePackedThermal:sourcePackedThermal != nil,sourcePackedSpectralWater:sourcePackedSpectralWater,polarLandMaterial:polarLandMaterial,polarWaterClouds:polarWaterClouds,mapzenCapWater:mapzenCapWater,polarPackedMid:startingPolarPackedMid != nil,polarPackedDetail:startingPolarPackedDetail != nil,polarPackedFar:startingPolarPackedFar != nil)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,alpineDense:initialAlpineDense != nil,alpinePhoto:initialAlpinePhoto != nil,alpineLand:sourceAlpineLand,alpineMappedWater:alpineMappedSurface != nil,alpineInferredWater:alpineInferredWater,alpineWaterClouds:alpineWaterClouds,alpineNight:alpineNightLights != nil,alpineNightWater:alpineNightWater,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection || scenery?.goldenLight?.reflectedClouds==true,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,fixedPhotoMips:photoField,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:normalField,tierGeometricBump:tierGeometricBump || sourcePackedGeometricBump || polarLandMaterial,ridgeWaterReceiver:scenery?.ridgeWaterReceiver==true,sourcePackedTerrainSun:sourcePackedTerrainSun,sourcePackedCloudShadow:sourcePackedCloudShadow,sourcePackedThermal:sourcePackedThermal != nil,sourcePackedSpectralWater:sourcePackedSpectralWater,polarLandMaterial:polarLandMaterial,polarWaterClouds:polarWaterClouds,mapzenCapWater:mapzenCapWater,polarPackedMid:startingPolarPackedMid != nil,polarPackedDetail:startingPolarPackedDetail != nil,polarPackedFar:startingPolarPackedFar != nil)
             let fineShader=sceneryFineTerrain == nil ? "":"\n"+SceneryFineTerrainMetal.source
             var inletPrefix=scenery?.pairedWaterOptics==true ?
                 "#define TAILFIN_INLET_MAPPED_WATER 1\n"+(scenery?.inletTransition?.prefix ?? ""):""
             if alpineUnmappedNight {inletPrefix+="#define TAILFIN_ALPINE_UNMAPPED_NIGHT 1\n"}
-            if alpineInferredWater {inletPrefix+="#define TAILFIN_ALPINE_INFERRED_WATER 1\n"}
             if polarArcticWater || mapzenCapWater {inletPrefix+="#define TAILFIN_POLAR_WATER 1\n"}
             if mapzenCapWater {inletPrefix+="#define TAILFIN_MAPZEN_CAP_WATER 1\n"}
             if polarNormals {inletPrefix+="#define TAILFIN_POLAR_NORMALS 1\n"}
@@ -5624,7 +5633,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         updateQuickControls()
     }
 
-    private var exposesOceanLayer:Bool {AlpineMappedSurfaceMetal.oceanControl(local:localOcean,alpineShelf:alpineMappedSurface != nil)}
+    private var exposesOceanLayer:Bool {
+        AlpineMappedSurfaceMetal.oceanControl(local:localOcean,alpineShelf:alpineMappedSurface != nil,inferred:alpineInferredWater)
+    }
     private func changeFlightLayer(_ layer:FlightLayers.Layer,_ visible:Bool) {
         guard layer != .ocean || exposesOceanLayer else {return}
         guard let edit=layers.set(layer,visible:visible) else {return}
@@ -9624,7 +9635,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 reflection:waterReflections,harbor:cityReflections)
             else {throw AlpineMappedSurface.Issue.invalid}
             guard AlpineMappedSurfaceMetal.admitsInference(requested:alpineInferredWater,source:sourceAlpineLand && alpineRequested,
-                map:alpineSurfaceDirectory != nil,hdr:renderingRequested==true,clouds:originalClouds==true)
+                hdr:renderingRequested==true,clouds:originalClouds==true)
             else {throw AlpineMappedSurface.Issue.invalid}
             guard !alpineWaterClouds || (alpineSurfaceDirectory != nil && !waterReflections && !livePairedWaterReflection &&
                 polarLaunch?.waterClouds != true)

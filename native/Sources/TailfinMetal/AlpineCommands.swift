@@ -119,11 +119,23 @@ enum AlpineCommands {
         if CommandLine.arguments.dropFirst().first=="--check-alpine-unmapped-water" {
             do {
                 guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}
-                var options=0,enabled=0,untouched=0,cases=0,admitted=0
+                var options=0,enabled=0,untouched=0,cases=0,admitted=0,unmappedOptions=0,unmappedWetPasses=0
                 for mask in 0..<32 {
                     func b(_ i:Int)->Bool {mask & (1<<i) != 0}
-                    let result=AlpineMappedSurfaceMetal.admitsInference(requested:b(0),source:b(1),map:b(2),hdr:b(3),clouds:b(4))
-                    guard result==(!b(0) || mask==31) else {throw AlpineMappedSurface.Issue.invalid}
+                    let result=AlpineMappedSurfaceMetal.admitsInference(requested:b(0),source:b(1),hdr:b(3),clouds:b(4))
+                    guard result==(!b(0) || mask==27 || mask==31) else {throw AlpineMappedSurface.Issue.invalid}
+                    if result && b(0) && !b(2) {
+                        guard AlpineMappedSurfaceMetal.oceanControl(local:false,alpineShelf:false,inferred:true),
+                              !AlpineMappedSurfaceMetal.oceanControl(local:false,alpineShelf:false)
+                        else {throw AlpineMappedSurface.Issue.invalid}
+                        unmappedOptions+=1
+                        for i in 0..<4 {
+                            if AlpineMappedSurfaceMetal.wetPass(mapReady:false,land:i&1 != 0,water:i&2 != 0) {
+                                unmappedWetPasses+=1
+                            }
+                        }
+                        guard unmappedWetPasses==0 else {throw AlpineMappedSurface.Issue.invalid}
+                    }
                     options+=1
                     if result,b(0) {enabled+=1}
                     if result,!b(0) {untouched+=1}
@@ -143,10 +155,11 @@ enum AlpineCommands {
                     }}
                 }}}
                 struct Report:Encodable {
-                    let rendered=false,provider=false,options,enabled,untouched,cases,admitted:Int
+                    let rendered=false,provider=false,options,enabled,untouched,cases,admitted,unmappedOptions,unmappedWetPasses:Int
                 }
                 FileHandle.standardOutput.write(try JSONEncoder().encode(
-                    Report(options:options,enabled:enabled,untouched:untouched,cases:cases,admitted:admitted)));exit(0)
+                    Report(options:options,enabled:enabled,untouched:untouched,cases:cases,admitted:admitted,
+                        unmappedOptions:unmappedOptions,unmappedWetPasses:unmappedWetPasses)));exit(0)
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
 

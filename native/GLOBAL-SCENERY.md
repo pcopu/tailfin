@@ -1610,10 +1610,13 @@ shore shadows, and sky remains separate. No second scene render,
 cached prior frame, or change to the photographed shoreline is involved.
 Harbor reflections, night lighting and the provider fallback remain separate.
 
-With the same sealed original Alpine material and map configured, optional
+With the same sealed original Alpine material, optional
 `--alpine-unmapped-water original-browser` reuses the stock photo/elevation
 classifier on complete far and middle photographic support when map weight
-is missing or weak. It never reads a clamped out-of-support sample or paints
+is missing or weak, including when no surface-map shelf is installed. The
+no-shelf shader needs no map texture, sets trust and bank to zero, and
+does not attach a wet-only draw, surveyed cloud/street reflections or bridge
+shadows. It never reads a clamped out-of-support sample or paints
 the procedural apron. This is inferred from the admitted local inputs, not a
 surveyed water label or global data coverage. Land must remain enabled;
 water-only display still requires surveyed coverage and separate night lighting
