@@ -20,6 +20,39 @@ struct SourceAlpineEntry:Sendable {
     static let landmarkHeight=4158.0,landmarkFOV=42.0
     static let destination="jungfrau-swiss-alps",label="Jungfrau"
 
+    /// create-flight.ts submits one simulation tick before the first
+    /// presentation. Reset settles weather but does not repeat this tick.
+    struct OpeningStep:Sendable {
+        static let seconds=1.0/60.0
+        private(set) var pending:Bool
+        init(initial:Bool=false) {pending=initial}
+        mutating func take(paused:Bool,covered:Bool)->Double? {
+            guard pending,!paused,covered else {return nil}
+            pending=false
+            return Self.seconds
+        }
+    }
+
+    static func covers(_ flight:FixedWing,seconds:Double,rings:TerrainCascade?)->Bool {
+        guard let rings else {return false}
+        let point=SIMD2(flight.position.x,flight.position.z)
+        let travel=SIMD2(flight.velocity.x,flight.velocity.z)
+        return rings.flightHeight(at:point) != nil &&
+            rings.flightHeight(at:point+travel*max(0.1,seconds)) != nil
+    }
+
+    /// The source actor probes CPU moisture before atmosphere.update, not
+    /// the visible field's alpha after wind has moved for the current tick.
+    static func openingDensity(at position:SIMD3<Double>,weather:Weather,raw:Double,visible:Bool,
+                               offset:SIMD2<Double>,hero:SIMD2<Double>,field:CloudField,moisture:CloudMoisture)->Double {
+        let style=weather.style
+        let enabled=visible && weather != .skyClear && raw>0.005
+        let coverage=enabled ? min(0.98,max(0.06,raw*style.coverageScale+style.coverageBias)):0
+        // Initial uniforms use the preset strength, before live slider easing.
+        return field.flightDensity(at:position+SIMD3(offset.x,0,offset.y),enabled:enabled,style:style,
+                                  coverage:coverage,hero:hero,heroStrength:style.heroClearance,moisture:moisture)
+    }
+
     struct Window:Sendable {
         let center:SIMD2<Double>,snap,span:Double
     }

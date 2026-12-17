@@ -18,10 +18,14 @@ cohesive local cascade on the source chart. It admits the three exact source
 window centers at 220/64/28 km, verifies the initial eight-waypoint circuit
 and named peak are covered, and starts the original SR22T chase at the
 7000 m altitude selection in Golden Cumulus (12°/318°, coverage .51).
-It uses the source terrain safety selection and sets the original survey
-target without switching away from chase. Reset restores the held starting
-recipe and the original six clamped cloud updates with the source chart
-preserved. No bundled imagery, data download or stock rendering is implied.
+It sets the original survey target without switching away from chase. A
+covered fresh launch takes the original single 1/60 s simulation step at
+elapsed zero, using the pre-advance CPU cloud probe and the first eligible
+DEM ring for flight safety. Flight motion stays on that physical terrain
+selector rather than the feathered visual surface. Reset restores the held
+starting recipe and the original six clamped cloud updates, but does not
+repeat the opening step. No bundled imagery, data download or stock rendering
+is implied.
 
 Supply the local cascade and the authorized original SR22T with the explicit
 HDR and cloud options, for example:
@@ -38,8 +42,10 @@ enables cohesive moving windows; missing, mismatched or short scene inputs
 refuse rather than inventing coverage. It does not prove original rendered
 boot timing, provider bytes, continuous original-resolution LOD, or original
 Reset terrain-request cadence. `node native/scripts/check-alpine-entry.mjs`
-exercises the actual load and startup state with an explicitly synthetic
-constant-elevation fixture, including missing and mismatched input controls.
+exercises the actual load, opening gate, and fixed-wing step with an
+explicitly synthetic fixture. The three different flat elevations test the
+pinned physical-tier sampler against native detail, middle, far, and uncovered
+probes, separate from the missing and mismatched input controls.
 
 
 ## Reproduce without network

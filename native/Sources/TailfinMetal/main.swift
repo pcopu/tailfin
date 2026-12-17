@@ -125,7 +125,7 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
         let stage=try await LocalTerrainCascade.load(URL(fileURLWithPath:args[2],isDirectory:true),
                                                     cohesive:true,sourceAlpine:true)
         let entry=try SourceAlpineEntry(anchor:stage.anchor,rings:stage.rings),plane=entry.flight
-        guard let initial=SourceAlpineEntry.weatherPhase(.geographicOnly),
+        guard var initial=SourceAlpineEntry.weatherPhase(.geographicOnly),
               let reset=SourceAlpineEntry.weatherPhase(.restoredWeather),
               let geo=stage.anchor.coordinates(at:SourceAlpineEntry.start) else {throw SourceAlpineEntry.Issue.localCoverage}
         let style=Weather.goldenCumulus.style,wind=SIMD2(style.windX,style.windZ)
@@ -137,8 +137,50 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
                              pitch:plane.pitch,bank:plane.bank,elapsed:0,dt:0,elevation:{stage.rings.flightHeight(at:$0) ?? 0})
         func point(_ p:SIMD2<Double>)->[Double] {[p.x,p.y]}
         func point3(_ p:SIMD3<Double>)->[Double] {[p.x,p.y,p.z]}
+        // Exercise the same opening gate and physical terrain hook used by
+        // the view. Fixture data and this headless tick are not rendered.
+        let rings=stage.rings
+        var opening=SourceAlpineEntry.OpeningStep(initial:true),resetGate=SourceAlpineEntry.OpeningStep()
+        let outward=FixedWing(tuning:FlightAirframe.light.tuning,
+            position:SIMD3(rings.far.mesh.origin.x+rings.far.span-0.5,plane.position.y,SourceAlpineEntry.start.y),
+            yaw: -.pi/2,altitude:plane.position.y)
+        let blockedAhead = !SourceAlpineEntry.covers(outward,seconds:SourceAlpineEntry.OpeningStep.seconds,rings:rings)
+        guard blockedAhead,
+              opening.take(paused:false,covered:!blockedAhead)==nil,opening.pending,
+              opening.take(paused:true,covered:true)==nil,opening.pending,
+              let tick=opening.take(paused:false,covered:SourceAlpineEntry.covers(plane,
+                  seconds:SourceAlpineEntry.OpeningStep.seconds,rings:rings)),
+              opening.take(paused:false,covered:true)==nil,!opening.pending,
+              resetGate.take(paused:false,covered:true)==nil
+        else {throw SourceAlpineEntry.Issue.localCoverage}
+        let field=CloudField(),moisture=CloudMoisture()
+        let density=SourceAlpineEntry.openingDensity(at:plane.position,weather:.goldenCumulus,
+            raw:SourceAlpineEntry.coverage,visible:true,offset:originWind,hero:initial.hero,field:field,moisture:moisture)
+        var after=plane
+        let openingElapsed=0.0
+        let elevation:(SIMD2<Double>)->Double={rings.flightHeight(at:$0) ?? 0}
+        after.step(.init(dt:tick,elapsed:openingElapsed,weather:.goldenCumulus,inCloud:density),
+                   ground:{elevation(SIMD2($0,$1))},
+                   surroundingPeak:{x,z,yaw in TerrainLookahead.peak(at:SIMD2(x,z),yaw:yaw,elevation:elevation,
+                       regionalMax:{rings.flightMaximum(at:$0,radius:$1)})})
+        initial.advance(seconds:tick,wind:wind)
+        guard let firstWind=initial.offset(renderOrigin:.zero) else {throw SourceAlpineEntry.Issue.localCoverage}
+        let terrainProbes=[SourceAlpineEntry.start,SIMD2(13_450,-8_500),SIMD2(32_000,-8_500),SIMD2(116_001,0)]
+        struct FirstFrame:Encodable {
+            let seconds,elapsed,density,ground:Double
+            let waypoint:String
+            let position,velocity,wind:[Double]
+            let probes:[[Double]],physicalHeights:[Double?]
+            let blockedAhead:Bool
+        }
+        let first=FirstFrame(seconds:tick,elapsed:openingElapsed,density:density,
+                             ground:(after.instruments.altitudeFeet-after.instruments.heightFeet)*0.3048,
+                             waypoint:after.route?.current.name ?? "",position:point3(after.position),
+                             velocity:point3(after.velocity),wind:point(firstWind),probes:terrainProbes.map(point),
+                             physicalHeights:terrainProbes.map {rings.flightHeight(at:$0)},blockedAhead:blockedAhead)
         struct Report:Encodable {
             let rendered=false;let provider=false
+            let firstFrame:FirstFrame
             let destination,airframe,weather,waypoint:String
             let position,geographic,sun,hero,initialWind,resetWind,eye,target,landmark:[Double]
             let resetSamples:[[Double]]
@@ -146,7 +188,7 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
             let yaw,selected,coverage,fov:Double;let autopilot:Bool
             let routeNames:[String]
         }
-        let report=Report(destination:SourceAlpineEntry.destination,airframe:"sr22t",weather:"golden-cumulus",
+        let report=Report(firstFrame:first,destination:SourceAlpineEntry.destination,airframe:"sr22t",weather:"golden-cumulus",
                           waypoint:plane.route?.current.name ?? "",position:point3(plane.position),geographic:point(geo),
                           sun:point(SourceAlpineEntry.sun),hero:point(initial.hero),
                           initialWind:point(originWind),resetWind:point(resetWind),eye:point3(view.eye),target:point3(view.target),
@@ -4682,6 +4724,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let startingFlight:FixedWing
     private let startingWeather:Weather
     private let sourceAlpineEntry:SourceAlpineEntry?
+    private var sourceAlpineOpening=SourceAlpineEntry.OpeningStep()
     fileprivate var handling=FlightHandling(),handlingURL:URL?
     private var last: TimeInterval?
     private var elapsed = 0.0
@@ -5250,7 +5293,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
             d.width=64; d.height=64; d.depth=64
             guard let detail=gpu.makeTexture(descriptor:d) else { throw NSError(domain:"TailfinMetal",code:8) }
             let detailBytes=CloudTextures.detailRGBA()
-            if aircraftEnvironment != nil || outputTransform == .originalBrowser || liveCloudCamera || showcaseCamera {aircraftMoisture=CloudMoisture(detail:detailBytes)}
+            if aircraftEnvironment != nil || outputTransform == .originalBrowser || liveCloudCamera ||
+                showcaseCamera || sourceAlpineEntry != nil {aircraftMoisture=CloudMoisture(detail:detailBytes)}
             detailBytes.withUnsafeBytes {
                 detail.replace(region:MTLRegionMake3D(0,0,0,64,64,64),mipmapLevel:0,slice:0,
                     withBytes:$0.baseAddress!,bytesPerRow:64*4,bytesPerImage:64*64*4)
@@ -5312,9 +5356,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         if let openingFlyby {applyFlyby(openingFlyby)}
         else if sourceAlpineEntry != nil {
-            guard hdr != nil,originalCloudField != nil else {throw SourceAlpineEntry.Issue.localCoverage}
+            guard hdr != nil,originalCloudField != nil,aircraftMoisture != nil else {
+                throw SourceAlpineEntry.Issue.localCoverage
+            }
             setInitialLocation(SourceAlpineEntry.label,destinationID:SourceAlpineEntry.destination)
             activateSourceAlpine(reset:false)
+            guard liveCloudCoordinates != nil else {throw SourceAlpineEntry.Issue.localCoverage}
         } else {restartLiveCloudCoordinates(anchor:surfaceViewAnchor,arrival:.geographicOnly)}
         if standalonePolarPhase && liveCloudCoordinates == nil {throw PolarSurface.Issue.launch}
         if mapzenCloudBoundary != nil && liveCloudCoordinates == nil {
@@ -5765,6 +5812,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=plan.subject
         clearFlightInput();weatherDisplacement = .zero;terrainIssue=false;nextStreamRequest=0
         let photoLocation=photo.frame.lat.flatMap {lat in photo.frame.lon.map {SIMD2(lat,$0)}}
+        sourceAlpineOpening=SourceAlpineEntry.OpeningStep()
         restartLiveCloudCoordinates(anchor:surfaceViewAnchor,knownLocation:photoLocation,arrival:.restoredWeather)
         invalidateLayerHistory=true;harborRenderer?.invalidate()
         photoStatus="\nRevisited photo location · camera controls restored"
@@ -6036,6 +6084,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
     }
     private func activateSourceAlpine(reset:Bool) {
+        sourceAlpineOpening=SourceAlpineEntry.OpeningStep(initial:!reset)
         flybySun=SourceAlpineEntry.sun;flybyCoverage=SourceAlpineEntry.coverage
         surveySubject = .init(point:SourceAlpineEntry.landmark,elevation:SourceAlpineEntry.landmarkHeight,
                               fov:SourceAlpineEntry.landmarkFOV)
@@ -6122,6 +6171,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func applyFlyby(_ flyby:PreparedFlyby,cloudArrival:LiveCloudCoordinates.Arrival = .restoredWeather) {
+        sourceAlpineOpening=SourceAlpineEntry.OpeningStep()
         flight=FixedWing(tuning:profile.tuning,position:flyby.position,yaw:flyby.yaw,altitude:flyby.position.y)
         weather=flyby.weather;flybyCoverage=flyby.coverage;flybySun=flyby.sun
         camera.select(flyby.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
@@ -6758,6 +6808,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         let now = ProcessInfo.processInfo.systemUptime
         let dt:Double
+        var alpineOpeningTick=false
         let motionStep:FramedMotion.Step?
         if framedWarmup==0, let mover=framedMotion {
             guard mover.steps.indices.contains(motionFrames.count) else {abortCapture("Motion frame index exceeds the pinned plan.")}
@@ -6798,6 +6849,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     weatherDisplacement = .zero;thunder=FlightThunder.Clock();lightningCell=nil
                 }
             }
+        } else if sourceAlpineOpening.pending {
+            let covered=SourceAlpineEntry.covers(flight,seconds:SourceAlpineEntry.OpeningStep.seconds,
+                                                  rings:terrainCascade?.rings)
+            let first=sourceAlpineOpening.take(paused:flightPaused,covered:covered)
+            alpineOpeningTick=first != nil
+            dt=first ?? 0
+            // The opening integration advances physical time dt, not
+            // the event/animation clock passed to the source first tick.
+            elapsed=0
         } else {
             dt=FlightPlaybackRate.delta(seconds:now-(last ?? now),rate:flightRate,paused:flightPaused);elapsed+=dt
         }
@@ -6819,12 +6879,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let coverage=visible.clouds ? min(0.98,max(0.06,rawCoverage*style.coverageScale+style.coverageBias)) : 0
         let inCloud: Double
         if let originalCloudField {
+            let alpineBody:Double?
+            if alpineOpeningTick,let moisture=aircraftMoisture {
+                alpineBody=SourceAlpineEntry.openingDensity(at:flight.position,weather:weather,raw:rawCoverage,
+                    visible:layers.clouds,offset:weatherTravel,hero:weatherHero,field:originalCloudField,moisture:moisture)
+            } else {alpineBody=nil}
             if let motionStep {weatherDisplacement=SIMD2(style.windX,style.windZ)*motionStep.time}
             else if liveCloudCoordinates != nil {
                 liveCloudCoordinates?.advance(seconds:dt,wind:SIMD2(style.windX,style.windZ))
             } else if directedCloudSample==nil {weatherDisplacement+=SIMD2(style.windX,style.windZ)*dt}
             let sample=flight.position+SIMD3(weatherTravel.x,0,weatherTravel.y)
-            inCloud=coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:weatherHero).w : 0
+            inCloud=alpineBody ?? (coverage>0 ? originalCloudField.sample(sample,style:style,coverage:coverage,hero:weatherHero).w : 0)
         } else {
             inCloud=visible.clouds ? cloudVolume.density(at:flight.position+SIMD3(cloudOrigin.x,0,cloudOrigin.y),elapsed:elapsed,weather:weather) : 0
         }
@@ -6834,7 +6899,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             prepareWorldSurface(around:point,now:now)
         }
         let blend=surfaceBlend,time=now-surfaceStart
-        let activeRings=terrainCascade?.rings,physical=adaptiveCascades || polarCoverage != nil
+        let activeRings=terrainCascade?.rings,physical=adaptiveCascades || polarCoverage != nil || sourceAlpineEntry != nil
         let terrainHeight:(SIMD2<Double>)->Double? = {p in
             physical ? activeRings?.flightHeight(at:p):activeRings?.height(at:p)
         }
@@ -6847,7 +6912,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // Leave a safety margin for heading changes and never feed a new ground
         // step an unloaded cell. A missing window cannot reset height to zero.
         let nextPoint=point+travel*max(0.1,dt)
-        let waitingForTerrain=(terrainStream != nil || surfaceInput != nil || terrainCascade != nil || proceduralPole != nil) && mesh?.height(at:nextPoint)==nil
+        let waitingForTerrain=sourceAlpineEntry != nil
+            ? !SourceAlpineEntry.covers(flight,seconds:dt,rings:activeRings)
+            : (terrainStream != nil || surfaceInput != nil || terrainCascade != nil || proceduralPole != nil) && mesh?.height(at:nextPoint)==nil
         if !waitingForTerrain,showcase==nil,framedWarmup==nil {
         flight.step(.init(dt:dt,elapsed:elapsed,weather:weather,inCloud:inCloud,roll:axes.roll,
                           rudder:axes.rudder, throttle:axes.throttle,responseScale:handling.turnResponse.scale,

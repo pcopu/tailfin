@@ -13,7 +13,10 @@ const globals=read('src/world/world-constants.ts'),regions=read('src/config/regi
       options=read('src/config/constants.ts'),catalog=read('src/config/fleet.catalog.ts'),
       snippets=read('src/world/streaming/atlas-streamer.ts'),layout=read('src/world/streaming/tile-layout.ts'),
       pump=read('src/world/streaming/cascade-pump.ts'),clock=read('src/app/scene-director.ts'),
-      driver=read('src/simulation/flight-dynamics.ts'),geom=read('src/world/geo-math.ts');
+      driver=read('src/simulation/flight-dynamics.ts'),geom=read('src/world/geo-math.ts'),
+      boot=read('src/app/create-flight.ts'),actor=read('src/app/flight-actors.ts'),
+      fixedWing=read('src/simulation/fixed-wing.ts'),cascadeState=read('src/world/streaming/cascade-state.ts'),
+      buffers=read('src/world/streaming/atlas-buffers.ts'),lateral=read('src/simulation/lateral-control.ts');
 const initial=new Function("DEFAULT_AIRCRAFT",strip(cut(options,"export const DEFAULT_FLIGHT_SETTINGS","\nexport {"))
  .replace('export const','const')+';return DEFAULT_FLIGHT_SETTINGS;')(
   catalog.match(/DEFAULT_AIRCRAFT: AircraftId = '([^']+)'/)[1]);
@@ -32,6 +35,17 @@ const {centers,span,anchor}=new Function('spawn','initial',settingLines+'\n'+pro
 `)(spec.spawn,initial);
 assert.match(snippets,/initAcX \+ lastFwdX \* MID_FORWARD_BIAS_M/);
 assert.match(clock,/terrain\.setGlobalOrigin\(46\.58, 7\.98, 'Swiss Alps'\);[^]*?atmosphere\.resetWeatherOrigin\(flightDynamics\.aircraftPosition, 46\.58, 7\.98\);\s*settleWeather\(\)/);
+const [bootStep,bootTime]=boot.match(/\n  stepSimulation\((1 \/ 60), (0)\);/).slice(1);
+assert.match(boot,/await Promise\.all\(\[aircraftReady, terrainReadyPromise\]\)[^]*?stepSimulation\(1 \/ 60, 0\)[^]*?renderPipeline\.render\(\)/);
+assert.match(boot,/const point = session\.step\(dt, elapsed\);[^]*?atmosphere\.update\(/);
+assert.match(actor,/const \{ x, y, z \} = flightDynamics\.getMotion\(\);[^]*?inCloud: cloudDensity\(x, y, z, elapsed\)/);
+assert.match(fixedWing,/pose\.x -= Math\.sin\(travelYaw\) \* engine\.speedMps \* dt;\s*pose\.z -= Math\.cos\(travelYaw\) \* engine\.speedMps \* dt;/);
+assert.match(lateral,/this\.trackYawRad = wrapAngleRad\(this\.trackYawRad - turn\);\s*return this\.trackYawRad \+ turn \* 0\.5;/);
+const sourceHeight=new Function('const OPEN_OCEAN_BED_Y=-4500; const mixCPU=(a,b,t)=>a+(b-a)*t;'+
+ 'const sampleGlobalDemFromCache=()=>null;'+strip(
+ cut(buffers,'export function sampleDemGridBilinear','/** Fast bounded-stride')+
+ cut(cascadeState,'export function sampleElevationFromCascades','export function sampleMaxElevationFromCascades'))
+ .replaceAll('export function','function')+';return sampleElevationFromCascades;')();
 const landmark=(driver.match(/\{ x: (-?\d+), z: (-?\d+), elevation: (\d+), fov: (\d+) \}/)??[]).slice(1).map(Number);
 assert.equal(landmark.length,4);
 const geoConstants='const DEG2RAD=Math.PI/180,EARTH_CIRCUMFERENCE_M=40075016.68557849,METERS_PER_LAT_DEG=EARTH_CIRCUMFERENCE_M/360,MAX_WEB_MERCATOR_LAT=85.05112878,POLAR_FALLBACK_LAT=85.05;';
@@ -86,10 +100,34 @@ try {
  assert(Math.abs(passed.resetWind[0]-12)<1e-7&&Math.abs(passed.resetWind[1]+8.4)<1e-7);
  assert.equal(passed.resetSamples.length,6);
  passed.resetSamples.forEach(([x,z],i)=>assert(Math.abs(x-2*(i+1))<1e-7&&Math.abs(z+1.4*(i+1))<1e-7));
+ const frame=passed.firstFrame;
+ assert.equal(frame.seconds,new Function('return '+bootStep)());assert.equal(frame.elapsed,Number(bootTime));
+ assert.equal(frame.waypoint,spec.route[0].name);assert.equal(frame.blockedAhead,true);
+ assert(frame.density>=0&&frame.density<=1);
+ const dt=frame.seconds;
+ assert(Math.hypot(frame.position[0]-passed.position[0],frame.position[2]-passed.position[2])>1);
+ // Position uses the per-step middle heading, not the final reported velocity heading.
+ const [vx,vy,vz]=frame.velocity,endYaw=Math.atan2(-vx,-vz);
+ const moveYaw=(spec.spawn.yaw+endYaw)/2,speed=Math.hypot(vx,vz);
+ const delta=[-Math.sin(moveYaw)*speed*dt,vy*dt,-Math.cos(moveYaw)*speed*dt];
+ assert(frame.position.every((v,i)=>Math.abs(v-(passed.position[i]+delta[i]))<1e-9));
+ assert(Math.abs(frame.wind[0]-20*dt)<1e-7&&Math.abs(frame.wind[1]+14*dt)<1e-7);
+ const tiers=dirs.map((name,i)=>{
+   const width=i===0?257:129,half=span[i]/2,[x,z]=centers[i];
+   return {ready:true,demSize:width,demHeights:new Float32Array(width**2).fill(500+250*i),
+     activeRect:{minX:x-half,maxX:x+half,minZ:z-half,maxZ:z+half}};
+ });
+ const grounded=(x,z)=>sourceHeight(tiers[2],tiers[1],tiers[0],null,null,{detailDem:0},x,z);
+ const expected=frame.probes.map(([x,z])=>grounded(x,z));
+ assert.deepEqual(expected,[1000,750,500,null]);
+ assert.deepEqual(frame.physicalHeights,expected);
+ assert(Math.abs(frame.ground-grounded(frame.position[0],frame.position[2]))<1e-7);
  rmSync(join(root,'detail','imagery','0','0-0.rgb'));fail();
  ring('detail',2,{size:13900});fail();
  ring('detail',2,{lon:anchor[1]+.016});fail();
  ring('detail',2,{revision:'different-source'});fail();
  console.log(JSON.stringify({rendered:false,provider:false,authorOwnedFlatFixture:true,centers,span,
-   sourceWaypoint:passed.waypoint,sourceResetWind:passed.resetWind,refusals:refused}));
+   sourceWaypoint:passed.waypoint,sourceResetWind:passed.resetWind,
+   openingSeconds:frame.seconds,openingElapsed:frame.elapsed,openingDensity:frame.density,
+   openingWind:frame.wind,physicalHeights:frame.physicalHeights,blockedAhead:frame.blockedAhead,refusals:refused}));
 }finally{rmSync(root,{recursive:true,force:true});}
