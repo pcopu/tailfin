@@ -89,7 +89,8 @@ const flightDynamics={aircraftPosition:{x:0,z:0},aircraftVelocity:null,aircraftQ
 const params={atlasWeather:true,weather:'golden-cumulus',cloudCoverage:0.51,sunElevation:12,sunAzimuth:318};
 const syncParams=patch=>Object.assign(params,patch);
 const stepSimulation=(dt)=>update({dt});
-let n=0;
+let n=0,hasOrigin=false,inCue=false;
+const recordedCues=[];
 const DEFAULT_AIRCRAFT='sr22t';
 ${preprocess(defaultSource)}
 ${preprocess(spawnCatalog)}
@@ -114,12 +115,19 @@ function update(input) {
     ${bodyStyle}
     const curWindSpeedX=currentStyle.windSpeedX,curWindSpeedZ=currentStyle.windSpeedZ;
     ${windStep}
+    if(inCue&&dt>0)recordedCues.push({kind:'settle',seconds:dt,
+        sample:hasOrigin?phase():undefined,conditions:conditionSnapshot()});
 }
+const conditionSnapshot=()=>({weather:params.weather,coverage:params.cloudCoverage,
+                             sun:[params.sunElevation,params.sunAzimuth]});
 const phase=()=>({wind:[uniforms.uWindOffset.value.x*WEATHER_WORLD_SPAN,uniforms.uWindOffset.value.y*WEATHER_WORLD_SPAN],
                   hero:[heroClearAnchorXZ.x,heroClearAnchorXZ.y],cloudTop:currentStyle.cloudTop});
 const atmosphere={update,resetTemporalHistory};
 ${strip(launchSource)}
-Object.assign(atmosphere,{resetWeatherOrigin});
+const markGeographic=(...args)=>{
+  resetWeatherOrigin(...args);hasOrigin=true;recordedCues.push({kind:'geographicReset'});
+};
+Object.assign(atmosphere,{resetWeatherOrigin:markGeographic});
 
 ${strip(sourceShot)}
 ${strip(settle)}
@@ -128,18 +136,19 @@ ${preprocess(solarLimits)}
 ${strip(lightingCues)}
 return {
     call(op,args,destination){
-        const prev=n,priorCuts=historyCuts;
+        const prev=n,priorCuts=historyCuts,cueStart=recordedCues.length,hadOrigin=hasOrigin;
+        inCue=true;
         switch(op){
         case 'overfly':
             Object.assign(flightDynamics.aircraftPosition,{x:0,z:0});
-            resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);
+            markGeographic(flightDynamics.aircraftPosition,destination.lat,destination.lon);
             const loc={...destination,frameDestination:true};
             ${auto}
             if(automatic)settleWeather();else stepSimulation(0);
             break;
         case 'setRegion':case 'teleportToLocation':
             Object.assign(flightDynamics.aircraftPosition,{x:0,z:0});
-            resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);stepSimulation(0);break;
+            markGeographic(flightDynamics.aircraftPosition,destination.lat,destination.lon);stepSimulation(0);break;
         case 'reset':reset();break;
         case 'setShot':setShot(args[0]);break;
         case 'setWeather':setWeather(args[0]);break;
@@ -147,10 +156,10 @@ return {
         case 'setTimeOfDay':setTimeOfDay(...args);break;
         case 'setCloudCoverage':setCloudCoverage(...args);break;
         }
-        return {ticks:n-prev,invalidates:historyCuts>priorCuts};
+        inCue=false;
+        return {ticks:n-prev,invalidates:historyCuts>priorCuts,hadOrigin,cameraCues:recordedCues.slice(cueStart)};
     },
-    conditions(){return {weather:params.weather,coverage:params.cloudCoverage,
-                         sun:[params.sunElevation,params.sunAzimuth]};},
+    conditions(){return conditionSnapshot();},
     probe(){return {phase:phase(),cloudTop:currentStyle.cloudTop};},
     tick(dt){update({dt});return phase();}
 };
@@ -228,10 +237,15 @@ try {
    {at:1.2,call:'setTimeOfDay',args:[14,2]}, // two calls, exactly one reset on this draw
    {at:1.2,call:'setTimeOfDay',args:[13.5,1]} // net angle returns to prior value
  ]};
+ const unknownStart={duration:.5,initialShot:1,cues:[
+   {at:0,call:'setWeather',args:['golden-cumulus']},
+   {at:0,call:'setRegion',args:['open-ocean']},
+   {at:.2,call:'setWeather',args:['overcast-rain']}
+ ]};
  const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),
-              authored,stock,pacific,coordinates,resetCase,automatic,cloudColumn,solarCues];
+              authored,stock,pacific,coordinates,resetCase,automatic,cloudColumn,solarCues,unknownStart];
  let frames=0,warmups=0,max=0,auto=0,manual=0,reset=0,stockReset=0,cloudTop=0,probes=0;
- let renderedTopInputs=0,maxTopInput=0,verifiedSolarAndShot=0;
+ let renderedTopInputs=0,maxTopInput=0,verifiedSolarAndShot=0,cameraEvents=0,unbound=0;
  const check=(got,want)=>{
    for(const k of ['wind','hero'])for(let i=0;i<2;i++){
      const e=Math.abs(got[k][i]-want[k][i]);max=Math.max(max,e);assert(e<1e-8,k+' delta '+e);
@@ -251,7 +265,7 @@ try {
    assert.equal(actual.frames.length,tracks.totalFrames);
    let scale=1;
    for(const [index,got] of actual.frames.entries()){
-     const counters={automaticSettles:0,manualSettles:0,reset:false};
+     const counters={automaticSettles:0,manualSettles:0,reset:false},expectedCues=[];
      const cdp={async eval(s){
        const timeScale=s.match(/\.setTimeScale\(([^)]+)\)/);
        if(timeScale){scale=Number(timeScale[1]);return;}
@@ -262,10 +276,11 @@ try {
        if(op==='overfly'){d=runtime.overflight(upstreamLookup.get(args[0]),args[1]);counters.reset=true;}
        if(op==='setRegion'){d=lookup.get(regions[args[0]]);counters.reset=true;}
        if(op==='teleportToLocation'){d={...args[0],lon:wrapLongitude(args[0])};counters.reset=true;}
-       const {ticks:n,invalidates}=source.call(op,args,d);
+       const {ticks:n,invalidates,hadOrigin,cameraCues}=source.call(op,args,d);
+       expectedCues.push(...cameraCues);
        if(invalidates&&(op==='setShot'||op==='setTimeOfDay'))counters.explicitHistoryReset=true;
        if(op==='overfly'&&n){assert.equal(n,6);counters.automaticSettles++;}
-       if(op==='setWeather'&&n){assert.equal(n,6);counters.manualSettles++;}
+       if(op==='setWeather'&&n){assert.equal(n,6);if(hadOrigin)counters.manualSettles++;}
        if(op==='reset'){assert.equal(n,6);counters.reset=true;counters.resetSettles=1;stockReset++;}
      },async send(){}};
      await apply(cdp,{frame:index,...tracks,centerX:0,centerY:0});
@@ -280,13 +295,21 @@ try {
      probe(got.beforePicture,source.probe());
      check(got.picture,source.tick(scaleDt(1/fps,scale)));frames++;
      assert.deepEqual(got.conditions,source.conditions(),'source weather, light and coverage at picture '+index);
+     assert.equal(got.cameraCues.length,expectedCues.length);
+     for(const [i,g] of got.cameraCues.entries()){
+       const {sample,...base}=g,{sample:want,...rest}=expectedCues[i];
+       assert.deepEqual(base,Object.fromEntries(Object.entries(rest).filter(([,v])=>v!==undefined)));
+       assert.equal(!!sample,!!want);
+       if(sample)check(sample,want);else if(g.kind==='settle')unbound++;
+       cameraEvents++;
+     }
      assert.equal(got.explicitHistoryReset,counters.explicitHistoryReset);
      if(plan===solarCues&&got.explicitHistoryReset)verifiedSolarAndShot++;
      for(const [k,v] of Object.entries(counters))assert.equal(got[k],v,k+' at '+index);
      auto+=counters.automaticSettles;manual+=counters.manualSettles;reset+=Number(counters.reset);
    }
  }
- assert.equal(auto,18);assert(manual>12);assert(reset>12);assert.equal(stockReset,6);assert.equal(verifiedSolarAndShot,15);assert.equal(probes,frames+warmups);
+ assert.equal(auto,18);assert(manual>12);assert(reset>12);assert.equal(stockReset,6);assert.equal(verifiedSolarAndShot,15);assert.equal(unbound,18);assert(cameraEvents>400);assert.equal(probes,frames+warmups);
  // Real native archive admission on a synthetic original open-ocean cut.
  // No provider texture or elevation is requested or claimed.
  const ocean=lookup.get(regions['open-ocean']),archive=join(dir,'ocean');
@@ -399,5 +422,5 @@ try {
   {...coordinates,cues:[coordinates.cues[0],{at:0,call:'setRegion',args:['swiss-alps']},...coordinates.cues.slice(1)]}
  ];
  for(const p of bad){const r=spawnSync(cli,arg(make(p),60));assert.notEqual(r.status,0);assert.equal(r.stdout.length,0);}
- console.log(`${frames} picture and ${warmups} fixed warmup weather ticks vs pinned browser; ${reset} geographic resets, ${auto}/${manual} automatic/manual settles, 5 refusals; max delta ${max} m. ${probes} pre-flight cloud column samples, max top delta ${cloudTop} m. ${renderedTopInputs} source column-height and phase comparisons including predicted draw inputs, maximum top delta ${maxTopInput} m. 15 independent solar/same-shot history invalidations. Portable only, not GPU evidence.`);
+ console.log(`${frames} picture and ${warmups} fixed warmup weather ticks vs pinned browser; ${reset} geographic resets, ${auto}/${manual} automatic/manual settles, 5 refusals; max delta ${max} m. ${probes} pre-flight cloud column samples, max top delta ${cloudTop} m. ${renderedTopInputs} source column-height and phase comparisons including predicted draw inputs, maximum top delta ${maxTopInput} m. 15 independent solar/same-shot history invalidations. ${cameraEvents} pre-draw camera events, including ${unbound} unbound pre-origin settles intentionally not sampled. Portable only, not GPU evidence.`);
 } finally {rmSync(dir,{recursive:true,force:true});}

@@ -13,11 +13,23 @@ public enum ShowcaseCloudPhase {
         public let phase:Sample
         public let cloudTop:Double
     }
+    /// Ordered pre-draw camera atmosphere work, separate from body physics or
+    /// the post-step mounted eye. A settle with an unbound origin may not be
+    /// sampled from an arbitrary camera: the consumer must prove the input.
+    public struct CameraCue:Encodable,Sendable,Equatable {
+        public enum Kind:String,Encodable,Sendable {case geographicReset, settle}
+        public let kind:Kind
+        public let seconds:Double?
+        public let sample:Sample?
+        public let conditions:Landmark.Conditions?
+        static let geographicReset=Self(kind:.geographicReset,seconds:nil,sample:nil,conditions:nil)
+    }
     public struct Frame: Encodable, Sendable, Equatable {
         public let warmup:[Sample]
         public let picture:Sample
         public let beforeWarmup:[BodyProbe]
         public let beforePicture:BodyProbe
+        public let cameraCues:[CameraCue]
         public let automaticSettles,manualSettles:Int
         public let resetSettles:Int?
         public let explicitHistoryReset:Bool?
@@ -81,7 +93,17 @@ public enum ShowcaseCloudPhase {
         func advanceStyle(_ seconds:Double) {
             cloudTop=turrets.advance(weather:weather,rawCoverage:coverage,seconds:seconds).cloudTop
         }
-        func settleStyle() {for _ in 0..<6 {advanceStyle(0.45)}}
+        func settleStyle(offsets:[SIMD2<Double>]?,hero:SIMD2<Double>?,events:inout [CameraCue])throws {
+            guard offsets==nil || offsets?.count==6 else {throw ShowcasePlan.Issue.detail}
+            let conditions=Landmark.Conditions(weather:weather,coverage:coverage,sun:sun)
+            for i in 0..<6 {
+                advanceStyle(0.45)
+                let measured:Sample?
+                if let offsets,let hero {measured=Sample(wind:offsets[i],hero:hero,cloudTop:cloudTop)}
+                else {measured=nil}
+                events.append(CameraCue(kind:.settle,seconds:0.1,sample:measured,conditions:conditions))
+            }
+        }
         func wind(_ weather:Weather)->SIMD2<Double> {
             let style=weather.style
             return SIMD2(style.windX,style.windZ)
@@ -89,6 +111,7 @@ public enum ShowcaseCloudPhase {
         for step in sequence {
             let shot=try plan.frame(step.frame.index)
             var automaticSettles=0,manualSettles=0,resetSettles:Int?,reset=false,explicitHistoryReset=false
+            var cameraCues=[CameraCue]()
             for cue in shot.cues {
                 // Repeated calls still invalidate cloud history without
                 // resetting the camera or starting a new sample sequence.
@@ -103,13 +126,18 @@ public enum ShowcaseCloudPhase {
                     if automatic {
                         guard let conditions=place.automatic else {throw ShowcasePlan.Issue.unsupported}
                         weather=conditions.weather;coverage=conditions.coverage;sun=conditions.sun
-                        automaticSettles+=1;settleStyle()
+                        automaticSettles+=1
                     }
                     guard let coordinate=LiveCloudCoordinates(location:place.geographic,local:.zero,renderOrigin:.zero,
                                                                weatherWind:wind(weather),
                                                                arrival:automatic ? .restoredWeather:.geographicOnly)
                     else {throw ShowcasePlan.Issue.detail}
                     axis=coordinate;heroSpawn = .zero;reset=true
+                    cameraCues.append(.geographicReset)
+                    if automatic {
+                        let offsets=coordinate.arrivalSamples(wind:wind(weather),renderOrigin:.zero)
+                        try settleStyle(offsets:offsets,hero:coordinate.hero,events:&cameraCues)
+                    }
                 case "setAtlasWeather":
                     guard let value=cue.args?.first,case .boolean(let on)=value
                     else {throw ShowcasePlan.Issue.unsupported}
@@ -118,8 +146,10 @@ public enum ShowcaseCloudPhase {
                     guard let value=cue.args?.first?.string,let preset=Weather(rawValue:value)
                     else {throw ShowcasePlan.Issue.unsupported}
                     policy.editConditions();weather=preset
-                    settleStyle()
-                    if axis != nil {_=axis?.settle(wind:wind(weather));manualSettles+=1}
+                    let offsets=axis?.settle(wind:wind(weather),observingRenderOrigin:.zero)
+                    let hero=axis.map {$0.hero+heroSpawn}
+                    if offsets != nil {manualSettles+=1}
+                    try settleStyle(offsets:offsets,hero:hero,events:&cameraCues)
                 case "setTimeOfDay":
                     guard let y=cue.args?.first?.number else {throw ShowcasePlan.Issue.unsupported}
                     let prior=sun
@@ -147,6 +177,7 @@ public enum ShowcaseCloudPhase {
                                                                weatherWind:wind(weather),arrival:.geographicOnly)
                     else {throw ShowcasePlan.Issue.detail}
                     axis=coordinate;heroSpawn = .zero;reset=true
+                    cameraCues.append(.geographicReset)
                 case "reset":
                     guard !reset else {throw ShowcasePlan.Issue.unsupported}
                     let alpine=FlightRegion.swissAlps
@@ -157,7 +188,10 @@ public enum ShowcaseCloudPhase {
                     guard let coordinate=LiveCloudCoordinates(location:alpine.reference,local:.zero,renderOrigin:.zero,
                                                                weatherWind:wind(weather),arrival:.restoredWeather)
                     else {throw ShowcasePlan.Issue.detail}
-                    axis=coordinate;heroSpawn=alpine.spawn;reset=true;resetSettles=1;settleStyle()
+                    axis=coordinate;heroSpawn=alpine.spawn;reset=true;resetSettles=1
+                    cameraCues.append(.geographicReset)
+                    let offsets=coordinate.arrivalSamples(wind:wind(weather),renderOrigin:.zero)
+                    try settleStyle(offsets:offsets,hero:coordinate.hero+heroSpawn,events:&cameraCues)
                 default:
                     break
                 }
@@ -183,7 +217,7 @@ public enum ShowcaseCloudPhase {
             let picture=try tick(step.frame.dt)
             axis=current
             results.append(Frame(warmup:warmup,picture:picture,beforeWarmup:beforeWarmup,beforePicture:beforePicture,
-                                 automaticSettles:automaticSettles,
+                                 cameraCues:cameraCues,automaticSettles:automaticSettles,
                                  manualSettles:manualSettles,resetSettles:resetSettles,
                                  explicitHistoryReset:explicitHistoryReset ? true:nil,reset:reset,
                                  conditions:.init(weather:weather,coverage:coverage,sun:sun)))

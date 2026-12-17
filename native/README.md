@@ -551,7 +551,14 @@ The covered path also preserves original texture-history invalidation
 for repeated shot cues and light changes of at least 1° elevation or
 more than 2° azimuth. It evaluates each ordered cue, not just the net
 change, and resets only history before the cut's first draw without
-restarting the cloud sample clock or a repeated shot's camera pose. Geographic wind/hero state is isolated from
+restarting the cloud sample clock or a repeated shot's camera pose.
+The phase report also exposes ordered camera cues before every draw:
+geographic resets are distinct from the six original weather-settle
+inputs, with each step's own wind, hero, cloud height and conditions.
+A settle before the first admitted geographic origin has no claimed
+field sample. These inputs support a later independently measured
+camera-local response; this change does not switch the renderer from
+its current proxy or claim that a camera sample has run. Geographic wind/hero state is isolated from
 terrain, water, and kinematic coordinate origins. Unknown region cuts or
 missing local archives fail before export. Leave the option off to
 reproduce the prior native weather behavior; the legacy path does not
