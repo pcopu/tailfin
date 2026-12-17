@@ -706,8 +706,15 @@ the source tagged glass, diffuse materials and floodlit/dusk response
 using the authored surface data. It requires the original covered
 roof/street/illuminant path and uses the same geometry and photo inputs.
 The old landmark tint is retained in a reflection without the selected
-original reflected-photo material. Other landmarks and actual Apple
-appearance remain unverified.
+original reflected-photo material.
+`--director-city-brooklyn original-browser` independently admits the
+pinned Brooklyn Bridge deck, towers, cables and beacons at source sea
+datum, not a local terrain elevation. It requires original mapped city
+priority, grounding and height support. The exact whole bridge span
+must be covered by the packed elevation tiers. Only the original
+bridge-radius footprint duplicate is omitted; the existing bridge
+mask and custom bridge shading remain unchanged. Other landmarks
+and actual Apple appearance remain unverified.
 `--director-city-shrink original-browser` independently applies the
 original frozen survey distance and building-height fade to admitted
 mapped footprint heights. Visible, shadow and harbor passes share that

@@ -649,6 +649,15 @@ try {
  assert.equal(authoredManhattan.plannedCityPriority[0].indexedVertices,0);
  assert.deepEqual(authoredManhattan.plannedCityCurvatureVertices,{0:11232});
  assert.equal(authoredManhattan.plannedPackedCityGround[0].vertices,11232);
+ const brooklyn=['--director-city-brooklyn','original-browser'];
+ assert.notEqual(spawnSync(cli,[...cityArgs,...brooklyn]).status,0);
+ const bridge=JSON.parse(execFileSync(cli,[...plantBase,...curvature,...brooklyn]));
+ const brooklynProof=bridge.plannedCoveredBrooklyn[0];
+ assert.deepEqual([brooklynProof.vertices,brooklynProof.seaLevelVertices,brooklynProof.beacons],[50544,48672,1872]);
+ assert.equal(brooklynProof.restYRange[0],-5);
+ assert(Math.abs(brooklynProof.restYRange[1]-82.4)<1e-4);
+ assert.deepEqual(bridge.plannedCityCurvatureVertices,{0:50574});
+ assert.deepEqual(noModels.plannedCityCurvatureVertices,{0:30});
  const customTower=['--director-city-manhattan-material','original-browser'];
  const exactTower=[...plantBase,...curvature,...landmarks,'--director-ground-light','original-browser',
    '--director-city-irradiance','original-browser','--director-city-roof-photo','original-browser','--director-city-street-reflection','original-browser'];
