@@ -263,6 +263,23 @@ and emitted MSL arithmetic on a portable CPU shim. It rejects missing
 wide/high/normal prerequisites and overlapping generic terrain shadow,
 and confirms outside-mid and high-sun controls.
 
+A further independent `--polar-land-material original-browser` factor
+selects only the complete standalone Antarctic dry scene with packed
+normals and low-sun sampling. Its matched current terrain draws reuse
+the existing original land material (snow and glacier tint, procedural
+relief, sky and bounce light, and specular). Photographic contrast and
+small-scale slopes use the current native three-band analytic source.
+The material is feathered back to the previous control as the finite
+far-band support fades; this does not invent the browser's outer mip,
+full-resolution inputs, actual imagery, or transition pixels. Arctic
+water, dynamic mapped classes, DEM/physics and defaults do not change.
+
+`node native/scripts/check-polar-land-material.mjs` compares the three-band
+color/gradient composition against the pinned source under the full
+finite interior with real original polar scratch colors and boundary
+scalar controls. Preview still requires an Apple GPU and matched original
+conditions. The deliberately shared land shader is not rewritten here.
+
 The portable `check-polar-normal-bands.mjs` compares all packed words
 with the exact original CPU functions at native resolution. Source
 resolution/filter limits and Apple lighting/visual verification remain
