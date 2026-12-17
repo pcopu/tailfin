@@ -1,7 +1,7 @@
 /* Actual linked cache-only polar-to-Mercator returns against pinned charts. */
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,rmSync,realpathSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,realpathSync,writeFileSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -22,12 +22,16 @@ const root=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-polar-return-')));
 try {
  const key=sha('mapzen-aws-elevation-tiles-prod/terrarium/decoded-rgb-v1');
  const owner='00000000-0000-4000-8000-000000000001';
- let pairs=0,withheld=0;
+ let pairs=0,withheld=0,explicitCacheReturns=0;
+ const offline=['--mapzen-cache-only','enabled'];
+ const core=readFileSync('native/Sources/TailfinCore/TerrainStream.swift','utf8');
+ assert.match(core,/func reanchored\(at anchor:GeoAnchor\)[^]*polarBoundary:polarBoundary,provider:provider/);
  for (const sign of [1,-1]) {
    const origin=[sign*85.6,180],old=chart(...origin);
    const start=['--check-mapzen-polar-return',origin.join(',')];
    const metres=40075016.68557849/360;
    const short=run(...start,'0',String(sign*21_000),'7000');
+   assert.equal(spawnSync(cli,[...start,'0',String(sign*21_000),'7000',...offline]).status,1);
    const mixed=run(...start,'0',String(sign*(85.6-85.045)*metres),'7000');
    const stillCap=run(...start,'0',String(sign*(85.6-85.20)*metres),'7000');
    for(const held of [short,mixed,stillCap]) assert.deepEqual(held,{rendered:false,entered:false});
@@ -53,6 +57,7 @@ try {
        writeFileSync(join(entry,file),bytes);return {file,bytes};
      });
      const next=run(...args,'7000','--from-cache',cache);
+     assert.deepEqual(run(...args,'7000','--from-cache',cache,...offline),next);explicitCacheReturns++;
      assert.equal(next.rendered,false);assert.equal(next.entered,true);assert.equal(next.preservedMotion,true);
      assert.deepEqual(next.addresses,report.addresses);assert.equal(next.ground,186.25);
      const dem=Buffer.alloc(129**2*4);
@@ -65,11 +70,13 @@ try {
      const missing=files.at(-1);rmSync(join(entry,missing.file));
      const partial=run(...args,'7000','--from-cache',cache);
      assert.equal(partial.entered,false);assert.equal(partial.ground,undefined);assert.equal(partial.heightSHA256,undefined);
+     assert.deepEqual(run(...args,'7000','--from-cache',cache,...offline),partial);
      writeFileSync(join(entry,missing.file),missing.bytes);
      assert.deepEqual(run(...args,'7000','--from-cache',cache),next);
      withheld+=2;pairs++;
    }
  }
- console.log(JSON.stringify({rendered:false,mapsDownloaded:0,exactNativeMercatorReturns:pairs,
+ assert.equal(explicitCacheReturns,4);
+ console.log(JSON.stringify({rendered:false,mapsDownloaded:0,exactNativeMercatorReturns:pairs,explicitCacheReturns,
    withheld,movementPreserved:true,terrainBytesMatch:true,recoveredIdentically:true}));
 } finally {rmSync(root,{recursive:true,force:true});}

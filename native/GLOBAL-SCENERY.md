@@ -489,12 +489,21 @@ Give the application an existing dedicated directory:
 
 ```sh
 TailfinMetal --terrain-mapzen 46.58,7.98 --world-tile-cache /path/to/tailfin-cache
+TailfinMetal --terrain-mapzen 46.58,7.98 --world-tile-cache /path/to/tailfin-cache --mapzen-cache-only enabled
 TailfinMetal --check-mapzen-terrain 46.58,7.98 --from-cache /path/to/tailfin-cache
 TailfinMetal --tile-cache-usage --mapzen /path/to/tailfin-cache
 TailfinMetal --tile-cache-clear --mapzen /path/to/tailfin-cache --confirm
 ```
 
 The live path first reuses valid cached elevation tiles, then requests only missing tiles. Successful decoded Mapzen tiles are shared across geographic starts within this cache, under a provider-specific namespace. The same original 2,400-entry eviction policy as the local paired cache checks every 64 writes and prunes to 2,040 (about 450 MiB of payload at 2,400 decoded tiles). This is an opt-in durable working cache, not an offline world downloader. No expiry is imposed; clear it if you want fresh provider data. Another process holding the lease disables disk use in the live path, while the offline checker explicitly refuses a busy cache. A complete in-memory mesh can survive loss of connectivity, but an uncovered window pauses flight rather than fabricating terrain. Missing or malformed transfers never enter the persistent cache.
+
+The explicit live `--mapzen-cache-only enabled` arm requires an existing owned
+Mapzen cache. Initial and rolling measured terrain, Reset and cap return
+share the same no-transport provider closure. A missing/busy cache or
+missing tile does not reach any server: initial measured loading refuses
+incomplete coverage, and an already rendered window or analytic cap
+holds during uncovered movement or return. This switch applies only to
+Mapzen elevation, not other independently enabled app features.
 
 The headless `--from-cache` checker never makes a network request; it fails cleanly when the start lacks complete disk coverage. **Map cache** in the flight menu can show or clear the active cache. Clearing does not evict the already rendered mesh or remove unrelated files. Cache paths stay local and can reveal which terrain regions were fetched, so keep the directory private. Cache support here covers only anonymous Mapzen elevation and never enables Esri, EOX, satellite imagery or exported media rights. AppKit and Apple GPU behavior have not yet been exercised.
 

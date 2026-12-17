@@ -21,8 +21,11 @@ const run=(...a)=>JSON.parse(execFileSync(cli,a,{encoding:'utf8'}));
 const fails=(...a)=>{const r=spawnSync(cli,a,{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');};
 const root=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-polar-handoff-')));
 try {
- let checks=0,wideChecks=0,arcticWet=0,heldOrAntarcticDry=0;
+ let checks=0,wideChecks=0,arcticWet=0,heldOrAntarcticDry=0,explicitCacheLaunches=0;
  const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+ const launch=readFileSync('native/Sources/TailfinMetal/TerrainStreamInput.swift','utf8');
+ assert.match(host,/mapzenCacheMode\.validate\(cache:tileCacheParent[^]*mapzenFlight\(center:mapzenOrigin,start:geographicStart,[\s\S]*mode:mapzenCacheMode/);
+ assert.match(launch,/if mode == \.cacheOnly \{[^]*cacheOnly:true,[^]*transport:\{_,_ in throw TerrainStream\.Issue\.configuration\}/);
  assert.match(host,/if\(p\.localOceanChart\.w<=\.5f\) return [^;]+;[^]*const float coveredFar=polarLandCoverage/);
  assert.match(host,/capWaterReady=mapzenCapWater && mapzenChartEntered &&[^]*MapzenCapWaterMetal\.admits\(kind:proceduralPole,rings:polarCoverage\?\.rings\)/);
  assert.match(host,/if mapzenCapWater,palette != nil \{[^]*surface\.heights === samples[^]*terrainUniform\.localOceanChart\.w=drawCapWater \? 1:0/);
@@ -41,7 +44,7 @@ try {
    const sourceChart=chart(sign*85.04,180);
    const args=['--check-mapzen-terrain',[sign*85.04,180].join(','),'--from-cache',cache,'--mapzen-polar-edge','original-browser-continuation'];
    const handoff=['--mapzen-polar-chart','original-browser'],wide=['--mapzen-polar-wide','original-browser'];
-   const water=['--mapzen-polar-water','original-browser'];
+   const water=['--mapzen-polar-water','original-browser'],offline=['--mapzen-cache-only','enabled'];
    const expected=run('--check-polar-coverage',kind,'0','0','0','-1').initial;
    const held=run(...args,...handoff,'--start-at',[sign*85.21,-179.95].join(','));
    assert.equal(held.entirelyAnalytic,true);assert.equal(held.handoff,undefined);
@@ -81,14 +84,22 @@ try {
      const {arcticWater:wet,...unchanged}=run(...args,...handoff,...wide,...water,'--start-at',start);
      assert.deepEqual(unchanged,wider);assert.equal(wet,sign===1);
      if(wet) arcticWet++;else heldOrAntarcticDry++;
+     const {terrainCacheOnly,...retained}=run(...args,...handoff,...wide,...water,...offline,'--start-at',start);
+     assert.equal(terrainCacheOnly,true);assert.deepEqual(retained,{...wider,arcticWater:wet});explicitCacheLaunches++;
      checks++;wideChecks++;
    }
    fails(...args,...handoff); // no real tile can be borrowed from the empty source cache
+   fails(...args,...offline); // explicit live-scope loader likewise cannot fetch missing elevation
+   fails(...args,...offline,...offline);
+   fails(...args,'--mapzen-cache-only','mayFetch');
+   fails('--check-mapzen-terrain',[sign*85.04,180].join(','),...offline); // missing dedicated cache
+   const missing=join(cache,'uninitialized');mkdirSync(missing);
+   fails('--check-mapzen-terrain',[sign*85.04,180].join(','),'--from-cache',missing,...offline);
    fails(...args,...handoff,'--start-at',[sign*90,180].join(','));
    fails('--check-mapzen-terrain',[sign*85.04,180].join(','),'--from-cache',cache,...handoff);
    fails('--check-mapzen-terrain',[sign*85.04,180].join(','),'--mapzen-polar-edge','original-browser-continuation',...handoff,'--start-at',[sign*86,180].join(','));
  }
- assert.equal(arcticWet,2);assert.equal(heldOrAntarcticDry,4);
- console.log(JSON.stringify({arcticWetAdmitted:arcticWet,heldOrAntarcticDry,cacheOnly:true,rendered:false}));
+ assert.equal(arcticWet,2);assert.equal(heldOrAntarcticDry,4);assert.equal(explicitCacheLaunches,4);
+ console.log(JSON.stringify({arcticWetAdmitted:arcticWet,heldOrAntarcticDry,explicitCacheLaunches,cacheOnly:true,rendered:false}));
  console.log(wideChecks+' exact matched complete wide bundles; '+checks+' real cache-only native chart handoffs across both hemispheres/date-line sides. Original shift and geographic charts agree, both new cap buffers match the standalone source scratch, short origins hold and no real tiles are fabricated.');
 } finally {rmSync(root,{recursive:true,force:true});}

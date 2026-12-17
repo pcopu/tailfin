@@ -2,6 +2,29 @@ import Foundation
 import TailfinCore
 
 struct TerrainStreamInput: Sendable {
+    enum MapzenCacheMode:String,Sendable {
+        case mayFetch,cacheOnly="enabled"
+        static let option="--mapzen-cache-only"
+
+        func validate(cache:URL?,mapzen:Bool,otherSource:Bool=false)throws {
+            guard self != .cacheOnly || (mapzen && cache != nil && !otherSource) else {
+                throw TerrainStream.Issue.configuration
+            }
+        }
+    }
+
+    static func mapzenFlight(center:SIMD2<Double>,start:SIMD2<Double>?=nil,cache:URL?,
+                             mode:MapzenCacheMode,polarBoundary:TerrainStream.PolarBoundary)throws->Self {
+        try mode.validate(cache:cache,mapzen:true)
+        if mode == .cacheOnly {
+            // The launch, rolling cache and every reanchored provider retain
+            // this exact no-transport closure. Never fall through to the network.
+            return try mapzen(center:center,start:start,cache:cache,cacheOnly:true,
+                              polarBoundary:polarBoundary,transport:{_,_ in throw TerrainStream.Issue.configuration})
+        }
+        return try mapzen(center:center,start:start,cache:cache,polarBoundary:polarBoundary)
+    }
+
     struct Config:Decodable {
         let latitude,longitude:Double
         let zoom:Int
