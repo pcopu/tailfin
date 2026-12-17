@@ -1,3 +1,4 @@
+import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -56,7 +57,8 @@ assert.match(host,/strictResizePending=tracksStrictDrawableHistory && strictDraw
 assert.match(host,/\}\) else \{throw CloudRenderGraph.Issue.encoder\}\s*if strictResizePending,strictResize==nil \{[\s\S]{0,240}hdr\.resetHistory\(\)/);
 assert.match(host,/command\.addCompletedHandler \{ \[weak self\] result in\s*let ok=result\.status == \.completed[\s\S]*?phase\.chart==expected\.chart,phase\.origin==expected\.origin,phase\.revision==expected\.revision \{\s*self\.strictDrawableCloudHistory\.finish\(strictResize,completed:ok\)/);
 for(const p of ['CloudRenderGraph','CloudScenePipeline','CloudRawMetal','CloudTemporalMetal','CloudGraphInputs','StrictRenderCloudPhase','StrictRenderExposureObserver']){
- const file=dir+p+'.swift';assert.deepEqual(readFileSync(file),git(parent,file));
+ const file=dir+p+'.swift',current=readFileSync(file,'utf8');
+ assert.equal(p==='CloudScenePipeline'?withoutVerifiedSurveyProjection(current,'reader'):current,git(parent,file).toString());
 }
 for(const p of ['CloudFrameSchedule','CloudHistory','LiveHDRPolicy','FlightQuality']){
  const file=core+p+'.swift';assert.deepEqual(readFileSync(file),git(parent,file));
@@ -66,7 +68,7 @@ assert.match(policy,/func reset\(\) \{\s*invalidation &\+= 1\s*valid=false/);
 assert.match(policy,/valid=pendingInvalidation==invalidation/);
 const unchanged=(start,end)=>{
  const section=s=>s.slice(s.indexOf(start),s.indexOf(end,s.indexOf(start)));
- assert(section(old).length>200);assert.equal(section(host),section(old));
+ assert(section(old).length>200);assert.equal(section(withoutVerifiedSurveyProjection(host)),section(old));
 };
 unchanged('        let now = ProcessInfo.processInfo.systemUptime','        var submitted=command');
 unchanged('        let strictExposureBefore=offlineRenderer', '        if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)');

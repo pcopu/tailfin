@@ -1,3 +1,4 @@
+import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import {withoutVerifiedStrictDrawableResize} from './strict-drawable-history-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -41,9 +42,10 @@ for(const f of ['CloudRenderGraph','CloudScenePipeline','SceneDistanceMetal','St
  'CloudTemporalMetal','CloudCompositeMetal','CloudSceneTargets','CloudGraphInputs','main']) {
  const path=metal+f+'.swift';
  const current=readFileSync(path),previous=git(baseline,path);
- if(f!=='main')assert.deepEqual(current,previous);
+ if(f==='CloudScenePipeline')assert.equal(withoutVerifiedSurveyProjection(current.toString(),'reader'),previous.toString());
+ else if(f!=='main')assert.deepEqual(current,previous);
  else {
-  const text=current.toString(),old=previous.toString();
+  const text=withoutVerifiedSurveyProjection(current.toString()),old=previous.toString();
   assert(withoutVerifiedStrictDrawableResize(text)===old,'Unexpected bytes outside the verified resize changes');
   if(text!==old){
    for(const [from,to] of [
@@ -71,7 +73,21 @@ for(const f of ['CloudRenderGraph','CloudScenePipeline','SceneDistanceMetal','St
 const scene=readFileSync(metal+'CloudScenePipeline.swift','utf8'),graph=readFileSync(metal+'CloudRenderGraph.swift','utf8');
 const host=readFileSync(metal+'main.swift','utf8'),temporal=readFileSync(metal+'CloudTemporalMetal.swift','utf8');
 assert.match(host,/strictRawSceneDepth:offlineRenderer == \.strictHDR && strictSolarPhase != nil/);
-assert.match(scene,/strictRawSceneDepth,strictCameraSource != nil,env.enabled,\s*targets.transform == \.nativeLinear,bloom==nil,camera.near==0.08/);
+assert.match(scene,/strictRawSceneDepth,strictCameraSource != nil,env.enabled,\s*targets.transform == \.nativeLinear,bloom==nil,\s*StrictSurveyProjection\.admitsStoredDepth\(near:camera.near,selection:strictSurveyProjection\)/);
+const projection=readFileSync(metal+'StrictSurveyProjection.swift','utf8');
+assert.match(projection,/var near:Double \{source \? 55:0\.08\}/);
+assert.match(projection,/func admitsStoredDepth\(near:Double,selection:Selection\)->Bool \{\s*near==selection\.near\s*\}/);
+for(const [text,kind,from,to] of [
+ [host,'host','TAILFIN_VIEW_NEAR(p.eye,0.08f)','TAILFIN_VIEW_NEAR(p.eye,1.0f)'],
+ [host,'host','    private var elapsed = 0.0','    private var elapsed = 1.0'],
+ [host,'host','survey:camera.mode == .survey','survey:camera.mode == .formation'],
+ [scene,'reader','selection:strictSurveyProjection','selection:.init(source:false)'],
+ [scene,'reader','targets.transform == .originalBrowser','targets.transform == .nativeLinear']
+]){
+ assert(text.includes(from));
+ assert.throws(()=>withoutVerifiedSurveyProjection(text.replace(from,to),kind),/Unexpected Survey|Unexpected bytes outside/);
+}
+console.log(JSON.stringify({surveyHunkAndOutsideMutationsRefused:5}));
 assert.match(scene,/sceneDepth.texture === buffer.depth,\s*sceneDepth.loadAction == \.clear,sceneDepth.storeAction == \.store,sceneDepth.clearDepth==0,\s*sceneDepth.level==0,sceneDepth.slice==0/);
 assert.match(scene,/storedRawDepth = \.init\(owner:ObjectIdentifier\(command\),attachment:buffer.depth\)/);
 assert.match(graph,/stored.owner==ObjectIdentifier\(command\),\s*stored.attachment.device === gpu,stored.attachment.pixelFormat == \.depth32Float,\s*stored.attachment.textureType == \.type2D,stored.attachment.sampleCount==1,\s*stored.attachment.usage.contains\(\.shaderRead\),stored.attachment.width==inputs.distance.width,\s*stored.attachment.height==inputs.distance.height\s*\{\s*rawProgram=strictRawState;storedDepth=stored.attachment\s*\} else \{rawProgram=rawState;storedDepth=nil\}/);

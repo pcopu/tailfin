@@ -1,3 +1,4 @@
+import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -38,7 +39,7 @@ for(const [a,b] of [
   ['                let strictExposureAttempt:', '                        if let stagedCameraCloud {']
 ]){
   assert(section(previous,a,b).length>0);
-  assert.equal(section(main,a,b),section(previous,a,b));
+  assert.equal(section(withoutVerifiedSurveyProjection(main),a,b),section(previous,a,b));
 }
 const stockFilters=[
   rawSource.match(/ElseIf\(u\.uLocalInCloud\.greaterThan\(([\d.]+)\)\.and\(sceneDist\.greaterThan\(([\d.]+)\)\)/).slice(1).map(Number),

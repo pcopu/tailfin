@@ -1,3 +1,4 @@
+import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import {withoutVerifiedStrictDrawableResize} from './strict-drawable-history-source.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -31,7 +32,7 @@ const hostPath='Sources/TailfinMetal/main.swift',corePath='Sources/TailfinCore/F
 const host=read(hostPath),core=read(corePath);
 const selection=/            if offlineRenderer == \.strictHDR \{\n                view.renderQuality=FlightQuality.Preference.controllerForStrictInteractiveOffline\(view.handling.quality\)\n            \} else \{\n                view.renderQuality=FlightQuality.Preference.controllerForLaunch\(view.handling.quality,\n                    supplied:supplied,explicitHandling:handlingURL != nil\)\n            \}/;
 assert.match(host,selection);
-assert.equal(withoutVerifiedStrictDrawableResize(host).replace(selection,'            view.renderQuality=FlightQuality.Preference.controllerForLaunch(view.handling.quality,\n                supplied:supplied,explicitHandling:handlingURL != nil)'),old(hostPath));
+assert.equal(withoutVerifiedStrictDrawableResize(withoutVerifiedSurveyProjection(host)).replace(selection,'            view.renderQuality=FlightQuality.Preference.controllerForLaunch(view.handling.quality,\n                supplied:supplied,explicitHandling:handlingURL != nil)'),old(hostPath));
 const entry=/        \/\/\/ A strict offline flight is interactive even though its library\n        \/\/\/ path is explicit. The renderer choice is not a Graphics choice.\n        public static func controllerForStrictInteractiveOffline\(_ preference:Self\?\)->Controller \{\n            controller\(preference \?\? \.auto\)\n        \}\n/;
 assert.match(core,entry);
 assert.equal(core.replace(entry,''),old(corePath));

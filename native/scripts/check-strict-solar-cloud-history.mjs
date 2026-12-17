@@ -1,3 +1,4 @@
+import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import {withoutVerifiedStrictDrawableResize} from './strict-drawable-history-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -49,7 +50,7 @@ assert.match(main,/strictSolarCloudHistory\.finish\(attempt,serial:ticket,comman
 function same(start,end){
  const section=s=>s.slice(s.indexOf(start),s.indexOf(end,s.indexOf(start)));
  assert(section(before).length>0);
- assert.equal(section(withoutVerifiedStrictDrawableResize(main)),section(before));
+ assert.equal(section(withoutVerifiedStrictDrawableResize(withoutVerifiedSurveyProjection(main))),section(before));
 }
 same('    private func settleLiveCloudWeather(', '    private func liveCameraCloud(');
 same('    func draw(in view: MTKView)', '        let rawCoverage=flybyCoverage ?? 0.51');

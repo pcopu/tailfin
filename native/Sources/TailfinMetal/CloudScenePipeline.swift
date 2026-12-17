@@ -153,7 +153,8 @@ import TailfinCore
                 displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
                 pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,strictDryCloud:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,strictCloudPreview:StrictCloudPreview?=nil,
-                strictRawSceneDepth:Bool=false,beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
+                strictRawSceneDepth:Bool=false,
+                strictSurveyProjection:StrictSurveyProjection.Selection = .init(source:false),beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -231,7 +232,8 @@ import TailfinCore
             let pass=buffer.pass(clear:sky)
             try renderScene(pass,light,lighting)
             if strictRawSceneDepth,strictCameraSource != nil,env.enabled,
-               targets.transform == .nativeLinear,bloom==nil,camera.near==0.08,
+               targets.transform == .nativeLinear,bloom==nil,
+               StrictSurveyProjection.admitsStoredDepth(near:camera.near,selection:strictSurveyProjection),
                camera.lens.x.isFinite,camera.lens.y.isFinite,camera.lens.x>0,camera.lens.y>0,
                pass.colorAttachments[0].texture === buffer.scene,
                let sceneDepth=pass.depthAttachment,sceneDepth.texture === buffer.depth,

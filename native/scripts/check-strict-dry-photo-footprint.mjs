@@ -1,3 +1,4 @@
+import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import {withoutStrictRawDepth} from './strict-raw-depth-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -34,10 +35,10 @@ for(const [a,b] of [
  ['                if cloudBound,let basis=strictDryShadowBasis,let shadow=boundCloud {','            if let pairedPhoto {']
 ]) {
  assert(range(strictBase,a,b).length>0);
- assert.equal(range(host,a,b),range(strictBase,a,b));
+ assert.equal(range(withoutVerifiedSurveyProjection(host),a,b),range(strictBase,a,b));
 }
 assert.equal(file('PairedPhotographyFootprint'),git('fbaca4694a63ff0aab7706e69a5856f9b32647ea','native/Sources/TailfinMetal/PairedPhotographyFootprint.swift'));
-assert.equal(withoutStrictRawDepth(file('CloudScenePipeline')),git('fbaca4694a63ff0aab7706e69a5856f9b32647ea','native/Sources/TailfinMetal/CloudScenePipeline.swift'));
+assert.equal(withoutStrictRawDepth(withoutVerifiedSurveyProjection(file('CloudScenePipeline'),'reader')),git('fbaca4694a63ff0aab7706e69a5856f9b32647ea','native/Sources/TailfinMetal/CloudScenePipeline.swift'));
 
 function rgb(n) {
  const out=Buffer.alloc(n*n*4);

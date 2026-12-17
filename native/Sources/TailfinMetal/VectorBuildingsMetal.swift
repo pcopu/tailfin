@@ -3,9 +3,9 @@ import Metal
 
 enum VectorBuildingsMetal {
     typealias Pipelines=(standard:MTLRenderPipelineState,hdr:MTLRenderPipelineState,facade:MTLRenderPipelineState?)
-    static func pipelines(_ device:MTLDevice,cityShadows:Bool=false,cloudShadows:Bool=false,photoFacades:Bool=false,sourceAerial:Bool=false,sourceCoveredLight:Bool=false,sourceCoveredRoof:Bool=false,sourceCoveredStreet:Bool=false,sourceCoveredCustom:Bool=false)throws->Pipelines {
+    static func pipelines(_ device:MTLDevice,cityShadows:Bool=false,cloudShadows:Bool=false,photoFacades:Bool=false,sourceAerial:Bool=false,sourceCoveredLight:Bool=false,sourceCoveredRoof:Bool=false,sourceCoveredStreet:Bool=false,sourceCoveredCustom:Bool=false,strictSurveyNear:Bool=false)throws->Pipelines {
         guard (!sourceCoveredStreet || (sourceCoveredLight && sourceCoveredRoof && !photoFacades)),(!sourceCoveredCustom || sourceCoveredStreet) else {throw CloudRenderGraph.Issue.layout}
-        let lib=try device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows),options:nil)
+        let lib=try device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows,strictSurveyNear:strictSurveyNear),options:nil)
         func make(_ format:MTLPixelFormat,_ lib:MTLLibrary)throws->MTLRenderPipelineState {
             let desc=MTLRenderPipelineDescriptor()
             desc.vertexFunction=lib.makeFunction(name:"vectorBuilding")
@@ -15,23 +15,24 @@ enum VectorBuildingsMetal {
             return try device.makeRenderPipelineState(descriptor:desc)
         }
         let hdrLibrary=(sourceAerial || sourceCoveredLight || sourceCoveredRoof || sourceCoveredStreet) ? try device.makeLibrary(
-            source:code(cityShadows,cloudShadows:cloudShadows,sourceAerial:sourceAerial,sourceCoveredLight:sourceCoveredLight,sourceCoveredRoof:sourceCoveredRoof,sourceCoveredStreet:sourceCoveredStreet,sourceCoveredCustom:sourceCoveredCustom),options:nil):lib
+            source:code(cityShadows,cloudShadows:cloudShadows,sourceAerial:sourceAerial,sourceCoveredLight:sourceCoveredLight,sourceCoveredRoof:sourceCoveredRoof,sourceCoveredStreet:sourceCoveredStreet,sourceCoveredCustom:sourceCoveredCustom,strictSurveyNear:strictSurveyNear),options:nil):lib
         let facade=photoFacades ? try make(.rgba16Float,
-            device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows,photoFacades:true,sourceAerial:sourceAerial),options:nil)):nil
+            device.makeLibrary(source:code(cityShadows,cloudShadows:cloudShadows,photoFacades:true,sourceAerial:sourceAerial,strictSurveyNear:strictSurveyNear),options:nil)):nil
         return (try make(.bgra8Unorm,lib),try make(.rgba16Float,hdrLibrary),facade)
     }
-    static func code(_ shadows:Bool,cloudShadows:Bool=false,photoFacades:Bool=false,sourceAerial:Bool=false,sourceCoveredLight:Bool=false,sourceCoveredRoof:Bool=false,sourceCoveredStreet:Bool=false,sourceCoveredCustom:Bool=false)->String {
+    static func code(_ shadows:Bool,cloudShadows:Bool=false,photoFacades:Bool=false,sourceAerial:Bool=false,sourceCoveredLight:Bool=false,sourceCoveredRoof:Bool=false,sourceCoveredStreet:Bool=false,sourceCoveredCustom:Bool=false,strictSurveyNear:Bool=false)->String {
         let facadeCode=photoFacades ? "\n#define TAILFIN_CITY_FACADES 1\n"+CityFacadeReflectionMetal.source+"\n":""
         let aerialCode=sourceAerial ? "\n#define TAILFIN_CITY_AERIAL 1\n"+TerrainAerialMetal.math+"\n":""
         let coveredLight=sourceCoveredLight ? "\n#define TAILFIN_COVERED_CITY_LIGHT 1\n":""
         let coveredRoof=sourceCoveredRoof ? "\n#define TAILFIN_COVERED_CITY_ROOF 1\n":""
         let coveredCustom=sourceCoveredCustom ? "\n#define TAILFIN_COVERED_CITY_CUSTOM 1\n":""
         let coveredStreet=sourceCoveredStreet ? "\n#define TAILFIN_COVERED_CITY_STREET 1\n"+CityFacadeReflectionMetal.source+"\n":""
+        let surveyCode=(strictSurveyNear ? "#define TAILFIN_STRICT_SURVEY_NEAR 1\n":"")+StrictSurveyProjection.shader+"\n"
         let shadowCode=shadows ? "\n#define TAILFIN_CITY_SHADOWS 1\n"+CityShadowMetal.receiver:""
         return """
     #include <metal_stdlib>
     using namespace metal;
-    """+shadowCode+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+facadeCode+aerialCode+coveredLight+coveredRoof+coveredStreet+coveredCustom+VectorFacadeMetal.code+"""
+    """+shadowCode+"\n"+(cloudShadows ? CloudSurfaceShadowMetal.source:CloudSurfaceShadowMetal.disabled)+"\n"+facadeCode+aerialCode+coveredLight+coveredRoof+coveredStreet+coveredCustom+VectorFacadeMetal.code+"\n"+surveyCode+"""
     struct Camera {float4 eye, fwd, right, up, lens, grid, sun;};
     struct Building {float4 point, normal, material, site;};
     struct Pixel {float4 clip [[position]];float3 normal; float distance;float4 material [[flat]];float3 local;float2 site [[flat]];float3 world;
@@ -47,7 +48,7 @@ enum VectorBuildingsMetal {
         if(geometryFlags.x>.5f || geometryFlags.y>.5f) d.y-=dip;
         const float3 receiverWorld=geometryFlags.y>.5f ? float3(v.point.x,v.point.y-dip,v.point.z):v.point.xyz;
         const float materialY=geometryFlags.z>.5f ? v.point.w:v.point.y-v.material.y;
-        return {float4(dot(d,camera.right.xyz)*camera.lens.x,dot(d,camera.up.xyz)*camera.lens.y,.08f,dot(d,camera.fwd.xyz)),v.normal.xyz,length(d),v.material,
+        return {float4(dot(d,camera.right.xyz)*camera.lens.x,dot(d,camera.up.xyz)*camera.lens.y,TAILFIN_VIEW_NEAR(camera.eye,.08f),dot(d,camera.fwd.xyz)),v.normal.xyz,length(d),v.material,
                 float3(v.point.x-v.site.x,materialY,v.point.z-v.site.y),v.site.zw,receiverWorld
         #ifdef TAILFIN_CITY_AERIAL
                 ,float3(v.point.x,v.point.y-dip,v.point.z)

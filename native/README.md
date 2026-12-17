@@ -221,6 +221,15 @@ cannot acknowledge it. This does not replay flight or weather time,
 change the cloud sample sequence, or affect controlled/ordinary paths.
 Same-pixel logical-only resizing is not covered by this native hook.
 
+When its shared terrain, aircraft and local vector HDR pipelines are all
+available, strict interactive Survey uses the original 55 metre near
+clip. Its scene-distance and cloud projection use the same clip value.
+The whole Survey depth family keeps the previous 0.08 metre near clip
+when the specialization is unavailable. Other cameras, controlled
+captures and ordinary launches keep the previous clip. This does not
+change the native far projection or add terrain coverage. Portable
+ordering and edge checks are not rendered Apple evidence.
+
 To check the opening paired data before starting the strict renderer:
 
 ```sh

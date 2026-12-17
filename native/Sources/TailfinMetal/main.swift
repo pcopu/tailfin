@@ -2991,6 +2991,7 @@ private enum Scene {
     #define CLOUD_FRAG_INPUTS
     #define CLOUD_ARGS
     #endif
+    \(StrictSurveyProjection.shader)
     struct Pose { float4 eye; float4 forward; float4 right; float4 up; float4 lens; float4 grid; float4 sun; float4 fog; float4 wind; float4 cloudLayers; float4 cloudStyle; float4 cloudCoverage; float4 surface; float4 ocean; float4 waterSun; float4 waterSky; float4 waterHorizon; float4 waterWarm; float4 cloudOrigin; float4 localOceanChart; };
     struct ModelVertex { float3 position; float3 normal; float4 color; float2 uv; float localY; float4 cockpitLocal,cockpitNormal,cockpitTangent; };
     struct ModelPose { float4 origin; float4 forward; float4 right; float4 up; };
@@ -3026,7 +3027,7 @@ private enum Scene {
         const float hand=dot(cross(m.right.xyz,m.up.xyz),-m.forward.xyz)<0.f ? -1.f:1.f;
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
-        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,0.08f,z),normal,v.color,v.uv,v.localY,d,part,n,v.cockpitLocal,v.cockpitNormal.xyz,float4(worldT,v.cockpitTangent.w*hand)};
+        return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,TAILFIN_VIEW_NEAR(p.eye,0.08f),z),normal,v.color,v.uv,v.localY,d,part,n,v.cockpitLocal,v.cockpitNormal.xyz,float4(worldT,v.cockpitTangent.w*hand)};
     }
     struct OpticalMaterial {float4 emission,controls,cabin,pbr,slots,env,coat,coatLight,coatLightDirection,trim,deckCoat,deckCool,deckWarm;};
     float3 airframeSurfaceNormal(float3 world,float2 uv,float3 n,float3 raw,float scale) {
@@ -3428,7 +3429,7 @@ private enum Scene {
             const float contact=tier==0 ? max(0.f,samples[border.y*(tiles+1)+border.x]):0.f;
             const float3 world=float3(xz.x,contact-dot(offset,offset)/(2.f*6371000.f),xz.y);
             const float3 d=world-p.eye.xyz;
-            return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,.08f,dot(d,p.forward.xyz)),world,float3(-46.f,0.f,1.f)};
+            return {float4(dot(d,p.right.xyz)*p.lens.x,dot(d,p.up.xyz)*p.lens.y,TAILFIN_VIEW_NEAR(p.eye,.08f),dot(d,p.forward.xyz)),world,float3(-46.f,0.f,1.f)};
         }
         #endif
         #ifdef TAILFIN_TERRAIN_CLIPMAP
@@ -3494,7 +3495,7 @@ private enum Scene {
         float3 d=world-p.eye.xyz;
         float z=dot(d,p.forward.xyz);
         float4 position=float4(dot(d,p.right.xyz)*p.lens.x, dot(d,p.up.xyz)*p.lens.y,
-                              0.08f,z);
+                              TAILFIN_VIEW_NEAR(p.eye,0.08f),z);
         return {position,world,float3(h,coast,0.f)};
     }
 
@@ -4746,6 +4747,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let tropicalOverride:Double?
     private var invalidateLayerHistory=false
     private var strictDrawableCloudHistory=StrictDrawableCloudHistory()
+    private var strictSurveyProjectionAvailable=false
+    private var strictLastCameraNear=0.08
     private var geoAnchor:GeoAnchor?
     private let startingAnchor:GeoAnchor?
     private var renderBasis=TerrainRenderBasis()
@@ -5457,7 +5460,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         initialSamples=samples
         guard samples != nil else { throw NSError(domain:"TailfinMetal",code:2) }
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false,strictDry:Bool=false,
-                       strictAerial:Bool=false,strictDryCloud:Bool=false,strictDryMips:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
+                       strictAerial:Bool=false,strictDryCloud:Bool=false,strictDryMips:Bool=false,
+                       surveyProjection:Bool?=nil)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
+            let surveyNear=surveyProjection ?? strictSurveyProjectionAvailable
             let source=Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil || mapzenWidePolar,
                 clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,alpineDense:initialAlpineDense != nil,alpinePhoto:initialAlpinePhoto != nil,alpineLand:sourceAlpineLand,alpineMappedWater:alpineMappedSurface != nil,alpineInferredWater:alpineInferredWater,alpineWaterClouds:alpineWaterClouds,alpineNight:alpineNightLights != nil,alpineNightWater:alpineNightWater,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection || scenery?.goldenLight?.reflectedClouds==true,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,fixedPhotoMips:photoField,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:normalField,tierGeometricBump:tierGeometricBump || sourcePackedGeometricBump || polarLandMaterial,ridgeWaterReceiver:scenery?.ridgeWaterReceiver==true,sourcePackedTerrainSun:sourcePackedTerrainSun,sourcePackedCloudShadow:sourcePackedCloudShadow,sourcePackedThermal:sourcePackedThermal != nil,sourcePackedSpectralWater:sourcePackedSpectralWater,polarLandMaterial:polarLandMaterial,polarWaterClouds:polarWaterClouds,mapzenCapWater:mapzenCapWater,polarPackedMid:startingPolarPackedMid != nil,polarPackedDetail:startingPolarPackedDetail != nil,polarPackedFar:startingPolarPackedFar != nil,strictDryMaterial:strictDry,strictDryAerial:strictAerial,strictDryCloud:strictDryCloud)
@@ -5472,6 +5477,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if sourcePackedPolarWater {inletPrefix+="#define TAILFIN_POLAR_PACKED_WATER 1\n"}
             if mapzenCurvature {inletPrefix+="#define TAILFIN_MAPZEN_CURVATURE 1\n"}
             if strictDry && strictDryMips {inletPrefix+="#define TAILFIN_STRICT_DRY_PHOTO 1\n"}
+            if surveyNear {inletPrefix+="#define TAILFIN_STRICT_SURVEY_NEAR 1\n"}
             if scenery?.ridgePhotoLand == .original { inletPrefix+="#define TAILFIN_RIDGE_PHOTO_LAND_MATERIAL 1\n" }
             if let factor=scenery?.goldenLight {
                 if factor.directSun { inletPrefix+="#define TAILFIN_HELD_DIRECT_SUN 1\n" }
@@ -5479,8 +5485,31 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             let scene=try gpu.makeLibrary(source:inletPrefix+source+(sceneryOuter == nil ? "":"\n"+SceneryOuterMetal.source(photo:scenery?.outerPhoto != nil,seam:scenery?.outerSeam==true))+fineShader,options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
-                ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows,photoFacades:photoFacades,sourceAerial:liveCityAerial || sourcePackedCityAerial != nil,sourceCoveredLight:sourcePackedCityIrradiance != nil,sourceCoveredRoof:sourcePackedCityRoof != nil,sourceCoveredStreet:sourcePackedCityStreet != nil,sourceCoveredCustom:sourcePackedCityCustomMaterial):nil
+                ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows,photoFacades:photoFacades,sourceAerial:liveCityAerial || sourcePackedCityAerial != nil,sourceCoveredLight:sourcePackedCityIrradiance != nil,sourceCoveredRoof:sourcePackedCityRoof != nil,sourceCoveredStreet:sourcePackedCityStreet != nil,sourceCoveredCustom:sourcePackedCityCustomMaterial,
+                    strictSurveyNear:surveyNear):nil
             return (scene,buildings)
+        }
+        func readySurveyFamily(_ library:MTLLibrary)throws->Bool {
+            // Check the same HDR opaque and depth-tested blended descriptors
+            // before making the original near plane available to any writer.
+            // Vector PSOs are already built by makeScene when local vectors can draw.
+            for (vertex,fragment,blended) in [("terrain","hdrLandscape",false),
+                    ("aircraftVertex","aircraftFragment",false),("aircraftVertex","aircraftFragment",true)] {
+                let d=MTLRenderPipelineDescriptor()
+                guard let v=library.makeFunction(name:vertex),let f=library.makeFunction(name:fragment)
+                else {throw CloudRenderGraph.Issue.pipeline}
+                d.vertexFunction=v;d.fragmentFunction=f;d.depthAttachmentPixelFormat=depthStencilPixelFormat
+                let color=d.colorAttachments[0]!
+                color.pixelFormat = .rgba16Float;color.isBlendingEnabled=blended
+                if blended {
+                    color.sourceRGBBlendFactor = .sourceAlpha
+                    color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                    color.sourceAlphaBlendFactor = .one
+                    color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                }
+                _=try gpu.makeRenderPipelineState(descriptor:d)
+            }
+            return true
         }
         let lib:MTLLibrary
         let wanted=((cloudSurfaceShadows || startingAncillary != nil) && experimentalHDR,terrainHorizonShadows && experimentalHDR)
@@ -5511,6 +5540,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         } else if wanted.0,wanted.1,let staged=try? makeScene(false,true) {
             lib=staged.0;vectorBuildingPipelines=staged.1
             self.terrainHorizonShadows=true
+        } else if retainStrictCameraExposure,scenery==nil,startingAncillary==nil,
+                  !localOcean,!clipmap,!exteriorRain,!sourceCoveredPrecipitation,
+                  let staged=try? makeScene(false,false,surveyProjection:true),
+                  (try? readySurveyFamily(staged.0))==true {
+            lib=staged.0;vectorBuildingPipelines=staged.1
+            strictSurveyProjectionAvailable=true
         } else {
             let staged=try makeScene(false,false)
             lib=staged.0;vectorBuildingPipelines=staged.1
@@ -7686,7 +7721,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // Water has its own independent value. Preserve the prior land
         // lighting unless the current covered chart explicitly owns it.
         let landTropical=packedClimate?.weight ?? (liveLandGeography ? climates.land:(terrainBiome ? climates.water:0))
-        var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
+        let surveyProjection=StrictSurveyProjection.select(strictInteractive:tracksStrictDrawableHistory,
+            survey:camera.mode == .survey,sharedWriters:strictSurveyProjectionAvailable)
+        if surveyProjection.near != strictLastCameraNear {
+            strictLastCameraNear=surveyProjection.near;invalidateLayerHistory=true
+            if hdrPolicy.inFlight {hdr?.resetHistory()}
+        }
+        var uniform=Uniforms(eye:SIMD4(eye,surveyProjection.eyeWord),forward:SIMD4(forward,0),right:SIMD4(right,0),
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
             fog:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(visible.clouds ? style.densityMultiplier*style.extinctionSigma : 0),Float(style.coverageBias)),
             wind:SIMD4(Float(originalCloudField == nil ? style.windX : weatherTravel.x),
@@ -8016,7 +8057,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 }
                 let camera=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),
                     up:SIMD3<Double>(up),forward:SIMD3<Double>(forward),
-                    lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
+                    lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)),near:surveyProjection.near)
                 let coverage:StrictOfflineSkyBackdrop.Coverage?
                 if visible.terrain,let input=surfaceInput,input.acceptsFramingWindow,
                    surfaceViewAnchor==input.anchor,strictRenderCloudChart==input.anchor,
@@ -9002,7 +9043,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if strictBaseHistoryReset {hdr.resetHistory();invalidateLayerHistory=false}
             } else {strictBaseHistoryReset=false;strictResizePending=false;strictResize=nil;strictResizePhase=nil}
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
-                                         forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
+                                         forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)),
+                                         near:surveyProjection.near)
             let detailField=originalCloudField,travel=weatherTravel,hero=weatherHero
             let transient:LightningMetal.Frame?=lightningCell.map { cell in
                 LightningMetal.Frame(cell:cell,flash:thunder.state,reduced:reducedFlashes,imc:imc,density:{ p in
@@ -9215,6 +9257,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      strictDryCloud:strictDryShadowBasis != nil,
                                      sourceConditions:sourceConditions,strictCloudPreview:strictCloudPreview,
                                      strictRawSceneDepth:offlineRenderer == .strictHDR && strictSolarPhase != nil,
+                                     strictSurveyProjection:surveyProjection,
                                      beforeBake:beforeBake,renderScene:{ target,palette,cloudSurface in
                     if let writer=showcaseWriter,
                        !writer.admitsHDR(scene:target.colorAttachments[0].texture,depth:target.depthAttachment.texture,

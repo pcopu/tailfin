@@ -1,3 +1,4 @@
+import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import {withoutVerifiedStrictDrawableResize} from './strict-drawable-history-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
@@ -17,7 +18,11 @@ assert(/static func resolveOpening\([\s\S]*?let input=try open\(directory,cache:
 assert(/if offlineRenderer == \.strictHDR \{try view.requireStrictOfflineRenderer\(\)\}/.test(main));
 assert(/guard renderer.admits\(paired:surfaceInput != nil && initialSurface != nil,\s*hdr:hdrPolicy.enabled && hdr != nil && hdrScenePSO != nil && hdrSkyPSO != nil,\s*originalCloudField:originalCloudField != nil\)/.test(main));
 assert(/if offlineRenderer == \.strictHDR \{\s*guard detailField != nil,work.renderedClouds==visible.clouds,\s*strictLunarKey==nil \|\| strictLunarKey==work\.volumeKey,\s*!visible.terrain \|\| encodedSurface != nil/.test(main));
-assert(/if self.offlineRenderer == \.strictHDR \{\s*guard ok else \{self.stopStrictOfflineRenderer\(failure\);return\}/.test(withoutVerifiedStrictDrawableResize(main)));
+assert(/if self.offlineRenderer == \.strictHDR \{\s*guard ok else \{self.stopStrictOfflineRenderer\(failure\);return\}/.test(withoutVerifiedStrictDrawableResize(withoutVerifiedSurveyProjection(main))));
+// The live completion may first acknowledge the exact resize token, but
+// a failed command still stops inside this same strict arm before returning.
+assert.match(main,/self.hdrPolicy\.finish\(ticket,succeeded:ok\)\s*if self.offlineRenderer == \.strictHDR \{\s*if let strictResize,let expected=strictResizePhase,\s*let phase=self.strictRenderCloudPhase\.cameraPhase\(chart:self.strictRenderCloudChart,origin:self.cloudOrigin\),\s*phase.chart==expected.chart,phase.origin==expected.origin,phase.revision==expected.revision \{\s*self.strictDrawableCloudHistory\.finish\(strictResize,completed:ok\)\s*\}\s*guard ok else \{self.stopStrictOfflineRenderer\(failure\);return\}/);
+
 assert(/if useLegacy \{\s*if offlineRenderer.frame\(hdrEncoded:false\) == \.withhold \{[^}]*return/.test(main));
 if(process.argv.includes('--source-only')) {
  const pin='522c6550e0181cd64bef41434d4a724f6037a105';

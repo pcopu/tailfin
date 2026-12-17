@@ -1,3 +1,4 @@
+import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import {withoutStrictRawDepth} from './strict-raw-depth-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -9,7 +10,7 @@ const source=(name)=>readFileSync(join(native,'Sources','TailfinMetal',name+'.sw
 const host=source('main'),helper=source('StrictOfflineSkyBackdrop');
 const old=(file)=>execFileSync('git',['show','0bcbcfe4cf4d2e2ff47eb8735ba07198a8219a96:'+file],{encoding:'utf8'});
 assert.equal(source('FlightDaylightSkyMetal'),old('native/Sources/TailfinMetal/FlightDaylightSkyMetal.swift'));
-assert.equal(withoutStrictRawDepth(source('CloudScenePipeline')),old('native/Sources/TailfinMetal/CloudScenePipeline.swift'));
+assert.equal(withoutStrictRawDepth(withoutVerifiedSurveyProjection(source('CloudScenePipeline'),'reader')),old('native/Sources/TailfinMetal/CloudScenePipeline.swift'));
 const guard=host.slice(host.indexOf('            func encodeStrictBackdrop()->Bool'),host.indexOf('            encoder.setDepthStencilState(skyDepth)'));
 for(const required of ['offlineRenderer == .strictHDR','originalCloudField != nil','surface.heights === samples','blend==nil',
  'visible.terrain','input.acceptsFramingWindow','surfaceViewAnchor==input.anchor','strictRenderCloudChart==input.anchor',
@@ -28,7 +29,7 @@ const previous=old('native/Sources/TailfinMetal/main.swift');
 const extract=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
 const withoutDryMips=s=>s.replace(/STRICT_DRY_AERIAL_ARGS\s*#ifdef TAILFIN_STRICT_DRY_PHOTO\s*,texture2d<float> strictDryPhoto \[\[texture\(29\)\]\]\s*#endif\s*\) \{/,'STRICT_DRY_AERIAL_ARGS) {')
  .replace(/        #ifdef TAILFIN_STRICT_DRY_PHOTO\n        const TerrainImageTaps dryTap=terrainAtlasTaps[^\n]+\n        #else\n(        const TerrainImageTaps dryTap=terrainTaps[^\n]+\n)        #endif\n/,'$1');
-assert.equal(withoutDryMips(extract(host,'    static func shader(useOriginalClouds:','    private var strictSkyBackdrop')),
+assert.equal(withoutDryMips(extract(withoutVerifiedSurveyProjection(host),'    static func shader(useOriginalClouds:','    private var strictSkyBackdrop')),
              extract(previous,'    static func shader(useOriginalClouds:','    private var strictSkyBackdrop'));
 assert.match(helper,/mesh\.heights\.count==n\*n,rgbaCount==n\*n\*4/);
 assert.match(helper,/guard grid==drawGrid,/);
