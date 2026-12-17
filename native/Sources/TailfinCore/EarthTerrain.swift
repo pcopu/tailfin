@@ -34,6 +34,42 @@ public struct GeoAnchor: Sendable {
 
     private var coordinatesAtCenter:SIMD2<Double>? {coordinates(at:center)}
 
+    private static let webMercatorLimit=85.05112878
+    private static let metersPerDegree=40_075_016.685_578_49/360
+
+    // Original's pre-rebase Mercator chart extrapolates linearly past its
+    // final raster row. It is not the separate polar tangent chart.
+    public func originalPolarContinuation(latitude:Double,longitude:Double)->SIMD2<Double>? {
+        guard (-90...90).contains(latitude),(-180...180).contains(longitude) else {return nil}
+        let limit=Self.webMercatorLimit
+        if abs(latitude)<=limit {return world(latitude:latitude,longitude:longitude)}
+        let clipped=min(limit,max(-limit,latitude))
+        guard let edge=world(latitude:clipped,longitude:longitude) else {return nil}
+        let normY=latitude>0 ? 0.0:1.0
+        return SIMD2(edge.x,center.y+(normY-origin.y)/normalizedPerMeter+(clipped-latitude)*Self.metersPerDegree)
+    }
+
+    public func originalPolarContinuation(at world:SIMD2<Double>)->SIMD2<Double>? {
+        guard let normalized=tileFraction(world:world,zoom:0),
+              normalized.x.isFinite,normalized.y.isFinite else {return nil}
+        let rawLongitude=normalized.x*360-180
+        guard rawLongitude.isFinite else {return nil}
+        let residue=(rawLongitude+180).truncatingRemainder(dividingBy:360)
+        let wrapped=(residue+360).truncatingRemainder(dividingBy:360)-180
+        let longitude=wrapped == -180 && rawLongitude>0 ? 180:wrapped
+        let latitude:Double
+        if (0...1).contains(normalized.y) {
+            latitude=atan(sinh(Double.pi*(1-2*normalized.y)))*180 / .pi
+        } else {
+            let north=normalized.y<0
+            let meters=(north ? -normalized.y:normalized.y-1)/normalizedPerMeter
+            latitude=(north ? 1.0 : -1.0)*(Self.webMercatorLimit+meters/Self.metersPerDegree)
+        }
+        // Refuse to move through the pole on an unrecentered planar chart.
+        guard (-90...90).contains(latitude) else {return nil}
+        return SIMD2(latitude,longitude)
+    }
+
     /// Place a WGS84 point on the shortest wrapped side of this terrain anchor.
     /// Local Terrarium packs cannot synthesize elevation outside Mercator.
     public func world(latitude:Double,longitude:Double)->SIMD2<Double>? {

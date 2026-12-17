@@ -14,6 +14,7 @@ const part=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i+a.length);assert(i>=0&
 const geo=git('src/world/geo-math.ts'),dem=git('src/world/streaming/dem-stitcher.ts');
 const ts=part(geo,'export function clampCPU','export interface ArchipelagoMasks')+
   part(geo,'export function wrapLongitudeDeg','/** Exact inverse local')+
+  part(geo,'export function worldToGeo','/** A change in Mercator')+
   part(geo,'export function evaluatePolarElevation','export function classifyRegionFromGeo')+
   part(geo,'function localOffsetToTileFrac','export function tileToLocalBounds')+
   part(dem,'function samplePixel','/** Freeze tile');
@@ -22,7 +23,7 @@ const og=new Function('TILE_PX',[
  'const DEG2RAD=Math.PI/180,EARTH_CIRCUMFERENCE_M=40075016.68557849,METERS_PER_LAT_DEG=EARTH_CIRCUMFERENCE_M/360,MAX_WEB_MERCATOR_LAT=85.05112878,POLAR_FALLBACK_LAT=85.05;',
  'const HEIGHT_LUT_MIN=-450,HEIGHT_LUT_MAX=9200;',
  'const fallbackGeoElevation=()=>{throw Error("Missing valid fixture tile did not fail");};',
- src,'return {createGlobalGeoTransform,worldToTileFrac,sampleGlobalDemFromCache};'
+ src,'return {createGlobalGeoTransform,worldToGeo,worldToTileFrac,sampleGlobalDemFromCache};'
 ].join('\n'))(256);
 const zs=10,n=1<<zs,aperture=.5/256;
 // Place a true tile boundary 2 m beyond a 125 m grid line so at least one
@@ -56,13 +57,21 @@ const core=join(build,'TailfinCore.build');
 const temp=realpathSync(mkdtempSync(join(tmpdir(),'tailfin-mapzen-polar-')));
 try {
  const exe=join(temp,'probe'),png=join(temp,'synthetic.png');
- writeFileSync(png,image());mkdirSync(join(temp,'0'));mkdirSync(join(temp,'1'));
+ writeFileSync(png,image());for (const d of ['0','1','empty-0','empty-1']) mkdirSync(join(temp,d));
  const objects=readdirSync(core).filter(f=>f.endsWith('.swift.o')).map(f=>join(core,f));
  execFileSync(process.env.SWIFTC??'swiftc',['-parse-as-library','-I',join(build,'Modules'),
   '-I',join(native,'Sources','CZlib'),'-o',exe,join(native,'Sources','TailfinMetal','TerrainStreamInput.swift'),
   join(native,'scripts','mapzen-polar-edge-fixture.swift'),...objects],{stdio:'inherit'});
  const result=JSON.parse(execFileSync(exe,[temp,png,String(lat),String(-lat)],{maxBuffer:12*1024**2}));
- assert.equal(result.samples.length,6);
+ assert.equal(result.samples.length,18);
+ assert.equal(result.samples.filter(x=>!x.continuation).length,6);
+ assert.equal(result.tilesFree,8);
+ assert.equal(result.places.length,80);
+ for(const p of result.places){
+  const q=og.worldToGeo(og.createGlobalGeoTransform(...p.origin),...p.world);
+  assert(Math.abs(p.geo[0]-q.lat)<=3e-12 && Math.abs(p.geo[1]-q.lon)<=3e-12);
+ }
+ assert.equal(result.samples.filter(w=>w.continuation && !w.tiles && w.analytic===129**2).length,8);
  let count=0,analytic=0,nearBorder=0,maxError=0;
  for(const w of result.samples){
   const g=og.createGlobalGeoTransform(w.latitude,w.longitude);
@@ -90,7 +99,20 @@ try {
  const refuse=(...args)=>assert.notEqual(spawnSync(cli,args).status,0);
  refuse('--check-mapzen-terrain',lat+',180','--from-cache',join(temp,'0'));
  refuse('--check-mapzen-terrain',lat+',180','--from-cache',join(temp,'0'),'--mapzen-polar-edge','wrong');
- console.log(JSON.stringify({rendered:false,windows:6,methods:['injected-png','cache-only-real-native-cli'],
-   matchedVertices:count,analytic,validHalfTexelAperture:nearBorder,maxMetresError:maxError,
-   mockedProviderRequests:result.mockedRequests,keptLastOnMissingRealAndNoRaster:true}));
+ for(const [i,origin] of [lat,-lat].entries()){
+  const start=(i===0?86:-86)+',-179.9',empty=join(temp,'empty-'+i);
+  const args=['--from-cache',empty,'--mapzen-polar-edge','original-browser-continuation'];
+  const only=JSON.parse(execFileSync(cli,['--check-mapzen-terrain',origin+',180',...args,'--start-at',start],{encoding:'utf8'}));
+  assert.equal(only.source,'tailfin-analytic-polar-elevation');
+  assert.equal(only.tiles,0);assert.equal(only.entirelyAnalytic,true);assert.equal(only.proceduralPolarSamples,129**2);
+  assert(Math.abs(only.position[0]-(i===0?86:-86))<1e-12 && Math.abs(only.position[1]+179.9)<1e-12);
+  refuse('--check-mapzen-terrain',origin+',180',...args); // Empty real cache cannot substitute.
+  refuse('--check-mapzen-terrain',origin+',180',...args,'--start-at',(i===0?90:-90)+',180');
+  refuse('--check-mapzen-terrain',origin+',180','--from-cache',empty,'--start-at',start);
+  refuse('--check-mapzen-terrain',origin+',180','--from-cache',empty,'--mapzen-polar-edge','original-browser','--start-at',start);
+ }
+ console.log(JSON.stringify({rendered:false,windows:18,entirelyAnalyticWindows:8,coordinates:80,
+   methods:['injected-png','cache-only-real-native-cli'],matchedVertices:count,analytic,validHalfTexelAperture:nearBorder,
+   maxMetresError:maxError,mockedProviderRequests:result.mockedRequests,
+   noNewCallsOrCachedTilesOutsideRaster:true,keptLastOnMissingRealCancellationAndTruePole:true}));
 } finally {rmSync(temp,{recursive:true,force:true});}

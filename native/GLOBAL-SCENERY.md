@@ -115,6 +115,29 @@ windows and missing real cells are refused without changing the last mesh.
 No provider is contacted. Actual Apple rendering of the mixed surface
 remains open.
 
+Separately choose `--mapzen-polar-edge original-browser-continuation` to
+permit elevation-only flight into windows completely beyond the outer
+raster row. Start in the same non-polar chart, optionally specifying a
+geographic `--start-at LAT,LON`; for example:
+
+```sh
+TailfinMetal --terrain-mapzen 85.04,180 --mapzen-polar-edge original-browser-continuation --start-at 86,-179.9
+TailfinMetal --check-mapzen-terrain 85.04,180 --from-cache /path/to/existing/tailfin-cache --mapzen-polar-edge original-browser-continuation --start-at 86,-179.9
+```
+
+This explicit mode uses the original linear latitude extension within the
+initial Mercator chart, without wrapping rows or fetching, storing, or
+claiming tiles for entirely analytic windows. In-domain points still need
+all real tile reads before a mixed window can replace its predecessor. An
+all-analytic window is labeled separately in the app and checker; it is
+not measured elevation. The portable probe now also checks eight truly
+tile-free windows, empty-cache headless launch, cancellation, and exact
+geographic continuation on both antimeridian sides. It still refuses to
+advance an unrecentered chart through the physical pole. Original dynamic
+transition into its separately rebased polar chart, live Apple rendering,
+color/imagery, polar navigation and authorized global coverage are not
+proven by this source-only elevation experiment.
+
 ## Optional Mapzen elevation cache
 
 Give the application an existing dedicated directory:

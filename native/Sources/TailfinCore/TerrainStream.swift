@@ -15,7 +15,11 @@ public actor TerrainStream {
         /// Analytic boundary samples, never cached or counted as provider tiles.
         public let proceduralPolarSamples:Int
     }
-    public enum PolarBoundary:Equatable,Sendable {case refuse,originalBrowser}
+    public enum PolarBoundary:String,Equatable,Sendable {
+        case refuse="off",originalBrowser="original-browser"
+        case originalBrowserContinuation="original-browser-continuation"
+        public var enabled:Bool {self != .refuse}
+    }
     public enum Issue: Error, Equatable { case configuration, coverage, superseded, missing(Address) }
     private let anchor:GeoAnchor, zoom:Int, count:Int, capacity:Int
     private let spacing:Double, shift:Double
@@ -48,6 +52,7 @@ public actor TerrainStream {
 
     public func update(around center:SIMD2<Double>) async throws -> Window {
         let (origin,addresses)=try footprint(around:center)
+        try Task.checkCancellation()
         generation &+= 1
         let request=generation
         if let current,current.mesh.origin==origin { return current }
@@ -67,7 +72,7 @@ public actor TerrainStream {
             tiles[.init(x:address.x,y:address.y)]=tile
         }
         var synthetic=0
-        let isBoundary=polarBoundary == .originalBrowser,n=Double(1<<zoom)
+        let isBoundary=polarBoundary.enabled,n=Double(1<<zoom)
         guard let earth=EarthElevation(zoom:zoom,tiles:tiles),
               let mesh=GroundMesh(count:count,spacing:spacing,origin:origin,sample:{ point in
                   guard let fraction=anchor.tileFraction(world:point,zoom:zoom) else {return nil}
@@ -80,6 +85,7 @@ public actor TerrainStream {
                   }
               })
         else { throw Issue.coverage }
+        try Task.checkCancellation()
         let window=Window(mesh:mesh,addresses:addresses,generation:request,proceduralPolarSamples:synthetic)
         current=window
         return window
@@ -102,10 +108,18 @@ public actor TerrainStream {
         let n=1<<zoom,w=Double(TerrariumTile.width), width=Double(n)*w
         let rawMin=(a*w)-SIMD2(repeating:0.5),rawMax=(b*w)-SIMD2(repeating:0.5)
         let southMin,southMax:Double
-        if polarBoundary == .originalBrowser {
-            // Only merge a window still containing real Mercator territory.
-            // In neither mode is the tile row wrapped through a pole.
-            guard a.y<Double(n),b.y>=0 else {throw Issue.coverage}
+        if polarBoundary.enabled {
+            let continuation=polarBoundary == .originalBrowserContinuation
+            if continuation {
+                guard anchor.originalPolarContinuation(at:lower) != nil,
+                      anchor.originalPolarContinuation(at:upper) != nil else {throw Issue.coverage}
+            }
+            // Only the explicit continuation may be entirely procedural.
+            // An empty address list cannot enqueue or populate raster tiles.
+            guard a.y<Double(n),b.y>=0 else {
+                if continuation {return []}
+                throw Issue.coverage
+            }
             southMin=min(width-1,max(0,rawMin.y));southMax=min(width-1,max(0,rawMax.y))
             guard southMin<=southMax else {throw Issue.coverage}
         } else {

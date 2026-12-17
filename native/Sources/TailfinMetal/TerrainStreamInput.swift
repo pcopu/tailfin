@@ -17,12 +17,15 @@ struct TerrainStreamInput: Sendable {
     let diskCache:LocalTileDiskCache?
 
     static func mapzen(center:SIMD2<Double>,start geographicStart:SIMD2<Double>?=nil,zoom:Int=10,
-                       cache parent:URL?=nil,cacheOnly:Bool=false,polarEdge:Bool=false,
+                       cache parent:URL?=nil,cacheOnly:Bool=false,polarBoundary:TerrainStream.PolarBoundary = .refuse,
                        transport:@escaping MapzenTerrain.Transport=MapzenTerrain.download)throws->Self {
+        let target=geographicStart ?? center
+        let continuation=polarBoundary == .originalBrowserContinuation
         guard !cacheOnly || parent != nil,
-              !polarEdge || (abs(center.x)<=85.05 && abs((geographicStart ?? center).x)<=85.05),
+              !polarBoundary.enabled || (abs(center.x)<=85.05 && (continuation || abs(target.x)<=85.05)),
               MapzenTerrain.zoomRange.contains(zoom),let anchor=GeoAnchor(latitude:center.x,longitude:center.y),
-              let start=anchor.world(latitude:(geographicStart ?? center).x,longitude:(geographicStart ?? center).y)
+              let start=continuation ? anchor.originalPolarContinuation(latitude:target.x,longitude:target.y):
+                                       anchor.world(latitude:target.x,longitude:target.y)
         else {throw TerrainStream.Issue.configuration}
         let disk:LocalTileDiskCache?
         if let parent {
@@ -32,7 +35,7 @@ struct TerrainStreamInput: Sendable {
         // At z10 a 16 km window can straddle six tile rows and columns at
         // valid high latitudes. Budget both sides of those bilinear seams.
         let stream=try TerrainStream(anchor:anchor,zoom:zoom,spacing:125,capacity:36,
-            polarBoundary:polarEdge ? .originalBrowser:.refuse,provider:{ address in
+            polarBoundary:polarBoundary,provider:{ address in
             if let disk,let key=LocalTileDiskCache.Key(layer:.dem,z:address.zoom,x:address.x,y:address.y) {
                 if let data=await disk.get(key),let tile=TerrariumTile(rgb:Array(data),stride:3) {return tile}
                 guard !cacheOnly else {return nil}
@@ -110,10 +113,10 @@ enum TerrainStreamCommand {
 
 
 struct TerrainStart {
-    static func parse(_ input:String)->SIMD2<Double>? {
+    static func parse(_ input:String,allowPolar:Bool=false)->SIMD2<Double>? {
         let fields=input.split(separator:",",omittingEmptySubsequences:false)
         guard fields.count==2,let latitude=Double(fields[0]),let longitude=Double(fields[1]),
-              (-85.05112878...85.05112878).contains(latitude),(-180...180).contains(longitude) else {return nil}
+              abs(latitude)<=(allowPolar ? 90:85.05112878),(-180...180).contains(longitude) else {return nil}
         return SIMD2(latitude,longitude)
     }
 }
