@@ -6,12 +6,13 @@ enum PolarMacroNormalMetal {
     static let slots=[21,22,23]
     static func pack(_ rings:TerrainCascade)throws->[[UInt16]] {
         guard let mid=rings.mid,let near=rings.detail else {throw TerrainCascade.Issue.invalid}
-        return try [rings.far,mid,near].map { band in
-            guard band.mesh.count==PolarSurface.side,band.surface.level.dem==0,
-                  band.surface.level.color==0,band.surface.buildings.isEmpty,band.opacity==1
-            else {throw TerrainCascade.Issue.invalid}
-            return try TerrainPackedDEM.pack(band.mesh.heights,size:band.mesh.count,span:band.span)
-        }
+        return try [rings.far,mid,near].map(packBand)
+    }
+    static func packBand(_ band:TerrainCascade.Ring)throws->[UInt16] {
+        guard band.mesh.count==PolarSurface.side,band.surface.level.dem==0,
+              band.surface.level.color==0,band.surface.buildings.isEmpty,band.opacity==1
+        else {throw TerrainCascade.Issue.invalid}
+        return try TerrainPackedDEM.pack(band.mesh.heights,size:band.mesh.count,span:band.span)
     }
     static let shader="""
     #define POLAR_NORMAL_ARGS , texture2d<float> polarNormalFar [[texture(21)]], texture2d<float> polarNormalMid [[texture(22)]], texture2d<float> polarNormalNear [[texture(23)]]

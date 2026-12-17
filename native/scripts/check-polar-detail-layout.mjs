@@ -78,13 +78,26 @@ function actualScene(b,near,profile,lat){
  }
  assert.deepEqual([b.heightSHA256,b.rgbaSHA256],hashes.get(key));
 }
-let intactFarMid=0,staleOrUncovered=0,unchanged=0;
+const sameBand=(a,b)=>b!==undefined && Object.keys(a).length===Object.keys(b).length &&
+ Object.keys(a).every(k=>Object.hasOwn(b,k)&&a[k]===b[k]);
+let intactFarMid=0,staleOrUncovered=0,unchanged=0,nearOnlyRefreshes=0,plannedUploadBytesAvoided=0;
 for(const [mode,lat] of [['arctic',88],['antarctic',-88]]){
  const report=JSON.parse(execFileSync(cli,['--check-polar-detail-layout',mode,JSON.stringify(scene)]));
  assert.equal(report.rendered,false);assert.equal(report.provider,false);assert.equal(report.rows.length,scene.length);
+ assert.equal(report.rebuildRefused,true);assert.equal(report.signedZeroRefused,true);
  let expected,last;
  for(const [i,cue] of scene.entries()){
    const next=runOriginal(cue.frame,expected,cue.warp===true),got=report.rows[i];
+   if(got.replaced){
+     const matches=got.bands.map((band,k)=>sameBand(band,last?.bands[k]));
+     assert.deepEqual(got.reuse,matches);
+     if(matches[0] && matches[1] && !matches[2]) {
+       nearOnlyRefreshes++;
+       // Old renderer already retained the far elevation/photo. The kept
+       // mid elevation+RGBA and both optional slopes were previously uploaded.
+       plannedUploadBytesAvoided+=3*256**2*8;
+     }
+   } else assert.equal(got.reuse,undefined);
    if(i===10||i===15){
      assert.equal(got.rejected,true);assert.equal(got.replaced,false);staleOrUncovered++;
      assert.deepEqual(got.bands,last.bands);
@@ -112,10 +125,11 @@ for(const [mode,lat] of [['arctic',88],['antarctic',-88]]){
  for(const bad of [[...b,...o],[...b.slice(0,2),...w,...o],[...b,...w,...o,...o]])
    assert.equal(spawnSync(cli,[flag,...bad]).status,1);
 }
-assert.equal(staleOrUncovered,4);assert(intactFarMid>=20);assert(unchanged>=6);
+assert.equal(staleOrUncovered,4);assert(intactFarMid>=20);assert(unchanged>=6);assert(nearOnlyRefreshes>=16);
 const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 const polar=readFileSync('native/Sources/TailfinMetal/PolarSurface.swift','utf8');
 assert.match(polar,/Wide\(rings:translated,[^]*nearCenter:old\.nearCenter-point,nearProfile:old\.nearProfile\)/);
 assert.match(host,/self\.polarDetailWarp==warp[^]*self\.polarLiveIntent\?\.admits\(next\)==true[^]*prior\.rings\.flightHeight\(at:here\) != nil[^]*self\.terrainCascade=cascade/);
 console.log(JSON.stringify({rendered:false,provider:false,originalRouteRows:scene.length*2,
-  exactNativeNearBands:hashes.size,exactHeightAndColorSHAValues:hashes.size*2,retainedFarMidPairs:intactFarMid,unchanged,staleOrUncovered}));
+  exactNativeNearBands:hashes.size,exactHeightAndColorSHAValues:hashes.size*2,retainedFarMidPairs:intactFarMid,
+  unchanged,staleOrUncovered,nearOnlyRefreshes,plannedUploadBytesAvoided,appleTimingsMeasured:false}));

@@ -93,6 +93,7 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-detail-layout" {
         struct Row:Encodable {
             let replaced,rejected:Bool;let profile:[Int];let centers:[[Double]]
             let bands:[FlightCapture.Surface];let physicalHeight:Double?
+            let reuse:[Bool]?
         }
         guard a.count==4,let kind=PolarSurface(rawValue:a[2]),a[3].utf8.count<20_000,
               let route=try? JSONDecoder().decode([Cue].self,from:Data(a[3].utf8)),(1...64).contains(route.count)
@@ -121,13 +122,25 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-detail-layout" {
             guard let current=admitted ? candidate:prior,let profile=current.nearProfile,
                   let mid=current.rings.mid,let near=current.rings.detail else {throw PolarSurface.Issue.launch}
             let rings=[current.rings.far,mid,near],centers=[current.farCenter,current.midCenter,current.nearCenter]
+            let reuse=admitted ? PolarBandReuse.plan(from:prior?.rings,to:current.rings).slots:nil
+            let physical=current.rings.flightHeight(at:at)
             rows.append(Row(replaced:admitted,rejected:candidate != nil && !admitted,
                             profile:[profile.window,profile.bias,profile.recenter,profile.zoom],centers:centers.map {[$0.x,$0.y]},
-                            bands:rings.map {FlightCapture.Surface($0.surface)},physicalHeight:current.rings.flightHeight(at:at)))
+                            bands:rings.map {FlightCapture.Surface($0.surface)},physicalHeight:physical,reuse:reuse))
             prior=current
         }
-        struct Report:Encodable {let rendered=false;let provider=false;let rows:[Row]}
-        FileHandle.standardOutput.write(try JSONEncoder().encode(Report(rows:rows)));exit(0)
+        guard let prior else {throw PolarSurface.Issue.launch}
+        let rebuildRefused=PolarBandReuse.plan(from:prior.rings,to:prior.rings,newChart:true).slots==[false,false,false]
+        let positiveZero:[Float]=[0,7],negativeZero:[Float]=[Float(bitPattern:0x8000_0000),7]
+        let signedZeroRefused=positiveZero.withUnsafeBytes { first in
+            negativeZero.withUnsafeBytes { second in !PolarBandReuse.exact(first,second) }
+        }
+        struct Report:Encodable {
+            let rendered=false;let provider=false;let rows:[Row]
+            let rebuildRefused,signedZeroRefused:Bool
+        }
+        let report=Report(rows:rows,rebuildRefused:rebuildRefused,signedZeroRefused:signedZeroRefused)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
@@ -6138,8 +6151,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let here=SIMD2(self.flight.position.x,self.flight.position.z)
                 guard let ground=next.rings.flightHeight(at:here),self.flight.position.y>max(0,ground),
                       prior.rings.flightHeight(at:here) != nil else {return}
-                let far=(!rebuild && next.farCenter==prior.farCenter) ? surface:try SurfaceMetal(next.rings.far.surface,gpu:gpu)
-                let cascade=try TerrainCascadeMetal(next.rings,gpu:gpu,polarNormals:self.polarNormals)
+                let retainedFar=rebuild ? nil:TerrainCascadeMetal.retainedPolarSurface(surface,for:next.rings.far,gpu:gpu)
+                let far=try retainedFar ?? SurfaceMetal(next.rings.far.surface,gpu:gpu)
+                let cascade:TerrainCascadeMetal
+                if !rebuild,let previous=self.terrainCascade {
+                    cascade=try TerrainCascadeMetal(refreshingPolar:previous,to:next.rings,gpu:gpu,polarNormals:self.polarNormals)
+                } else {
+                    cascade=try TerrainCascadeMetal(next.rings,gpu:gpu,polarNormals:self.polarNormals)
+                }
                 // The actual renderer sees one complete old or new tuple.
                 self.polarCoverage=next;self.terrainCascade=cascade;self.surface=far
                 self.mesh=far.snapshot.mesh;self.samples=far.heights

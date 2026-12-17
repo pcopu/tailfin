@@ -463,6 +463,16 @@ whole wide tuple independently at both poles and across the date line.
 The default narrow path, measured raster, stock mixed bands and Apple
 hardware remain separate.
 
+Ordinary same-chart native cap refreshes now retain unchanged Metal
+band resources by exact generation, placement and payload bytes. The
+complete new render tuple is installed only after all changed bands are
+staged; a chart rebuild still uploads its new source rasters. With
+optional normal maps on and only the detail band changed, this avoids
+repacking two 256² slope maps and uploading 1.5 MiB of unchanged mid
+height/color and far/mid slopes. The portable moving layout witness
+checks those reuse decisions against the actual source hashes; this is
+not a measured frame-time improvement on Apple hardware.
+
 The separate opt-in `--mapzen-polar-water original-browser` requires
 that wide original-cloud HDR transition. It uses the existing Arctic
 open-lead optics only after the active, complete Arctic tuple has been
