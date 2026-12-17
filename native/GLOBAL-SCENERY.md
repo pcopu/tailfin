@@ -656,3 +656,17 @@ Reduce Flashes and inactive lightning disable the contribution. Unknown
 water, frozen diagnostics, alternate renderers and the default stay
 unchanged. `check-live-paired-water-flash.mjs` checks source values on CPU;
 actual native and browser storm renders still need to be compared.
+
+## Original lightning on admitted paired land
+
+Add `--land-lightning original-browser` to the independently selected
+`--terrain-land-light original-browser` and `--storm-lightning experimental`
+for the regular local classified pair. The existing biome land path now
+receives the same current electrical cell position/intensity as the storm,
+including the source distance, slope, albedo and micro-shade terms. Current
+wet/unknown/low shoreline transitions retain the existing publication gate;
+no water, geography, cloud flash or frozen controls are changed. An absent
+cell, non-electrical weather, or reduced flashes binds zero. The switch is
+off by default. `node native/scripts/check-live-paired-land-flash.mjs`
+executes original versus native receiver arithmetic and host safety states;
+Apple display proof remains separate.
