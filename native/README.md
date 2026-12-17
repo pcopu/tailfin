@@ -162,6 +162,14 @@ Cumulus above .72 and other unbound styles keep the existing raw/resolve
 input. This is a portable admission and arithmetic check, not rendered
 evidence.
 
+The separate strict exterior-rain clock is only a portable source proof.
+It checks the original wrapped scroll, hidden weather updates and six-step
+settles without binding a rain renderer. Held, unmatched, failed or late
+work cannot replace its last completed synthetic clock. Original wing
+strobe lighting and continuously valid rain admission are not established
+for this path. No rain, vapor, glass, cloud column, display, aircraft,
+or ordinary launch behavior is changed.
+
 For a wholly upward view above the held 10 km Earth terrain envelope and
 the accepted local elevation maximum, strict HDR can use the existing
 original source backdrop (horizon/solar scattering and celestial/cirrus
