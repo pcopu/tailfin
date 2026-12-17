@@ -4534,12 +4534,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
             throw NSError(domain:"Strict offline launch needs a local paired scene and available original-cloud Metal HDR. No legacy frame was submitted.",code:3)
         }
         offlineRenderer=renderer
+        seedStrictOfflineSolarDefault()
         restartStrictRenderCloudPhase(anchor:openingFlyby?.anchor ?? surfaceViewAnchor,
             arrival:openingFlyby == nil ? .geographicOnly:openingWeatherArrival)
         // Optional source background. A missing encoder keeps HDR, never
         // enables the legacy fallback or changes the cloud graph.
         if let gpu=device {strictSkyBackdrop=try? FlightDaylightSkyEncoder(device:gpu,celestial:true)}
         hdrStatus="\nStrict offline HDR · awaiting first completed frame"
+    }
+
+    private func seedStrictOfflineSolarDefault() {
+        if let sun=StrictOfflineSolarDefaults.missingSun(strict:offlineRenderer == .strictHDR,
+            prepared:openingFlyby != nil || sourceAlpineEntry != nil,current:flybySun) {flybySun=sun}
     }
 
     private func stopStrictOfflineRenderer(_ reason:String) {
@@ -6656,7 +6662,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // opening scene in the strict library. Only render phase uses it.
         if let openingFlyby {applyFlyby(openingFlyby,cloudArrival:openingWeatherArrival,strictArrival:.restoredWeather)}
         else if sourceAlpineEntry != nil {activateSourceAlpine(reset:true)}
-        else {restartLiveCloudCoordinates(anchor:surfaceViewAnchor,arrival:.geographicOnly,strictArrival:.restoredWeather)}
+        else {
+            if offlineRenderer == .strictHDR {seedStrictOfflineSolarDefault()}
+            restartLiveCloudCoordinates(anchor:surfaceViewAnchor,arrival:.geographicOnly,strictArrival:.restoredWeather)
+        }
     }
     private func cutCamera(_ mode:FlightCameraMode) {
         // Source setShot resets temporal history even for an explicit repeat,

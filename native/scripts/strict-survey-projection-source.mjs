@@ -27,8 +27,31 @@ const layouts={
   [233,1,234,2,"3f5aaecaa146ad1042491a624e683553f57856144cbfe029cdaccb05c8a3eff3"],
  ]],
 };
+// A later, independently tested opening/reset solar default changes only
+// these three host sections. Undo only their exact known bytes before
+// the Survey comparison; the entire restored host is still required.
+const solarSpans=[
+ [4536,0,4536,1,"9afab263c72ce42c08e01ff4617f3b45ee75f39b50699278c17bf8b55ee941f8"],
+ [4544,0,4545,5,"7c00f31579eaa8556aaa921593955b215c85cf76434f5438b9d449b1e9a2ed8e"],
+ [6658,1,6664,4,"d360987254cdb41a6b2ac63a3377850f85608e2d845cdea2efe1de63a99a5177"],
+];
+let solarBaseline;
+function withoutVerifiedSolarDefault(text){
+ if(!text.includes('    private func seedStrictOfflineSolarDefault() {\n'))return text;
+ const prior=solarBaseline??=execFileSync('git',['show',
+  '99b424ad9d9d566c4271555bc8e352e809b42eb3:native/Sources/TailfinMetal/main.swift'],{encoding:'utf8'});
+ const lines=text.split('\n'),old=prior.split('\n');
+ for(const [a,ac,b,bc,seal] of [...solarSpans].reverse()){
+  assert.equal(createHash('sha256').update(lines.slice(b,b+bc).join('\n')).digest('hex'),seal,'Unexpected bytes in verified Solar default host hunks');
+  lines.splice(b,bc,...old.slice(a,a+ac));
+ }
+ const result=lines.join('\n');
+ assert(result===prior,'Unexpected bytes outside verified Solar default host hunks');
+ return result;
+}
 const baselines=new Map();
 export function withoutVerifiedSurveyProjection(text,kind='host'){
+ if(kind==='host')text=withoutVerifiedSolarDefault(text);
  assert(Object.hasOwn(layouts,kind),'Unknown Survey snapshot path');
  const [file,spans]=layouts[kind];
  let prior=baselines.get(kind);

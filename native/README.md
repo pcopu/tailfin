@@ -221,6 +221,13 @@ cannot acknowledge it. This does not replay flight or weather time,
 change the cloud sample sequence, or affect controlled/ordinary paths.
 Same-pixel logical-only resizing is not covered by this native hook.
 
+With no prepared opening frame or separately selected sun, strict
+offline startup and an explicit reset use the original 12° elevation
+and 318° azimuth instead of the native midday preset. A prepared Atlas
+or Flyby frame keeps its sun, and a manual in-flight edit still takes
+effect immediately. This changes no scenery source, coverage, timing,
+preference, ordinary launch, or controlled capture setting.
+
 When its shared terrain, aircraft and local vector HDR pipelines are all
 available, strict interactive Survey uses the original 55 metre near
 clip. Its scene-distance and cloud projection use the same clip value.
