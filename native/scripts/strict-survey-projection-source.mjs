@@ -1,3 +1,4 @@
+import {withoutVerifiedStormCue} from './strict-cloud-storm-source.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -73,6 +74,7 @@ const turretFiles={
 };
 const turretBaselines=new Map();
 export function withoutVerifiedTurretReader(text,kind='reader'){
+ if(kind==='reader')text=withoutVerifiedStormCue(text,'reader');
  assert(Object.hasOwn(turretFiles,kind),'Unknown turret snapshot path');
  const [name,marker,spans]=turretFiles[kind];
  if(!text.includes(marker))return text;
@@ -92,7 +94,7 @@ export function withoutVerifiedTurretReader(text,kind='reader'){
 }
 const baselines=new Map();
 export function withoutVerifiedSurveyProjection(text,kind='host'){
- if(kind==='host')text=withoutVerifiedSolarDefault(text);
+ if(kind==='host')text=withoutVerifiedSolarDefault(withoutVerifiedStormCue(text,'host'));
  if(kind==='reader')text=withoutVerifiedTurretReader(text);
  assert(Object.hasOwn(layouts,kind),'Unknown Survey snapshot path');
  const [file,spans]=layouts[kind];

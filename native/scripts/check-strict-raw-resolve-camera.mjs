@@ -1,3 +1,4 @@
+import {withoutVerifiedStormCue} from './strict-cloud-storm-source.mjs';
 import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -20,7 +21,7 @@ assert.match(sky,/const rawLocalInCloud = sampleCloudDensityCPU\(_camPos\.x, _ca
 assert.match(sky,/u\.uLocalInCloud|uniforms\.uLocalInCloud\.value = localInCloudSmooth/);
 assert.match(main,/if offlineRenderer == \.strictHDR,visible\.clouds,let phase=strictSolarPhase \{\s*strictCloudPreview=\{ \[self\] graph,density in/);
 assert.match(main,/strictExposureObserver\.previewCloud\(graph:graph,command:ObjectIdentifier\(command\),\s*drawable:ObjectIdentifier\(drawable\.texture\),camera:StrictRenderCameraExposure\.Camera\(bridge\),\s*before:strictExposureBefore,after:phase,elapsed:elapsed,seconds:dt,density:density/);
-assert.match(pipeline,/var rawResolve=c\s*if let strictCloudPreview,targets\.transform == \.nativeLinear,bloom==nil,\s*let graph=strictExposureGraph\(consume:false\),let density=strictCameraDensity\(for:graph\),\s*let witnessed=strictCloudPreview\(graph,density\) \{\s*rawResolve\.inCloud=witnessed\.rawResolveAmount\(for:graph,baseline:c\.inCloud\)\s*\}\s*let \(raw,resolve,_\)=CloudRenderGraph\.uniforms\(camera:camera,conditions:rawResolve/);
+assert.match(withoutVerifiedStormCue(pipeline,'reader'),/var rawResolve=c\s*if let strictCloudPreview,targets\.transform == \.nativeLinear,bloom==nil,\s*let graph=strictExposureGraph\(consume:false\),let density=strictCameraDensity\(for:graph\),\s*let witnessed=strictCloudPreview\(graph,density\) \{\s*rawResolve\.inCloud=witnessed\.rawResolveAmount\(for:graph,baseline:c\.inCloud\)\s*\}\s*let \(raw,resolve,_\)=CloudRenderGraph\.uniforms\(camera:camera,conditions:rawResolve/);
 assert.equal((pipeline.match(/rawResolve\.inCloud\s*=/g)||[]).length,1);
 assert.match(pipeline,/if consume \{strictCameraSerial=graph\.serial\}/);
 assert.equal((pipeline.match(/strictExposure:strictExposureGraph\(\)/g)||[]).length,2);

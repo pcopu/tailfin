@@ -1,3 +1,4 @@
+import {withoutVerifiedStormCue} from './strict-cloud-storm-source.mjs';
 import {withoutVerifiedTurretReader} from './strict-survey-projection-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -38,7 +39,7 @@ function exactOutside(text){
   .replace(seed,'')
   .replace(reset,'        else {restartLiveCloudCoordinates(anchor:surfaceViewAnchor,arrival:.geographicOnly,strictArrival:.restoredWeather)}\n    }\n    private func cutCamera')===old;
 }
-assert(exactOutside(host));
+assert(exactOutside(withoutVerifiedStormCue(host,'host')));
 assert.match(host,/guard renderer.admits\(paired:[\s\S]*?offlineRenderer=renderer\s*seedStrictOfflineSolarDefault\(\)\s*restartStrictRenderCloudPhase/);
 assert.match(host,/clearFlightInput\(\);flybySun=nil;flybyCoverage=nil[\s\S]{0,260}if let openingFlyby \{applyFlyby\(openingFlyby,cloudArrival:openingWeatherArrival,strictArrival:\.restoredWeather\)\}\s*else if sourceAlpineEntry != nil \{activateSourceAlpine\(reset:true\)\}\s*else \{\s*if offlineRenderer == \.strictHDR \{seedStrictOfflineSolarDefault\(\)\}/);
 assert.match(host,/weather=flyby.weather;flybyCoverage=flyby.coverage;flybySun=flyby.sun/);

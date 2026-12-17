@@ -4550,6 +4550,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     private func stopStrictOfflineRenderer(_ reason:String) {
         strictExposureObserver.invalidate()
+        strictCloudStormGlow.invalidate()
         flightPaused=true
         isPaused=true
         hdrStatus="\nStrict offline HDR stopped · no legacy fallback"
@@ -4753,6 +4754,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private let tropicalOverride:Double?
     private var invalidateLayerHistory=false
     private var strictDrawableCloudHistory=StrictDrawableCloudHistory()
+    private var strictCloudStormGlow=StrictCloudStormGlow()
     private var strictSurveyProjectionAvailable=false
     private var strictLastCameraNear=0.08
     private var geoAnchor:GeoAnchor?
@@ -5893,6 +5895,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func changeReducedFlashes(_ requested:Bool?) {
+        if offlineRenderer == .strictHDR {strictCloudStormGlow.invalidate()}
         flashOverride=nil
         do {try handlingLocation.apply(.flashes(requested),to:&handling)}
         catch {photoStatus="\nCouldn’t save the flash preference; it still applies to this flight."}
@@ -5906,6 +5909,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func changeFlightLayer(_ layer:FlightLayers.Layer,_ visible:Bool) {
         guard layer != .ocean || exposesOceanLayer else {return}
         guard let edit=layers.set(layer,visible:visible) else {return}
+        if offlineRenderer == .strictHDR,layer == .clouds || layer == .weatherEffects {
+            strictCloudStormGlow.invalidate()
+        }
         if edit.resetCloudHistory {invalidateLayerHistory=true}
         if edit.stopWeatherEffects {flightSound?.clearThunder(stop:true)}
         if !flashShutterAvailable {shutter.cancel()}
@@ -6501,7 +6507,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func restartStrictRenderCloudPhase(anchor:GeoAnchor?,arrival:LiveCloudCoordinates.Arrival) {
-        guard offlineRenderer == .strictHDR,let anchor else {return}
+        guard offlineRenderer == .strictHDR else {return}
+        strictCloudStormGlow.invalidate()
+        guard let anchor else {return}
         let style=weather.style
         if strictRenderCloudPhase.install(anchor:anchor,installed:strictRenderCloudChart,
             local:SIMD2(flight.position.x,flight.position.z),origin:cloudOrigin,
@@ -6555,12 +6563,19 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     private func settleLiveCloudWeather() {
         if offlineRenderer == .strictHDR {
+            let chart=strictRenderCloudChart
+            let sourceBefore=strictRenderCloudPhase.cameraPhase(chart:chart,origin:cloudOrigin)
             let style=weather.style
             if strictRenderCloudPhase.settle(chart:strictRenderCloudChart,origin:cloudOrigin,
                 wind:SIMD2(style.windX,style.windZ),column:.init(weather:weather,coverage:flybyCoverage ?? 0.51)) {
                 strictExposureObserver.weather(.init(weather:weather,visible:layers.clouds,cockpit:camera.mode == .cockpit,
                     coverage:flybyCoverage ?? 0.51,sun:(flybySun ?? daylight.anglesDegrees).x))
-            } else {strictExposureObserver.invalidate()}
+                let sourceAfter=strictRenderCloudPhase.cameraPhase(chart:chart,origin:cloudOrigin)
+                strictCloudStormGlow.manualStorm(from:sourceBefore,to:sourceAfter,elapsed:elapsed,
+                    scene:.init(weather:weather,coverage:flybyCoverage ?? 0.51,clouds:layers.clouds,
+                                effects:layers.weatherEffects,reduced:reducedFlashes),
+                    body:.init(position:flight.position,velocity:flight.velocity))
+            } else {strictExposureObserver.invalidate();strictCloudStormGlow.invalidate()}
         }
         guard var phase=liveCloudCoordinates else {return}
         let style=weather.style
@@ -7261,7 +7276,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let pipeline, let queue, let command = queue.makeCommandBuffer() else {
-            if offlineRenderer == .strictHDR {strictExposureObserver.invalidate()}
+            if offlineRenderer == .strictHDR {
+                strictExposureObserver.invalidate();strictCloudStormGlow.invalidate()
+            }
             return
         }
         let strictRaster:StrictDrawableCloudHistory.Raster?
@@ -9035,6 +9052,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 // Flight state and sensors have already advanced normally.
                 // Do not feed a mismatched coordinate history or submit fallback.
                 strictExposureObserver.invalidate()
+                strictCloudStormGlow.invalidate()
                 return
             }
         }
@@ -9254,6 +9272,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
                             before:strictExposureBefore,after:phase,elapsed:elapsed,seconds:dt,density:density)
                     }
                 } else {strictCloudPreview=nil}
+                let stormAttempt:StrictCloudStormGlow.Attempt?
+                let stormDrawable=ObjectIdentifier(drawable.texture)
+                if offlineRenderer == .strictHDR,openingFlyby==nil,sourceAlpineEntry==nil,strictSolarPhase != nil,
+                   !photographRequested,!photographInFlight {
+                    stormAttempt=strictCloudStormGlow.stage(command:ObjectIdentifier(command),drawable:stormDrawable,
+                        camera:StrictRenderCameraExposure.Camera(bridge),before:strictExposureBefore,after:strictSolarPhase,
+                        elapsed:elapsed,seconds:dt,scene:.init(weather:settings.weather,coverage:settings.coverage,
+                            clouds:settings.visible,effects:settings.weatherEffects,reduced:reducedFlashes),
+                        body:.init(position:flight.position,velocity:flight.velocity))
+                } else {stormAttempt=nil}
+                if offlineRenderer == .strictHDR,stormAttempt==nil {strictCloudStormGlow.invalidate()}
                 guard let work=try hdr.encode(command:command,drawable:drawable.texture,camera:bridge,conditions:settings,
                                      hero:renderWeatherHero,quality:quality,flash:transient,
                                      waterReflection:wantsWaterReflection,
@@ -9267,6 +9296,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      sourceConditions:sourceConditions,strictCloudPreview:strictCloudPreview,
                                      strictRawSceneDepth:offlineRenderer == .strictHDR && strictSolarPhase != nil,
                                      strictSurveyProjection:surveyProjection,
+                                     strictStormGlow:stormAttempt?.binding,strictStormReduced:stormAttempt == nil ? nil:reducedFlashes,
                                      beforeBake:beforeBake,renderScene:{ target,palette,cloudSurface in
                     if let writer=showcaseWriter,
                        !writer.admitsHDR(scene:target.colorAttachments[0].texture,depth:target.depthAttachment.texture,
@@ -9433,14 +9463,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         after:strictRenderCloudPhase.cameraPhase(chart:strictRenderCloudChart,origin:cloudOrigin),
                         elapsed:elapsed,seconds:dt,density:source)
                 } else {strictExposureAttempt=nil;strictExposureDrawable=nil}
-                let strictSolarCompletion=strictSolarAttempt
+                let strictSolarCompletion=strictSolarAttempt,stormBound=work.strictStormGlow
                 let temporalSnapshot=motionTemporal,precipitationSnapshot=pendingPrecipitation,cityShadowSnapshot=stagedCityShadow
                 renderedClouds=work.renderedClouds
                 presentedLight=work.presentedLight;useLegacy=false
                 command.addCompletedHandler { [weak self] result in
                     let ok=result.status == .completed
                     let failure=result.error?.localizedDescription ?? "status \(result.status.rawValue)"
-                    let completedCommand=(strictExposureAttempt != nil || strictSolarCompletion != nil) ?
+                    let completedCommand=(strictExposureAttempt != nil || strictSolarCompletion != nil || stormAttempt != nil) ?
                         ObjectIdentifier(result):nil
                     Task { @MainActor in
                         guard let self else {return}
@@ -9452,6 +9482,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                             let phase=self.strictRenderCloudPhase.cameraPhase(chart:self.strictRenderCloudChart,origin:self.cloudOrigin)
                             self.strictSolarCloudHistory.finish(attempt,serial:ticket,command:completedCommand,
                                 gpuCompleted:ok,samePhase:phase==strictSolarPhase)
+                        }
+                        if let stormAttempt,let completedCommand,self.offlineRenderer == .strictHDR {
+                            let phase=self.strictRenderCloudPhase.cameraPhase(chart:self.strictRenderCloudChart,origin:self.cloudOrigin)
+                            self.strictCloudStormGlow.finish(stormAttempt,command:completedCommand,drawable:stormDrawable,
+                                phase:phase,bound:stormBound,ok:ok)
                         }
                         if let stagedCameraCloud {
                             guard ok,self.directedCameraCloud?.completedOrdinal==stagedCameraCloud.completedOrdinal-1 else {

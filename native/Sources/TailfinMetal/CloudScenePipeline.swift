@@ -36,6 +36,7 @@ import TailfinCore
         var renderedClouds:Bool {rawSerial != nil}
         fileprivate let rawSerial:UInt64?
         fileprivate let cacheSerial:UInt64?
+        var strictStormGlow:StrictCloudStormGlow.Binding?=nil
     }
 
     typealias StrictCloudPreview=(StrictRenderExposureProof.Graph,StrictRenderCameraExposure.Density)->StrictRenderExposureObserver.CloudPreview?
@@ -156,7 +157,8 @@ import TailfinCore
                 pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,strictDryCloud:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,strictCloudPreview:StrictCloudPreview?=nil,
                 strictRawSceneDepth:Bool=false,
-                strictSurveyProjection:StrictSurveyProjection.Selection = .init(source:false),beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
+                strictSurveyProjection:StrictSurveyProjection.Selection = .init(source:false),
+                strictStormGlow:StrictCloudStormGlow.Binding?=nil,strictStormReduced:Bool?=nil,beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -304,6 +306,22 @@ import TailfinCore
                let witnessed=strictCloudPreview(graph,density) {
                 rawResolve.inCloud=witnessed.rawResolveAmount(for:graph,baseline:c.inCloud)
             }
+            let boundStorm:StrictCloudStormGlow.Binding?
+            if let strictStormGlow,let strictStormReduced,strictCameraSource != nil,
+               targets.transform == .nativeLinear,bloom==nil,flash==nil,wet==nil,
+               !c.sourceVolumeKey,!waterReflection,!cloudSurfaceShadow,c.lightning==0,
+               strictStormGlow.matches(command:ObjectIdentifier(command),drawable:ObjectIdentifier(drawable),
+                   camera:StrictRenderCameraExposure.Camera(camera),scene:.init(weather:c.weather,coverage:c.coverage,
+                       clouds:c.visible,effects:c.weatherEffects,reduced:strictStormReduced),
+                   elapsed:elapsed,wind:c.wind,hero:hero,presetStyle:c.styleOverride==nil,base:s.cloudBase,top:s.cloudTop) {
+                // Do not feed the transient painter, cache, scene or display.
+                if strictStormGlow.light.intensity>0 {
+                    rawResolve.flashPosition=strictStormGlow.light.position
+                    rawResolve.flashAxis=strictStormGlow.light.axis
+                    rawResolve.lightning=strictStormGlow.light.intensity
+                }
+                boundStorm=strictStormGlow
+            } else {boundStorm=nil}
             let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:rawResolve,caches:baked,volumeKey:baked.volumeKey)
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base,
@@ -327,7 +345,7 @@ import TailfinCore
                     detail:detail,camera:camera,frame:wet,elapsed:elapsed,sky:env,sunlight:Daylight.direction(for:solar),budget:quality.budget.pixels)
             }
             let bloomMips=try present(image)
-            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:baked.volumeKey,strictExposure:strictExposureGraph(),cloudTemporal:encoded.temporal,rawSerial:graphTicket,cacheSerial:baked.ticket)
+            return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:baked.volumeKey,strictExposure:strictExposureGraph(),cloudTemporal:encoded.temporal,rawSerial:graphTicket,cacheSerial:baked.ticket,strictStormGlow:boundStorm)
         } catch {
             if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
             if let graphTicket {clouds.abandon(serial:graphTicket)}

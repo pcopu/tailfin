@@ -167,6 +167,17 @@ unknown or mismatched column inputs and other overrides keep the
 existing raw/resolve input. This is a portable admission and arithmetic
 check, not rendered evidence.
 
+Strict offline HDR can show the original cloud glow after a manual
+Thunderstorm or IMC Storm change from a completed non-electrical frame
+on the same installed local chart. The cue uses the exact event elapsed
+and body motion for the source discharge center and the existing seeded
+axis. Only cloud raymarch and temporal-clip inputs receive it; reduced
+flashes use the source dim pulse, not a bright one. There is no bolt
+draw, shutter, terrain/water light, audio, or display change. Unobserved
+or prepared storm starts, changed charts, layer/reduction changes and
+photo work retain the prior renderer behavior. Only a completed current
+command can advance the cue. No rendered Apple evidence.
+
 The separate strict exterior-rain clock is only a portable source proof.
 It checks the original wrapped scroll, hidden weather updates and six-step
 settles without binding a rain renderer. Held, unmatched, failed or late
