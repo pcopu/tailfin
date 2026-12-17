@@ -1,3 +1,4 @@
+import {beforeVerifiedStrictWetNight} from './strict-wet-night-source.mjs';
 import {beforeVerifiedStrictLunarShafts} from './strict-lunar-shaft-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -45,7 +46,9 @@ for(const [from,to] of [
 }
 for(const name of ['CloudRawMetal','CloudGraphInputs','CloudScenePipeline','CloudRenderGraph','CloudNativeCaches',
  'CloudTemporalMetal','CloudCompositeMetal','PrecipitationMetal','StrictCloudStormGlow']){
- assert.equal(readFileSync(join(src,name+'.swift'),'utf8'),older(name));
+ const actual=readFileSync(join(src,name+'.swift'),'utf8');
+ const historical=['CloudScenePipeline','CloudNativeCaches'].includes(name)?beforeVerifiedStrictWetNight(actual,name):actual;
+ assert.equal(historical,older(name));
 }
 const strict=readFileSync(join(src,'StrictRenderLunarKey.swift'),'utf8');
 assert.match(raw,/const float span=end-start,rainColumn=u.history.y;\s*if\(span<=240 \|\| \(u.sun.y<= -0.07f && rainColumn<=0\)\) return float4\(0,0,0,1\)/);

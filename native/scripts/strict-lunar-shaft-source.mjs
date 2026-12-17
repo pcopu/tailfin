@@ -1,3 +1,4 @@
+import {beforeVerifiedStrictWetNight} from './strict-wet-night-source.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -7,6 +8,7 @@ const path='native/Sources/TailfinMetal/main.swift';
 const sha=text=>createHash('sha256').update(text).digest('hex');
 let previous;
 export function beforeVerifiedStrictLunarShafts(text){
+ text=beforeVerifiedStrictWetNight(text,'main');
  if(!text.includes('let shaftAtmosphere=FlightAtmosphere('))return text;
  previous??=execFileSync('git',['show',parent+':'+path],{encoding:'utf8'});
  assert.equal(sha(previous),'23071e3636de878a30289b25d0430301346770beb7d86d7f61b820be65e98641');

@@ -9285,6 +9285,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 } else {strictWispsVelocity=nil}
                 let stormAttempt:StrictCloudStormGlow.Attempt?
                 let stormDrawable=ObjectIdentifier(drawable.texture)
+                let strictWetNight:StrictWetNightCloudKey.Request?
+                if offlineRenderer == .strictHDR,strictLunarKey==nil,weather == .overcastRain,layers.weatherEffects,
+                   !wantsWaterReflection,!wantsCloudSurface,!localOcean,harborRenderer==nil,
+                   !cockpit,scenery==nil,showcase==nil,framedWarmup==nil,framedMotion==nil,
+                   openingFlyby==nil,sourceAlpineEntry==nil,!photographRequested,!photographInFlight {
+                    strictWetNight = .init(command:ObjectIdentifier(command),drawable:stormDrawable,camera:bridge,
+                        solar:solarAngles,phase:strictSolarPhase,chart:strictRenderCloudChart,origin:cloudOrigin,
+                        wind:settings.wind,hero:renderWeatherHero,elapsed:elapsed)
+                } else {strictWetNight=nil}
                 if offlineRenderer == .strictHDR,openingFlyby==nil,sourceAlpineEntry==nil,strictSolarPhase != nil,
                    !photographRequested,!photographInFlight {
                     stormAttempt=strictCloudStormGlow.stage(command:ObjectIdentifier(command),drawable:stormDrawable,
@@ -9305,7 +9314,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                          alpineLunarClouds) && wantsCloudSurface,
                                      strictDryCloud:strictDryShadowBasis != nil,
                                      sourceConditions:sourceConditions,strictCloudPreview:strictCloudPreview,
-                                     strictCockpitWispsVelocity:strictWispsVelocity,
+                                     strictCockpitWispsVelocity:strictWispsVelocity,strictWetNight:strictWetNight,
                                      strictRawSceneDepth:offlineRenderer == .strictHDR && strictSolarPhase != nil,
                                      strictSurveyProjection:surveyProjection,
                                      strictStormGlow:stormAttempt?.binding,strictStormReduced:stormAttempt == nil ? nil:reducedFlashes,

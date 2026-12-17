@@ -38,6 +38,32 @@ import TailfinCore
                     nearPlacement:committed.near,farPlacement:committed.far,ticket:nil,volumeKey:committed.key,strictDry:nil)
     }
 
+    /// A speculative check only. The live scheduler is unchanged until the
+    /// subsequent encode on this same owner/actor and command. A retained
+    /// band must be the identified completed band at the same direction.
+    func canStageStrictWetNight(focus:SIMD2<Double>,shape:CloudCacheSchedule.Shape,
+                               key:CloudVolumeKey,sigma:Double)->Bool {
+        guard awaiting==nil,focus.x.isFinite,focus.y.isFinite,sigma.isFinite,sigma>0 else {return false}
+        let nearLayout=CloudCascade.Layout.near,farLayout=CloudCascade.Layout.far
+        let textures=[near.field,far.field,near.light,far.light]
+        let expected=[nearLayout,farLayout,nearLayout,farLayout]
+        let flags=zip(textures,expected).map { pair in
+            let texture=pair.0,layout=pair.1
+            return texture.pixelFormat == .rgba8Unorm && texture.textureType == .type3D &&
+                texture.device === near.field.device && texture.mipmapLevelCount==1 && texture.sampleCount==1 &&
+                texture.width==layout.side && texture.height==layout.side && texture.depth==layout.layers &&
+                texture.usage.contains(.shaderRead) && texture.usage.contains(.shaderWrite)
+        }
+        guard StrictWetNightCloudKey.ownsCacheTextures(ids:textures.map(ObjectIdentifier.init),compatible:flags) else {return false}
+        let n=Self.position(CloudCascade(layout:.near,focus:focus,cloudBase:shape.base,cloudTop:shape.top))
+        let f=Self.position(CloudCascade(layout:.far,focus:focus,cloudBase:shape.base,cloudTop:shape.top))
+        var preview=history
+        let work=preview.begin(focus:focus,shape:shape,light:key.direction,sigma:sigma)
+        let sameKey=committed?.key?.direction==key.direction
+        return StrictWetNightCloudKey.freshBands(nearWrite:work?.near.light==true,farWrite:work?.far.light==true,
+            completedKey:sameKey,nearPlacement:committed?.near==n,farPlacement:committed?.far==f)
+    }
+
     func encode(command:MTLCommandBuffer,focus:SIMD2<Double>,shape:CloudCacheSchedule.Shape,
                 sun:SIMD3<Double>,sigma:Double,noise:MTLTexture,weather:MTLTexture,
                 volumeKey:CloudVolumeKey?=nil,

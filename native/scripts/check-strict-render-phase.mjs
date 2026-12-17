@@ -36,7 +36,9 @@ const dryShadow=main.match(/StrictDryCloudShadow\.request\([\s\S]+?hero:renderWe
 assert(dryShadow);
 const strictSolar=main.match(/strictSolarCloudHistory\.stage\(serial:ticket,command:ObjectIdentifier\(command\),[^\n]*[\s\S]+?wind:settings\.wind,hero:renderWeatherHero,solar:appliedSolar\)/);
 assert(strictSolar);
-const priorConsumers=main.replace(lunar[0],'').replace(dryShadow[0],'').replace(strictSolar[0],'');
+const wetNight=main.match(/strictWetNight = \.init\(command:ObjectIdentifier\(command\),drawable:stormDrawable,camera:bridge,\s*solar:solarAngles,phase:strictSolarPhase,chart:strictRenderCloudChart,origin:cloudOrigin,\s*wind:settings\.wind,hero:renderWeatherHero,elapsed:elapsed\)/);
+assert(wetNight);
+const priorConsumers=main.replace(lunar[0],'').replace(dryShadow[0],'').replace(strictSolar[0],'').replace(wetNight[0],'');
 assert.equal((priorConsumers.match(/renderWeatherWind/g)||[]).length,5);
 assert.equal((priorConsumers.match(/renderWeatherHero/g)||[]).length,3);
 assert(/wind:renderWeatherWind,flashPosition:/.test(main));

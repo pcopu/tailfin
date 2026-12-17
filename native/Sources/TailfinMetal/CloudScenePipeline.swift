@@ -157,7 +157,8 @@ import TailfinCore
                 displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
                 pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,strictDryCloud:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,strictCloudPreview:StrictCloudPreview?=nil,
-                strictCockpitWispsVelocity:SIMD3<Double>?=nil,strictRawSceneDepth:Bool=false,
+                strictCockpitWispsVelocity:SIMD3<Double>?=nil,strictWetNight:StrictWetNightCloudKey.Request?=nil,
+                strictRawSceneDepth:Bool=false,
                 strictSurveyProjection:StrictSurveyProjection.Selection = .init(source:false),
                 strictStormGlow:StrictCloudStormGlow.Binding?=nil,strictStormReduced:Bool?=nil,beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
@@ -175,10 +176,26 @@ import TailfinCore
         guard !c.sourceVolumeKey || ((!waterReflection || pairedVolumeWater) &&
               (!cloudSurfaceShadow || pairedVolumeSurface) &&
               solar.x.isFinite && (-90...90).contains(solar.x)) else {throw CloudRenderGraph.Issue.layout}
-        let sourceKey=c.sourceVolumeKey ? CloudVolumeKey.originalNight(elevation:solar.x):nil
-        let volumeDirection=sourceKey?.direction ?? sun
         let env=FlightAtmosphere(weather:c.weather,cloudsVisible:c.visible,weatherEffects:c.weatherEffects,
                                  cockpit:c.cockpit,rawCoverage:c.coverage,altitude:camera.eye.y,sunElevation:solar.x,styleOverride:c.styleOverride)
+        func cacheShape()->CloudCacheSchedule.Shape {
+            CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,overcast:s.overcastMix,
+                                     storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
+        }
+        let wetSourceKey:CloudVolumeKey?
+        if let strictWetNight,strictCameraSource != nil,targets.transform == .nativeLinear,bloom==nil,
+           !c.sourceVolumeKey,!c.cockpit,c.lightning==0,c.cockpitWispsForward==nil,strictCockpitWispsVelocity==nil,
+           flash==nil,glass==nil,strictStormGlow==nil,beforeBake==nil,!strictDryCloud,
+           !waterReflection,!cloudSurfaceShadow,!pairedVolumeWater,!pairedVolumeSurface,
+           strictWetNight.admits(command:ObjectIdentifier(command),drawable:ObjectIdentifier(drawable),camera:camera,
+                solar:solar,wind:c.wind,hero:hero,elapsed:elapsed,weather:c.weather,overrideStyle:c.styleOverride != nil,
+                effects:c.weatherEffects,env:env),
+           caches.canStageStrictWetNight(focus:SIMD2(camera.eye.x,camera.eye.z)+c.wind,shape:cacheShape(),
+                 key:strictWetNight.key,sigma:env.density*env.sigma) {
+            wetSourceKey=strictWetNight.key
+        } else {wetSourceKey=nil}
+        let sourceKey=c.sourceVolumeKey ? CloudVolumeKey.originalNight(elevation:solar.x):wetSourceKey
+        let volumeDirection=sourceKey?.direction ?? sun
         if let sourceConditions {
             guard sourceConditions.cloudActive==env.enabled,sourceConditions.solar==solar,
                   let change=sourceHistory.accept(sourceConditions) else {throw CloudRenderGraph.Issue.layout}
@@ -281,8 +298,7 @@ import TailfinCore
             let bloomMips=try present(image)
             return Work(presentedLight:flashActive ? flash?.intensity ?? 0 : 0,displayExposure:displayExposure,bloomMipSizes:bloomMips,volumeKey:nil,strictExposure:strictExposureGraph(),cloudTemporal:nil,rawSerial:nil,cacheSerial:nil)
         }
-        let shape=CloudCacheSchedule.Shape(base:s.cloudBase,top:s.cloudTop,coverage:env.coverage,
-            overcast:s.overcastMix,storm:s.stormDarkening,clearance:env.heroClearance,imc:env.imc,hero:hero)
+        let shape=cacheShape()
         let focus=SIMD2(camera.eye.x,camera.eye.z)+c.wind
         try note(.bake)
         guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:volumeDirection,
@@ -336,6 +352,9 @@ import TailfinCore
             } else {boundStorm=nil}
             let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:rawResolve,
                 caches:baked,volumeKey:baked.volumeKey,strictCloudScatter:boundStorm?.light.intensity)
+            if let wetSourceKey,baked.volumeKey != wetSourceKey || !StrictWetNightCloudKey.blackAmber(SIMD3(raw.solarColor.x,raw.solarColor.y,raw.solarColor.z)) {
+                throw CloudRenderGraph.Issue.layout // abandon partial HDR work, never present an unproved frame
+            }
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base,
                 storedRawDepth:storedRawDepth)
