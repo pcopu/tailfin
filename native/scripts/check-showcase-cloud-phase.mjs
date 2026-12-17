@@ -709,8 +709,12 @@ try {
    }
  }
  linkedCityCut(cityCut,join(cityRoot,'cut-12'));
- const secondArgs=cue=>['--showcase-director-preflight',make({...cityRecipe,duration:2,cues:[...cityRecipe.cues,cue]}),
-   atlas,'24',cityRoot,...cityBaseOptions,...curvature,...shadowFocus];
+ // The single-cut checks below still read cityPlan, so do not overwrite it.
+ const secondPlan=join(dir,'city-multicut.json');
+ const secondArgs=cue=>{
+   writeFileSync(secondPlan,JSON.stringify({...cityRecipe,duration:2,cues:[...cityRecipe.cues,cue]}));
+   return ['--showcase-director-preflight',secondPlan,atlas,'24',cityRoot,...cityBaseOptions,...curvature,...shadowFocus];
+ };
  const same=secondArgs({at:.5,shot:2,spanMeters:span});
  assert.equal(JSON.parse(execFileSync(cli,same)).poses.length,48);
  const unsettled=spawnSync(cli,[...same,...shadowCadence],{encoding:'utf8'});
