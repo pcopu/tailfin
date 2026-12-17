@@ -98,9 +98,15 @@ receipt and has not been used to alter an image. The independent renderer
 proof attachment can bind one already encoded HDR command and drawable to
 the exact graph inputs, original immutable texture identities, ordered
 conditions and admitted camera/phase; it does not itself submit or retry a
-draw. Its source observer is off by default and has no live launcher call.
-Ordinary/controlled draws retain their existing output and never publish
-this optional witness. No procedural texture is deduplicated by this step.
+draw. Only the explicit strict offline launch retains an in-memory
+observer. Unavailable, skipped, failed or late work updates that observer
+only; it never changes display, gameplay, or the existing renderer policy.
+Ordinary and controlled paths do not enable it. It logs, writes and exports
+nothing. Maximum retained source payload is 4,849,664 bytes (one base,
+weather and detail copy from the HDR uploads), plus one previous proof and
+one in-flight attempt. No procedural texture is deduplicated by this step.
+Portable replay verifies admission/ordering; a completed Metal sample has
+not been exercised on Apple here.
 
 For a wholly upward view above the held 10 km Earth terrain envelope and
 the accepted local elevation maximum, strict HDR can use the existing

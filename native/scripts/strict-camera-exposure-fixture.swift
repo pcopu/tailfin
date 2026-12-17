@@ -14,7 +14,7 @@ import TailfinCore
     }
     struct Report:Encodable {
         let rows:[Row]
-        let negatives,bindingRefusals:Int
+        let negatives,bindingRefusals,observerRefusals,observerCompletions,observerBytes,attemptBytes:Int
         let rendered=false
     }
     static func main()throws {
@@ -33,6 +33,7 @@ import TailfinCore
         var exposure=W(),phase=StrictRenderCloudPhase(),negative=0,rows=[Row]()
         var eyes=[Double](),values=[Double]()
         var commandProof=StrictRenderExposureProof(),bindingRefusals=0
+        var observer=StrictRenderExposureObserver(),observerRefusals=0,observerCompletions=0
         let identities=(0..<20).map {_ in SyntheticIdentity()}
         let ids=StrictRenderExposureProof.Textures(base:ObjectIdentifier(identities[1]),weather:ObjectIdentifier(identities[2]),
             detail:ObjectIdentifier(identities[3]),rank:ObjectIdentifier(identities[4]))
@@ -119,6 +120,37 @@ import TailfinCore
                                                phase:bound,observed:exact,gpuCompleted:true))
             precondition(!commandProof.complete(attachment,command:c,drawable:d,textures:ids,
                                                 phase:bound,observed:exact,gpuCompleted:true));bindingRefusals+=1
+            switch input.prelude {
+            case .geographic: observer.geographic();precondition(!observer.available)
+            case .weather(let cue): observer.weather(cue);precondition(!observer.available)
+            case .none: precondition(observer.available)
+            }
+            let run=observer.stage(graph:exact,command:c,drawable:d,camera:input.camera,
+                before:input.before,after:input.after,elapsed:input.elapsed,seconds:input.seconds,density:sampler)
+            var invalid=observer
+            let missed=invalid.stage(graph:nil,command:c,drawable:d,camera:input.camera,
+                before:input.before,after:input.after,elapsed:input.elapsed,seconds:input.seconds,density:sampler)
+            precondition(!invalid.finish(missed,command:c,drawable:d,phase:bound,gpuCompleted:true))
+            precondition(!invalid.available);observerRefusals+=1
+            precondition(!invalid.finish(run,command:c,drawable:d,phase:bound,gpuCompleted:true))
+            precondition(!invalid.available);observerRefusals+=1
+            var failed=observer
+            precondition(!failed.finish(run,command:c,drawable:d,phase:bound,gpuCompleted:false))
+            precondition(!failed.available);observerRefusals+=1
+            var wrong=observer
+            precondition(!wrong.finish(run,command:bad,drawable:d,phase:bound,gpuCompleted:true))
+            precondition(!wrong.available);observerRefusals+=1
+            var moved=observer
+            precondition(!moved.finish(run,command:c,drawable:d,phase:nil,gpuCompleted:true))
+            precondition(!moved.available);observerRefusals+=1
+            var late=observer
+            late.geographic()
+            precondition(!late.finish(run,command:c,drawable:d,phase:bound,gpuCompleted:true))
+            precondition(!late.available);observerRefusals+=1
+            precondition(observer.finish(run,command:c,drawable:d,phase:bound,gpuCompleted:true))
+            precondition(observer.available);observerCompletions+=1
+            precondition(!observer.finish(run,command:c,drawable:d,phase:bound,gpuCompleted:true))
+            precondition(observer.available);observerRefusals+=1
         }
         func install(_ settings:W.Settings,_ arrival:LiveCloudCoordinates.Arrival) {
             precondition(phase.install(anchor:chart,installed:chart,local:local,origin:origin,wind:settings.wind,arrival:arrival))
@@ -155,7 +187,10 @@ import TailfinCore
         precondition(!turrets.admitted);negative+=1
         precondition(phase.cameraPhase(chart:chart,origin:.zero)==nil);negative+=1
         precondition(W.Camera(.init(eye:.zero,right:.init(-1,0,0),up:.init(0,1,0),forward:.init(0,0,-1),lens:.init(1,1)))==nil);negative+=1
-        let report=Report(rows:rows,negatives:negative,bindingRefusals:bindingRefusals)
+        let report=Report(rows:rows,negatives:negative,bindingRefusals:bindingRefusals,
+            observerRefusals:observerRefusals,observerCompletions:observerCompletions,
+            observerBytes:MemoryLayout<StrictRenderExposureObserver>.stride,
+            attemptBytes:MemoryLayout<StrictRenderExposureObserver.Attempt>.stride)
         FileHandle.standardOutput.write(try JSONEncoder().encode(report))
     }
 }

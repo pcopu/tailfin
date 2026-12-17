@@ -4493,6 +4493,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hdrPolicy=LiveHDRPolicy()
     private var offlineRenderer:OfflineFlightLibrary.Renderer = .legacy
     private var strictRenderCloudPhase=StrictRenderCloudPhase()
+    private var strictExposureObserver=StrictRenderExposureObserver()
     private struct StrictSkyFrame {
         let camera:NativeCloudCamera
         let radiance:SkyRadiance.Input
@@ -4520,6 +4521,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func stopStrictOfflineRenderer(_ reason:String) {
+        strictExposureObserver.invalidate()
         flightPaused=true
         isPaused=true
         hdrStatus="\nStrict offline HDR stopped · no legacy fallback"
@@ -4973,7 +4975,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
          alpineDenseSource:AlpineDenseRelief.Archive?=nil,initialAlpineDense:RollingAtlasSource.Staged<AlpineDenseTexture>?=nil,
          alpinePhotoSource:AlpinePhotoAtlas?=nil,initialAlpinePhoto:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,
          sourceAlpineLand:Bool=false,alpineMappedSurface:AlpineMappedSurfaceTexture?=nil,alpineWaterClouds:Bool=false,alpineNightLights:AlpineNightTexture?=nil,alpineNightWater:Bool=false,alpineInferredWater:Bool=false,alpineUnmappedNight:Bool=false,
-         airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,polarArcticWater:Bool=false,polarAerial:Bool=false,polarNormals:Bool=false,polarTerrainSun:Bool=false,polarLandMaterial:Bool=false,polarDetailProfile:Bool=false,polarWaterClouds:Bool=false,startingPolarPackedMid:PolarPackedMidBand?=nil,startingPolarPackedDetail:PolarPackedDetailBand?=nil,startingPolarPackedFar:PolarPackedFarBand?=nil,sourcePackedPolarWater:Bool=false,liveGeographicWeather:Bool=false,standalonePolarCloudChart:PolarChart?=nil,mapzenCloudBoundary:TerrainStream.PolarBoundary?=nil,mapzenCurvature:Bool=false,mapzenWidePolar:Bool=false,mapzenCapWater:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityIrradiance:[Int:Int]?=nil,sourcePackedCityRoof:[Int:Int]?=nil,sourcePackedCityStreet:[Int:Int]?=nil,sourcePackedCityCustomMaterial:Bool=false,sourcePackedHarborWet:[Int:Int]?=nil,sourcePackedHarborIrradiance:[Int:Int]?=nil,sourcePackedHarborPhoto:[Int:Int]?=nil,sourcePackedHarborSolar:[Int:Int]?=nil,sourcePackedHarborAerial:[Int:Int]?=nil,sourcePackedHarborCloud:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false,strictDryInput:StrictOfflineDryMaterial?=nil) throws {
+         airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,polarArcticWater:Bool=false,polarAerial:Bool=false,polarNormals:Bool=false,polarTerrainSun:Bool=false,polarLandMaterial:Bool=false,polarDetailProfile:Bool=false,polarWaterClouds:Bool=false,startingPolarPackedMid:PolarPackedMidBand?=nil,startingPolarPackedDetail:PolarPackedDetailBand?=nil,startingPolarPackedFar:PolarPackedFarBand?=nil,sourcePackedPolarWater:Bool=false,liveGeographicWeather:Bool=false,standalonePolarCloudChart:PolarChart?=nil,mapzenCloudBoundary:TerrainStream.PolarBoundary?=nil,mapzenCurvature:Bool=false,mapzenWidePolar:Bool=false,mapzenCapWater:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityIrradiance:[Int:Int]?=nil,sourcePackedCityRoof:[Int:Int]?=nil,sourcePackedCityStreet:[Int:Int]?=nil,sourcePackedCityCustomMaterial:Bool=false,sourcePackedHarborWet:[Int:Int]?=nil,sourcePackedHarborIrradiance:[Int:Int]?=nil,sourcePackedHarborPhoto:[Int:Int]?=nil,sourcePackedHarborSolar:[Int:Int]?=nil,sourcePackedHarborAerial:[Int:Int]?=nil,sourcePackedHarborCloud:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false,strictDryInput:StrictOfflineDryMaterial?=nil,retainStrictCameraExposure:Bool=false) throws {
         guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
               !materialOptics && !controlRig && aircraft==nil && album==nil && worldInitial != nil &&
               worldInput==nil && terrainStream==nil && terrainCascade==nil && !clipmap &&
@@ -5631,7 +5633,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 hdrAircraftPSO=try pso("aircraftVertex","aircraftFragment")
                 if decalPipeline != nil {hdrDecalPipeline=try makeDecalPipeline(.rgba16Float)}
                 hdr=try CloudScenePipeline(gpu:gpu,drawableFormat:colorPixelFormat,lightning:stormVisual,glass:exteriorRain,
-                                           outputTransform:outputTransform,sourceBloom:sourceBloom,cockpitWisps:liveCockpitWisps)
+                                           outputTransform:outputTransform,sourceBloom:sourceBloom,cockpitWisps:liveCockpitWisps,
+                                           retainStrictCameraSource:retainStrictCameraExposure)
                 hdrPolicy=LiveHDRPolicy(requested:true,available:true)
                 hdrStatus=sourceCloudVolumeKey ? "\nExperimental HDR · original cloud light":"\nExperimental HDR"
             } catch {
@@ -6407,9 +6410,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func restartStrictRenderCloudPhase(anchor:GeoAnchor?,arrival:LiveCloudCoordinates.Arrival) {
         guard offlineRenderer == .strictHDR,let anchor else {return}
         let style=weather.style
-        strictRenderCloudPhase.install(anchor:anchor,installed:strictRenderCloudChart,
+        if strictRenderCloudPhase.install(anchor:anchor,installed:strictRenderCloudChart,
             local:SIMD2(flight.position.x,flight.position.z),origin:cloudOrigin,
-            wind:SIMD2(style.windX,style.windZ),arrival:arrival)
+            wind:SIMD2(style.windX,style.windZ),arrival:arrival) {
+            strictExposureObserver.geographic()
+        } else {strictExposureObserver.invalidate()}
     }
 
     private func restartLiveCloudCoordinates(anchor:GeoAnchor?,knownLocation:SIMD2<Double>?=nil,
@@ -6458,8 +6463,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private func settleLiveCloudWeather() {
         if offlineRenderer == .strictHDR {
             let style=weather.style
-            strictRenderCloudPhase.settle(chart:strictRenderCloudChart,origin:cloudOrigin,
-                wind:SIMD2(style.windX,style.windZ))
+            if strictRenderCloudPhase.settle(chart:strictRenderCloudChart,origin:cloudOrigin,
+                wind:SIMD2(style.windX,style.windZ)) {
+                strictExposureObserver.weather(.init(weather:weather,visible:layers.clouds,cockpit:camera.mode == .cockpit,
+                    coverage:flybyCoverage ?? 0.51,sun:(flybySun ?? daylight.anglesDegrees).x))
+            } else {strictExposureObserver.invalidate()}
         }
         guard var phase=liveCloudCoordinates else {return}
         let style=weather.style
@@ -7145,7 +7153,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
             hdr?.resetHistory();invalidateLayerHistory=false
         }
         guard let samples, let cloudTexture, let skyPipeline, let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
-              let pipeline, let queue, let command = queue.makeCommandBuffer() else { return }
+              let pipeline, let queue, let command = queue.makeCommandBuffer() else {
+            if offlineRenderer == .strictHDR {strictExposureObserver.invalidate()}
+            return
+        }
         if let locked=framedDrawable {
             let texture=drawable.texture
             guard locked.matches(width:texture.width,height:texture.height),
@@ -8850,6 +8861,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var rasterProof:FlightCapture.Raster?
         var bloomMipSizes:[[Int]]?
         var motionTemporal:FramedMotion.Temporal?
+        let strictExposureBefore=offlineRenderer == .strictHDR ?
+            strictRenderCloudPhase.cameraPhase(chart:strictWeatherChart,origin:cloudOrigin):nil
         if offlineRenderer == .strictHDR {
             switch strictRenderCloudPhase.advance(chart:strictWeatherChart,origin:cloudOrigin,
                                                   seconds:dt,wind:SIMD2(style.windX,style.windZ)) {
@@ -8858,6 +8871,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             case .hold:
                 // Flight state and sensors have already advanced normally.
                 // Do not feed a mismatched coordinate history or submit fallback.
+                strictExposureObserver.invalidate()
                 return
             }
         }
@@ -9173,14 +9187,33 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let scenery,work.renderedClouds != (scenery.cloudPhase != nil) {
                     throw FramedCapture.Issue("Scenery cloud graph disagreed with the pinned Clear or Golden preset.")
                 }
+                let strictExposureAttempt:StrictRenderExposureObserver.Attempt?
+                let strictExposureDrawable:ObjectIdentifier?
+                if offlineRenderer == .strictHDR {
+                    // Observe the already encoded scene. The result is not
+                    // fed back to this draw or any flight/sensor state.
+                    let image=ObjectIdentifier(drawable.texture)
+                    strictExposureDrawable=image
+                    let graph=work.strictExposure
+                    let source=graph.flatMap {hdr.strictCameraDensity(for:$0)}
+                    strictExposureAttempt=strictExposureObserver.stage(graph:graph,command:ObjectIdentifier(command),
+                        drawable:image,camera:StrictRenderCameraExposure.Camera(bridge),before:strictExposureBefore,
+                        after:strictRenderCloudPhase.cameraPhase(chart:strictRenderCloudChart,origin:cloudOrigin),
+                        elapsed:elapsed,seconds:dt,density:source)
+                } else {strictExposureAttempt=nil;strictExposureDrawable=nil}
                 let temporalSnapshot=motionTemporal,precipitationSnapshot=pendingPrecipitation,cityShadowSnapshot=stagedCityShadow
                 renderedClouds=work.renderedClouds
                 presentedLight=work.presentedLight;useLegacy=false
                 command.addCompletedHandler { [weak self] result in
                     let ok=result.status == .completed
                     let failure=result.error?.localizedDescription ?? "status \(result.status.rawValue)"
+                    let completedCommand=strictExposureAttempt.map {_ in ObjectIdentifier(result)}
                     Task { @MainActor in
                         guard let self else {return}
+                        if self.offlineRenderer == .strictHDR,let attempt=strictExposureAttempt,let completedCommand,let image=strictExposureDrawable {
+                            let phase=self.strictRenderCloudPhase.cameraPhase(chart:self.strictRenderCloudChart,origin:self.cloudOrigin)
+                            self.strictExposureObserver.finish(attempt,command:completedCommand,drawable:image,phase:phase,gpuCompleted:ok)
+                        }
                         if let stagedCameraCloud {
                             guard ok,self.directedCameraCloud?.completedOrdinal==stagedCameraCloud.completedOrdinal-1 else {
                                 self.showcaseWriter?.fail(ShowcaseCameraCloud.Issue.chronology)
@@ -10361,7 +10394,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             } else {strictDry=nil}
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap || polarWide != nil || mapzenWidePolar,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,sourceAlpineEntry:sourceAlpine,alpineDenseSource:denseSource,initialAlpineDense:denseRelief,alpinePhotoSource:photoSource,initialAlpinePhoto:sourcePhoto,sourceAlpineLand:sourceAlpineLand,alpineMappedSurface:alpineMappedSurface,alpineWaterClouds:alpineWaterClouds,alpineNightLights:alpineNightLights,alpineNightWater:alpineNightWater,alpineInferredWater:alpineInferredWater,alpineUnmappedNight:alpineUnmappedNight,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,polarArcticWater:polarLaunch?.water==true,polarAerial:polarLaunch?.aerial==true,polarNormals:polarLaunch?.normals==true,polarTerrainSun:polarLaunch?.terrainSun==true,polarLandMaterial:polarLaunch?.landMaterial==true,polarDetailProfile:polarLaunch?.detailProfile==true,polarWaterClouds:polarLaunch?.waterClouds==true,startingPolarPackedMid:initialPackedPolarMid,startingPolarPackedDetail:initialPackedPolarDetail,startingPolarPackedFar:initialPackedPolarFar,sourcePackedPolarWater:polarLaunch?.packedWater==true,liveGeographicWeather:liveGeographicWeather,standalonePolarCloudChart:polarLaunch?.cloudPhase==true ? polarLaunch?.chart:nil,mapzenCloudBoundary:mapzenCloudPhase ? mapzenPolarBoundary:nil,mapzenCurvature:mapzenCurvature,mapzenWidePolar:mapzenWidePolar,mapzenCapWater:mapzenCapWater,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,sourceCloudHistory:sourceCloudHistory,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,sourceCloudVolumeKey:sourceCloudVolumeKey,liveCityAerial:liveCityAerial,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals,rollingTerrainNormals:rollingTerrainNormals,rollingPhotoMips:rollingPhotoMips,tierGeometricBump:tierGeometricBump,strictDryInput:strictDry)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap || polarWide != nil || mapzenWidePolar,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,sourceAlpineEntry:sourceAlpine,alpineDenseSource:denseSource,initialAlpineDense:denseRelief,alpinePhotoSource:photoSource,initialAlpinePhoto:sourcePhoto,sourceAlpineLand:sourceAlpineLand,alpineMappedSurface:alpineMappedSurface,alpineWaterClouds:alpineWaterClouds,alpineNightLights:alpineNightLights,alpineNightWater:alpineNightWater,alpineInferredWater:alpineInferredWater,alpineUnmappedNight:alpineUnmappedNight,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,polarArcticWater:polarLaunch?.water==true,polarAerial:polarLaunch?.aerial==true,polarNormals:polarLaunch?.normals==true,polarTerrainSun:polarLaunch?.terrainSun==true,polarLandMaterial:polarLaunch?.landMaterial==true,polarDetailProfile:polarLaunch?.detailProfile==true,polarWaterClouds:polarLaunch?.waterClouds==true,startingPolarPackedMid:initialPackedPolarMid,startingPolarPackedDetail:initialPackedPolarDetail,startingPolarPackedFar:initialPackedPolarFar,sourcePackedPolarWater:polarLaunch?.packedWater==true,liveGeographicWeather:liveGeographicWeather,standalonePolarCloudChart:polarLaunch?.cloudPhase==true ? polarLaunch?.chart:nil,mapzenCloudBoundary:mapzenCloudPhase ? mapzenPolarBoundary:nil,mapzenCurvature:mapzenCurvature,mapzenWidePolar:mapzenWidePolar,mapzenCapWater:mapzenCapWater,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,sourceCloudHistory:sourceCloudHistory,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,sourceCloudVolumeKey:sourceCloudVolumeKey,liveCityAerial:liveCityAerial,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals,rollingTerrainNormals:rollingTerrainNormals,rollingPhotoMips:rollingPhotoMips,tierGeometricBump:tierGeometricBump,strictDryInput:strictDry,retainStrictCameraExposure:offlineRenderer == .strictHDR)
             if offlineRenderer == .strictHDR {try view.requireStrictOfflineRenderer()}
             view.proceduralPole=polar;view.poleChart=polarLaunch?.chart;view.poleRebase=polarLaunch?.rebase==true
             if let polarWide {try view.enablePolarCoverage(polarWide)}
