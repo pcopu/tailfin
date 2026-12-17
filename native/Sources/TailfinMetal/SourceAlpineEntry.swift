@@ -95,6 +95,19 @@ struct SourceAlpineEntry:Sendable {
         guard flight.position.y.isFinite,flight.position.y>max(0,h) else {throw Issue.localCoverage}
     }
 
+    /// Source color may use the named chart only with the same complete
+    /// initial pair that owns flight, not an arbitrary local or partial scene.
+    static func admitsDisplayPhase(entry:Self?,rings:TerrainCascade?,surface:SurfaceStream.Snapshot?,
+                                   sealed:Bool,clipmap:Bool)->Bool {
+        guard entry != nil,sealed,clipmap,let rings,let surface,
+              let middle=rings.mid,let detail=rings.detail,middle.opacity==1,detail.opacity==1
+        else {return false}
+        let far=rings.far.surface
+        return surface.level==far.level && surface.generation==far.generation &&
+            surface.mesh.origin==far.mesh.origin && surface.mesh.spacing==far.mesh.spacing &&
+            surface.mesh.count==far.mesh.count && surface.mesh.heights==far.mesh.heights && surface.rgba==far.rgba
+    }
+
     static func weatherPhase(_ arrival:LiveCloudCoordinates.Arrival)->LiveCloudCoordinates? {
         let style=Weather.goldenCumulus.style
         return LiveCloudCoordinates(location:reference,local:start,renderOrigin:.zero,

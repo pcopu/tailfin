@@ -166,6 +166,32 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
         initial.advance(seconds:tick,wind:wind)
         guard let firstWind=initial.offset(renderOrigin:.zero) else {throw SourceAlpineEntry.Issue.localCoverage}
         let terrainProbes=[SourceAlpineEntry.start,SIMD2(13_450,-8_500),SIMD2(32_000,-8_500),SIMD2(116_001,0)]
+        let rolling=try LocalTerrainCascade.rolling(URL(fileURLWithPath:args[2],isDirectory:true),initial:stage,cohesive:true)
+        let bare=try TerrainCascade(far:rings.far,mid:rings.mid,detail:nil)
+        let displayPaths=(0..<128).map { bits in
+            let alpine=SourceAlpineEntry.admitsDisplayPhase(entry:entry,rings:rings,surface:rings.far.surface,
+                         sealed:bits&32 != 0 && rolling.sealedCohesive,clipmap:bits&64 != 0)
+            return FlightDisplayTransform.admitsLive(output:bits&1 != 0,bloom:bits&2 != 0,hdr:bits&4 != 0,
+                originalClouds:bits&8 != 0,localPair:false,geographicWeather:bits&16 != 0,alpinePhase:alpine)
+        }
+        let rejectedDisplaySources=[
+            SourceAlpineEntry.admitsDisplayPhase(entry:nil,rings:rings,surface:rings.far.surface,sealed:true,clipmap:true),
+            SourceAlpineEntry.admitsDisplayPhase(entry:entry,rings:bare,surface:rings.far.surface,sealed:true,clipmap:true),
+            SourceAlpineEntry.admitsDisplayPhase(entry:entry,rings:rings,surface:rings.mid?.surface,sealed:true,clipmap:true),
+            SourceAlpineEntry.admitsDisplayPhase(entry:entry,rings:rings,surface:nil,sealed:true,clipmap:true)
+        ]
+        let bloom=FlightBloomPlan(width:2000,height:1300)
+        struct AlpineDisplay:Encodable {
+            let options,rejectedSources:[Bool]
+            let bloomStages,defaultStages:[String]
+            let mips:[[Int]]
+            let bloomStrength,bloomRadius,bloomThreshold:Double
+        }
+        let display=AlpineDisplay(options:displayPaths,rejectedSources:rejectedDisplaySources,
+            bloomStages:LiveHDRPolicy.stages(cloudy:true,bloom:true).map(\.rawValue),
+            defaultStages:LiveHDRPolicy.stages(cloudy:true).map(\.rawValue),
+            mips:bloom?.levels.map {[$0.size.x,$0.size.y]} ?? [],
+            bloomStrength:FlightBloomPlan.strength,bloomRadius:FlightBloomPlan.radius,bloomThreshold:FlightBloomPlan.threshold)
         struct FirstFrame:Encodable {
             let seconds,elapsed,density,ground:Double
             let waypoint:String
@@ -181,6 +207,7 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
         struct Report:Encodable {
             let rendered=false;let provider=false
             let firstFrame:FirstFrame
+            let display:AlpineDisplay
             let destination,airframe,weather,waypoint:String
             let position,geographic,sun,hero,initialWind,resetWind,eye,target,landmark:[Double]
             let resetSamples:[[Double]]
@@ -188,7 +215,7 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-entry" {
             let yaw,selected,coverage,fov:Double;let autopilot:Bool
             let routeNames:[String]
         }
-        let report=Report(firstFrame:first,destination:SourceAlpineEntry.destination,airframe:"sr22t",weather:"golden-cumulus",
+        let report=Report(firstFrame:first,display:display,destination:SourceAlpineEntry.destination,airframe:"sr22t",weather:"golden-cumulus",
                           waypoint:plane.route?.current.name ?? "",position:point3(plane.position),geographic:point(geo),
                           sun:point(SourceAlpineEntry.sun),hero:point(initial.hero),
                           initialWind:point(originWind),resetWind:point(resetWind),eye:point3(view.eye),target:point3(view.target),
@@ -4791,11 +4818,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.sourceAlpineEntry=sourceAlpineEntry
         self.standalonePolarPhase=standalonePolarCloudChart != nil
         self.liveGeographicWeather=liveGeographicWeather || sourceAlpineEntry != nil || mapzenCloudBoundary != nil || standalonePolarCloudChart != nil
+        let alpineColor=liveSourceDisplay && SourceAlpineEntry.admitsDisplayPhase(entry:sourceAlpineEntry,
+            rings:terrainCascade,surface:worldInitial,sealed:rollingCascade?.sealedCohesive==true,clipmap:clipmap)
         guard !liveSourceDisplay || (scenery==nil && outputTransform == .originalBrowser &&
               FlightDisplayTransform.admitsLive(output:true,bloom:sourceBloom,hdr:experimentalHDR,
                   originalClouds:useOriginalClouds,localPair:worldInitial != nil && worldInput?.acceptsFramingWindow==true,
-                  geographicWeather:liveGeographicWeather || mapzenCloudBoundary != nil || standalonePolarCloudChart != nil,
-                  mapzenPhase:mapzenCloudBoundary != nil,polarPhase:standalonePolarCloudChart != nil))
+                  geographicWeather:liveGeographicWeather || alpineColor || mapzenCloudBoundary != nil || standalonePolarCloudChart != nil,
+                  mapzenPhase:mapzenCloudBoundary != nil,polarPhase:standalonePolarCloudChart != nil,alpinePhase:alpineColor))
         else {throw CloudRenderGraph.Issue.layout}
         self.liveSourceDisplay=liveSourceDisplay
         self.liveCloudCamera=liveCloudCamera
@@ -9596,12 +9625,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if (liveCloudTurrets || liveCloudCamera) && !liveGeographicWeather {
                 throw NSError(domain:"Live original cloud response requires the original geographic cloud phase and its local HDR setup.",code:3)
             }
+            let alpineColor=liveSourceDisplay && SourceAlpineEntry.admitsDisplayPhase(entry:sourceAlpine,
+                rings:cascades,surface:worldInitial,sealed:rollingCascade?.sealedCohesive==true,clipmap:clipmap)
             if !FlightDisplayTransform.admitsLive(output:liveSourceDisplay,bloom:liveSourceBloom,hdr:renderingRequested==true,
                 originalClouds:originalClouds==true,localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,
-                geographicWeather:liveGeographicWeather || mapzenCloudPhase || polarLaunch?.cloudPhase==true,
+                geographicWeather:liveGeographicWeather || mapzenCloudPhase || polarLaunch?.cloudPhase==true || alpineColor,
                 mapzenPhase:mapzenCloudPhase && stream != nil && terrain != nil,
-                polarPhase:polarLaunch?.cloudPhase==true && polarLaunch?.chart != nil && worldInitial != nil) {
-                throw NSError(domain:"Live original color requires original-cloud HDR and admitted local, Mapzen or named polar geographic phase; bloom also requires original color.",code:3)
+                polarPhase:polarLaunch?.cloudPhase==true && polarLaunch?.chart != nil && worldInitial != nil,alpinePhase:alpineColor) {
+                throw NSError(domain:"Live original color requires original-cloud HDR and an admitted local, Mapzen, Alpine or polar phase; bloom also requires original color.",code:3)
             }
             if liveTerrainAerial && !TerrainAerialMetal.admitsLive(hdr:renderingRequested==true,originalClouds:originalClouds==true,
                 localPair:worldDirectory != nil && worldInput?.acceptsFramingWindow==true && worldInitial != nil,

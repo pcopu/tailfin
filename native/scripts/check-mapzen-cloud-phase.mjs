@@ -132,7 +132,7 @@ for(const args of [
 const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 assert.match(host,/poleChart=standalonePolarCloudChart[^]*restartLiveCloudCoordinates\(anchor:surfaceViewAnchor,arrival:\.geographicOnly\)/);
 assert.match(host,/standalonePolarPhase \{location=PolarSurface\.cloudLocation\(poleChart,at:position\)\}/);
-assert.match(host,/polarPhase:standalonePolarCloudChart != nil\)\)/);
+assert.match(host,/polarPhase:standalonePolarCloudChart != nil(?=\s*[,)])/);
 assert.match(host,/if let standalonePolarCloudChart \{[^]*!liveSourceDisplay \|\| aircraftMoisture != nil/);
 assert.match(host,/tracksLiveCamera:Bool \{liveSourceDisplay \|\| liveCloudCamera\}/);
 assert.match(host,/liveCameraCloud\(eye:SIMD3<Double>\(eye\),dt:dt,cockpit:cockpit,solar:solarAngles\.x,style:style\)[^]*else \{displayLocalCloud=liveCameraDensity\}/);

@@ -47,6 +47,13 @@ explicitly synthetic fixture. The three different flat elevations test the
 pinned physical-tier sampler against native detail, middle, far, and uncovered
 probes, separate from the missing and mismatched input controls.
 
+Add `--output-transform original-browser --source-bloom original-browser` to
+compare the original ACES/exposure and pre-transfer bloom on the same local
+Alpine flight. Original color without bloom is independently selectable;
+bloom without original color is refused. The original flight HDR graph uses
+the chart-bound camera cloud sample; it cannot use an aircraft-only sample as
+evidence of original exposure. The console check executes the same full-scene
+admission and stage planner; this is not an Apple GPU or visible match test.
 
 ## Reproduce without network
 

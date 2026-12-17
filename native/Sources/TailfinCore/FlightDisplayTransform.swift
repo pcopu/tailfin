@@ -9,8 +9,9 @@ public enum FlightDisplayTransform: String, Codable, Sendable {
     /// a chart-bound geo phase, not a body density, literal zero, or fallback.
     public static func admitsLive(output:Bool,bloom:Bool,hdr:Bool,originalClouds:Bool,
                                   localPair:Bool,geographicWeather:Bool,mapzenPhase:Bool=false,
-                                  polarPhase:Bool=false)->Bool {
-        (!bloom || output) && (!output || (hdr && originalClouds && (localPair || mapzenPhase || polarPhase) && geographicWeather))
+                                  polarPhase:Bool=false,alpinePhase:Bool=false)->Bool {
+        (!bloom || output) && (!output || (hdr && originalClouds &&
+            (localPair || mapzenPhase || polarPhase || alpinePhase) && geographicWeather))
     }
 
     /// localCloud is the settled, camera-local density, not aircraft density or render alpha.

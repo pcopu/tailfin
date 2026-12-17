@@ -121,6 +121,17 @@ try {
  const expected=frame.probes.map(([x,z])=>grounded(x,z));
  assert.deepEqual(expected,[1000,750,500,null]);
  assert.deepEqual(frame.physicalHeights,expected);
+ const display=passed.display;
+ const bloomSource=boot.match(/bloom\(cloudTex,\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)\)/).slice(1).map(Number);
+ assert.match(boot,/renderer\.toneMapping = THREE\.ACESFilmicToneMapping/);
+ assert.match(boot,/renderOutput\(\s*vec4\(cloudTex\.rgb\.add\(bloomPass\.rgb\), 1\)/);
+ assert.deepEqual([display.bloomStrength,display.bloomRadius,display.bloomThreshold],bloomSource);
+ assert.deepEqual(display.options,Array.from({length:128},(_,i)=>
+   !(i&1) ? !(i&2) : (i&124)===124));
+ assert.deepEqual(display.rejectedSources,[false,false,false,false]);
+ assert.deepEqual(display.defaultStages,['scene','bake','depth','raw','resolve','composite','display']);
+ assert.deepEqual(display.bloomStages,[...display.defaultStages.slice(0,-1),'bloom','display']);
+ assert.deepEqual(display.mips,Array.from({length:5},(_,i)=>[2000,1300].map(x=>Math.floor(x/2**(i+1)))));
  assert(Math.abs(frame.ground-grounded(frame.position[0],frame.position[2]))<1e-7);
  rmSync(join(root,'detail','imagery','0','0-0.rgb'));fail();
  ring('detail',2,{size:13900});fail();
@@ -129,5 +140,6 @@ try {
  console.log(JSON.stringify({rendered:false,provider:false,authorOwnedFlatFixture:true,centers,span,
    sourceWaypoint:passed.waypoint,sourceResetWind:passed.resetWind,
    openingSeconds:frame.seconds,openingElapsed:frame.elapsed,openingDensity:frame.density,
-   openingWind:frame.wind,physicalHeights:frame.physicalHeights,blockedAhead:frame.blockedAhead,refusals:refused}));
+   openingWind:frame.wind,physicalHeights:frame.physicalHeights,blockedAhead:frame.blockedAhead,
+   colorChoices:display.options.length,colorSourceRefusals:display.rejectedSources.length,bloomMips:display.mips,refusals:refused}));
 }finally{rmSync(root,{recursive:true,force:true});}
