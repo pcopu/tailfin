@@ -127,7 +127,7 @@ def portable():
             "lightning-shutter", "check-live-terrain-tropics", "check-live-paired-land-flash", "cloud-launch-phase", "check-display-transfer", "check-source-bloom", "check-terrain-aerial", "check-fixed-terrain-photo-mips", "check-tier-geometric-bump", "cirrus-avionics", "cirrus-pfd", "cirrus-mfd",
             "cirrus-map-route", "cirrus-radar", "cirrus-vision", "cirrus-overlay", "cirrus-com-position",
             "airbus-panes", "airbus-readout", "airbus-cabin-coat", "airbus-exterior", "airbus-self-shadow",
-            "audio-controls", "flight-soundscape", "showcase-plan", "showcase-preflight", "showcase-director", "check-showcase-cloud-phase", "showcase-video-raster")},
+            "audio-controls", "flight-soundscape", "showcase-plan", "showcase-preflight", "showcase-director", "check-showcase-cloud-phase", "check-showcase-camera-filter", "showcase-video-raster")},
     }
     failures = []
     for name, argv in probes.items():

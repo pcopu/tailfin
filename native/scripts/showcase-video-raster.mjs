@@ -27,7 +27,18 @@ public enum FlightAirframe {case light}
 let normal=try ShowcaseRendering(options:[],director:false)
 precondition(normal.raster == .nativeDefault && !normal.hdr)
 let ultra=try ShowcaseRendering(options:["/local/held-archive","--renderer","experimental-hdr","--video-raster","original-ultra"][...],director:false)
-precondition(ultra.raster == .originalUltra && ultra.hdr)
+precondition(ultra.raster == .originalUltra && ultra.hdr && !ultra.sourceCamera)
+let camera=try ShowcaseRendering(options:["/local/held-archive","--director-cloud-phase","original-browser",
+                                         "--director-camera-cloud","original-browser"][...],director:true)
+precondition(camera.hdr && camera.sourcePhase && camera.sourceCamera)
+for options in [["/local/held-archive","--director-camera-cloud","original-browser"],
+                ["--director-cloud-phase","original-browser","--director-camera-cloud","original-browser"],
+                ["/local/held-archive","--director-cloud-phase","original-browser","--director-camera-cloud","native-default"],
+                ["/local/held-archive","--director-cloud-phase","original-browser","--director-camera-cloud","original-browser","--director-camera-cloud","original-browser"]] {
+    do {_=try ShowcaseRendering(options:options[...],director:true);fatalError("unexpected camera option accept")}catch{}
+}
+do {_=try ShowcaseRendering(options:["/local/held-archive","--director-camera-cloud","original-browser"][...],director:false)
+    fatalError("unexpected non-director camera option accept")}catch{}
 for options in [["--video-raster","original-ultra"],
                 ["/local/held-archive","--video-raster","native-default"],
                 ["/local/held-archive","--video-raster","original-ultra","--video-raster","original-ultra"]] {

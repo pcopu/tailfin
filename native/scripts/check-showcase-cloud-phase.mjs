@@ -342,6 +342,17 @@ try {
  assert.equal(result.poses.length,control.poses.length);
  assert(result.poses.every(p=>p.controls.originalBodyCloud>=0&&p.controls.originalBodyCloud<=1));
  assert(control.poses.every(p=>p.controls.originalBodyCloud===undefined));
+ const cameraPreflight=[...preflight,'--director-cloud-phase','original-browser','--director-camera-cloud','original-browser'];
+ const camera=JSON.parse(execFileSync(cli,cameraPreflight));
+ assert.equal(camera.cameraStartupAdmitted,true);
+ assert.equal(control.cameraStartupAdmitted,undefined);
+ assert.equal(result.cameraStartupAdmitted,undefined);
+ const startup=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setWeather',args:['golden-cumulus']}]});
+ const unknown=spawnSync(cli,cameraPreflight,{encoding:'utf8'});
+ assert.notEqual(unknown.status,0);assert.match(unknown.stderr,/needs an admitted previous camera/);
+ assert.notEqual(spawnSync(cli,[...preflight,'--director-camera-cloud','original-browser']).status,0);
+ assert.equal(startup,named);
+
  const poseFile=make({duration:1,initialShot:1,cues:[
     {at:0,call:'setTargetAltitude',args:[8450]},
     {at:0,call:'teleportToLocation',args:[{label:'Public fixture',lat:ocean.lat,lon:ocean.lon}],spanMeters:span}

@@ -556,9 +556,15 @@ The phase report also exposes ordered camera cues before every draw:
 geographic resets are distinct from the six original weather-settle
 inputs, with each step's own wind, hero, cloud height and conditions.
 A settle before the first admitted geographic origin has no claimed
-field sample. These inputs support a later independently measured
-camera-local response; this change does not switch the renderer from
-its current proxy or claim that a camera sample has run. Geographic wind/hero state is isolated from
+field sample. With the additional `--director-camera-cloud original-browser`
+option on a covered HDR director take, six pre-cut settles sample the
+previous completed camera, then each native draw samples the actual
+new eye. The source CPU filter drives cloud resolve and rain response
+without substituting the aircraft/body density. Startup refuses when
+in-cloud settling needs a previous eye that has not been admitted;
+the default recorder still uses its previous path. Reported linked
+portable results establish cue/filter/admission behavior, not rendered
+Apple pixels, exposure matching, or source pre-roll equivalence. Geographic wind/hero state is isolated from
 terrain, water, and kinematic coordinate origins. Unknown region cuts or
 missing local archives fail before export. Leave the option off to
 reproduce the prior native weather behavior; the legacy path does not

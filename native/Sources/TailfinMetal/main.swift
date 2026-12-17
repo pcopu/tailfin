@@ -707,8 +707,10 @@ if CommandLine.arguments.dropFirst().first=="--showcase-cloud-phase-plan" {
 if ["--showcase-director-plan","--showcase-director-preflight"].contains(CommandLine.arguments.dropFirst().first ?? "") {
     do {
         let a=CommandLine.arguments,plansOnly=a[1]=="--showcase-director-plan"
-        let sourcePhase = !plansOnly && a.count==8 && Array(a.suffix(2))==["--director-cloud-phase","original-browser"]
-        guard a.count==(plansOnly ? 4:(sourcePhase ? 8:6)),let fps=Double(a[plansOnly ? 3:4])
+        let extras=a.dropFirst(6)
+        let sourcePhase = !plansOnly && extras.starts(with:["--director-cloud-phase","original-browser"])
+        let sourceCamera = sourcePhase && Array(extras.dropFirst(2))==["--director-camera-cloud","original-browser"]
+        guard a.count==(plansOnly ? 4:(sourceCamera ? 10:sourcePhase ? 8:6)),let fps=Double(a[plansOnly ? 3:4])
         else {throw ShowcasePlan.Issue.plan}
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:a[2]),fps:fps)
         if plansOnly {
@@ -718,7 +720,9 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
             let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,
                 archives:URL(fileURLWithPath:a[5],isDirectory:true),sourcePhase:sourcePhase)
-            FileHandle.standardOutput.write(try JSONEncoder().encode(take.report))
+            var report=take.report
+            if sourceCamera {try take.validateCameraStartup();report.cameraStartupAdmitted=true}
+            FileHandle.standardOutput.write(try JSONEncoder().encode(report))
         }
         exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
@@ -3485,14 +3489,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var hubPage:FlightHubPage = .atlas
     private var courseStart:TimedCourse?,course:TimedCourse?
     private var showcase:ShowcasePreflight.Take?,showcaseWriter:ShowcaseVideoMetal?
+    private var directedCameraCloud:ShowcaseCameraCloud?
     private var stagedShowcaseCut=0
     private var directedAncillary:CaptureAncillaryMetal?
     private var warmupForShowcaseFrame: Int?
     private var showcaseWarmupIndex=0
     private var showcaseCutTask:Task<Void,Never>?
     fileprivate var coveredShowcaseReady:Bool {hdrPolicy.enabled && rollingPackedDEM && rollingAtlas != nil}
-    fileprivate func recordShowcase(_ take:ShowcasePreflight.Take,writer:ShowcaseVideoMetal,policy:ShowcaseExportPolicy) {
+    fileprivate func recordShowcase(_ take:ShowcasePreflight.Take,writer:ShowcaseVideoMetal,policy:ShowcaseExportPolicy,sourceCamera:Bool=false) {
         showcase=take;showcaseWriter=writer;updateQuickControls()
+        directedCameraCloud=sourceCamera ? ShowcaseCameraCloud():nil
         surveySubject=take.start.subject
         weather=Weather(rawValue:take.report.weather) ?? take.start.weather
         flybySun=SIMD2(take.report.sun[0],take.report.sun[1])
@@ -3705,7 +3711,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false) throws {
         guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
               !materialOptics && !controlRig && aircraft==nil && album==nil && worldInitial != nil &&
               worldInput==nil && terrainStream==nil && terrainCascade==nil && !clipmap &&
@@ -4079,7 +4085,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             d.width=64; d.height=64; d.depth=64
             guard let detail=gpu.makeTexture(descriptor:d) else { throw NSError(domain:"TailfinMetal",code:8) }
             let detailBytes=CloudTextures.detailRGBA()
-            if aircraftEnvironment != nil || outputTransform == .originalBrowser || liveCloudCamera {aircraftMoisture=CloudMoisture(detail:detailBytes)}
+            if aircraftEnvironment != nil || outputTransform == .originalBrowser || liveCloudCamera || showcaseCamera {aircraftMoisture=CloudMoisture(detail:detailBytes)}
             detailBytes.withUnsafeBytes {
                 detail.replace(region:MTLRegionMake3D(0,0,0,64,64,64),mipmapLevel:0,slice:0,
                     withBytes:$0.baseAddress!,bytesPerRow:64*4,bytesPerImage:64*64*4)
@@ -5518,12 +5524,35 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // Weather overlays and the HDR filter see the same actual camera
         // sample. Body motion/instruments retain their own input.
         let liveCameraDensity=liveCameraCloud(eye:SIMD3<Double>(eye),dt:dt,cockpit:cockpit,solar:solarAngles.x,style:style)
-        let visualCloud=CloudCameraResponse.sample(camera:liveCameraDensity,body:inCloud,original:liveCloudCamera)
+        let stagedCameraCloud:ShowcaseCameraCloud?
+        if let prior=directedCameraCloud {
+            do {
+                guard let index=plannedFrame,let phase=showcase?.cloudPhase?[index],let sample=directedCloudSample,
+                      let field=originalCloudField,let moisture=aircraftMoisture
+                else {throw ShowcaseCameraCloud.Issue.missingEvidence}
+                let cues=showcaseWarmupIndex==0 ? phase.cameraCues:[]
+                stagedCameraCloud=try prior.stage(ordinal:prior.completedOrdinal+1,cues:cues,
+                    eye:SIMD3<Double>(eye),sample:sample,conditions:phase.conditions,seconds:dt,cloudsVisible:layers.clouds) {
+                    point,input,conditions in
+                    let column=conditions.weather.style.withCloudTop(input.cloudTop)
+                    let env=FlightAtmosphere(weather:conditions.weather,cloudsVisible:layers.clouds,
+                        weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:conditions.coverage,
+                        altitude:point.y,sunElevation:conditions.sun.x,styleOverride:column)
+                    return field.flightDensity(at:point+SIMD3(input.wind.x,0,input.wind.y),enabled:env.enabled,
+                        style:column,coverage:env.coverage,hero:input.hero,heroStrength:env.heroClearance,moisture:moisture)
+                }
+            } catch {showcaseWriter?.fail(error);return}
+        } else {stagedCameraCloud=nil}
+        let visualCloud:Double?
+        if let stagedCameraCloud {
+            guard let amount=stagedCameraCloud.amount else {showcaseWriter?.fail(ShowcaseCameraCloud.Issue.missingEvidence);return}
+            visualCloud=amount
+        } else {visualCloud=CloudCameraResponse.sample(camera:liveCameraDensity,body:inCloud,original:liveCloudCamera)}
         var rainFrame:FlightPrecipitation.Frame?
         if rainRenderer != nil {
             let jump=rainWeather != weather
             if jump {rainWeather=weather;rainLocalCloud=visible.imc ? 0.96 : 0}
-            if liveCloudCamera,let visualCloud {rainLocalCloud=visualCloud}
+            if (liveCloudCamera || stagedCameraCloud != nil),let visualCloud {rainLocalCloud=visualCloud}
             else if visible.clouds {
                 let point=SIMD3<Double>(eye)+SIMD3(weatherTravel.x,0,weatherTravel.y)
                 let cloud=originalCloudField?.sample(point,style:style,coverage:coverage,hero:weatherHero).w ?? inCloud
@@ -6507,6 +6536,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                                    work.cloudTemporal?.cloudTop==Float(directedCloudSample.cloudTop))
                     else {throw ShowcasePlan.Issue.detail}
                 }
+                if let stagedCameraCloud,work.renderedClouds {
+                    guard let amount=stagedCameraCloud.amount,work.cloudTemporal?.localInCloud==Float(amount)
+                    else {throw ShowcaseCameraCloud.Issue.missingEvidence}
+                }
                 if let scenery,work.renderedClouds != (scenery.cloudPhase != nil) {
                     throw FramedCapture.Issue("Scenery cloud graph disagreed with the pinned Clear or Golden preset.")
                 }
@@ -6518,6 +6551,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     let failure=result.error?.localizedDescription ?? "status \(result.status.rawValue)"
                     Task { @MainActor in
                         guard let self else {return}
+                        if let stagedCameraCloud {
+                            guard ok,self.directedCameraCloud?.completedOrdinal==stagedCameraCloud.completedOrdinal-1 else {
+                                self.showcaseWriter?.fail(ShowcaseCameraCloud.Issue.chronology)
+                                self.hdrPolicy.finish(ticket,succeeded:false);return
+                            }
+                            self.directedCameraCloud=stagedCameraCloud
+                        }
                         self.hdrPolicy.finish(ticket,succeeded:ok)
                         if let remaining=self.framedWarmup {
                             guard ok else {self.abortCapture("Frozen HDR command buffer failed: "+failure)}
@@ -7583,7 +7623,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard (9...23).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...25).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
@@ -7600,6 +7640,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         } else {
             take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
         }
+        if rendering.sourceCamera {try take.validateCameraStartup()}
         let packed:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
         if let coverage=take.capturedTerrain {
             try await coverage.ensure()
@@ -7620,7 +7661,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             useOriginalClouds:true,openingFlyby:start,experimentalHDR:rendering.hdr,controlRig:rendering.rig,
             worldInitial:take.surface,materialOptics:rendering.optics,
             terrainCascade:take.capturedTerrain?.rings,clipmap:packed != nil,terrainBiome:packed != nil,
-            startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary)
+            startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary,showcaseCamera:rendering.sourceCamera)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
         let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder,sourceFrame:rendering.sourceFrame) { [weak self] result in
@@ -7633,7 +7674,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)
             }
         }
-        view.recordShowcase(take,writer:writer,policy:policy)
+        view.recordShowcase(take,writer:writer,policy:policy,sourceCamera:rendering.sourceCamera)
         let win=NSWindow(contentRect:NSRect(x:0,y:0,width:960,height:540),styleMask:[.titled,.closable],
                          backing:.buffered,defer:false)
         win.title="Tailfin Metal · Experimental local video export"

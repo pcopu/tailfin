@@ -26,6 +26,7 @@ enum ShowcasePreflight {
         let verifiedTiles:[Int]?
         var verifiedAncillary:[Int:[Int]]?=nil
         var preparedCloudFrames:Int?=nil
+        var cameraStartupAdmitted:Bool?=nil
     }
 
     struct Take {
@@ -39,6 +40,11 @@ enum ShowcasePreflight {
         var cutTerrain:[Int:LocalCaptureTerrain.Result]=[:]
         var ancillary:[Int:LocalCaptureAncillary.Prepared]=[:]
         var cloudPhase:[ShowcaseCloudPhase.Frame]?=nil
+        func validateCameraStartup()throws {
+            guard let phase=cloudPhase?.first,
+                  ShowcaseCameraCloud.admitsStartup(cues:phase.cameraCues,conditions:phase.conditions)
+            else {throw ShowcaseCameraCloud.Issue.missingEvidence}
+        }
     }
     struct Warmup {let flight:FixedWing;let elapsed,dt:Double}
     struct RenderFrame {
