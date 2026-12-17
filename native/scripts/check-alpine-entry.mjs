@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -234,7 +234,7 @@ function supplyCase(){
      assert.match(metal,/try note\(\.bake\)[^]*?if sceneNeedsCurrentCaches[^]*?renderScene\(buffer.pass\(clear:sky\),light,baked\)/);
      console.log(JSON.stringify({alpineWaterCloudGates:cliProof,sameCommandSceneBinding:true}));
    }
-   if(process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'){
+   if(process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'){
      const op=read('src/world/streaming/surface-map.ts'),tileSource=read('src/world/streaming/surface-tiles.ts');
      const msl=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
      const classifier=readFileSync('native/Sources/TailfinMetal/CaptureAncillaryMetal.swift','utf8');
@@ -295,6 +295,48 @@ function supplyCase(){
      const pass=run();assert.equal(pass.status,0,pass.stderr);
      assert.deepEqual(JSON.parse(pass.stdout),{rendered:false,provider:false,bytes:37_748_736,tiles:9,wetTiles:3,
        admittedOptions:1,covered:true,edgeRefused:true,rebase:true,heldSmallCrossing:true});
+     if(process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'){
+       const source=read('src/world/terrain/night-lights.ts');
+       const ref=new Function('lat','lon',strip(cut(source,'export function nightLightWindow','/** VIIRS')).replace('export ','')+`
+         const GRID=3,createGlobalGeoTransform=(lat,lon)=>{
+           const r=lat*(Math.PI/180);
+           return {normX0:(lon+180)/360,normY0:(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)*.5,
+               normPerMeter:1/(40075016.68557849*Math.cos(r))};
+         };return nightLightWindow(lat,lon);
+       `)(...anchor);
+       const night=JSON.parse(execFileSync(check,['--plan-alpine-night'],{encoding:'utf8',timeout:10000}));
+       assert.deepEqual([night.zoom,night.left,night.top],[ref.zoom,ref.left,ref.top]);
+       assert(Math.abs(night.scale-ref.uvScale)<1e-17);night.origin.forEach((v,i)=>assert(Math.abs(v-[ref.u,ref.v][i])<1e-12));
+       const expected=[];
+       for(const y of [1,0,2])for(const x of [1,0,2])expected.push({file:ref.zoom+'/'+(ref.left+x)+'-'+(ref.top+y)+'.alpha',x,y});
+       assert.deepEqual(night.slots,expected);
+       const nd=join(root,'night'),nm=join(nd,'alpine-night.json');
+       mkdirSync(join(nd,String(night.zoom)),{recursive:true});writeFileSync(join(nd,'source-revision'),'size-only-test\n');
+       const vals=night.slots.map((_,i)=>(i+1)*25),inputs=night.slots.map(({file},i)=>{
+         const raw=Buffer.alloc(65536,vals[i]);writeFileSync(join(nd,file),raw);
+         return {file,sha256:createHash('sha256').update(raw).digest('hex')};
+       }).sort((a,b)=>Buffer.compare(Buffer.from(a.file),Buffer.from(b.file)));
+       const plan={version:1,revision:'size-only-test',upstream:PIN,inputs};
+       writeFileSync(nm,JSON.stringify(plan));
+       const run=()=>spawnSync(check,['--check-alpine-night',local,dir,nd],{encoding:'utf8',timeout:100000});
+       const a=run();assert.equal(a.status,0,a.stderr);
+       const report=JSON.parse(a.stdout);
+       assert.deepEqual(report,{rendered:false,provider:false,tiles:9,bytes:589824,centers:vals,
+         lit:[-1,-.125,-.05,0,.0249],alignedAfterRebase:true});
+       let refused=0;
+       const reject=()=>{const r=run();assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');refused++;};
+       writeFileSync(nm,JSON.stringify({...plan,revision:'not-this-scene'}));reject();
+       writeFileSync(nm,JSON.stringify(plan));
+       const last=join(nd,inputs.at(-1).file);rmSync(last);reject();
+       writeFileSync(last,Buffer.alloc(65536));reject();rmSync(last);symlinkSync(nm,last);reject();
+       const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+       const archive=readFileSync('native/Sources/TailfinMetal/AlpineNightLights.swift','utf8');
+       assert(!archive.includes('https://')&&!archive.includes('.load('));
+       assert.match(host,/mappedPair && alpineNightView.w>.5f && p.sun.y<.025f/);
+       assert(host.includes("AlpineNightLights.active(Double(sun.y),landVisible:visible.terrain,mapValid:alpineMap != nil)"));
+       assert.match(host,/guard nightFrame==nil,let gpu=device,t.device === gpu,t.pixelFormat == .r8Unorm/);
+       console.log(JSON.stringify({alpineNight:report,pinnedOriginalMosaicSlots:expected.length,refused}));
+     }
      let refusals=0;
      const refuse=()=>{const r=run();assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');refusals++;};
      write({...receipt,revision:'wrong-revision'});refuse();

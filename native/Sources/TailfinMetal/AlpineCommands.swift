@@ -78,6 +78,26 @@ enum AlpineCommands {
                 FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
+        if CommandLine.arguments.dropFirst().first=="--plan-alpine-night" {
+            do {
+                guard CommandLine.arguments.count==2 else {throw AlpineNightLights.Issue.local}
+                FileHandle.standardOutput.write(try JSONEncoder().encode(AlpineNightLights.plan()));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
+        if CommandLine.arguments.dropFirst().first=="--check-alpine-night" {
+            do {
+                let a=CommandLine.arguments
+                guard a.count==5 else {throw AlpineNightLights.Issue.local}
+                let local=try await LocalTerrainCascade.load(URL(fileURLWithPath:a[2],isDirectory:true),
+                    cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
+                guard let rev=local.revision else {throw AlpineNightLights.Issue.local}
+                let mosaic=try AlpineNightLights(URL(fileURLWithPath:a[4],isDirectory:true),revision:rev)
+                let map=try AlpineMappedSurface(URL(fileURLWithPath:a[3],isDirectory:true),revision:rev)
+                for pin in map.files {_ = try map.read(pin)}
+                try map.validate()
+                FileHandle.standardOutput.write(try JSONEncoder().encode(mosaic.check()));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
         if CommandLine.arguments.dropFirst().first=="--plan-alpine-surface" {
             do {
                 guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}

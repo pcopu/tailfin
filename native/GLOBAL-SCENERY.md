@@ -1558,3 +1558,25 @@ Harbor reflections, night lighting and the provider fallback remain separate.
 `--check-alpine-surface SEALED_TERRAIN SHELF` verifies local admission and
 coverage on CPU; it does not generate a picture, establish data rights, or
 certify actual Metal pixels.
+
+### Opt-in local Alpine ground lights
+
+`--alpine-night-lights DIRECTORY` adds the source street and window emitter
+to the admitted Alpine pair. It requires `--alpine-surface-map` and the
+separate source land material. It does not enable the existing live
+`--nasa-night` route. Daytime, hidden terrain and unavailable map coverage
+reuse the unlit control.
+
+`--plan-alpine-night` lists the finite original 3×3 window and each file's
+destination cell. Supply `source-revision`, `alpine-night.json` (version 1,
+the pinned `upstream`, exact `revision` and lexically sorted `inputs` with
+`file` and `sha256`), and all nine authorized 256² VIIRS alpha planes
+at the reported `Z/X-Y.alpha` paths. The app does not download anything or
+read substitute imagery. One local 768² alpha mosaic is bound against the
+same current terrain/map, with the same geographic placement on a chart rebase.
+
+`--check-alpine-night SEALED_TERRAIN SURFACE_MAP NIGHT_SHELF` verifies the
+source window, all light hashes, and the retained placement and dusk gate on
+CPU. This option covers ground emission only; source harbor/skyline equipment,
+waterborne night reflections, global changes of light mosaic and actual Metal
+pixels have separate acceptance.
