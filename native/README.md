@@ -739,6 +739,12 @@ uses the same atlas and parameters as the visible city in the same
 command buffer; a valid retained atlas keeps its original parameters.
 Below the source solar cutoff the receiver stays unshadowed. This does
 not add reflected cloud attenuation or aerial perspective.
+`--director-harbor-aerial original-browser` adds the original finished
+city radiance transfer to the same covered mirror before the water
+draw. It requires the reflected photo and visible city aerial options;
+solar and aerial can be selected independently. The haze uses the
+actual unmirrored atmospheric eye, while glazing still uses the mirror
+eye. The A/B changes neither geometry nor cloud-cache scheduling.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

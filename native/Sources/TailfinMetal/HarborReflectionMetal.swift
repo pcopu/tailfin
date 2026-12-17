@@ -35,7 +35,7 @@ import TailfinCore
     private let target,depth:MTLTexture
     private let vertices:MTLBuffer?
     private var previousGeometry:Geometry?
-    private let count:Int,sourceIrradiance,sourcePhotography,sourceSolar:Bool
+    private let count:Int,sourceIrradiance,sourcePhotography,sourceSolar,sourceAerial:Bool
     private let pipeline:MTLRenderPipelineState
     private let depthState:MTLDepthStencilState
     private var timing=LocalHarbor.Timing(),last=matrix_identity_float4x4
@@ -43,10 +43,10 @@ import TailfinCore
     private(set) var available=false
     var texture:MTLTexture {target}
 
-    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false,sourceSolar:Bool=false)throws {
-        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance),(!sourceSolar || sourcePhotography)
+    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false,sourceSolar:Bool=false,sourceAerial:Bool=false)throws {
+        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance),(!(sourceSolar || sourceAerial) || sourcePhotography)
         else {throw CloudRenderGraph.Issue.layout}
-        self.sourceIrradiance=sourceIrradiance;self.sourcePhotography=sourcePhotography;self.sourceSolar=sourceSolar
+        self.sourceIrradiance=sourceIrradiance;self.sourcePhotography=sourcePhotography;self.sourceSolar=sourceSolar;self.sourceAerial=sourceAerial
         func texture(_ format:MTLPixelFormat, sampled:Bool)throws ->MTLTexture {
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:896,height:504,mipmapped:false)
             d.storageMode = .private;d.usage=sampled ? [.renderTarget,.shaderRead] : [.renderTarget]
@@ -67,7 +67,9 @@ import TailfinCore
             "\n#define TAILFIN_COVERED_CITY_ROOF 1\n#define TAILFIN_COVERED_CITY_STREET 1\n"+CityFacadeReflectionMetal.source+"\n":""
         let solarSource=sourceSolar ?
             "\n#define TAILFIN_COVERED_HARBOR_SOLAR 1\n"+CityShadowMetal.receiver:""
-        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+solarSource+VectorFacadeMetal.code+Self.citySource:""),options:nil)
+        let aerialSource=sourceAerial ?
+            "\n#define TAILFIN_COVERED_HARBOR_AERIAL 1\n"+TerrainAerialMetal.math+"\n":""
+        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+solarSource+aerialSource+VectorFacadeMetal.code+Self.citySource:""),options:nil)
         let p=MTLRenderPipelineDescriptor()
         p.vertexFunction=lib.makeFunction(name:scene==nil ? "cityHarborVertex":"harborVertex")
         p.fragmentFunction=lib.makeFunction(name:scene==nil ? "cityHarborFragment":"harborFragment")
@@ -83,9 +85,10 @@ import TailfinCore
     func invalidate() {serial &+= 1;timing.invalidate();available=false}
     func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
                 visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0),
-                irradiance:Irradiance?=nil,photos:Photos?=nil,solar:SunAtlas?=nil)throws -> View {
+                irradiance:Irradiance?=nil,photos:Photos?=nil,solar:SunAtlas?=nil,aerial:SkyRadiance.Input?=nil)throws -> View {
         let dynamic=vertices==nil
-        guard sourceIrradiance==(irradiance != nil),sourcePhotography==(photos != nil),sourceSolar==(solar != nil),
+        guard sourceIrradiance==(irradiance != nil),sourcePhotography==(photos != nil),sourceSolar==(solar != nil),sourceAerial==(aerial != nil),
+              aerial.map({$0.camera==camera.eye}) ?? true,
               solar.map({$0.atlas.pixelFormat == .r16Float && $0.atlas.width==Int(CityShadowProjection.pixels) &&
                   $0.atlas.height==Int(CityShadowProjection.pixels) && $0.atlas.mipmapLevelCount==1}) ?? true,
               !sourceIrradiance || (dynamic && indexed != nil)
@@ -120,6 +123,7 @@ import TailfinCore
             if var irradiance {
                 e.setFragmentBytes(&irradiance,length:MemoryLayout<Irradiance>.stride,index:13)
             }
+            if let aerial {TerrainAerialMetal.bind(e,sky:aerial)}
             if var solar {
                 e.setFragmentBytes(&solar.params,length:MemoryLayout<CityShadowMetal.Params>.stride,index:10)
                 e.setFragmentTexture(solar.atlas,index:15)
@@ -185,6 +189,9 @@ import TailfinCore
     #ifdef TAILFIN_COVERED_HARBOR_SOLAR
         ,constant CityShadowParams &mirrorSolar [[buffer(10)]],texture2d<float> mirrorCityAtlas [[texture(15)]]
     #endif
+    #ifdef TAILFIN_COVERED_HARBOR_AERIAL
+        ,constant TerrainAerial &mirrorAerial [[buffer(17)]]
+    #endif
     ) {
         const float3 n=normalize(p.normal);
         float3 light=float3(.35);
@@ -202,7 +209,11 @@ import TailfinCore
             ,p.world,mirroredEye.xyz,mirrorRoof,mirrorMid,mirrorDetail
         #endif
         );
+    #ifdef TAILFIN_COVERED_HARBOR_AERIAL
+        return half4(half3(terrainAerial(light,p.world,mirrorAerial,0.f)),1);
+    #else
         return half4(half3(light),1);
+    #endif
     }
     """
 }

@@ -38,7 +38,20 @@ assert.match(harborCity,/const float2 delta=point.xz-eye.xy;\s*point.y-=dot\(del
 assert.match(cityShader,/geometryFlags.y>\.5f \? float3\(v.point.x,v.point.y-dip,v.point.z\):v.point.xyz/);
 assert.match(cityHost,/shadow.curvedEye != SIMD4\(eye.x,eye.z,1,0\)/);
 assert.match(cityHost,/expected==current.count,packedCityCurvedVertices==expected/);
+const harborRef=original('src/world/city/city-reflections.ts');
+assert.match(harborRef,/eye.position.y \*= -1[\s\S]+?renderer.render\(scene, eye\)/);
+const atmospheric=original('src/atmosphere/atmosphere-system.ts');
+assert.match(atmospheric,/uniforms.uCameraPos.value.copy\(_camPos\)/);
+assert.match(harborCity,/aerial.map\(\{\$0.camera==camera.eye\}\)/);
+assert.match(harborCity,/if let aerial \{TerrainAerialMetal.bind\(e,sky:aerial\)\}/);
+assert.match(harborCity,/p.world,mirroredEye.xyz,mirrorRoof,mirrorMid,mirrorDetail[\s\S]+?terrainAerial\(light,p.world,mirrorAerial,0\.f\)/);
+assert.match(cityHost,/sourcePackedHarborAerial==nil \? nil:cameraAerialSky\(\)/);
+assert.match(cityHost,/TerrainAerialMetal.bind\(encoder,sky:sharedHarborAerial \?\? cameraAerialSky\(\)\)/);
+assert.match(cityHost,/sharedHarborAerial.camera==bridge.eye/);
+const dryFlags=cityHost.slice(cityHost.indexOf('let flags:Set<String>=["--director-cloud-phase"'),cityHost.indexOf('let rendering=try ShowcaseRendering(options:([archive.path]+extras)'));
+assert.match(dryFlags,/"--director-harbor-aerial"/);
 const sky=original('src/atmosphere/sky-shader.ts');
+assert.match(sky,/const toFrag = worldPos.sub\(uniforms.uCameraPos\)/);
 const graph=stripTypeScriptTypes(sky.slice(sky.indexOf('export function createSkyRadianceEval')),{mode:'strip'}).replaceAll('export ','');
 const support=read('native/scripts/replay-parity.mjs');
 const shim=support.slice(support.indexOf('class N {'),support.indexOf('const sampleTexture='));
@@ -79,6 +92,23 @@ assert.match(ridge,/if\(ridgeMayReplaceWater\(sealed,observed,originalWeight,vot
 assert.match(ridge,/TERRAIN_AERIAL\(originalWeight<=\.001f \? land\s*:\s*mix\(land,oceanComposite\(original,original\.sky\),originalWeight\),s\)/);
 
 
+// The main-eye choice is observable: using the reflected optical eye
+// instead changes the pinned source's height-integrated haze.
+const eyeDiagnostic=(height)=>{
+  const v=oracle.vector,f=oracle.node;
+  const point=v(8500,70,2400),rgb=v(.24,.17,.12);
+  const sky=oracle.createAerialPerspectiveFn({uCameraPos:v(0,height,0),uSunDir:v(-.5,.707,.5),uSunColor:v(1,.9,.7),
+    uZenithColor:v(.12,.23,.5),uMidSkyColor:v(.3,.47,.68),uHorizonColor:v(.62,.72,.86),uHorizonWarmColor:v(.9,.54,.44),
+    uCloudBaseAmbient:v(.25,.27,.31),uEarthHorizonDip:f(.038),uSkyCover:f(.33),uSunVisibility:f(.78),
+    uCirrusStrength:f(0),uAerialExtinction:f(.000035)});
+  return sky(rgb,point).v;
+};
+const eyeError=Math.max(...eyeDiagnostic(4700).map((x,i)=>Math.abs(x-eyeDiagnostic(-4700)[i])));
+assert(eyeError>.04,eyeError);
+if(process.argv[2]==='--source-only'){
+  console.log('Pinned reflected city uses the unmirrored atmosphere eye. Wrong optical eye differs by '+eyeError.toFixed(6)+' linear in a synthetic source witness.');
+  process.exit(0);
+}
 const work=mkdtempSync(join(tmpdir(),'tailfin-terrain-aerial-'));
 const f=(...p)=>join(work,...p);
 try {
