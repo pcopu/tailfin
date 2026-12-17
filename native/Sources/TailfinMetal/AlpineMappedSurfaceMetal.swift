@@ -2,6 +2,15 @@
 enum AlpineMappedSurfaceMetal {
     static func oceanControl(local:Bool,alpineShelf:Bool)->Bool {local || alpineShelf}
     static func wetPass(mapReady:Bool,land:Bool,water:Bool)->Bool {mapReady && !land && water}
+    static func admitsInference(requested:Bool,source:Bool,map:Bool,hdr:Bool,clouds:Bool)->Bool {
+        !requested || (source && map && hdr && clouds)
+    }
+    static func supportsInference(pair:Bool,apron:Bool,land:Bool,far:Float,mid:Float,
+                                  farUV:SIMD2<Float>,midUV:SIMD2<Float>)->Bool {
+        pair && !apron && land && far==1 && mid==1 &&
+            (0.0005...0.9995).contains(farUV.x) && (0.0005...0.9995).contains(farUV.y) &&
+            (0.0008...0.9992).contains(midUV.x) && (0.0008...0.9992).contains(midUV.y)
+    }
     static let clouds="#define TAILFIN_ALPINE_WATER_CLOUDS 1\n"
     static func reflection(enabled:Bool,mapped:Bool,wetVisible:Bool,cloudy:Bool,sun:Double,lunar:Bool=false)->Bool {
         // Only the explicitly shared source-key path may extend cloudy
@@ -13,6 +22,15 @@ enum AlpineMappedSurfaceMetal {
     static let disabled="#define ALPINE_WATER_ARGS"
     static let source="""
     #define TAILFIN_ALPINE_MAPPED_WATER 1
+    #ifdef TAILFIN_ALPINE_INFERRED_WATER
+    bool alpineInferredSupport(float far,float mid,float land,float2 u,float2 v) {
+        // Inference is from complete measured elevation and photographic
+        // support, never the skirt or missing seasonal imagery. Wet-only
+        // views continue to require the surveyed surface-map classification.
+        return land>.5f && far==1.f && mid==1.f &&
+            all(u>=.0005f) && all(u<=.9995f) && all(v>=.0008f) && all(v<=.9992f);
+    }
+    #endif
     struct AlpineMapPlacement {float4 transform;int4 ring,first,second,third;};
     #define ALPINE_WATER_ARGS ,constant AlpineMapPlacement &alpineMap [[buffer(14)]],texture2d_array<float> alpineMasks [[texture(24)]]
     float4 alpineMapAt(float2 st,float2 dx,float2 dy,constant AlpineMapPlacement &map,texture2d_array<float> masks,

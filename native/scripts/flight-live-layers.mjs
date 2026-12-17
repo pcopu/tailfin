@@ -53,7 +53,12 @@ if(process.argv[2]==='--alpine-linked') {
     const If=(flag,f)=>{if(flag)f();};const Discard=()=>{keep=false;};
     ${cut}
     return keep;`);
-  const parts=host.slice(host.indexOf('if(mappedPair) {'),host.indexOf('#ifdef TAILFIN_POLAR_LAND_MATERIAL',host.indexOf('if(mappedPair) {')));
+  const start=host.indexOf('const bool mappedPair=actualPair');
+  const finish=host.indexOf('#ifdef TAILFIN_POLAR_LAND_MATERIAL',start);
+  assert(start>=0&&finish>start);
+  const parts=host.slice(start,finish);
+  assert.match(parts,/const bool alpineOpticalPair=mappedPair \|\| inferredPair/);
+  assert.match(parts,/alpineInferredSupport\(inputs.farMask,inputs.midMask,p.ocean.x/);
   assert.match(parts,/if\(mix\(p.ocean.x,p.ocean.y,alpineWet.z\)<.5f\) discard_fragment\(\)/);
   assert.match(parts,/else if\(p.ocean.x<.5f\)[^]*?discard_fragment\(\)/);
   const rows=JSON.parse(execFileSync(bin,['--check-alpine-water-layers'],{encoding:'utf8',timeout:15000}));

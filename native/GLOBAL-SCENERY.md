@@ -1609,6 +1609,22 @@ the paired terrain's cloud transmission. The geometric sun for ocean glint,
 shore shadows, and sky remains separate. No second scene render,
 cached prior frame, or change to the photographed shoreline is involved.
 Harbor reflections, night lighting and the provider fallback remain separate.
+
+With the same sealed original Alpine material and map configured, optional
+`--alpine-unmapped-water original-browser` reuses the stock photo/elevation
+classifier on complete far and middle photographic support when map weight
+is missing or weak. It never reads a clamped out-of-support sample or paints
+the procedural apron. This is inferred from the admitted local inputs, not a
+surveyed water label or global data coverage. Land must remain enabled;
+water-only display still requires surveyed coverage and separate night lighting
+and bridge shadows keep their existing surveyed gate. The ordinary default
+does not use this inference.
+`node native/scripts/mapped-water-optics.cjs --alpine-source-only` compares
+the pinned classifier's marine, lake, steep shadow, dry ground and glacier
+responses on synthetic source inputs. Use `--alpine-linked` with a linked
+portable CLI to also check option, coverage and unknown-input guards. Neither
+command verifies actual GPU pixels.
+
 `--check-alpine-surface SEALED_TERRAIN SHELF` verifies local admission and
 coverage on CPU; it does not generate a picture, establish data rights, or
 certify actual Metal pixels.

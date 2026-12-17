@@ -116,6 +116,40 @@ enum AlpineCommands {
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
 
+        if CommandLine.arguments.dropFirst().first=="--check-alpine-unmapped-water" {
+            do {
+                guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}
+                var options=0,enabled=0,untouched=0,cases=0,admitted=0
+                for mask in 0..<32 {
+                    func b(_ i:Int)->Bool {mask & (1<<i) != 0}
+                    let result=AlpineMappedSurfaceMetal.admitsInference(requested:b(0),source:b(1),map:b(2),hdr:b(3),clouds:b(4))
+                    guard result==(!b(0) || mask==31) else {throw AlpineMappedSurface.Issue.invalid}
+                    options+=1
+                    if result,b(0) {enabled+=1}
+                    if result,!b(0) {untouched+=1}
+                }
+                let weights:[Float]=[0,0.9999,1,.nan]
+                let base:[SIMD2<Float>]=[.init(0.5,0.5),.init(0.0005,0.9995),.init(0.9995,0.0005),
+                    .init(0.00049,0.5),.init(0.5,0.99951),.init(.nan,0.5)]
+                let middle:[SIMD2<Float>]=[.init(0.5,0.5),.init(0.0008,0.9992),.init(0.9992,0.0008),
+                    .init(0.00079,0.5),.init(0.5,0.99921),.init(0.5,.nan)]
+                for state in 0..<8 {for far in weights {for mid in weights {
+                    for (i,a) in base.enumerated() {for (j,b) in middle.enumerated() {
+                        let active=AlpineMappedSurfaceMetal.supportsInference(pair:state&1 != 0,apron:state&2 != 0,
+                            land:state&4 != 0,far:far,mid:mid,farUV:a,midUV:b)
+                        guard active==(state==5 && far==1 && mid==1 && i<3 && j<3)
+                        else {throw AlpineMappedSurface.Issue.invalid}
+                        cases+=1;if active {admitted+=1}
+                    }}
+                }}}
+                struct Report:Encodable {
+                    let rendered=false,provider=false,options,enabled,untouched,cases,admitted:Int
+                }
+                FileHandle.standardOutput.write(try JSONEncoder().encode(
+                    Report(options:options,enabled:enabled,untouched:untouched,cases:cases,admitted:admitted)));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
+
         if CommandLine.arguments.dropFirst().first=="--check-alpine-water-layers" {
             do {
                 guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}

@@ -47,6 +47,47 @@ const reflection=new Function('o','expect',shim+lit+`
  const got=nightWaterReflection({surface,lights:{texture:amp,bounds:vec3(0,0,1)},xz:vec2(...o.world),
    view:vec3(...o.view),sunY:float(o.sun),midMap,midUV:vec2(...o.mid),midScale:float(o.scale),weight:float(o.weight)}).v;
  expect([k],[4]);return got;`);
+
+if(['--alpine-source-only','--alpine-linked'].includes(process.argv[2])){
+  const msl=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
+  const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+  assert.match(msl,/return land>\.5f && far==1.f && mid==1.f &&\s*all\(u>=\.0005f\) && all\(u<=\.9995f\) && all\(v>=\.0008f\) && all\(v<=\.9992f\)/);
+  assert.match(host,/const bool actualPair=p.surface.x>\.5f && s.coastal.z<\.5f/);
+  assert.match(host,/const bool inferredPair=actualPair && alpineInferredSupport\(inputs.farMask,inputs.midMask,p.ocean.x/);
+  assert.match(host,/const bool alpineOpticalPair=mappedPair \|\| inferredPair/);
+  assert.match(host,/if\(alpineOpticalPair\) alpineWet=captureWaterClass/);
+  assert.match(host,/if\(mappedPair\) waterColor\+=alpineNightWater/);
+
+const cases=[
+ ['marine',-85,0,[.012,.028,.039],[.01,.018,.033],.998,0],
+ ['shore',3,.62,[.041,.08,.097],[.018,.04,.065],.998,0],
+ ['flat-alpine-lake',520,1,[.032,.074,.085],[.031,.07,.081],.9999,0],
+ ['steep-blue-shadow',360,1,[.065,.071,.1],[.041,.07,.095],.81,0],
+ ['glacier',2360,1,[.27,.3,.36],[.23,.27,.33],.999,1],
+ ['neutral-dry-ground',580,1,[.14,.13,.10],[.12,.12,.09],.9991,0]]
+let changed=0,unchanged=0; const profiles=[];
+for(const [name,h,coverage,raw,reference,slope,snow] of cases){
+ let seen=0;let peak=0;
+ for(let k=0;k<128;k++){
+  const luma=raw[0]*.2126+raw[1]*.7152+raw[2]*.0722;
+  const row={h:h+k/128,tropical:0,slope,snow,coverage,raw,reference,mid:1,base:1,water:0,trust:0,bridge:0,luma};
+  const wet=classify(row)[3];
+  if(wet>.001){seen++;changed++}else unchanged++;
+  peak=Math.max(peak,wet);
+ }
+ profiles.push({name,seen,peak});
+}
+assert.deepEqual(profiles.map(x=>x.seen),[128,128,128,0,0,0]);
+console.log(JSON.stringify({sourceCases:768,knownPairedOnly:true,mapWeight:0,changed,unchanged,profiles,rendered:false,provider:false}));
+
+  if(process.argv[2]==='--alpine-linked') {
+    const bin=process.env.TAILFIN_METAL??'native/.build/debug/TailfinMetal';
+    const result=JSON.parse(execFileSync(bin,['--check-alpine-unmapped-water'],{encoding:'utf8',timeout:10000}));
+    assert.deepEqual(result,{rendered:false,provider:false,options:32,enabled:1,untouched:16,cases:4608,admitted:9});
+    console.log(JSON.stringify({linkedAlpineFallback:result}));
+  }
+  process.exit(0);
+}
 const dir=mkdtempSync(join(tmpdir(),'tailfin-shore-optics-'));
 try {
  const source=readFileSync('native/Sources/TailfinMetal/PackedSpectralWaterMetal.swift','utf8');
