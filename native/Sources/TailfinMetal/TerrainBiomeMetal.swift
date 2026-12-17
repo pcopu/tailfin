@@ -1,5 +1,6 @@
 // Original Tailfin land-only material and topographic response for the opt-in HDR surface.
 enum TerrainBiomeMetal {
+    static func admitsGeometricBump(fixed:Bool,rolling:Bool)->Bool {fixed != rolling}
     static let source="""
     struct TerrainBiomeUniform {float4 sun,sky,horizon,flash,thermal;};
     float tbHash(float2 p) {
@@ -32,7 +33,11 @@ enum TerrainBiomeMetal {
     #endif
                      ) {
     #else
-                     float shadow,float2 satGrad,float4 waterClass,constant TerrainBiomeUniform &u) {
+                     float shadow,float2 satGrad,float4 waterClass,constant TerrainBiomeUniform &u
+    #ifdef TAILFIN_TIER_GEOMETRIC_BUMP
+                     ,float3 geometricNormal
+    #endif
+                     ) {
     #endif
         const float3 lumaW=float3(.2126f,.7152f,.0722f);
         float3 raw=clamp(photo*float3(1.07f,1.035f,1.02f),0.f,1.f);
@@ -57,7 +62,9 @@ enum TerrainBiomeMetal {
         float relief=mix(mix(mix(a*.42f+b*.34f+c*.24f*near,canopy,forest),reliefRock,rock),crevasse,snow*.75f)+luma*.62f;
         float bump=mix(mix(.11f,.18f,forest),.34f,max(rock,snow*.48f))*mid*(1.f-inland);
         const float3 px=dfdx(p),py=dfdy(p);
-        #ifdef TAILFIN_PAIRED_LAND_LIGHT
+        #if defined(TAILFIN_PAIRED_LAND_LIGHT) || defined(TAILFIN_TIER_GEOMETRIC_BUMP)
+        // The original Basic node uses the rasterized flat triangle normal
+        // for procedural bump, not the separately sampled DEM macro normal.
         const float3 reliefBase=geometricNormal;
         #else
         const float3 reliefBase=n;

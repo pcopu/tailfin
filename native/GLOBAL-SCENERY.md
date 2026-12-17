@@ -793,3 +793,24 @@ daylight, other render paths and default settings stay unchanged.
 math to the pinned original across normalized dark colors and regional
 inputs. Actual paired night buildings and scenery on Apple remain
 unverified.
+
+## Original flat geometry basis for tier micro-bump
+
+Select `--tier-geometric-bump original-browser` together with exactly one
+of `--fixed-terrain-normals original-browser` or
+`--rolling-terrain-normals original-browser`. The same admitted tier
+textures and sampled macro slope still drive direct and ambient material
+light. The optional, separate procedural bump term starts from the
+actual rasterized facet, as in the original Three.js terrain. The source
+geometry has no normal attribute and its basic material selects the
+[Three.js r187 flat view normal](https://github.com/mrdoob/three.js/blob/r187/src/nodes/accessors/Normal.js)
+under the [r187 flat-shading rule](https://github.com/mrdoob/three.js/blob/r187/src/nodes/core/NodeBuilder.js).
+The finite paired diagnostic already used its triangle basis and stays
+unchanged. This option changes neither geometry nor water, coverage,
+imagery, the original-normal texture lifecycle, or any default.
+
+`node native/scripts/check-tier-geometric-bump.mjs` compares the compiled
+native math to the original view-space derivative law, including the
+[Three.js WebGPU derivative convention](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgpu/nodes/WGSLNodeBuilder.js).
+The numerical experiment uses synthetic derivatives, not Apple pixels
+or matched real terrain imagery.
