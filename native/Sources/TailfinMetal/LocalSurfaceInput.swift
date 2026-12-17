@@ -25,6 +25,7 @@ struct LocalSurfaceInput:Sendable {
     var hasWaterCoverage:Bool {waterCoverageZoom != nil}
     var acceptsFramingWindow=false // Only authorized files, never display-only remote imagery.
     var wideFarCoverage=false
+    var sceneryCredits:String?=nil
 
     static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false,allowWideFar:Bool=false)throws -> Self {
         let root=folder.standardizedFileURL.resolvingSymlinksInPath()
@@ -78,7 +79,8 @@ struct LocalSurfaceInput:Sendable {
             return resolved.data
         })
         return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache,
-                    hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom,acceptsFramingWindow:true,wideFarCoverage:wide)
+                    hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom,acceptsFramingWindow:true,wideFarCoverage:wide,
+                    sceneryCredits:LocalSceneryCredits.read(from:root))
     }
 
     static func existingCache(_ folder:URL,parent:URL)throws ->LocalTileDiskCache {
@@ -106,7 +108,8 @@ struct LocalSurfaceInput:Sendable {
     func stagingFork()async throws->Self {
         let independent=try await stream.stagingFork()
         return Self(anchor:anchor,stream:independent,base:base,detail:detail,diskCache:diskCache,
-                    hasLocalVectors:hasLocalVectors,waterCoverageZoom:waterCoverageZoom,acceptsFramingWindow:acceptsFramingWindow,wideFarCoverage:wideFarCoverage)
+                    hasLocalVectors:hasLocalVectors,waterCoverageZoom:waterCoverageZoom,acceptsFramingWindow:acceptsFramingWindow,wideFarCoverage:wideFarCoverage,
+                    sceneryCredits:sceneryCredits)
     }
 
     func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {

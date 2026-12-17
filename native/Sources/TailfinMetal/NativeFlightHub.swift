@@ -74,6 +74,7 @@ import TailfinCore
     private var qualityMode:FlightQuality.Preference?
     private var qualityReading:NSTextField?
     private let localOcean:Bool
+    private let sceneryCredits:String?
     private let tileCache:LocalTileDiskCache?
     private let library:FlightLibraryStorage
     private let onConditions:(FlightConditions.Action)->FlightConditions
@@ -83,11 +84,11 @@ import TailfinCore
     private let onFlightControl:(LiveFlight)->Void
     private var measuring=false
 
-    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void) {
+    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,sceneryCredits:String?=nil,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void) {
         self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality;self.onFlightControl=onFlightControl
         qualityMode=draft.flight.quality
         self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
-        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
+        original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.sceneryCredits=sceneryCredits;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
         elevation=NSSlider(value:draft.sun.x,minValue:-12,maxValue:65,target:nil,action:nil)
         azimuth=NSSlider(value:draft.sun.y,minValue:0,maxValue:359,target:nil,action:nil)
@@ -271,6 +272,25 @@ import TailfinCore
         autoAtlasWeather.state=current.automatic ? .on : .off
         showValues()
     }
+    @objc private func showSceneryCredits(){
+        guard let sceneryCredits else {return}
+        let credits=NSAlert()
+        credits.messageText="Scenery credits"
+        credits.addButton(withTitle:t("menu.return"))
+        let scroll=NSScrollView(frame:NSRect(x:0,y:0,width:480,height:220))
+        scroll.hasVerticalScroller=true
+        let text=NSTextView(frame:scroll.bounds)
+        text.isEditable=false;text.isRichText=false;text.isAutomaticLinkDetectionEnabled=false
+        text.string=sceneryCredits
+        text.isVerticallyResizable=true;text.autoresizingMask=[.width]
+        text.maxSize=NSSize(width:scroll.contentSize.width,height:CGFloat.greatestFiniteMagnitude)
+        text.textContainer?.containerSize=text.maxSize
+        text.textContainer?.widthTracksTextView=true
+        text.textContainerInset=NSSize(width:8,height:8)
+        scroll.documentView=text
+        credits.accessoryView=scroll
+        _=credits.runModal()
+    }
     @objc private func manageStorage(){
         guard !measuring else {return}
         measuring=true
@@ -385,7 +405,12 @@ import TailfinCore
         }
         let header=NSStackView(views:top)
         header.orientation = .horizontal;header.spacing=12
-        let outer=NSStackView(views:[header,tabs])
+        var panes:[NSView]=[header,tabs]
+        if sceneryCredits != nil {
+            let source=NSButton(title:"Scenery credits",target:self,action:#selector(showSceneryCredits))
+            panes.append(source)
+        }
+        let outer=NSStackView(views:panes)
         outer.orientation = .vertical;outer.alignment = .leading;outer.spacing=10
         changedLanguage()
         outer.frame.size=outer.fittingSize;box.accessoryView=outer

@@ -24,6 +24,16 @@ The first command exercises the same `TerrainStreamInput.mapzen` constructor as 
 At 84.7°N a valid 16 km default-zoom footprint straddles six rows and six columns, including both sides of the longitude seam. The earlier budget of 32 rejected this location before reaching the provider. The budget of 36 does not extend the raster, alter the resolution, add a new provider or permit a new imagery use.
 
 
+## Local scenery credits
+
+With a caller-supplied paired `--world-surface`, a regular UTF-8
+`CREDITS.txt` (up to 8 KiB) at the world-folder root is shown in Flight Menu
+→ Scenery credits. Text remains selectable, inert and tied to
+the installed input; the app does not open links, identify the providers,
+or write the text into a render, receipt or share link. Unknown, missing
+or unsafe credit files never acquire a guessed provider label. Credit
+text is not permission to use or republish provider data.
+
 ## Fly the procedural poles
 
 The browser creates its own ice and sea-ice colors beyond 85.05° rather than
