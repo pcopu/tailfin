@@ -104,6 +104,17 @@ Sky, shafts, terrain, sensors, and display policy are unchanged. The
 portable differential covers the light key and cache transitions, not a
 rendered nighttime view.
 
+Admitted dry daylight can additionally receive the original cloud-light
+transmittance on direct diffuse/specular only. Both near and far caches
+must have the exact field and light inputs in the current HDR graph, with
+matching completed or same-command evidence, rendered wind, cloud top,
+camera and solar direction. Uncertified, stale, differently shaped, held,
+non-dry pixels, night, and competing cache receivers keep the previous
+draw. An unavailable dry-cloud or dry-cloud-aerial variant uses the
+verified original dry or dry-aerial material. No ambient, water, masks,
+geometry, display, weather controls, aircraft, or other launch changes.
+Portable source/cache tests do not show new Metal pixels.
+
 The separate source comparison for camera-local exposure stages only a
 witness, without changing the display transform, bloom, default launch,
 simulator weather/sensors or the capture graph. A weather settle uses the

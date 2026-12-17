@@ -32,7 +32,9 @@ assert(/case \.hold:[\s\S]+?return[\s\S]+?if let hdr,let hdrScenePSO[\s\S]+?take
 // addition to the existing render draws. No new body/sensor consumer.
 const lunar=main.match(/strictLunarKey=StrictRenderLunarKey\.select\([\s\S]+?wind:renderWeatherWind,hero:renderWeatherHero,solar:solarAngles\)/);
 assert(lunar);
-const priorConsumers=main.replace(lunar[0],'');
+const dryShadow=main.match(/StrictDryCloudShadow\.request\([\s\S]+?hero:renderWeatherHero,basis:basis\)/);
+assert(dryShadow);
+const priorConsumers=main.replace(lunar[0],'').replace(dryShadow[0],'');
 assert.equal((priorConsumers.match(/renderWeatherWind/g)||[]).length,5);
 assert.equal((priorConsumers.match(/renderWeatherHero/g)||[]).length,3);
 assert(/wind:renderWeatherWind,flashPosition:/.test(main));

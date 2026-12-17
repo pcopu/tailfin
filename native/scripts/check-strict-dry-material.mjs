@@ -37,7 +37,7 @@ assert(!dryArm.includes('PAIRED_TERRAIN_NORMAL_ARGS'));
 assert(/else if sourcePairedLand \|\| ridgeWaterReceiver \{\s*normals=PairedTerrainNormalMetal.source/.test(main));
 assert(/else if sourceTerrainNormals \{normals=PairedTerrainNormalMetal.source\}/.test(main));
 const shade=main.slice(main.indexOf('float3 land=landPhoto*light;'),main.indexOf('#ifdef TAILFIN_POLAR_LAND_MATERIAL',main.indexOf('float3 land=landPhoto*light;')));
-const gate=shade.match(/if\((p\.surface\.x>[^;{]+?)\) \{\s*land=dryLand;/)?.[1];
+const gate=shade.match(/const bool dryAdmitted=(p\.surface\.x>[^;]+);/)?.[1];
 assert(gate);
 const transport=read('TerrainAerialMetal.swift');
 const material=shade.slice(shade.indexOf('&& strictDryPositive'));
@@ -48,7 +48,7 @@ assert(/let aerial=sourceTerrainAerial \? TerrainAerialMetal.enabled : TerrainAe
 assert(/static let strictDrySource = math/.test(transport));
 assert(/#define TERRAIN_AERIAL\(color,s\) \(color\)/.test(transport));
 assert(/strictDryPSO != nil,!sourceTerrainAerial,\s*let haze=try\? makeScene\(false,false,strictDry:true,strictAerial:true\)/.test(main));
-assert(/if let strictDryAerialPSO,let atmosphere=strictBackground,[\s\S]+?globalAerial:sourceTerrainAerial,[\s\S]+?TerrainAerialMetal.bind\(encoder,sky:atmosphere.radiance\)\s*\} else \{\s*encoder.setRenderPipelineState\(strictDryPSO\)/.test(main));
+assert(/if let strictDryAerialPSO,let atmosphere=strictBackground,[\s\S]+?globalAerial:sourceTerrainAerial,[\s\S]+?else \{encoder.setRenderPipelineState\(strictDryAerialPSO\)\}\s*TerrainAerialMetal.bind\(encoder,sky:atmosphere.radiance\)[\s\S]+?else \{encoder.setRenderPipelineState\(strictDryPSO\)\}/.test(main));
 const positive=dry.match(/return (a\.x==[^;]+);/)?.[1];
 assert(positive);
 assert(dry.includes('const float2 q=uv*size-.5f;'));

@@ -149,7 +149,7 @@ import TailfinCore
     func encode(command:MTLCommandBuffer,drawable:MTLTexture,camera:NativeCloudCamera,
                 conditions:CloudRenderGraph.Conditions,hero:SIMD2<Double>,quality:FlightQuality,flash:LightningMetal.Frame?=nil,waterReflection:Bool=false,cloudSurfaceShadow:Bool=false,glass:WindshieldMetal.Frame?=nil,elapsed:Double=0,
                 displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
-                pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,
+                pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,strictDryCloud:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,
                 beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
@@ -195,8 +195,13 @@ import TailfinCore
         let flashActive=discharge != nil && (flash?.intensity ?? 0)>0.0005
         let wet=glass.flatMap {$0.strength>0.01 && $0.wetness>0.005 && windshield != nil ? $0 : nil}
         let wantsSurfaceShadow=cloudSurfaceShadow && volumeDirection.y>0
-        let sceneNeedsCurrentCaches=waterReflection || wantsSurfaceShadow
-        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive,waterReflection:waterReflection,cloudSurfaceShadow:wantsSurfaceShadow,windshield:wet != nil,bloom:bloom != nil)
+        let strictDryBasis:StrictDryCloudShadow.Basis?
+        if strictDryCloud,env.enabled,!cloudSurfaceShadow,!waterReflection,sourceKey==nil {
+            strictDryBasis = .init(eye:camera.eye,wind:c.wind,sun:sun,base:s.cloudBase,top:s.cloudTop,elapsed:elapsed)
+        } else {strictDryBasis=nil}
+        let sceneNeedsCurrentCaches=waterReflection || wantsSurfaceShadow || strictDryBasis != nil
+        var order=LiveHDRPolicy.PassCursor(cloudy:env.enabled,lightning:flashActive,waterReflection:waterReflection,
+            cloudSurfaceShadow:wantsSurfaceShadow || strictDryBasis != nil,windshield:wet != nil,bloom:bloom != nil)
         func note(_ stage:LiveHDRPolicy.Stage)throws {
             guard order.append(stage) else {throw CloudRenderGraph.Issue.layout}
         }
@@ -247,7 +252,8 @@ import TailfinCore
         let focus=SIMD2(camera.eye.x,camera.eye.z)+c.wind
         try note(.bake)
         guard let baked=try caches.encode(command:command,focus:focus,shape:shape, sun:volumeDirection,
-                                          sigma:env.density*env.sigma,noise:base,weather:weather,volumeKey:sourceKey)
+                                          sigma:env.density*env.sigma,noise:base,weather:weather,volumeKey:sourceKey,
+                                          strictDryBasis:strictDryBasis)
         else {return nil}
         var graphTicket:UInt64?
         do {
