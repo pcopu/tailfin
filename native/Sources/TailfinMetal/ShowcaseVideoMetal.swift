@@ -15,6 +15,14 @@ import TailfinCore
     private let finish:@MainActor (Result<URL,Error>)->Void
     var ready:Bool { !ending && input.isReadyForMoreMediaData }
     var next:Int { policy.next }
+    var sceneQuality:FlightQuality {policy.quality}
+    var requiresFullHDR:Bool {policy.raster == .originalUltra}
+    func admitsHDR(scene:MTLTexture?,depth:MTLTexture?,drawable:MTLTexture)->Bool {
+        guard requiresFullHDR else {return true}
+        guard let scene,let depth,scene.pixelFormat == .rgba16Float,depth.pixelFormat == .depth32Float else {return false}
+        return policy.admitsHDR(scene:SIMD2(scene.width,scene.height),depth:SIMD2(depth.width,depth.height),
+                               drawable:SIMD2(drawable.width,drawable.height))
+    }
 
     init(gpu:MTLDevice,policy:ShowcaseExportPolicy,destination:URL,
          finish:@escaping @MainActor (Result<URL,Error>)->Void)throws {

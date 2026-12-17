@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const source=execFileSync('git',['show','522c6550e0181cd64bef41434d4a724f6037a105:scripts/record-showcase.mjs'],{encoding:'utf8'});
+const evenLine=source.split('\n').find(line=>line.includes('if (![opts.width, opts.height].every(')).trim();
+assert.ok(evenLine.endsWith('))'));
+const even=evenLine.slice(4,-1);
+const max=source.match(/if \((opts.width \* opts.height > \d+ \* \d+)\)/)[1];
+const original=new Function('opts',`return !(${even})&&!(${max});`);
+const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8'),writer=readFileSync('native/Sources/TailfinMetal/ShowcaseVideoMetal.swift','utf8');
+assert.match(host,/quality:FlightQuality=framedDrawable != nil \? \.high:\(showcaseWriter\?\.sceneQuality \?\? renderQuality.level\)/);
+assert.match(host,/!writer\.admitsHDR\(scene:target.colorAttachments\[0\]\.texture,depth:target.depthAttachment\.texture,[\s\S]+?throw ShowcaseExportPolicy.Issue.sequence/);
+assert.match(host,/if showcase\?\.capturedTerrain != nil \{showcaseWriter\?\.fail/);
+assert.match(writer,/scene.pixelFormat == \.rgba16Float,depth.pixelFormat == \.depth32Float/);
+assert.match(writer,/guard size.width==CGFloat\(policy.width\),size.height==CGFloat\(policy.height\)/);
+assert.match(writer,/CMSampleBufferGetPresentationTimeStamp\(frame\)/);
+const values=[0,1,2,15,16,640,720,1080,1082,1440,1920,1922,2160,2162,2560,3840,4096,8192,8194];
+const rows=values.flatMap(w=>values.flatMap(h=>[0,1].map(mode=>[w,h,mode])));
+const tmp=mkdtempSync(join(tmpdir(),'tailfin-showcase-raster-'));
+try {
+  const probe=join(tmp,'main.swift'), exe=join(tmp,'probe');
+  writeFileSync(probe,`
+public struct AirframeMesh { func admitsSwitch(to:FlightAirframe,optics:Bool)->Bool {true} }
+public enum FlightAirframe {case light}
+let normal=try ShowcaseRendering(options:[],director:false)
+precondition(normal.raster == .nativeDefault && !normal.hdr)
+let ultra=try ShowcaseRendering(options:["/local/held-archive","--renderer","experimental-hdr","--video-raster","original-ultra"][...],director:false)
+precondition(ultra.raster == .originalUltra && ultra.hdr)
+for options in [["--video-raster","original-ultra"],
+                ["/local/held-archive","--video-raster","native-default"],
+                ["/local/held-archive","--video-raster","original-ultra","--video-raster","original-ultra"]] {
+    do {_=try ShowcaseRendering(options:options[...],director:false);fatalError("unexpected accept")}catch{}
+}
+var fourK=try ShowcaseExportPolicy(fps:60,frames:3,width:3840,height:2160,raster:.originalUltra)
+let full=SIMD2(3840,2160),short=SIMD2(3839,2160)
+precondition(fourK.stride==15360 && fourK.byteCount==33177600)
+precondition(fourK.admitsHDR(scene:full,depth:full,drawable:full))
+precondition(!fourK.admitsHDR(scene:short,depth:full,drawable:full))
+precondition(!fourK.admitsHDR(scene:full,depth:short,drawable:full))
+precondition(!fourK.admitsHDR(scene:full,depth:full,drawable:short))
+for i in 0..<3 {try fourK.reserve(frame:i,width:3840,height:2160);try fourK.append(frame:i,bytes:33177600)}
+try fourK.finish(verifiedFrames:3)
+while let line=readLine(){
+    let a=line.split(separator:" ").compactMap {Int($0)},r:ShowcaseExportPolicy.Raster=a[2]==1 ? .originalUltra:.nativeDefault
+    do {
+        let p=try ShowcaseExportPolicy(fps:60,frames:3,width:a[0],height:a[1],raster:r)
+        print("\\(p.quality.rawValue) \\(p.stride) \\(p.byteCount)")
+    } catch {print("-")}
+}
+`);
+  const core='native/Sources/TailfinCore/';
+  execFileSync('swiftc',[...['FlightQuality','ShowcaseExportPolicy','ShowcaseRendering'].map(x=>core+x+'.swift'),probe,'-o',exe]);
+  const output=execFileSync(exe,{input:rows.map(r=>r.join(' ')).join('\n')}).toString().trimEnd().split('\n');
+  assert.equal(output.length,rows.length);
+  let ultra=0,legacy=0;
+  rows.forEach(([width,height,mode],i)=>{
+    const allowed=width>=16&&height>=16&&width%2===0&&height%2===0&&
+      (mode?original({width,height})&&width<=8192&&height<=8192:width<=1920&&height<=1080);
+    const stride=Math.ceil(width*4/256)*256;
+    assert.equal(output[i],allowed?`${mode?'ultra':'balanced'} ${stride} ${stride*height}`:'-');
+    if(allowed){if(mode)ultra++;else legacy++}
+  });
+  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and three invalid option traces. Real GPU/AVFoundation export not run.`);
+} finally {rmSync(tmp,{recursive:true,force:true})}

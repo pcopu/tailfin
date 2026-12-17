@@ -6142,7 +6142,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         fov:Double(fov),aspect:Double(aspect),visible:layers.terrain && layers.ocean && (!cityReflections || blend==nil),
                         surface:cityReflections ? surface:nil,sun:SIMD3(sun.x,sun.y,sun.z))
                 }
-                let quality:FlightQuality=framedDrawable != nil ? .high:(showcase == nil ? renderQuality.level : .balanced)
+                let quality:FlightQuality=framedDrawable != nil ? .high:(showcaseWriter?.sceneQuality ?? renderQuality.level)
                 let sourceConditions=sourceCloudHistory ? LiveCloudHistoryConditions.Key(
                     aircraft:profile.rawValue,weather:weather.rawValue,camera:camera.mode.rawValue,
                     region:sourceHistoryRegion,cloudActive:visible.clouds,solar:solarAngles):nil
@@ -6156,6 +6156,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                      pairedVolumeWater:sourceCloudVolumeKey && livePairedWaterReflection && layers.ocean,
                                      pairedVolumeSurface:sourceCloudVolumeKey && livePairedWaterSun && wantsCloudSurface,
                                      sourceConditions:sourceConditions,renderScene:{ target,palette,cloudSurface in
+                    if let writer=showcaseWriter,
+                       !writer.admitsHDR(scene:target.colorAttachments[0].texture,depth:target.depthAttachment.texture,
+                                         drawable:drawable.texture) {throw ShowcaseExportPolicy.Issue.sequence}
                     if let locked=framedDrawable {
                         guard let color=target.colorAttachments[0].texture,let depth=target.depthAttachment.texture,
                               locked.matches(width:color.width,height:color.height),
@@ -7211,15 +7214,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard (9...16).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...18).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
-        let policy=try ShowcaseExportPolicy(fps:plan.fps,frames:plan.total,width:width,height:height)
         let catalog=try LocalAtlas(file:URL(fileURLWithPath:args[2]))
         let input=try LocalSurfaceInput.open(URL(fileURLWithPath:args[3],isDirectory:true))
         let director=args[0]=="--record-showcase-director-experimental"
         let rendering=try ShowcaseRendering(options:args.dropFirst(9),director:director)
+        let policy=try ShowcaseExportPolicy(fps:plan.fps,frames:plan.total,width:width,height:height,raster:rendering.raster)
         let archive=rendering.archive
         let take:ShowcasePreflight.Take
         if director {

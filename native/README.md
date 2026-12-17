@@ -481,7 +481,7 @@ The native source starts on complete base coverage, tries configured detail whil
 
 Use `swift build --package-path native` and `native/.build/debug/TailfinMetal --showcase-plan examples/lofoten.json 60` to inspect the frame schedule without rendering, encoding, accessing a provider or opening a window. The portable oracle `node native/scripts/showcase-plan.mjs` checks the original Lofoten, Yellowstone and Manhattan plans against the original browser director (1,971 frames). This command does not produce a video.
 
-Use `native/.build/debug/TailfinMetal --showcase-preflight PLAN.json ATLAS.json SURFACE_DIR 60` for a single authored overflight with local Atlas and paired detail elevation/imagery. Both layers must cover the requested span, the landmark, and the flight path; base imagery or retained terrain does not qualify. The command emits deterministic native flight/camera poses, not video or upstream pixel parity. `node native/scripts/showcase-preflight.mjs` exercises Lofoten, Yellowstone and Manhattan with generated local test tiles; no terrain imagery or generated catalog is bundled. Multi-cut plans remain inspectable via `--showcase-plan` but are not supported for pose preflight. Native fixed-frame drawing and video encoding are not yet wired.
+Use `native/.build/debug/TailfinMetal --showcase-preflight PLAN.json ATLAS.json SURFACE_DIR 60` for a single authored overflight with local Atlas and paired detail elevation/imagery. Both layers must cover the requested span, the landmark, and the flight path; base imagery or retained terrain does not qualify. The command emits deterministic native flight/camera poses, not video or upstream pixel parity. `node native/scripts/showcase-preflight.mjs` exercises Lofoten, Yellowstone and Manhattan with generated local test tiles; no terrain imagery or generated catalog is bundled. Multi-cut plans remain inspectable via `--showcase-plan` but are not supported for pose preflight. The preflight itself does not draw or encode; the separate experimental recorder is described below.
 
 ### Timed courses
 
@@ -490,6 +490,17 @@ Add `--timed-course FILE.json` to a native launch that loads real local geograph
 ### Experimental native showcase export (not Apple-runtime verified)
 
 On macOS, the opt-in source entry point is `TailfinMetal --record-showcase-experimental PLAN.json ATLAS.json SURFACE_DIR AIRFRAME.glb NEW_OUTPUT.mp4 60 1280 720`. Provide the applicable locally supplied aircraft GLB, local Atlas, and complete paired detail sources. It uses the verified single-overflight pose sequence, fixed output dimensions, and the native Metal draw callback; the writer reads the actual finished drawable into one bounded staging buffer and streams H.264 into a private sibling directory. It checks the completed stream’s dimensions, duration, frame count and timestamps before linking at an unused destination. No web app, network, fabricated views, audio, watermark, or upstream parity claim. This path has been syntax-parsed for Apple and its scheduling/cardinality tests ran on Linux; the Metal and AVFoundation code has not been Apple SDK typechecked, compiled, or executed. Mac-only export must still pass an actual three-second take and reopen check before use. `TailfinReplay --showcase-export-policy` exercises 180 valid frames and 728 rejection cases.
+
+For a separately covered HDR archive, `--video-raster original-ultra` admits
+full-size export up to the original 3840 × 2160 pixel budget (with native
+texture-axis and safety bounds); it also supports the matching portrait
+shape. Supply the archive as the optional positional argument after height,
+then the flag. The renderer requires the actual Ultra scene color and depth
+and the drawable to match those dimensions on every recorded frame. A
+smaller render upscaled into 4K or a legacy fallback does not qualify. The
+portable `node native/scripts/showcase-video-raster.mjs` checks dimensions,
+readback and failure paths against the pinned source. GPU memory, AVFoundation
+output and stock x264/quality equivalence are not established by these checks.
 
 ### Import a local aircraft finish
 
@@ -556,7 +567,7 @@ Flight Hub > Graphics exposes the original shared Aircraft, Volumetric Clouds, R
 
 ### Live HDR quality
 
-When the experimental HDR renderer is explicitly enabled, Flight Hub > Graphics exposes the original Auto, Performance, Balanced, High and Ultra modes. Auto uses the original frame-time controller with native live presentation-loop samples; resize/reconfiguration keeps the native scene caps and resets history on a tier change. An explicit setting is retained with the existing local `--handling` file (or `--flight-render-quality FILE MODE`); `default` clears it. Without a preference, existing fixed Balanced behavior and legacy renderer selection are unchanged. Showcase remains fixed Balanced. Replay compared 1,536 upstream cloud-size fields, 83 quality decisions and initial mode states exactly. No Metal timing, Apple GPU, or macOS UI claim.
+When the experimental HDR renderer is explicitly enabled, Flight Hub > Graphics exposes the original Auto, Performance, Balanced, High and Ultra modes. Auto uses the original frame-time controller with native live presentation-loop samples; resize/reconfiguration keeps the native scene caps and resets history on a tier change. An explicit setting is retained with the existing local `--handling` file (or `--flight-render-quality FILE MODE`); `default` clears it. Without a preference, existing fixed Balanced behavior and legacy renderer selection are unchanged. The ordinary showcase remains fixed Balanced; the separate full-size Ultra recorder is opt-in. Replay compared 1,536 upstream cloud-size fields, 83 quality decisions and initial mode states exactly. No Metal timing, Apple GPU, or macOS UI claim.
 
 
 
