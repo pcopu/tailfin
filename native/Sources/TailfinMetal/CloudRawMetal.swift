@@ -262,7 +262,11 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
     #endif
     const float3 ray=normalize((u.cameraWorld*float4(normalize(tailfinRawView(uv,0.5f,u.inverseProjection)),0)).xyz);
     const float2 bounds=min(tailfinRawBounds(u.camera.y,ray.y,max(100.0f,u.weather.x-360),u.weather.y+160),float2(scene));
+    #ifdef TAILFIN_STRICT_RAW_SCENE_DEPTH
+    const float span=bounds.y-bounds.x,slab=clamp(bounds.x+span*0.36f,40.0f,115000.0f)*0.001f;
+    #else
     const float span=bounds.y-bounds.x,slab=clamp(bounds.x+span*0.36f,40000.0f,115000.0f)*0.001f;
+    #endif
     float3 accum=float3(0);
     float trans=1,hitDist=0,hitWeight=0;
     if(u.optical.x>0 && (span>4 || u.history.w>0.05f) && scene>2.6f) {

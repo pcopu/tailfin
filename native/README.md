@@ -199,6 +199,14 @@ the 115 km clear/capped case keep their original behavior. An unavailable or
 unmatched depth input or shader uses the old strict raw path. The source
 differential is not Apple GPU, cloud appearance or terrain coverage evidence.
 
+That same admitted raw shader also uses the original 40 metre floor for
+its cloud-layer hit estimate before storing it in kilometres. The old
+path floors it at 40 km. The estimate helps position thin clouds across
+frames and bounds the air-shaft march; trusted dense hits and no-cloud
+shaft endpoints are unchanged. The non-specialized shader, ordinary
+flight and controlled captures retain their previous output. The portable
+comparison verifies units and reachable geometry, not rendered pixels.
+
 Without a valid saved Graphics choice, the strict offline interactive
 flight starts in the original Auto mode at High. A saved choice still
 wins. This does not change render budgets, automatic adjustments, failure

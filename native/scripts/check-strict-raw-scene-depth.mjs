@@ -23,7 +23,8 @@ assert.equal(main.replace(mainRequest,''),old('main'));
 assert(main.includes(mainRequest));
 const raw=read('CloudRawMetal');
 const off=raw.replace(/\n    #ifdef TAILFIN_STRICT_RAW_SCENE_DEPTH\n[^]*?    #endif\n {28}\)/,
- ' )').replace(/    #ifdef TAILFIN_STRICT_RAW_SCENE_DEPTH\n[^]*?    #else\n([^]*?)    #endif\n/,'$1');
+ ' )').replace(/    #ifdef TAILFIN_STRICT_RAW_SCENE_DEPTH\n[^]*?    #else\n([^]*?)    #endif\n/,'$1')
+  .replace(/    #ifdef TAILFIN_STRICT_RAW_SCENE_DEPTH\n    const float span=bounds\.y-bounds\.x,slab=clamp\(bounds\.x\+span\*0\.36f,40\.0f,115000\.0f\)\*0\.001f;\n    #else\n(    const float span=bounds\.y-bounds\.x,slab=clamp\(bounds\.x\+span\*0\.36f,40000\.0f,115000\.0f\)\*0\.001f;\n)    #endif\n/,'$1');
 assert.equal(off.replace(/\s+/g,''),old('CloudRawMetal').replace(/\s+/g,''));
 for(const n of ['SceneDistanceMetal','CloudSceneTargets','CloudTemporalMetal','CloudCompositeMetal','CloudGraphInputs'])
  assert.equal(read(n),old(n));
