@@ -7474,6 +7474,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentBuffer(midDEM,offset:0,index:PolarWaterMetal.slot+1)
                 encoder.setFragmentBuffer(nearDEM,offset:0,index:PolarWaterMetal.slot+2)
             }
+            // Use one verified near resource for vertex height and opted-in
+            // dry slopes. An unsupported frame cannot silently mix sources.
+            let packedDetailTexture:MTLTexture?
+            if initialPolarPackedDetail != nil {
+                guard let polarPackedDetail,let kind=proceduralPole,let coverage=polarCoverage,
+                      let near=coverage.rings.detail,let actual=terrainCascade?.rings.detail,
+                      let gpu=device,blend==nil,PolarBandReuse.matches(near.surface,ring:actual),
+                      polarPackedDetail.matches(kind,coverage:coverage,gpu:gpu)
+                else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
+                packedDetailTexture=polarPackedDetail.texture
+            } else {packedDetailTexture=nil}
             if let terrainCascade {
                 if polarNormals,palette != nil {
                     guard let surface,surface.heights === samples,blend==nil,
@@ -7490,7 +7501,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         // source slopes and R supplies the optional sun probes.
                         middleNormal=polarPackedMid.texture
                     }
-                    for (texture,slot) in zip([textures[0],middleNormal,textures[2]],PolarMacroNormalMetal.slots) {
+                    for (texture,slot) in zip([textures[0],middleNormal,packedDetailTexture ?? textures[2]],PolarMacroNormalMetal.slots) {
                         encoder.setFragmentTexture(texture,index:slot)
                     }
                 }
@@ -7560,13 +7571,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
                     encoder.setVertexTexture(polarPackedMid.texture,index:PolarPackedMidShader.slot)
                 }
-                if initialPolarPackedDetail != nil {
-                    guard let polarPackedDetail,let kind=proceduralPole,let coverage=polarCoverage,
-                          let near=coverage.rings.detail,let actual=terrainCascade?.rings.detail,
-                          let gpu=device,blend==nil,PolarBandReuse.matches(near.surface,ring:actual),
-                          polarPackedDetail.matches(kind,coverage:coverage,gpu:gpu)
-                    else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
-                    encoder.setVertexTexture(polarPackedDetail.texture,index:PolarPackedDetailShader.slot)
+                if let packedDetailTexture {
+                    encoder.setVertexTexture(packedDetailTexture,index:PolarPackedDetailShader.slot)
                 }
                 if (skirtDem != nil || rollingPackedDEM), palette != nil {
                     var terrainPose=uniform

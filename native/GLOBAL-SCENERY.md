@@ -514,9 +514,12 @@ The separate `--polar-packed-detail original-browser` option requires
 both the explicit stock moving detail profile and the 1024² packed middle
 option. It supplies the clipmap's detail **vertex** heights from the
 original 1536² packed analytic lattice, with the source's .0008 UV clamp,
-endpoint texel centers, and existing ring feather. The far ring, 256²
-flight collision/height check, detail photo, and detail shading/normal
-inputs remain unchanged. Altitude and lens-driven profile changes pack
+endpoint texel centers, and existing ring feather. When the separate
+macro-normal option is also set, the same checked detail texture provides
+G/B for dry land slopes, with the same non-power-of-two endpoint mapping.
+Without macro normals, this option changes vertex height only. The far
+ring, 256² flight collision/height check, detail photo and water paths
+remain unchanged. Altitude and lens-driven profile changes pack
 only a changed detail band; the prior texture may be reused only for an
 identical covered profile, chart, source generation and payload. Both
 packed textures stage before publishing the single new scene, while

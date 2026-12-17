@@ -20,7 +20,8 @@ enum PolarMacroNormalMetal {
         constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
         const float2 uv=clamp((xz-bounds.xy)*bounds.z,pad,1.f-pad);
         const float n=float(packed.get_width());
-        return packed.sample(linear,(uv*(n-1.f)+.5f)/n,level(0)).yz;
+        const float2 centered=n==1536.f ? uv*(1535.f/1536.f)+(.5f/1536.f):(uv*(n-1.f)+.5f)/n;
+        return packed.sample(linear,centered,level(0)).yz;
     }
     float3 polarMacroNormal(float2 slope) {
         return normalize(float3(slope.x,sqrt(max(1.f-dot(slope,slope),.02f)),slope.y));

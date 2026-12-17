@@ -103,7 +103,7 @@ assert.match(host,/if\(m>0\.f\) h=mix\(h,polarPackedMidHeight\(xz,rings\.mid,pol
 assert.match(host,/staged\.matches\(kind:kind,mid:mid,gpu:gpu\)[^]*self\.polarPackedMid=packedMid/);
 assert.match(host,/encoder\.setVertexTexture\(polarPackedMid\.texture,index:PolarPackedMidShader\.slot\)/);
 assert.match(host,/var middleNormal=textures\[1\][^]*polarPackedMid\.matches\(kind:kind,mid:mid,gpu:gpu\)[^]*middleNormal=polarPackedMid\.texture/);
-assert.match(host,/zip\(\[textures\[0\],middleNormal,textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
+assert.match(host,/zip\(\[textures\[0\],middleNormal,packedDetailTexture \?\? textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
 assert(maxHeightDelta>1);assert(maxSlopeAngle>.1);assert.equal(midSlopeSites,4608);
 console.log(JSON.stringify({rendered:false,provider:false,originalPackedWords:verified,originalSlopeWords:normalWords,
   opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals,highNormalLaunches,highSunLaunches,midSlopeSites,maxMiddleSlopeDifferenceDegrees:maxSlopeAngle}));

@@ -15,6 +15,8 @@ const sourceSampler=read('src/world/terrain/terrain-dem-sampler.ts');
 assert.match(sourceSampler,/return uv.mul\(\(size - 1\) \/ size\).add\(0.5 \/ size\)/);
 assert.match(sourceSampler,/texture\(detailDemTex, demUv\(uvDetail, DETAIL_DEM_SIZE\)\)\.level\(float\(0\)\)/);
 assert.match(sourceSampler,/return mix\(farMid, detailSample, wDetail\);/);
+const originalNormal=read('src/world/terrain/terrain-shader.ts');
+assert.match(originalNormal,/const ny = sqrt\(max\(float\(1\.0\)\.sub\(nx\.mul\(nx\)\)\.sub\(nz\.mul\(nz\)\), float\(0\.02\)\)\)/);
 const layout=read('src/world/streaming/tile-layout.ts'),pump=read('src/world/streaming/cascade-pump.ts');
 assert.match(layout,/window:\s*920/);
 const snap=new Function(strip(cut(pump,'export function snapCoord','function overlapsTile'))
@@ -36,7 +38,7 @@ const analytic=new Function(strip(cut(geo,'export function clampCPU','export int
  ';return evaluatePolarElevation;')();
 
 const n=1536,cli='native/.build/debug/TailfinMetal',check='--check-polar-atmosphere-option',cases=[];
-let words=0,admissions=0,refusals=0,sites=0,maxGeometryDelta=0;
+let words=0,admissions=0,refusals=0,sites=0,maxGeometryDelta=0,drySlopeSites=0,maxSlopeDegrees=0;
 for(const [cap,lat] of [['arctic',88],['antarctic',-88]]){
  const launch=['--polar-surface',cap,'--renderer','experimental-hdr','--cloud-field','original','--polar-coverage','original-browser'];
  const opt=['--polar-packed-detail','original-browser'],mid=['--polar-packed-mid','original-browser'],
@@ -67,26 +69,44 @@ for(const [cap,lat] of [['arctic',88],['antarctic',-88]]){
    for(let j=0;j<256;j++)for(let i=0;i<256;i++)coarse[j*256+i]=analytic(lat,ox+i*smallStep,oz+j*smallStep);
    pack(coarse,low,256,span);
    const small=new DataView(low.buffer),big=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
-   function sample(data,side,u,v){
-     const p=u*(side-1),q=v*(side-1),x=Math.floor(p),y=Math.floor(q),a=p-x,b=q-y;
-     const t=(i,j)=>data.getFloat16(8*(j*side+i),true);
-     return Math.max(0,((1-a)*t(x,y)+a*t(x+1,y))*(1-b)+((1-a)*t(x,y+1)+a*t(x+1,y+1))*b);
+   function sample(data,side,u,v,channel=0){
+     const round=Math.fround,pair=t=>round(round(round(clip(t,.0008,.9992))*round((side-1)/side))+round(.5/side));
+     const p=round(round(pair(u)*side)-.5),q=round(round(pair(v)*side)-.5),
+       x=Math.floor(p),y=Math.floor(q),a=p-x,b=q-y;
+     const t=(i,j)=>data.getFloat16(8*(j*side+i)+channel*2,true);
+     const sampled=((1-a)*t(x,y)+a*t(x+1,y))*(1-b)+((1-a)*t(x,y+1)+a*t(x+1,y+1))*b;
+     return channel===0?Math.max(0,sampled):sampled;
    }
-   let max=0,changed=0;
+   function normal(data,side,u,v){
+     const x=sample(data,side,u,v,1),z=sample(data,side,u,v,2),y=Math.sqrt(Math.max(.02,1-x*x-z*z)),l=Math.hypot(x,y,z);
+     return [x/l,y/l,z/l];
+   }
+   let max=0,changed=0,dry=0,slope=0;
    for(let j=1;j<=49;j++)for(let i=1;i<=49;i++){
      const u=.16+.013*i,v=.16+.013*j,
        d=Math.abs(sample(small,256,u,v)-sample(big,n,u,v));
      changed+=Number(d>.03);max=Math.max(max,d);sites++;
+     if(sample(small,256,u,v)>0 && sample(big,n,u,v)>0){
+       const a=normal(small,256,u,v),b=normal(big,n,u,v);
+       const angle=Math.acos(clip(a.reduce((sum,x,j)=>sum+x*b[j],0),-1,1))*180/Math.PI;
+       slope=Math.max(slope,angle);dry++;
+     }
    }
-   maxGeometryDelta=Math.max(maxGeometryDelta,max);cases.push({cap,name,span,center,geometrySitesOver3cm:changed,max});
+   maxGeometryDelta=Math.max(maxGeometryDelta,max);drySlopeSites+=dry;maxSlopeDegrees=Math.max(maxSlopeDegrees,slope);
+   cases.push({cap,name,span,center,geometrySitesOver3cm:changed,max,drySlopeSites:dry,maxSlopeDegrees:slope});
  }
 }
 const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 const metal=readFileSync('native/Sources/TailfinMetal/PolarPackedDetailBand.swift','utf8');
+const slopes=readFileSync('native/Sources/TailfinMetal/PolarMacroNormalMetal.swift','utf8');
+assert.match(slopes,/n==1536\.f \? uv\*\(1535\.f\/1536\.f\)\+\(\.5f\/1536\.f\):\(uv\*\(n-1\.f\)\+\.5f\)\/n/);
+assert.match(slopes,/packed\.sample\(linear,centered,level\(0\)\)\.yz/);
 assert.match(metal,/texture\(23\)/);assert.match(metal,/uv\*\(1535\.f\/1536\.f\)\+\(\.5f\/1536\.f\)/);
 assert.match(host,/if\(m>0\.f\) h=mix\(h,polarPackedMidHeight[^]*if\(d>0\.f\) h=mix\(h,polarPackedDetailHeight\(xz,rings\.detail,polarPackedDetailDEM\),d\);/);
 assert.match(host,/staged\.matches\(kind,coverage:next,gpu:gpu\)[^]*self\.polarCoverage=next;[^]*self\.polarPackedDetail=packedDetail/);
-assert.match(host,/if initialPolarPackedDetail != nil \{[^]*PolarBandReuse\.matches\(near\.surface,ring:actual\),[^]*polarPackedDetail\.matches\(kind,coverage:coverage,gpu:gpu\)[^]*encoder\.setVertexTexture\(polarPackedDetail\.texture,index:PolarPackedDetailShader\.slot\)/);
+assert.match(host,/if initialPolarPackedDetail != nil \{[^]*PolarBandReuse\.matches\(near\.surface,ring:actual\),[^]*polarPackedDetail\.matches\(kind,coverage:coverage,gpu:gpu\)[^]*packedDetailTexture=polarPackedDetail\.texture/);
+assert.match(host,/if let packedDetailTexture \{\s*encoder\.setVertexTexture\(packedDetailTexture,index:PolarPackedDetailShader\.slot\)/);
+assert.match(host,/zip\(\[textures\[0\],middleNormal,packedDetailTexture \?\? textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
 assert.match(host,/polarPackedDetail=initialPolarPackedDetail\n            polarLiveIntent=nil/);
-assert.equal(cases.length,4);assert(maxGeometryDelta>.03);
-console.log(JSON.stringify({rendered:false,provider:false,admissions,refusals,exactPackedWords:words,geometrySites:sites,maxGeometryDelta,cases}));
+assert.equal(cases.length,4);assert(maxGeometryDelta>.03);assert(drySlopeSites>2000&&maxSlopeDegrees>.05);
+console.log(JSON.stringify({rendered:false,provider:false,admissions,refusals,exactPackedWords:words,geometrySites:sites,maxGeometryDelta,drySlopeSites,maxSlopeDegrees,cases}));
