@@ -106,7 +106,7 @@ assert.match(host,/if\(m>0\.f\) h=mix\(h,polarPackedMidHeight[^]*if\(d>0\.f\) h=
 assert.match(host,/staged\.matches\(kind,coverage:next,gpu:gpu\)[^]*self\.polarCoverage=next;[^]*self\.polarPackedDetail=packedDetail/);
 assert.match(host,/if initialPolarPackedDetail != nil \{[^]*PolarBandReuse\.matches\(near\.surface,ring:actual\),[^]*polarPackedDetail\.matches\(kind,coverage:coverage,gpu:gpu\)[^]*packedDetailTexture=polarPackedDetail\.texture/);
 assert.match(host,/if let packedDetailTexture \{\s*encoder\.setVertexTexture\(packedDetailTexture,index:PolarPackedDetailShader\.slot\)/);
-assert.match(host,/zip\(\[textures\[0\],middleNormal,packedDetailTexture \?\? textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
+assert.match(host,/zip\(\[packedFarTexture \?\? textures\[0\],middleNormal,packedDetailTexture \?\? textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
 assert.match(host,/polarPackedDetail=initialPolarPackedDetail\n            polarLiveIntent=nil/);
 assert.equal(cases.length,4);assert(maxGeometryDelta>.03);assert(drySlopeSites>2000&&maxSlopeDegrees>.05);
 console.log(JSON.stringify({rendered:false,provider:false,admissions,refusals,exactPackedWords:words,geometrySites:sites,maxGeometryDelta,drySlopeSites,maxSlopeDegrees,cases}));

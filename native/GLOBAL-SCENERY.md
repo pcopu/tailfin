@@ -530,6 +530,18 @@ result. `node native/scripts/check-polar-packed-detail.mjs` compares both
 poles at the standard 14 km and lens-focused 920 m extents to the complete
 pinned browser payload and exercises the mismatch and option guards.
 
+For the same dry route, `--polar-packed-far original-browser` additionally
+requires the explicit near detail option. It supplies the 220 km far
+band's original 1024² analytic texture, shared by source height and
+optional macro slopes. The original far blend uses the four fixed
+interior quadrant heights, source inland test and procedural shelf, then
+the original middle and near feather weights. Complete new texture
+tuples stage together; exact unchanged far data stay in place. The
+existing admitted clipmap extent and water, photo, physical flight and
+default paths remain unchanged. This is not a grant of farther map
+coverage or a rendered result. The offline packed-band check verifies
+both exact far payloads, source branch and option controls.
+
 Ordinary same-chart native cap refreshes now retain unchanged Metal
 band resources by exact generation, placement and payload bytes. The
 complete new render tuple is installed only after all changed bands are

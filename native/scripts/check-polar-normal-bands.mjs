@@ -1,5 +1,7 @@
 /* Source packed terrain-normal input, not an Apple render or lighting score. */
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {biomeShader} from './terrain-biome-source.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes as strip} from 'node:module';
@@ -7,6 +9,7 @@ const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
 const source=read('src/world/streaming/dem-stitcher.ts');
 assert.match(read('src/world/world-constants.ts'),/export const MID_DEM_SIZE = 1024;/);
+assert.match(read('src/world/world-constants.ts'),/export const BASE_DEM_SIZE = 1024;/);
 const demSampler=read('src/world/terrain/terrain-dem-sampler.ts');
 assert.match(demSampler,/const uvMid = clamp\(xz\.sub\(uMidBounds\.xy\)\.mul\(uMidBounds\.z\), vec2\(0\.0008\), vec2\(0\.9992\)\);/);
 assert.match(demSampler,/texture\(midDemTex, demUv\(uvMid, MID_DEM_SIZE\)\)\.level\(float\(0\)\)/);
@@ -27,6 +30,7 @@ const elevation=new Function(strip(shot).replaceAll('export ','')+'\nreturn eval
 const cli='native/.build/debug/TailfinMetal',n=256,words=n*n*4;
 let verified=0,normalWords=0,highMidWords=0,maxHeightDelta=0,highLaunches=0,highRefusals=0;
 let highNormalLaunches=0,highSunLaunches=0,midSlopeSites=0,maxSlopeAngle=0;
+let farWords=0,farLaunches=0,farRefusals=0;const farQuadrants=[];
 for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  const output=execFileSync(cli,['--check-polar-normal-bands',mode],{maxBuffer:4*1024*1024});
  assert.equal(output.length,words*3*2);
@@ -47,6 +51,12 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  const packedMid=execFileSync(cli,['--check-polar-packed-mid',mode],{maxBuffer:10*1024*1024,timeout:120000});
  assert(packedMid.equals(Buffer.from(prediction.buffer)),mode+' whole source-resolution mid');
  highMidWords+=prediction.length;
+ const extent=220000,step=extent/(hi-1);
+ for(let j=0;j<hi;j++)for(let i=0;i<hi;i++)input[j*hi+i]=elevation(latitude,-extent/2+i*step,-extent/2+j*step);
+ bake(input,prediction,hi,extent);
+ const packedFar=execFileSync(cli,['--check-polar-packed-far',mode],{maxBuffer:10*1024*1024,timeout:120000});
+ assert(packedFar.equals(Buffer.from(prediction.buffer)),mode+' whole source-resolution far');
+ farWords+=prediction.length;
  const old=output.subarray(words*2,words*4);
  const decoded=(v)=>{const f=(v&1023)/1024,e=(v>>>10)&31;return (v&32768?-1:1)*(e===0?f/16384:(1+f)*2**(e-15));};
  function at(bytes,side,u,v,channel=0){
@@ -56,6 +66,12 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
    const h=a*(1-fz)+b*fz;
    return channel===0?Math.max(0,h):h;
  }
+ const quad=[];
+ for(const v of [.25,.75])for(const u of [.25,.75]){
+   const x=Math.floor(u*hi-.5),z=Math.floor(v*hi-.5);
+   quad.push(([0,1,hi,hi+1].reduce((sum,offset)=>sum+decoded(packedFar.readUInt16LE((z*hi+x+offset)*8)),0))/4);
+ }
+ farQuadrants.push({mode,minElevation:Math.min(...quad),quadrants:quad});
  const normal=(bytes,side,u,v)=>{
    const x=at(bytes,side,u,v,1),z=at(bytes,side,u,v,2),y=Math.sqrt(Math.max(.02,1-x*x-z*z));
    const len=Math.hypot(x,y,z);return [x/len,y/len,z/len];
@@ -80,6 +96,14 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  highNormalLaunches++;
  assert.deepEqual(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud,...high,...option,...sun])),{...highOnly,normals:true,terrainSun:true});
  highSunLaunches++;
+ const profile=['--polar-detail-profile','original-browser'],detail=['--polar-packed-detail','original-browser'],far=['--polar-packed-far','original-browser'];
+ const base=[...polar,...wide,...cloud,...high,...profile,...detail,...option];
+ assert.deepEqual(JSON.parse(execFileSync(cli,[flag,...base,...far])),{...highOnly,normals:true,detailProfile:true,packedDetail:true,packedFar:true});farLaunches++;
+ for(const opts of [[...base,...far,...far],[...polar,...wide,...cloud,...far],[...polar,...wide,...cloud,...high,...profile,...far],
+  [...base,...far,'--polar-origin',latitude+',90','--polar-rebase','original-browser'],
+  [...base,...far,'--polar-arctic-water','original-browser']]){
+   const r=spawnSync(cli,[flag,...opts],{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');farRefusals++;
+ }
  for(const invalid of [[...polar,...wide,...high],[...polar,...cloud,...high],
    [...polar,...wide,...cloud,...high,...high],[...polar,...wide,...cloud,...high,...sun],
    [...polar,...wide,...cloud,...high,...option,...sun,'--polar-land-material','original-browser'],
@@ -103,7 +127,19 @@ assert.match(host,/if\(m>0\.f\) h=mix\(h,polarPackedMidHeight\(xz,rings\.mid,pol
 assert.match(host,/staged\.matches\(kind:kind,mid:mid,gpu:gpu\)[^]*self\.polarPackedMid=packedMid/);
 assert.match(host,/encoder\.setVertexTexture\(polarPackedMid\.texture,index:PolarPackedMidShader\.slot\)/);
 assert.match(host,/var middleNormal=textures\[1\][^]*polarPackedMid\.matches\(kind:kind,mid:mid,gpu:gpu\)[^]*middleNormal=polarPackedMid\.texture/);
-assert.match(host,/zip\(\[textures\[0\],middleNormal,packedDetailTexture \?\? textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
+assert.match(host,/zip\(\[packedFarTexture \?\? textures\[0\],middleNormal,packedDetailTexture \?\? textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
+const farShader=readFileSync('native/Sources/TailfinMetal/PolarPackedFarBand.swift','utf8');
+const oldBiome=biomeShader(readFileSync('native/Sources/TailfinMetal/TerrainBiomeMetal.swift','utf8'));
+assert.equal(createHash('sha256').update(oldBiome).digest('hex'),'f56f64621c00350bfab75ed28023465e137d6f54a06c604f45176b0ee877c9c8');
+assert.match(demSampler,/const baseRaw = texture\(baseDemTex, demUv\(uvBase, BASE_DEM_SIZE\)\)\.level\(float\(0\)\)/);
+assert.match(demSampler,/const outerShelfH = mix\(float\(14\.0\), float\(18\.0\)\.add\(outerFbm\.mul\(135\.0\)\), outerDecay\)/);
+assert.match(farShader,/uv\*\(1023\.f\/1024\.f\)\+\(\.5f\/1024\.f\)/);
+assert.match(farShader,/const float inland=smoothstep\(-12\.f,4\.f,min\(min\(q00,q10\),min\(q01,q11\)\)\);/);
+assert.match(farShader,/return mix\(mix\(-46\.f,outerShelf,inland\),base,inBase\);/);
+assert.match(host,/polarPackedFarHeight\(xz,p.grid,polarPackedFarDEM\)/);
+assert.match(host,/guard let staged,staged.matches\(kind,coverage:next,gpu:gpu\)[^]*self.polarPackedFar=packedFar/);
+assert.match(host,/encoder\.setVertexTexture\(packedFarTexture,index:PolarPackedFarShader\.slot\)/);
+assert.equal(farWords,8388608);assert(farQuadrants[0].minElevation<0);assert(farQuadrants[1].minElevation>4);
 assert(maxHeightDelta>1);assert(maxSlopeAngle>.1);assert.equal(midSlopeSites,4608);
 console.log(JSON.stringify({rendered:false,provider:false,originalPackedWords:verified,originalSlopeWords:normalWords,
-  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals,highNormalLaunches,highSunLaunches,midSlopeSites,maxMiddleSlopeDifferenceDegrees:maxSlopeAngle}));
+  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals,highNormalLaunches,highSunLaunches,midSlopeSites,maxMiddleSlopeDifferenceDegrees:maxSlopeAngle,farWords,farLaunches,farRefusals,farQuadrants}));

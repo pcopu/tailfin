@@ -1,8 +1,7 @@
 // Original Tailfin land-only material and topographic response for the opt-in HDR surface.
 enum TerrainBiomeMetal {
     static func admitsGeometricBump(fixed:Bool,rolling:Bool)->Bool {fixed != rolling}
-    static let source="""
-    struct TerrainBiomeUniform {float4 sun,sky,horizon,flash,thermal;};
+    static let noise="""
     float tbHash(float2 p) {
         float2 q=p-floor(p/512.f)*512.f;
         float3 a=fract(q.xyx*.1031f);
@@ -21,6 +20,8 @@ enum TerrainBiomeMetal {
         }
         return sum/norm;
     }
+    """
+    static let source="struct TerrainBiomeUniform {float4 sun,sky,horizon,flash,thermal;};\n"+noise+"\n"+"""
     float3 tbColor(uint rgb) {
         float3 s=float3((rgb>>16)&255u,(rgb>>8)&255u,rgb&255u)/255.f;
         return select(pow((s+.055f)/1.055f,float3(2.4f)),s/12.92f,s<=.04045f);

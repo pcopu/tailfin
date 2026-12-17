@@ -1,5 +1,6 @@
 /* Pinned three-ring land composition, not a GPU render. */
 import assert from 'node:assert/strict';
+import {biomeShader} from './terrain-biome-source.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -128,7 +129,7 @@ try{
  assert.equal(wet(host),wet(old));
  assert.match(host,/if polarLandMaterial,let palette \{[^]*proceduralPole == \.antarctic[^]*surface\.heights === samples,blend==nil[^]*\.rgba16Float[^]*OceanReef\.sunScale[^]*PolarLandMaterialMetal\.slot/);
  assert.match(host,/const float3 originalLand=biomeLand\([^]*polarLandSky,tierGeometryNormal\);[^]*land=mix\(land,originalLand,baseWeight\);/);
- assert.equal(readFileSync(swift+'TerrainBiomeMetal.swift','utf8'),execFileSync('git',['show',BEFORE+':'+swift+'TerrainBiomeMetal.swift'],{encoding:'utf8'}));
+ assert.equal(biomeShader(readFileSync(swift+'TerrainBiomeMetal.swift','utf8')),biomeShader(execFileSync('git',['show',BEFORE+':'+swift+'TerrainBiomeMetal.swift'],{encoding:'utf8'})));
  // The production biome code is deliberately reused verbatim, not a second unverified port.
  const original=read('src/world/terrain/terrain-shader.ts');
  for(const stage of ['glacierIceTint','skyHemisphere','surfaceSpec','snowSparkle','lightning'])assert(original.includes(stage));

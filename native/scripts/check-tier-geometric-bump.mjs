@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {biomeShader as shaderText} from './terrain-biome-source.mjs';
 import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -17,7 +18,6 @@ const nativeRoot=process.env.TAILFIN_SHADER_ROOT ?? 'native/Sources/TailfinMetal
 const shader=readFileSync(join(nativeRoot,'TerrainBiomeMetal.swift'),'utf8');
 const host=readFileSync(join(nativeRoot,'main.swift'),'utf8');
 const previous=execFileSync('git',['show','45ebfadb40673288de6a8ab1b373760d696d8a11:native/Sources/TailfinMetal/TerrainBiomeMetal.swift'],{encoding:'utf8'});
-const shaderText=x=>x.match(/static let source="""\n([^]*?)\n    """/)[1];
 const expanded=(x,macros)=>execFileSync(process.env.CXX||'c++',['-E','-P','-x','c++',
     ...macros.map(m=>'-D'+m+'=1'),'-'],{input:shaderText(x),encoding:'utf8'}).replace(/\s+/g,'');
 for(const macros of [[],['TAILFIN_PAIRED_LAND_LIGHT'],['TAILFIN_PAIRED_LAND_LIGHT','TAILFIN_RIDGE_PHOTO_LAND_MATERIAL']]){
