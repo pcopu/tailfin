@@ -21,6 +21,7 @@ struct LocalSurfaceInput:Sendable {
         let vectorCityShadowFocus:String?
         let vectorCityShadowCadence:String?
         let waterCoverageZoom:Int?
+        let vectorWaterComposition:String?
     }
     let anchor:GeoAnchor
     let stream:SurfaceStream
@@ -64,15 +65,24 @@ struct LocalSurfaceInput:Sendable {
               m.vectorCityShadowFocus==nil || (m.vectorCityShadowFocus=="original-browser" && m.vectorCityPriority=="original-browser"),
               m.vectorCityShadowCadence==nil || (m.vectorCityShadowCadence=="original-browser" && m.vectorCityShadowFocus=="original-browser")
         else {throw SurfaceStream.Issue.invalid}
+        let composed=m.vectorWaterComposition=="separate-classification"
+        guard m.vectorWaterComposition==nil || (composed && m.vectorSurfaceZoom != nil &&
+            m.waterCoverageZoom.map({(0...22).contains($0)})==true && !allowCascade)
+        else {throw SurfaceStream.Issue.invalid}
         let overlay:SurfaceStream.Overlay?
         if let zoom=m.vectorSurfaceZoom {
-            guard !allowCascade,m.waterCoverageZoom==nil else {throw SurfaceStream.Issue.invalid}
+            guard !allowCascade,m.waterCoverageZoom==nil || composed else {throw SurfaceStream.Issue.invalid}
             let source=try LocalVectorSurface(root:root.appendingPathComponent("vectors",isDirectory:true),zoom:zoom,
                                              originalCityLatitude:m.vectorCityPriority=="original-browser" ? m.latitude:nil,
                                              originalCityBudget:m.vectorCityBudget=="original-browser",
                                              originalCityExclusions:m.vectorCityExclusions=="original-browser",
                                              originalCityDeveloped:m.vectorCityDeveloped=="original-browser")
-            overlay={anchor,mesh,rgba in try source.paint(anchor:anchor,mesh:mesh,rgba:rgba)}
+            if let water=m.waterCoverageZoom {
+                overlay={anchor,mesh,rgba in
+                    let (photo,buildings)=try source.paint(anchor:anchor,mesh:mesh,rgba:rgba,geometryOnly:true)
+                    return (try waterMask(root,water,anchor,mesh,photo),buildings)
+                }
+            } else {overlay={anchor,mesh,rgba in try source.paint(anchor:anchor,mesh:mesh,rgba:rgba)}}
         } else if let zoom=m.waterCoverageZoom {
             guard !allowCascade,(0...22).contains(zoom) else {throw SurfaceStream.Issue.invalid}
             overlay={anchor,mesh,rgba in (try waterMask(root,zoom,anchor,mesh,rgba),[])}

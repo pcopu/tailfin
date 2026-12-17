@@ -59,6 +59,11 @@ function tile(points){
  return field(3,b(field(1,'building'),num(5,extent),num(15,2),field(3,'render_height'),
                   ...points.map((_,i)=>field(4,num(5,32+i))),...shapes));
 }
+function pond(cx,cy){
+  const r=155,d=2*r;
+  return field(3,b(field(1,'water'),num(5,extent),num(15,2),field(2,b(num(3,3),
+    field(4,words(9,z(cx-r),z(cy-r),26,z(d),0,0,z(d),z(-d),0,15))))));
+}
 function roads(count){
   const features=Array.from({length:count},(_,i)=>field(2,b(num(1,i+1),num(3,2),field(2,words(0,0)),
     field(4,words(9,64,64,10,48,16)))));
@@ -184,6 +189,44 @@ function fixture(id,expected,missingAvailable=false){
     unlinkSync(shelf);unlinkSync(wrong);
     assert.deepEqual(measure(opt),after); // no new source required by default
     console.log('Coarse stock city development: missing, neighbor-only, 68 and malformed admit no ordinary shell; exact 69 preserves the admitted shell, bridge, DEM and RGB.');
+  }
+  if(id==='towerBridge'&&!missingAvailable){
+    const vectorFile=join(vector,x+'-'+y+'.pbf'),prior=readFileSync(vectorFile);
+    writeFileSync(vectorFile,b(prior,pond(cx,cy)));
+    const tinted=measure(opt),vectorPositions=read('--check-vector-building-geometry');
+    assert.notEqual(tinted.photo,after.photo);
+    assert.deepEqual({...tinted,photo:after.photo},after);
+    const water=join(root,'water','0');mkdirSync(water,{recursive:true});
+    const mask=join(water,'0-0.r8'),r8=Buffer.alloc(65536,173);
+    writeFileSync(mask,r8);
+    const classified=measure({waterCoverageZoom:0,vectorSurfaceZoom:undefined,vectorCityPriority:undefined});
+    assert.notEqual(classified.photo,after.photo);
+    assert.deepEqual(classified.shells,{});
+    assert.deepEqual(classified.authored,[]);
+    const both={...opt,waterCoverageZoom:0,vectorWaterComposition:'separate-classification'};
+    const composed=measure(both);
+    assert.deepEqual(composed,{...tinted,photo:classified.photo});
+    assert.deepEqual(read('--check-vector-building-geometry'),vectorPositions);
+    const args=['--check-world-base',root,at];
+    for(const invalid of [{...both,vectorWaterComposition:undefined},{...both,waterCoverageZoom:undefined},
+                          {...both,vectorWaterComposition:'unknown'},{...both,waterCoverageZoom:23}]){
+      writeFileSync(config,JSON.stringify({...common,...invalid}));
+      assert.equal(spawnSync(cli,args,{stdio:'ignore'}).status,1);
+    }
+    writeFileSync(config,JSON.stringify({...common,...both}));
+    writeFileSync(mask,r8.subarray(1));
+    assert.equal(spawnSync(cli,args,{stdio:'ignore'}).status,1);
+    unlinkSync(mask);
+    assert.equal(spawnSync(cli,args,{stdio:'ignore'}).status,1);
+    writeFileSync(mask,r8);
+    unlinkSync(vectorFile);
+    assert.equal(spawnSync(cli,args,{stdio:'ignore'}).status,1);
+    writeFileSync(vectorFile,Buffer.from([0]));
+    assert.equal(spawnSync(cli,args,{stdio:'ignore'}).status,1);
+    writeFileSync(vectorFile,prior);
+    unlinkSync(mask);
+    assert.deepEqual(measure(opt),after);
+    console.log('Composed local inputs use exact classifier-only photo/alpha and vector-only geometry, with 8 unknown/malformed/incompatible controls and old default unchanged.');
   }
   for(const bad of [{...opt,vectorCityPriority:undefined},{vectorCityExclusions:'unmatched'},{...opt,vectorSurfaceZoom:13},
     {vectorCityAltitude:'wrong'},{vectorCityAltitude:'original-browser',vectorCityPriority:undefined},

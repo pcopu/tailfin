@@ -132,6 +132,20 @@ unchanged. The linked fixture distinguishes 68 from 69 and refuses
 unknowns. Camera-driven stock city tile scheduling and Apple appearance
 remain unverified.
 
+## Compose local buildings with independent classified water
+
+If a paired local scene already supplies both vector PBFs and the
+R8 water mask, `"vectorWaterComposition":"separate-classification"` admits
+them together. The PBFs supply only geometry, not the diagnostic RGB tint.
+The input photograph remains untouched, and only the R8 classifier owns
+its alpha; elevation remains unchanged. Both geometrically required
+shelves must be complete and decodable in one local transaction. The old
+single-input modes and the default rejection of unrequested combinations
+are unchanged. This is an input-admission option, not a claim of stock
+map data, art, redistribution rights, whole-water imagery or native
+rendered parity. The linked test compares its bytes and geometry with
+the two independent input controls.
+
 ## Fly the procedural poles
 
 The browser creates its own ice and sea-ice colors beyond 85.05° rather than
