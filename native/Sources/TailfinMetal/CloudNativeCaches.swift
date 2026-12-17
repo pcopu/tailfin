@@ -94,9 +94,23 @@ import TailfinCore
             }
         }
         let dry:StrictDryCloudShadow.Receipt?
-        if let basis=strictDryBasis,let expected,available.admits(near:expected.near,far:expected.far) {
-            dry = .init(command:ObjectIdentifier(command),near:ObjectIdentifier(near.light),
-                        far:ObjectIdentifier(far.light),basis:basis)
+        if let basis=strictDryBasis,let expected {
+            let exact=available.admits(near:expected.near,far:expected.far)
+            // No planned writes: reuse only the known completed field/light
+            // pair selected by the original cache policy. A light-only or
+            // partial update never certifies a requested new vertical span.
+            let completedTop:CloudCacheSchedule.ReceiverTop?
+            if !exact,work==nil,let committed,committed.key==nil,volumeKey==nil,
+               committed.near==n,committed.far==f {
+                completedTop=history.completedReceiverTop(focus:focus,shape:shape,light:sun,sigma:sigma)
+            } else {completedTop=nil}
+            let retained=completedTop.map {
+                available.admitsCompletedTop($0,near:expected.near,far:expected.far,basis:basis)
+            } ?? false
+            if exact || retained {
+                dry = .init(command:ObjectIdentifier(command),near:ObjectIdentifier(near.light),
+                            far:ObjectIdentifier(far.light),basis:basis)
+            } else {dry=nil}
         } else {dry=nil}
         return View(nearField:near.field,nearLight:near.light,farField:far.field,farLight:far.light,
                     nearPlacement:n,farPlacement:f,ticket:work?.serial,volumeKey:volumeKey,strictDry:dry)

@@ -267,6 +267,15 @@ independent capture/ordinary paths are untouched. The separate [held
 Ridge and Golden comparisons](SCENERY-FIRST-PROOF.md#m2-held-view-control-observations)
 do not prove this new combination on Apple hardware or justify changing
 water: the earlier broad Golden water treatment worsened its error tail.
+Cloud shadow on that same confirmed dry land uses only lighting textures
+the strict HDR graph can identify. If the original cloud volume deliberately
+retains both completed textures during a cloud-top-only change of at most
+105 m, the receiver can now keep the real shadows instead of disabling them
+until the next bake. Its lookup uses the current cloud height and wind, not
+the retained bake height. Pending, failed, moved, partially updated or
+otherwise different cache data keeps the pre-existing fallback. This does
+not change caching, clouds, unknown or wet terrain, or any flight sensors.
+
 Use a canonical path with no symlinks. This shorthand cannot be mixed with
 other launch options; use the individual switches for experimental paths.
 No assets are bundled or fetched and no provider configuration is read.

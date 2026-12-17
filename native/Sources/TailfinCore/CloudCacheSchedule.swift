@@ -53,6 +53,26 @@ public struct CloudCacheSchedule:Sendable {
         pending=work
         return work
     }
+    public struct ReceiverTop:Sendable {
+        public let baked,current:Double
+        fileprivate init(baked:Double,current:Double) {(self.baked,self.current)=(baked,current)}
+    }
+
+    /// The source samples a deliberately retained field at the current top.
+    /// A strict receiver may accept *only* that top-only difference. This
+    /// queries the completed scheduler without recording a request or bake.
+    public func completedReceiverTop(focus:SIMD2<Double>,shape:Shape,light:SIMD3<Double>,sigma:Double)->ReceiverTop? {
+        guard pending==nil,let old=lastShape,let lastSun,let lastSigma,
+              focus.x.isFinite,focus.y.isFinite,shape.base.isFinite,shape.top.isFinite,old.top.isFinite,
+              shape.top>shape.base,old.top>old.base,shape.top != old.top,
+              !shape.changed(since:old),shape.coverage==old.coverage,light==lastSun,sigma==lastSigma
+        else {return nil}
+        let near=CloudCascade(layout:.near,focus:focus,cloudBase:shape.base,cloudTop:shape.top)
+        let far=CloudCascade(layout:.far,focus:focus,cloudBase:shape.base,cloudTop:shape.top)
+        guard nearCenter==near.center,farCenter==far.center else {return nil}
+        return ReceiverTop(baked:old.top,current:shape.top)
+    }
+
     @discardableResult public mutating func finish(serial:UInt64,succeeded:Bool)->Bool {
         guard let work=pending,work.serial==serial else {return false}
         pending=nil

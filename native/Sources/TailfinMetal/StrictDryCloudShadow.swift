@@ -43,6 +43,33 @@ enum StrictDryCloudShadow {
         func admits(near inputNear:Input,far inputFar:Input)->Bool {
             near.matches(inputNear) && far.matches(inputFar)
         }
+
+        /// Match the exact completed byte owners/recipes. Only the bake's
+        /// vertical span differs; projection of receiver UVs still uses
+        /// the current encoded basis, as in the original volume lookup.
+        func admitsCompletedTop(_ plan:CloudCacheSchedule.ReceiverTop,near inputNear:Input,far inputFar:Input,basis:Basis)->Bool {
+            let top=plan.baked
+            let floor=basis.base-400,currentHeight=basis.top-floor+280,oldHeight=top-floor+280
+            guard plan.current==basis.top,top>basis.base,top != basis.top,
+                  inputNear.field.output != inputFar.field.output,inputNear.lightOutput != inputFar.lightOutput,
+                  [top,floor,currentHeight,oldHeight].allSatisfy({Float($0).isFinite}),
+                  currentHeight>0,oldHeight>0
+            else {return false}
+            func older(_ input:Input)->Input? {
+                let f=input.field
+                guard f.layers.x==Float(basis.base),f.layers.y==Float(basis.top),
+                      f.placement.w==Float(floor),f.dimensions.z==Float(currentHeight),
+                      input.ray==SIMD4(SIMD3<Float>(basis.sun),0)
+                else {return nil}
+                var layers=f.layers,dimensions=f.dimensions
+                layers.y=Float(top);dimensions.z=Float(oldHeight)
+                return Input(field:.init(output:f.output,noise:f.noise,weather:f.weather,
+                    layers:layers,style:f.style,coverage:f.coverage,placement:f.placement,dimensions:dimensions),
+                    lightOutput:input.lightOutput,ray:input.ray,sigma:input.sigma)
+            }
+            guard let actualNear=older(inputNear),let actualFar=older(inputFar) else {return false}
+            return admits(near:actualNear,far:actualFar)
+        }
     }
     struct Receipt:Equatable,Sendable {
         let command,near,far:ObjectIdentifier
