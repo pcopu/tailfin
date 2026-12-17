@@ -11,10 +11,13 @@ enum TerrainAerialMetal {
     static func admitsAnalyticPolar(known:Bool,clipmap:Bool,far:Int?,mid:Int?,detail:Int?)->Bool {
         known && clipmap && far==256 && mid==256 && detail==256
     }
+    static func admitsSourceAlpine(phase:Bool,material:Bool,dense:Bool,photo:Bool)->Bool {
+        phase && material && dense && photo
+    }
     static func admitsLive(hdr:Bool,originalClouds:Bool,localPair:Bool,proceduralHorizon:Bool,
                            fixedCascade:Bool=false,cohesiveCascade:Bool=false,analyticPolar:Bool=false,
-                           mapzenElevation:Bool=false)->Bool {
-        hdr && originalClouds && (localPair || fixedCascade || cohesiveCascade || analyticPolar || mapzenElevation) && !proceduralHorizon
+                           mapzenElevation:Bool=false,sourceAlpine:Bool=false)->Bool {
+        hdr && originalClouds && (localPair || fixedCascade || cohesiveCascade || analyticPolar || mapzenElevation || sourceAlpine) && !proceduralHorizon
     }
 
     static func admitsMapzen(curved:Bool,measured:Bool,stream:Bool,otherSource:Bool)->Bool {

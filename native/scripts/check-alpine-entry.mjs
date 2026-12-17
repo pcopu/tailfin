@@ -192,7 +192,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+ if(process.env.TAILFIN_CHECK_ALPINE_AERIAL==='1'||process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_ANCILLARY==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -219,6 +219,16 @@ function supplyCase(){
      firstHeight:heightValues[i],firstColor:[...paint[i],255]})));
    const legacy=spawnSync(check,['--check-alpine-entry',local],{encoding:'utf8',timeout:50000});
    assert.equal(legacy.status,1);assert.equal(legacy.stdout,'');
+   if(process.env.TAILFIN_CHECK_ALPINE_AERIAL==='1'){
+     const aerial=JSON.parse(execFileSync(check,['--check-alpine-aerial',local],{encoding:'utf8',timeout:120000}));
+     assert.deepEqual(aerial,{rendered:false,provider:false,phase:true,rebased:true,cases:128,admitted:1,
+       staleOrIncompleteRefused:3});
+     const shader=read('src/world/terrain/terrain-shader.ts');
+     assert.match(shader,/resolved.assign\(mix\(resolved, water, waterMask\)\);[^]*?return applyAerialPerspective\(resolved, wp\);/);
+     assert.match(denseHost,/if liveTerrainAerial,actualHDR,sourceAlpineLand \{[^]*?AlpineDenseRelief.matchesAerial/);
+     assert.match(denseHost,/TerrainAerialMetal.bind\(encoder,sky:sharedHarborAerial \?\? cameraAerialSky\(\)\)/);
+     console.log(JSON.stringify({alpineAerial:aerial}));
+   }
    if(process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'){
      const cliProof=JSON.parse(execFileSync(check,['--check-alpine-water-clouds'],{encoding:'utf8',timeout:10000}));
      assert.deepEqual(cliProof,{rendered:false,provider:false,cases:160,active:[0,12,59,90]});

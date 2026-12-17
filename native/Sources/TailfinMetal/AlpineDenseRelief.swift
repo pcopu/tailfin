@@ -73,6 +73,13 @@ enum AlpineDenseRelief {
         }
     }
 
+    static func matchesAerial<Relief:Sendable,Photo:Sendable>(
+        relief:RollingAtlasSource.Staged<Relief>,photo:RollingAtlasSource.Staged<Photo>,
+        rings:TerrainCascade,basis:TerrainRenderBasis
+    )->Bool {
+        matchesView(relief,rings:rings,basis:basis) && matchesView(photo,rings:rings,basis:basis)
+    }
+
     struct Admission:Encodable {
         struct Band:Encodable,Equatable {let tier,side,count:Int;let words:[UInt16]}
         let rendered=false,provider=false,hasColor=false

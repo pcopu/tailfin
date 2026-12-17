@@ -72,6 +72,50 @@ enum AlpineCommands {
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
 
+        if CommandLine.arguments.dropFirst().first=="--check-alpine-aerial" {
+            do {
+                let args=CommandLine.arguments
+                guard args.count==3 else {throw SourceAlpineEntry.Issue.localCoverage}
+                let stage=try await LocalTerrainCascade.load(URL(fileURLWithPath:args[2],isDirectory:true),
+                    cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
+                let source=try SourceAlpineEntry(anchor:stage.anchor,rings:stage.rings)
+                let rings=stage.rings,far=rings.far.surface
+                let phase=SourceAlpineEntry.admitsLivePhase(entry:source,rings:rings,surface:far,
+                    sealed:stage.sealedAlpineSource,clipmap:true)
+                func gate(_ bits:Int)->Bool {
+                    func b(_ i:Int)->Bool {bits & (1<<i) != 0}
+                    return TerrainAerialMetal.admitsLive(hdr:b(4),originalClouds:b(5),localPair:false,
+                        proceduralHorizon:b(6),sourceAlpine:TerrainAerialMetal.admitsSourceAlpine(
+                            phase:phase && b(0),material:b(1),dense:b(2),photo:b(3)))
+                }
+                let counts=(0..<128).filter(gate)
+                guard counts==[63],!TerrainAerialMetal.admitsCohesiveCascade(farPair:true,midPair:true,
+                    detailPair:true,sealedRolling:true,clipmap:true),
+                    let move=stage.anchor.rebase(at:SIMD2(40_000,-22_000)),let middle=rings.mid,
+                    let partial=TerrainCascade.Ring(middle.surface,opacity:0.5)
+                else {throw SourceAlpineEntry.Issue.localCoverage}
+                let relief=try await RollingAtlasSource.stage(rings) {$0.tier}
+                let photo=try await RollingAtlasSource.stage(rings) {$0.filename}
+                var basis=TerrainRenderBasis()
+                basis.shift(move)
+                let shifted=try basis.convert(rings)
+                let unrelated=try TerrainOriginRebase.convert(rings,origin:SIMD2(45_000,21_000),scale:1)
+                let stale=try await RollingAtlasSource.stage(unrelated) {$0.filename}
+                let partialRings=try TerrainCascade(far:rings.far,mid:partial,detail:rings.detail)
+                guard AlpineDenseRelief.matchesAerial(relief:relief,photo:photo,rings:rings,basis:TerrainRenderBasis()),
+                      AlpineDenseRelief.matchesAerial(relief:relief,photo:photo,rings:shifted,basis:basis),
+                      !AlpineDenseRelief.matchesAerial(relief:relief,photo:stale,rings:shifted,basis:basis),
+                      !AlpineDenseRelief.matchesAerial(relief:relief,photo:photo,rings:shifted,basis:TerrainRenderBasis()),
+                      !AlpineDenseRelief.matchesAerial(relief:relief,photo:photo,rings:partialRings,basis:TerrainRenderBasis())
+                else {throw RollingAtlasSource.Issue.stale}
+                struct Report:Encodable {
+                    let rendered=false,provider=false,phase=true,rebased=true
+                    let cases=128,admitted=1,staleOrIncompleteRefused=3
+                }
+                FileHandle.standardOutput.write(try JSONEncoder().encode(Report()));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
+
         if CommandLine.arguments.dropFirst().first=="--check-alpine-water-clouds" {
             do {
                 let args=CommandLine.arguments

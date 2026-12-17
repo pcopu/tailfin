@@ -233,6 +233,19 @@ pins direct source coefficients and tests red-channel identity with the
 height-only input plus signed-slope and option admission. It makes no
 Apple draw or visual parity claim.
 
+For source atmospheric distance color on that **same complete** Alpine clipmap,
+add `--terrain-aerial original-browser` to the source land material arm. It
+requires the sealed Alpine entry and admitted dense elevation and original-size
+photo textures. It checks both current three-tier sets against the same
+committed view basis before binding the current camera. The shader applies the
+original haze after the land/water mix and shoreline light, so an overlaid map
+or light shelf does not get its own second atmosphere pass. Non-Alpine generic
+clipmaps, incomplete or stale tiers, the legacy branch, old defaults and
+procedural horizons do not acquire this admission.
+`TAILFIN_CHECK_ALPINE_AERIAL=1 node native/scripts/check-alpine-entry.mjs`
+checks the linked sealed chart, rebase and missing/stale input safeguards with
+synthetic data, not real rendered haze.
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:

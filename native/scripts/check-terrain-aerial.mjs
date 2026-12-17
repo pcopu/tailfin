@@ -73,7 +73,7 @@ let inspected=read('native/Sources/TailfinMetal/main.swift');
 inspected=inspected.slice(inspected.indexOf('fragment half4 hdrHarborLandscape'),inspected.indexOf('fragment half4 landscape'));
 // Account for all explicit fragment exits. The fixed Ridge experiment
 // adds a shaded interior and a retained-original receiver, both after fog.
-const fragments=[['hdrHarborLandscape',2],['hdrReflectiveLandscape',2],['hdrLandscape',9]];
+const fragments=[['hdrHarborLandscape',2],['hdrReflectiveLandscape',2],['hdrLandscape',16]];
 for(const [name,expected] of fragments) {
   const start=inspected.indexOf('fragment half4 '+name+'(');
   assert(start>=0,name);
@@ -105,6 +105,31 @@ const eyeDiagnostic=(height)=>{
 };
 const eyeError=Math.max(...eyeDiagnostic(4700).map((x,i)=>Math.abs(x-eyeDiagnostic(-4700)[i])));
 assert(eyeError>.04,eyeError);
+if(process.argv[2]==='--alpine-source-only') {
+
+const f=oracle.node,v=oracle.vector;
+const normalized=(a)=>a.map(x=>x/Math.hypot(...a));
+const cases=[];let changed=0,unchanged=0,maxChannel=0;
+for(const weather of [0,.27,.63,.94])for(const ground of [[.1,.18,.052],[.028,.19,.23]])for(const groundY of [0,2500,4158]){
+  const eye=v(1900,7000,-4500);
+  const shade=oracle.createAerialPerspectiveFn({uCameraPos:eye,uSunDir:v(...normalized([.65,.208,-.622])),
+    uSunColor:v(1,.76,.47),uZenithColor:v(.1,.2,.47),uMidSkyColor:v(.3,.44,.65),uHorizonColor:v(.62,.71,.83),
+    uHorizonWarmColor:v(.86,.49,.33),uCloudBaseAmbient:v(.24,.27,.35),uEarthHorizonDip:f(.04685),
+    uSkyCover:f(weather),uSunVisibility:f(1-.3*weather),uCirrusStrength:f(0),uAerialExtinction:f(.000024+.000021*weather)});
+  for(const distance of [250,2500,6500,14000,28000,64000,120000]) {
+    const target=v(1900+distance*.61,groundY,-4500+distance*.7924);
+    const mixed=shade(v(...ground),target).v;
+    const difference=Math.max(...mixed.map((c,i)=>Math.abs(c-ground[i])));
+    maxChannel=Math.max(maxChannel,difference);
+    if(difference>=.01)changed++;else unchanged++;
+    cases.push(difference);
+  }
+}
+assert.equal(cases.length,168);assert(changed>100);
+console.log(JSON.stringify({sourceOnly:true,rendered:false,rows:cases.length,changedAtLeastPoint01:changed,other:unchanged,maxFromNoHaze:maxChannel}));
+
+  process.exit(0);
+}
 if(process.argv[2]==='--source-only'){
   console.log('Pinned reflected city uses the unmirrored atmosphere eye. Wrong optical eye differs by '+eyeError.toFixed(6)+' linear in a synthetic source witness.');
   process.exit(0);

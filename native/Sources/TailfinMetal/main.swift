@@ -5004,6 +5004,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                   worldInitial?.rgba==terrainCascade?.far.surface.rgba,
             clipmap:clipmap,far:worldInitial?.mesh.count,
             mid:terrainCascade?.mid?.mesh.count,detail:terrainCascade?.detail?.mesh.count)
+        let admittedAlpineAerial=liveTerrainAerial && sourceAlpineLand && TerrainAerialMetal.admitsSourceAlpine(
+            phase:SourceAlpineEntry.admitsLivePhase(entry:sourceAlpineEntry,rings:terrainCascade,surface:worldInitial,
+                sealed:rollingCascade?.sealedCohesive==true,clipmap:clipmap),
+            material:sourceAlpineLand,dense:initialAlpineDense != nil,photo:initialAlpinePhoto != nil)
         guard !sourceTerrainAerial || (experimentalHDR && (worldInitial != nil || mapzenAerial) && !distantOcean) else {throw CloudRenderGraph.Issue.layout}
         guard !liveTerrainAerial || (scenery==nil && sourceTerrainAerial &&
             TerrainAerialMetal.admitsLive(hdr:experimentalHDR,originalClouds:useOriginalClouds,
@@ -5012,7 +5016,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     midPair:terrainCascade?.mid != nil,detailPair:terrainCascade?.detail != nil,rolling:rollingCascade != nil,clipmap:clipmap),
                 cohesiveCascade:TerrainAerialMetal.admitsCohesiveCascade(farPair:terrainCascade != nil && worldInitial != nil,
                     midPair:terrainCascade?.mid?.opacity==1,detailPair:terrainCascade?.detail?.opacity==1,
-                    sealedRolling:rollingCascade?.sealedCohesive==true,clipmap:clipmap),analyticPolar:analyticPolarAerial,mapzenElevation:mapzenAerial))
+                    sealedRolling:rollingCascade?.sealedCohesive==true,clipmap:clipmap),analyticPolar:analyticPolarAerial,
+                mapzenElevation:mapzenAerial,sourceAlpine:admittedAlpineAerial))
         else {throw CloudRenderGraph.Issue.layout}
         self.sourceTerrainAerial=sourceTerrainAerial
         self.liveTerrainAerial=liveTerrainAerial
@@ -7775,6 +7780,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         encoder.endEncoding();throw CloudRenderGraph.Issue.layout
                     }
                 }
+                if liveTerrainAerial,actualHDR,sourceAlpineLand {
+                    guard let rings=terrainCascade?.rings,let alpineDense,let alpinePhoto,
+                          AlpineDenseRelief.matchesAerial(relief:alpineDense,photo:alpinePhoto,rings:rings,basis:renderBasis)
+                    else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
+                }
                 switch TerrainAerialMetal.admission(live:liveTerrainAerial,hdr:actualHDR,paired:hasPairedBuffer,
                     visibleLand:visible.terrain,blending:blend != nil) {
                 case .inactive:break // Explicit live legacy fallback, shown in the HUD.
@@ -9867,6 +9877,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 polarPhase:polarLaunch?.cloudPhase==true && polarLaunch?.chart != nil && worldInitial != nil,alpinePhase:alpineAtmosphere) {
                 throw NSError(domain:"Live original color requires original-cloud HDR and an admitted local, Mapzen, Alpine or polar phase; bloom also requires original color.",code:3)
             }
+            let admittedAlpineAerial=liveTerrainAerial && sourceAlpineLand && sealedAlpineSource &&
+                TerrainAerialMetal.admitsSourceAlpine(
+                    phase:SourceAlpineEntry.admitsLivePhase(entry:sourceAlpine,rings:cascades,surface:worldInitial,
+                        sealed:rollingCascade?.sealedCohesive==true,clipmap:clipmap),
+                    material:sourceAlpineLand,dense:denseRelief != nil,photo:sourcePhoto != nil)
             if liveTerrainAerial && !TerrainAerialMetal.admitsLive(hdr:renderingRequested==true,originalClouds:originalClouds==true,
                 localPair:worldDirectory != nil && worldInput?.acceptsFramingWindow==true && worldInitial != nil,
                 proceduralHorizon:distantOcean,
@@ -9879,7 +9894,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     far:worldInitial?.mesh.count,mid:cascades?.mid?.mesh.count,detail:cascades?.detail?.mesh.count),
                 mapzenElevation:TerrainAerialMetal.admitsMapzen(curved:mapzenCurvature,
                     measured:mapzenOrigin != nil && terrain != nil,stream:stream != nil,
-                    otherSource:worldInitial != nil || worldInput != nil || cascades != nil || nasaNight)) {
+                    otherSource:worldInitial != nil || worldInput != nil || cascades != nil || nasaNight),
+                sourceAlpine:admittedAlpineAerial) {
                 throw NSError(domain:"Original terrain haze requires original-cloud HDR and a supported local pair, complete terrain tiers or curved elevation-only Mapzen, without a procedural horizon.",code:3)
             }
             if liveCityAerial && !TerrainAerialMetal.admitsCity(liveAerial:liveTerrainAerial,
