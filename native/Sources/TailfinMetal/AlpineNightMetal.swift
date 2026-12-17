@@ -1,5 +1,37 @@
 // Source day/night ground emission on a sealed Alpine scene. No live light provider.
 enum AlpineNightMetal {
+    static func shoreReceiver(requested:Bool,mosaic:Bool,wet:Bool,mid:Double,sun:Double)->Bool {
+        requested && mosaic && wet && mid.isFinite && mid>0.001 && sun.isFinite && (-1..<0.025).contains(sun)
+    }
+    static let shore="""
+    #define TAILFIN_ALPINE_NIGHT_SHORE 1
+    // Source shore-light reflection only inside all held photo/alpha support.
+    float3 alpineNightWater(float2 site,float3 view,float sunY,float2 uvMid,float midScale,float midWeight,
+                           constant float4 &night,texture2d<float> alpha,texture2d<float> mid,
+                           constant AlpineMapPlacement &map,texture2d_array<float> masks) {
+        if(sunY>=.025f || midWeight<=.001f || night.w<.5f) return float3(0);
+        constexpr sampler nearTap(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        constexpr float heights[]={20.f,58.f,158.f,345.f},weights[]={.43f,.32f,.18f,.07f};
+        const float slope=max(view.y,.075f);
+        float coast=0.f;
+        for(uint i=0;i<4;++i) {
+            const float2 delta=view.xz*(-heights[i])/slope;
+            const float2 at=uvMid+delta*midScale,uv=(site+delta)*night.z+night.xy;
+            if(any(at<0.f) || any(at>1.f) || any(uv<0.f) || any(uv>1.f)) continue;
+            const float3 shore=mid.sample(nearTap,at,level(.5f)).rgb;
+            const float dry=smoothstep(.032f,.14f,shore.r)*(1.f-smoothstep(.02f,.11f,shore.g-shore.r));
+            const float lamp=alpha.sample(nearTap,uv,level(0.f)).r;
+            float unused;
+            const float4 mapped=alpineMapSampleLevel(site+delta,map,masks,1.6f,unused);
+            coast+=max(dry*(1.f-mapped.a*mapped.r),mapped.g*2.8f)*lamp*weights[i];
+        }
+        const float ripple=nightNoise(site*float2(.32f,.09f));
+        const float viewLight=clamp(1.f-slope,0.f,1.f)*.29f+.018f;
+        return float3(1.f,.58f,.28f)*min(1.f,coast)*midWeight*viewLight*(ripple*ripple+.04f)*
+            (1.f-smoothstep(-.11f,.025f,sunY));
+    }
+    """
+
     static let disabled="#define ALPINE_NIGHT_ARGS"
     static let source="""
     #define TAILFIN_ALPINE_NIGHT_EMISSION 1

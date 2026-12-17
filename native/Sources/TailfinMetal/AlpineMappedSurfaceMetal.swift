@@ -10,11 +10,11 @@ enum AlpineMappedSurfaceMetal {
     #define TAILFIN_ALPINE_MAPPED_WATER 1
     struct AlpineMapPlacement {float4 transform;int4 ring,first,second,third;};
     #define ALPINE_WATER_ARGS ,constant AlpineMapPlacement &alpineMap [[buffer(14)]],texture2d_array<float> alpineMasks [[texture(24)]]
-    float4 alpineMapSample(float2 site,constant AlpineMapPlacement &map,texture2d_array<float> masks,float lod,thread float &bank) {
+    float4 alpineMapAt(float2 st,float2 dx,float2 dy,constant AlpineMapPlacement &map,texture2d_array<float> masks,
+                       float lod,thread float &bank) {
         bank=0.f;
         constexpr sampler tile(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
-        const float2 st=site*map.transform.z+map.transform.xy;
-        const float2 cell=floor(st),dx=dfdx(st),dy=dfdy(st);
+        const float2 cell=floor(st);
         // Out-of-neighborhood coordinates must never alias an occupied texture layer.
         if(map.transform.w<.5f || any(abs(cell)>1.f)) return float4(0.f);
         const int2 slot=int2(cell)+map.ring.xy;
@@ -26,6 +26,14 @@ enum AlpineMappedSurfaceMetal {
         const float trust=(1.f-smoothstep(.96f,1.47f,max(edge.x,edge.y)))*smoothstep(0.f,16.f/255.f,value.a);
         bank=max(0.f,255.f*value.a-16.f);
         return float4(value.r,value.g*trust,value.b,trust);
+    }
+    float4 alpineMapSample(float2 site,constant AlpineMapPlacement &map,texture2d_array<float> masks,float lod,thread float &bank) {
+        const float2 st=site*map.transform.z+map.transform.xy;
+        return alpineMapAt(st,dfdx(st),dfdy(st),map,masks,lod,bank);
+    }
+    float4 alpineMapSampleLevel(float2 site,constant AlpineMapPlacement &map,texture2d_array<float> masks,float lod,thread float &bank) {
+        const float2 st=site*map.transform.z+map.transform.xy;
+        return alpineMapAt(st,float2(0.f),float2(0.f),map,masks,max(0.f,lod),bank);
     }
     """
 }

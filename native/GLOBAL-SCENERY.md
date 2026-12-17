@@ -1577,6 +1577,15 @@ same current terrain/map, with the same geographic placement on a chart rebase.
 
 `--check-alpine-night SEALED_TERRAIN SURFACE_MAP NIGHT_SHELF` verifies the
 source window, all light hashes, and the retained placement and dusk gate on
-CPU. This option covers ground emission only; source harbor/skyline equipment,
-waterborne night reflections, global changes of light mosaic and actual Metal
-pixels have separate acceptance.
+CPU. The ground emitter remains independent of `--alpine-night-water
+original-browser`. This separate switch requires the same complete local
+alpha mosaic, admitted map and stock photo bands, and adds the four original
+view-directed night shoreline samples only to already-classified wet
+fragments near dusk. It uses the original middle-photo mip 0.5, mapped-surface
+mip 1.6 and bounded alpha sample. A tap outside the locked alpha or
+photo support contributes nothing; missing or daylight inputs do not generate
+a reflected lamp. The ground emitter and old source/night-disabled paths
+retain their behavior. Local night assemblies use the standard NASA/VIIRS
+credit label. No live requests are enabled by these flags. Harbor/skyline
+equipment, nighttime cloud reflection and actual GPU pixels are separate
+acceptance questions.

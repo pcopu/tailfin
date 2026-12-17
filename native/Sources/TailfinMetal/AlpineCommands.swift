@@ -78,6 +78,27 @@ enum AlpineCommands {
                 FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
+        if CommandLine.arguments.dropFirst().first=="--check-alpine-night-water" {
+            do {
+                guard CommandLine.arguments.count==2 else {throw AlpineNightLights.Issue.local}
+                struct Report:Encodable {
+                    let rendered=false,provider=false,cases,admitted:Int
+                }
+                let sun=[-1.001,-1,-0.11,0,0.024999,0.025,1,Double.nan]
+                let mid=[0.0,0.001,0.001001,1,Double.nan]
+                let allowedMid:[Double]=[0.001001,1]
+                let allowedSun:[Double]=[-1,-0.11,0,0.024999]
+                var cases=0,admitted=0
+                for mask in 0..<8 {for a in sun {for w in mid {
+                    let active=AlpineNightMetal.shoreReceiver(requested:mask&1 != 0,mosaic:mask&2 != 0,
+                        wet:mask&4 != 0,mid:w,sun:a)
+                    let expected=mask==7 && allowedMid.contains(w) && allowedSun.contains(a)
+                    guard active==expected else {throw AlpineNightLights.Issue.local}
+                    cases+=1;if active {admitted+=1}
+                }}}
+                FileHandle.standardOutput.write(try JSONEncoder().encode(Report(cases:cases,admitted:admitted)));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
         if CommandLine.arguments.dropFirst().first=="--plan-alpine-night" {
             do {
                 guard CommandLine.arguments.count==2 else {throw AlpineNightLights.Issue.local}

@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -234,7 +234,7 @@ function supplyCase(){
      assert.match(metal,/try note\(\.bake\)[^]*?if sceneNeedsCurrentCaches[^]*?renderScene\(buffer.pass\(clear:sky\),light,baked\)/);
      console.log(JSON.stringify({alpineWaterCloudGates:cliProof,sameCommandSceneBinding:true}));
    }
-   if(process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'){
+   if(process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
      const op=read('src/world/streaming/surface-map.ts'),tileSource=read('src/world/streaming/surface-tiles.ts');
      const msl=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
      const classifier=readFileSync('native/Sources/TailfinMetal/CaptureAncillaryMetal.swift','utf8');
@@ -295,7 +295,7 @@ function supplyCase(){
      const pass=run();assert.equal(pass.status,0,pass.stderr);
      assert.deepEqual(JSON.parse(pass.stdout),{rendered:false,provider:false,bytes:37_748_736,tiles:9,wetTiles:3,
        admittedOptions:1,covered:true,edgeRefused:true,rebase:true,heldSmallCrossing:true});
-     if(process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'){
+     if(process.env.TAILFIN_CHECK_ALPINE_NIGHT==='1'||process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
        const source=read('src/world/terrain/night-lights.ts');
        const ref=new Function('lat','lon',strip(cut(source,'export function nightLightWindow','/** VIIRS')).replace('export ','')+`
          const GRID=3,createGlobalGeoTransform=(lat,lon)=>{
@@ -335,6 +335,13 @@ function supplyCase(){
        assert.match(host,/mappedPair && alpineNightView.w>.5f && p.sun.y<.025f/);
        assert(host.includes("AlpineNightLights.active(Double(sun.y),landVisible:visible.terrain,mapValid:alpineMap != nil)"));
        assert.match(host,/guard nightFrame==nil,let gpu=device,t.device === gpu,t.pixelFormat == .r8Unorm/);
+       if(process.env.TAILFIN_CHECK_ALPINE_NIGHT_WATER==='1'){
+         const water=JSON.parse(execFileSync(check,['--check-alpine-night-water'],{encoding:'utf8',timeout:10000}));
+         assert.deepEqual(water,{rendered:false,provider:false,cases:320,admitted:8});
+         assert(host.includes('waterColor+=alpineNightWater(site,view,p.sun.y,uv,rings.mid.z,inputs.midMask'));
+         assert(host.includes('if nasaNight || alpineNightLights != nil {view.enableNASACredits'));
+         console.log(JSON.stringify({alpineShoreGates:water}));
+       }
        console.log(JSON.stringify({alpineNight:report,pinnedOriginalMosaicSlots:expected.length,refused}));
      }
      let refusals=0;
