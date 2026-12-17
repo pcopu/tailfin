@@ -93,6 +93,11 @@ enum FlightPhotoMetal {
             }
         }
     }
+    static func losslessPNG(_ bytes:Data,width:Int,height:Int,stride:Int)throws -> Data {
+        guard (1...8192).contains(width),(1...8192).contains(height),width*4<=stride,
+              stride<=32768,bytes.count==stride*height else {throw Issue.encoding}
+        return try png(makeImage(bytes,width,height,stride))
+    }
     private static func makeImage(_ bytes:Data,_ w:Int,_ h:Int,_ stride:Int)throws -> CGImage {
         let color=CGColorSpace(name:CGColorSpace.sRGB)!
         let info=CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue:CGImageAlphaInfo.noneSkipFirst.rawValue))

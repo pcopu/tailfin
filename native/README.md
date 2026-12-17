@@ -502,6 +502,22 @@ portable `node native/scripts/showcase-video-raster.mjs` checks dimensions,
 readback and failure paths against the pinned source. GPU memory, AVFoundation
 output and stock x264/quality equivalence are not established by these checks.
 
+For a covered HDR export, `--ffmpeg /absolute/path/to/ffmpeg` optionally uses
+an existing local FFmpeg with libx264, not AVFoundation's encoder. It sends
+one lossless PNG per completed Metal drawable using the pinned source's
+x264 push, silent Rec.709 profile, rate cap, GOP, and fast-start settings.
+The temporary file is linked at an unused destination only after verifying
+its actual video dimensions, duration and every frame timestamp. The option
+never installs anything, contacts a provider, uses custom shell arguments,
+or changes the default writer. No JPEG/watermark is implied.
+
+On a machine that already has FFmpeg and ffprobe, run
+`node native/scripts/showcase-x264-pipe.mjs` (set `TAILFIN_FFMPEG` and
+`TAILFIN_FFPROBE` if they are not in `/usr/bin`). The portable fixture
+compares actual locally streamed PNGs and MP4 bytes with the original
+encoder command. The end-to-end Metal-to-PNG-to-MP4 path and Mac playback
+remain to be tested on Apple hardware.
+
 ### Import a local aircraft finish
 
 `TailfinMetal --inspect-aircraft-finish heavy FINISH.json [AIRFRAME.glb]` reads the upstream raw finish shape, computes tail initials, and optionally reports which named surfaces were recolored without opening the renderer. Opt in to live accents with `--aircraft heavy --airframe AIRFRAME.glb --aircraft-finish FINISH.json`. The three eligible A350 palettes replace only the local GLB's exact `Nacelle` and `Gold` base-color factors; importer rejects an explicit request that binds neither. If omitted, the original asset remains unchanged. Procedural skin/stripe/mark rendering and Hangar editing were not ported by this change. `node native/scripts/aircraft-finish.mjs` checks 178 original finish normalization cases, all three eligible palette accents, and unrelated materials using an authored synthetic GLB. No actual licensed airframe data is bundled or needed for this check.

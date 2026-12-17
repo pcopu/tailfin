@@ -7214,7 +7214,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard (9...18).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...20).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
@@ -7254,7 +7254,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
-        let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination) { [weak self] result in
+        let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder) { [weak self] result in
             self?.showcaseView=nil
             switch result {
             case .success(let file):

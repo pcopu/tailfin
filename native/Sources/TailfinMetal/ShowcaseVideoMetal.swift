@@ -7,13 +7,15 @@ import TailfinCore
 
 /// Experimental, offline single-drawable exporter; no frame-sized file sequence.
 @MainActor final class ShowcaseVideoMetal {
-    private let writer:AVAssetWriter,input:AVAssetWriterInput,adaptor:AVAssetWriterInputPixelBufferAdaptor
+    private let writer:AVAssetWriter?,input:AVAssetWriterInput?,adaptor:AVAssetWriterInputPixelBufferAdaptor?
+    private let source:ShowcaseX264Pipe?
     private let buffer:MTLBuffer,stage:URL,temporary:URL,destination:URL
     private var policy:ShowcaseExportPolicy
-    private var ending=false,terminated=false
+    private var ending=false,terminated=false,sourcePending=false
+    private static let outputLimit=1_073_741_824
     private var progress=ProcessInfo.processInfo.systemUptime
     private let finish:@MainActor (Result<URL,Error>)->Void
-    var ready:Bool { !ending && input.isReadyForMoreMediaData }
+    var ready:Bool { !ending && !sourcePending && (source?.ready ?? input?.isReadyForMoreMediaData ?? false) }
     var next:Int { policy.next }
     var sceneQuality:FlightQuality {policy.quality}
     var requiresFullHDR:Bool {policy.raster == .originalUltra}
@@ -24,12 +26,14 @@ import TailfinCore
                                drawable:SIMD2(drawable.width,drawable.height))
     }
 
-    init(gpu:MTLDevice,policy:ShowcaseExportPolicy,destination:URL,
+    init(gpu:MTLDevice,policy:ShowcaseExportPolicy,destination:URL,sourceExecutable:URL?=nil,
          finish:@escaping @MainActor (Result<URL,Error>)->Void)throws {
         let manager=FileManager.default,url=destination.standardizedFileURL
         let parent=url.deletingLastPathComponent()
         let properties=try parent.resourceValues(forKeys:[.isDirectoryKey,.volumeAvailableCapacityKey])
-        let reserve=Int(ceil(Double(policy.frames)/Double(policy.fps)*3_000_000))+160_000_000
+        let byteRate=sourceExecutable == nil ? 3_000_000:Double(ShowcaseX264.peakMegabits(policy))*125_000
+        let estimated=Int(ceil(Double(policy.frames)/Double(policy.fps)*byteRate))
+        let reserve=(sourceExecutable == nil ? estimated : min(Self.outputLimit,estimated))+160_000_000
         guard url.pathExtension.lowercased()=="mp4",properties.isDirectory==true,
               (properties.volumeAvailableCapacity ?? 0)>=reserve,
               parent.resolvingSymlinksInPath()==parent,
@@ -40,6 +44,13 @@ import TailfinCore
         try manager.createDirectory(at:stage,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         let partial=stage.appendingPathComponent("output.mp4")
         do {
+            if let sourceExecutable {
+                self.source=try ShowcaseX264Pipe(executable:sourceExecutable,policy:policy,stage:stage)
+                self.writer=nil;self.input=nil;self.adaptor=nil;self.buffer=buffer
+                self.policy=policy;self.stage=stage;temporary=partial;self.destination=url;self.finish=finish
+                return
+            }
+            source=nil
             let writer=try AVAssetWriter(outputURL:partial,fileType:.mp4)
             writer.shouldOptimizeForNetworkUse=true
             writer.movieTimeScale=Int32(policy.fps)
@@ -70,8 +81,9 @@ import TailfinCore
     }
 
     func deadline() {
+        if !ending,source?.running==false {fail(ShowcaseX264.Issue.failed);return}
         let age=ProcessInfo.processInfo.systemUptime-progress
-        if (!ending && age>20) || (ending && age>120) { fail(writer.error ?? ShowcaseExportPolicy.Issue.incomplete) }
+        if (!ending && age>20) || (ending && age>120) { fail(writer?.error ?? ShowcaseExportPolicy.Issue.incomplete) }
     }
 
     func readback(_ drawable:MTLTexture,command:MTLCommandBuffer,frame:Int)throws {
@@ -87,8 +99,27 @@ import TailfinCore
     func consume(frame:Int,command:MTLCommandBuffer) {
         command.waitUntilCompleted() // No second draw or retained frame can overwrite this staging buffer.
         do {
-            guard command.status == .completed,input.isReadyForMoreMediaData,let pool=adaptor.pixelBufferPool
-            else {throw command.error ?? writer.error ?? ShowcaseExportPolicy.Issue.incomplete}
+            guard command.status == .completed else {throw command.error ?? ShowcaseExportPolicy.Issue.incomplete}
+            if let source {
+                guard source.ready,!sourcePending else {throw ShowcaseExportPolicy.Issue.sequence}
+                // Hold this exact completed frame until its one lossless PNG
+                // has reached the subprocess. The next draw cannot overwrite it.
+                sourcePending=true
+                let width=policy.width,height=policy.height,stride=policy.stride
+                let pixels=Data(bytes:buffer.contents(),count:policy.byteCount)
+                let finished:@Sendable (Result<Void,Error>)->Void = { [weak self] result in
+                    Task { @MainActor in self?.sourceFrame(frame,result:result) }
+                }
+                DispatchQueue.global(qos:.utility).async {
+                    do {
+                        let png=try FlightPhotoMetal.losslessPNG(pixels,width:width,height:height,stride:stride)
+                        try source.append(png,finished:finished)
+                    } catch {finished(.failure(error))}
+                }
+                return
+            }
+            guard let input,let adaptor,input.isReadyForMoreMediaData,let pool=adaptor.pixelBufferPool
+            else {throw writer?.error ?? ShowcaseExportPolicy.Issue.incomplete}
             var out:CVPixelBuffer?
             // The encoder can retain buffers internally, but may not grow the pool without bound.
             let limit=[kCVPixelBufferPoolAllocationThresholdKey as String:12] as CFDictionary
@@ -102,18 +133,38 @@ import TailfinCore
                 CVPixelBufferUnlockBaseAddress(out,[])
             } else {CVPixelBufferUnlockBaseAddress(out,[]);throw ShowcaseExportPolicy.Issue.incomplete}
             guard adaptor.append(out,withPresentationTime:CMTime(value:Int64(frame),timescale:Int32(policy.fps)))
-            else {throw writer.error ?? ShowcaseExportPolicy.Issue.sequence}
-            try policy.append(frame:frame,bytes:policy.byteCount);progress=ProcessInfo.processInfo.systemUptime
-            if frame%policy.fps==0 {
-                let bytes=(try? temporary.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0
-                guard bytes<=1_073_741_824 else {throw ShowcaseExportPolicy.Issue.invalid}
-            }
-            if policy.next==policy.frames { complete() }
+            else {throw writer?.error ?? ShowcaseExportPolicy.Issue.sequence}
+            try committedFrame(frame)
         } catch {fail(error)}
     }
 
-    private func complete() {
+    private func sourceFrame(_ frame:Int,result:Result<Void,Error>) {
+        guard !terminated,sourcePending else {return}
+        sourcePending=false
+        do {try result.get();try committedFrame(frame)}catch {fail(error)}
+    }
+
+    private func committedFrame(_ frame:Int)throws {
+        try policy.append(frame:frame,bytes:policy.byteCount);progress=ProcessInfo.processInfo.systemUptime
+        if frame%policy.fps==0 {
+            let bytes=(try? temporary.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0
+            guard bytes<=Self.outputLimit else {throw ShowcaseExportPolicy.Issue.invalid}
+        }
+        if policy.next==policy.frames {try complete()}
+    }
+
+    private func complete()throws {
         ending=true
+        if let source {
+            try source.finish { result in
+                Task { @MainActor [weak self] in
+                    guard let self,!self.terminated else {return}
+                    do {try result.get();await self.verifyAndPublish()}catch {self.fail(error)}
+                }
+            }
+            return
+        }
+        guard let writer,let input else {throw ShowcaseExportPolicy.Issue.incomplete}
         input.markAsFinished()
         writer.endSession(atSourceTime:CMTime(value:Int64(policy.frames),timescale:Int32(policy.fps)))
         writer.finishWriting { [weak self] in
@@ -124,8 +175,16 @@ import TailfinCore
     private func verifyAndPublish() async {
         guard !terminated else {return}
         do {
-            guard writer.status == .completed else {throw writer.error ?? ShowcaseExportPolicy.Issue.incomplete}
+            guard source != nil || writer?.status == .completed else {throw writer?.error ?? ShowcaseExportPolicy.Issue.incomplete}
+            if source != nil {
+                let item=try temporary.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+                guard item.isRegularFile==true,item.isSymbolicLink != true,let bytes=item.fileSize,
+                      (1...Self.outputLimit).contains(bytes) else {throw ShowcaseExportPolicy.Issue.invalid}
+            }
             let asset=AVURLAsset(url:temporary)
+            if source != nil, !(try await asset.loadTracks(withMediaType:.audio)).isEmpty {
+                throw ShowcaseExportPolicy.Issue.sequence
+            }
             let tracks=try await asset.loadTracks(withMediaType:.video)
             guard tracks.count==1,let track=tracks.first else {throw ShowcaseExportPolicy.Issue.incomplete}
             let size=try await track.load(.naturalSize)
@@ -138,13 +197,18 @@ import TailfinCore
             guard reader.canAdd(data) else {throw ShowcaseExportPolicy.Issue.incomplete}
             reader.add(data)
             guard reader.startReading() else {throw reader.error ?? ShowcaseExportPolicy.Issue.incomplete}
-            var count=0
+            var count=0,stamps=[CMTime]()
             while let frame=data.copyNextSampleBuffer() {
-                guard count<policy.frames,CMSampleBufferGetNumSamples(frame)==1,
-                      CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(frame),
-                                    CMTime(value:Int64(count),timescale:Int32(policy.fps)))==0
-                else {throw ShowcaseExportPolicy.Issue.sequence}
+                let pts=CMSampleBufferGetPresentationTimeStamp(frame)
+                guard count<policy.frames,CMSampleBufferGetNumSamples(frame)==1,pts.isNumeric else {throw ShowcaseExportPolicy.Issue.sequence}
+                if source != nil {stamps.append(pts)}
+                else if !matchesTimestamp(pts,frame:count) {throw ShowcaseExportPolicy.Issue.sequence}
                 count+=1
+            }
+            if source != nil {
+                stamps.sort {CMTimeCompare($0,$1)<0}
+                guard stamps.enumerated().allSatisfy({matchesTimestamp($0.element,frame:$0.offset)})
+                else {throw ShowcaseExportPolicy.Issue.sequence}
             }
             guard reader.status == .completed else {throw reader.error ?? ShowcaseExportPolicy.Issue.incomplete}
             try policy.finish(verifiedFrames:count)
@@ -156,10 +220,15 @@ import TailfinCore
         } catch {fail(error)}
     }
 
+    private func matchesTimestamp(_ timestamp:CMTime,frame:Int)->Bool {
+        CMTimeCompare(timestamp,CMTime(value:Int64(frame),timescale:Int32(policy.fps)))==0
+    }
+
     func fail(_ error:Error) {
         guard !terminated else {return}
         terminated=true;ending=true
-        if writer.status == .writing {writer.cancelWriting()}
+        if writer?.status == .writing {writer?.cancelWriting()}
+        source?.cancel()
         try? FileManager.default.removeItem(at:stage)
         finish(.failure(error))
     }
