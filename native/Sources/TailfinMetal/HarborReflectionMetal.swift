@@ -13,6 +13,10 @@ import TailfinCore
             self.flash=SIMD4(0,0,0,Float(flash));thermal = .zero
         }
     }
+    struct Photos {
+        var bounds:TerrainCascadeMetal.Placement
+        let mid,detail:MTLTexture
+    }
     struct View {
         var matrix:simd_float4x4
         var state:SIMD4<Float>
@@ -27,7 +31,7 @@ import TailfinCore
     private let target,depth:MTLTexture
     private let vertices:MTLBuffer?
     private var previousGeometry:Geometry?
-    private let count:Int,sourceIrradiance:Bool
+    private let count:Int,sourceIrradiance,sourcePhotography:Bool
     private let pipeline:MTLRenderPipelineState
     private let depthState:MTLDepthStencilState
     private var timing=LocalHarbor.Timing(),last=matrix_identity_float4x4
@@ -35,9 +39,10 @@ import TailfinCore
     private(set) var available=false
     var texture:MTLTexture {target}
 
-    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false)throws {
-        guard !sourceIrradiance || scene==nil else {throw CloudRenderGraph.Issue.layout}
-        self.sourceIrradiance=sourceIrradiance
+    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false)throws {
+        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance)
+        else {throw CloudRenderGraph.Issue.layout}
+        self.sourceIrradiance=sourceIrradiance;self.sourcePhotography=sourcePhotography
         func texture(_ format:MTLPixelFormat, sampled:Bool)throws ->MTLTexture {
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:896,height:504,mipmapped:false)
             d.storageMode = .private;d.usage=sampled ? [.renderTarget,.shaderRead] : [.renderTarget]
@@ -54,7 +59,9 @@ import TailfinCore
             vertices=buffer
         } else {vertices=nil}
         let lightSource=sourceIrradiance ? "\n#define TAILFIN_COVERED_CITY_LIGHT 1\n":""
-        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+VectorFacadeMetal.code+Self.citySource:""),options:nil)
+        let photoSource=sourcePhotography ?
+            "\n#define TAILFIN_COVERED_CITY_ROOF 1\n#define TAILFIN_COVERED_CITY_STREET 1\n"+CityFacadeReflectionMetal.source+"\n":""
+        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+VectorFacadeMetal.code+Self.citySource:""),options:nil)
         let p=MTLRenderPipelineDescriptor()
         p.vertexFunction=lib.makeFunction(name:scene==nil ? "cityHarborVertex":"harborVertex")
         p.fragmentFunction=lib.makeFunction(name:scene==nil ? "cityHarborFragment":"harborFragment")
@@ -70,9 +77,10 @@ import TailfinCore
     func invalidate() {serial &+= 1;timing.invalidate();available=false}
     func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
                 visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0),
-                irradiance:Irradiance?=nil)throws -> View {
+                irradiance:Irradiance?=nil,photos:Photos?=nil)throws -> View {
         let dynamic=vertices==nil
-        guard sourceIrradiance==(irradiance != nil),!sourceIrradiance || (dynamic && indexed != nil)
+        guard sourceIrradiance==(irradiance != nil),sourcePhotography==(photos != nil),
+              !sourceIrradiance || (dynamic && indexed != nil)
         else {throw CloudRenderGraph.Issue.layout}
         if dynamic {
             let key=indexed.map {Geometry.indexed($0.cut,$0.restY)} ?? surface.map {Geometry.live($0.snapshot.generation)}
@@ -92,7 +100,7 @@ import TailfinCore
         p.depthAttachment.storeAction = .dontCare;p.depthAttachment.clearDepth=0
         available=false
         guard let e=command.makeRenderCommandEncoder(descriptor:p) else {throw CloudRenderGraph.Issue.encoder}
-        let transform=Self.matrix(LocalHarbor.mirror(camera))
+        let mirror=LocalHarbor.mirror(camera),transform=Self.matrix(mirror)
         var uniform=transform
         e.setRenderPipelineState(pipeline);e.setDepthStencilState(depthState)
         e.setVertexBuffer(buffer,offset:0,index:0)
@@ -103,6 +111,13 @@ import TailfinCore
             e.setFragmentBytes(&light,length:MemoryLayout<SIMD4<Float>>.stride,index:0)
             if var irradiance {
                 e.setFragmentBytes(&irradiance,length:MemoryLayout<Irradiance>.stride,index:13)
+            }
+            if var photos {
+                var mirroredEye=SIMD4(SIMD3<Float>(mirror.eye),0)
+                e.setFragmentBytes(&mirroredEye,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
+                e.setFragmentBytes(&photos.bounds,length:MemoryLayout<TerrainCascadeMetal.Placement>.stride,index:5)
+                e.setFragmentTexture(photos.mid,index:19)
+                e.setFragmentTexture(photos.detail,index:20)
             }
         }
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertexCount)
@@ -135,7 +150,7 @@ import TailfinCore
     private static let citySource="""
 
     struct CityReflectionVertex {float4 point, normal, material, site;};
-    struct CityReflectionPixel {float4 position [[position]];float3 local, normal;float4 paint [[flat]];float2 site [[flat]];};
+    struct CityReflectionPixel {float4 position [[position]];float3 local, normal, world;float4 paint [[flat]];float2 site [[flat]];};
     vertex CityReflectionPixel cityHarborVertex(uint i [[vertex_id]],device const CityReflectionVertex *geometry [[buffer(0)]],
             constant float4x4 &view [[buffer(1)]],constant float4 &eye [[buffer(2)]]) {
         const CityReflectionVertex g=geometry[i];
@@ -145,11 +160,15 @@ import TailfinCore
         const float materialY=eye.z>.5f ? g.point.w:g.point.y-g.material.y;
         const float2 delta=point.xz-eye.xy;
         point.y-=dot(delta,delta)/(2.f*6371000.f);
-        return {view*point,float3(g.point.x-g.site.x,materialY,g.point.z-g.site.y),g.normal.xyz,g.material,g.site.zw};
+        return {view*point,float3(g.point.x-g.site.x,materialY,g.point.z-g.site.y),g.normal.xyz,point.xyz,g.material,g.site.zw};
     }
     fragment half4 cityHarborFragment(CityReflectionPixel p [[stage_in]],constant float4 &sun [[buffer(0)]]
     #ifdef TAILFIN_COVERED_CITY_LIGHT
         ,constant CoveredCityLight &mirrorLight [[buffer(13)]]
+    #endif
+    #ifdef TAILFIN_COVERED_CITY_ROOF
+        ,constant float4 &mirroredEye [[buffer(2)]],constant CoveredCityRoof &mirrorRoof [[buffer(5)]],
+         texture2d<float> mirrorMid [[texture(19)]],texture2d<float> mirrorDetail [[texture(20)]]
     #endif
     ) {
         const float3 n=normalize(p.normal);
@@ -158,6 +177,9 @@ import TailfinCore
         if(p.paint.z>=2) light=city_facade(p.local,n,p.paint,p.site,sun.xyz,1.f
         #ifdef TAILFIN_COVERED_CITY_LIGHT
             ,mirrorLight
+        #endif
+        #ifdef TAILFIN_COVERED_CITY_ROOF
+            ,p.world,mirroredEye.xyz,mirrorRoof,mirrorMid,mirrorDetail
         #endif
         );
         return half4(half3(light),1);

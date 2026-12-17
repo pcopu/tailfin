@@ -518,7 +518,11 @@ try {
  const wetGate=['--director-harbor-wet-gate','original-browser'];
  const mirrorLight=['--director-harbor-irradiance','original-browser'];
  const mirrorInputs=[...cityArgs,...wetGate,'--director-ground-light','original-browser','--director-city-irradiance','original-browser'];
+ const mirrorPhoto=['--director-harbor-photo','original-browser'];
+ const photoInputs=[...mirrorInputs,...mirrorLight,'--director-city-curvature','original-browser',
+   '--director-city-roof-photo','original-browser','--director-city-street-reflection','original-browser'];
  assert.notEqual(spawnSync(cli,[...mirrorInputs,...mirrorLight]).status,0);
+ assert.notEqual(spawnSync(cli,[...photoInputs,...mirrorPhoto]).status,0);
  const {plannedHarborWetTiles:dryWet,...dryControl}=JSON.parse(execFileSync(cli,[...cityArgs,...wetGate]));
  assert.deepEqual(dryControl,cityControl);assert.deepEqual(dryWet,{0:0});
  rgba[4]=255;rgba[4*107]=127;rgba[4*107+1]=255;
@@ -530,6 +534,10 @@ try {
  const beforeMirrorLight=JSON.parse(execFileSync(cli,mirrorInputs));
  const {plannedHarborIrradianceVertices,...sameMirror}=JSON.parse(execFileSync(cli,[...mirrorInputs,...mirrorLight]));
  assert.deepEqual(sameMirror,beforeMirrorLight);assert.deepEqual(plannedHarborIrradianceVertices,{0:counts[3]});
+ const photoControl=JSON.parse(execFileSync(cli,photoInputs));
+ const {plannedHarborPhotoVertices,...samePhoto}=JSON.parse(execFileSync(cli,[...photoInputs,...mirrorPhoto]));
+ assert.deepEqual(samePhoto,photoControl);assert.deepEqual(plannedHarborPhotoVertices,{0:counts[3]});
+ assert.notEqual(spawnSync(cli,[...mirrorInputs,...mirrorLight,...mirrorPhoto]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...wetGate,...mirrorLight]).status,0);
  rgba[4]=0;rgba[4*107]=0;rgba[4*107+1]=0;writeFileSync(syntheticMask,rgba);
  assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...wetGate]).status,0);

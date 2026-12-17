@@ -725,6 +725,12 @@ horizon and lightning palette. It requires original visible-city
 irradiance and harbor wet activation with at least one wet cut and
 admitted indexed buildings. The old reflected shadow, photographic
 layers and aerial transfer are not changed by this factor.
+`--director-harbor-photo original-browser` independently binds those
+same validated packed middle/detail textures to the reflected city
+material, using the position of the actual mirror eye for the street
+ray. It requires the covered visible street path and original wet
+harbor irradiance. It does not replace imagery or alter reflected
+shadowing or aerial transfer.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

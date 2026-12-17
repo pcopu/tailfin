@@ -36,6 +36,15 @@ const ref=new Function('q','sample',rig.replace(',params={midColorTex', ';const 
 const native=readFileSync('native/Sources/TailfinMetal/VectorFacadeMetal.swift','utf8');
 const metal=readFileSync('native/Sources/TailfinMetal/VectorBuildingsMetal.swift','utf8');
 const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+const harbor=readFileSync('native/Sources/TailfinMetal/HarborReflectionMetal.swift','utf8');
+const originalMirror=text('src/world/city/city-reflections.ts');
+assert.match(originalMirror,/eye.position.y \*= -1[\s\S]*?renderer.render\(scene, eye\)/);
+assert.match(harbor,/let mirror=LocalHarbor.mirror\(camera\),transform=Self.matrix\(mirror\)/);
+assert.match(harbor,/var mirroredEye=SIMD4\(SIMD3<Float>\(mirror.eye\),0\)/);
+assert.match(harbor,/e.setFragmentTexture\(photos.mid,index:19\)[\s\S]*?e.setFragmentTexture\(photos.detail,index:20\)/);
+assert.match(harbor,/p.world,mirroredEye.xyz,mirrorRoof,mirrorMid,mirrorDetail/);
+assert.match(harbor,/sourcePhotography==\(photos != nil\)/);
+assert.match(host,/photos = \.init\(bounds:cascade.placement,mid:atlas.values\[1\].value,detail:atlas.values\[2\].value\)/);
 assert.match(native,/const float2 midUV=\(world-bounds.mid.xy\)\*bounds.mid.z;/);
 assert.match(native,/const float2 nearUV=\(world-bounds.detail.xy\)\*bounds.detail.z;/);
 assert.match(native,/const float edge=mix\(max\(centered.x,centered.y\),length\(centered\),.5f\);/);
