@@ -15,7 +15,7 @@ const cli='native/.build/debug/TailfinMetal';
 const run=(...a)=>JSON.parse(execFileSync(cli,a,{encoding:'utf8'}));
 const swift=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 assert.match(swift,/shiftWide\(chart:chart,flight:flight,holding:coverage\)[^]*surface\.relocated\(shifted\.rings\.far\.surface,gpu:gpu\)[^]*TerrainCascadeMetal\(relocatingPolar:prior,to:shifted\.rings,gpu:gpu\)[^]*polarPatchChangedChart=true/);
-assert.match(swift,/kind\.expanded\(point:point,direction:direction,previous:prior,rebuildChart:rebuild\)[^]*self\.resetGeneration==token,!Task\.isCancelled[^]*if rebuild \{self\.polarPatchChangedChart=false;self\.invalidateLayerHistory=true\}/);
+assert.match(swift,/kind\.expanded\(point:point,direction:direction,previous:prior,rebuildChart:rebuild,\s*detailIntent:intent,warp:dueToWarp\)[^]*self\.resetGeneration==token,!Task\.isCancelled[^]*self\.polarPatchChangedChart==rebuild,self\.polarDetailWarp==warp[^]*if rebuild \{self\.polarPatchChangedChart=false\}\s*if rebuild \|\| self\.polarDetailProfile \{self\.invalidateLayerHistory=true\}/);
 let holds=0,renewals=0,bands=0,error=0;
 for(const [sign,kind] of [[1,'arctic'],[-1,'antarctic']]){
  const anchor=[sign*88.2,179.97],orig=chart(...anchor),args=['--check-polar-coverage-rebase',kind,anchor.join(',')];

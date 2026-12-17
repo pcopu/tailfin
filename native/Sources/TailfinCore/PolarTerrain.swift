@@ -52,6 +52,15 @@ public enum PolarTerrain {
         return -22 + ((1.4 + pressure*4.2) + 22) * (t*t * (3-2*t))
     }
 
+    // The source lens has three analytic spans narrower than the default
+    // 20 m map-grid spacing floor. Do not relax that floor for other inputs.
+    public static func focusedGround(north:Bool,origin:SIMD2<Double>,span:Double)->GroundMesh? {
+        guard [920.0,1860.0,3850.0].contains(span) else {return nil}
+        return GroundMesh(count:256,spacing:span/255,origin:origin,minimumSpacing:3,sample:{
+            Task.isCancelled ? nil:Self.height(north:north,world:$0)
+        })
+    }
+
     public static func drift(world:SIMD2<Double>)->Double {
         field(world.x*0.00035 + 1.3,world.y*0.00035 - 2.9)
     }

@@ -280,6 +280,27 @@ finite interior with real original polar scratch colors and boundary
 scalar controls. Preview still requires an Apple GPU and matched original
 conditions. The deliberately shared land shader is not rewritten here.
 
+An independent `--polar-detail-profile original-browser` option gives
+the complete standalone polar scene the pinned original camera/altitude
+near layouts. It selects 28, 14 or 9.2 km at the original inclusive
+altitude thresholds, or 920, 1,860, 3,850 and 6,650 m for the original
+lens ranges. The actual optical direction and lens focus choose the
+rect, with the original snap/tie and strict recenter rules. Both height
+and color are generated for the exact same complete analytic rect;
+the 220 km far and 64 km mid rules are unchanged, and source resolution
+and streamed cadence are still not implied. Chart translations retain
+the committed near profile along with its exact held height/color
+bytes. Replaced geometry invalidates depth history; a stale camera,
+unsafe altitude or loss of old coverage retains the previous full
+tuple. The default 32.64 km near pilot and Mapzen transition are
+unchanged.
+
+`node native/scripts/check-polar-detail-layout.mjs` executes the pinned
+profile and recenter source, compares the resulting source-generated
+height and RGB hashes to the built native path under both caps, and
+exercises the stale/out-of-coverage refusals. No external provider or
+Apple performance/image result is involved.
+
 The portable `check-polar-normal-bands.mjs` compares all packed words
 with the exact original CPU functions at native resolution. Source
 resolution/filter limits and Apple lighting/visual verification remain
