@@ -670,6 +670,28 @@ if CommandLine.arguments.count==7,CommandLine.arguments[1]=="--plan-surface-stro
     let stroke=SurfaceMaskRaster.road(width:w,power:p,bridge:a[4]=="1",oneWay:a[5]=="1",meters:meters)
     FileHandle.standardOutput.write(try JSONEncoder().encode(stroke));exit(0)
 }
+if CommandLine.arguments.dropFirst()==["--check-city-building-height"] {
+    struct Row:Decodable {let height,radius,style:Float;let center,focus:[Float]}
+    do {
+        let file=FileHandle.standardInput
+        var bytes=Data()
+        while let chunk=try file.read(upToCount:8192),!chunk.isEmpty {
+            guard bytes.count+chunk.count<=262144 else {exit(2)}
+            bytes.append(chunk)
+        }
+        let rows=try JSONDecoder().decode([Row].self,from:bytes)
+        guard !rows.isEmpty,rows.count<=2048 else {exit(2)}
+        let result=try rows.map {row->Float in
+            guard row.center.count==2,row.focus.count==2,
+                  let scale=VectorBuildingMesh.originalHeightScale(height:row.height,center:SIMD2(row.center[0],row.center[1]),
+                      focus:SIMD2(row.focus[0],row.focus[1]),radius:row.radius,style:row.style)
+            else {throw ShowcaseRendering.Issue.mappedCityShrink}
+            return scale
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result));exit(0)
+    } catch {exit(2)}
+}
+
 if CommandLine.arguments.dropFirst()==["--check-city-shadow-cadence"] {
     struct Row:Decodable {let cut:Int;let time:Double;let sun:[Double];let visible,caster,completed:Bool}
     struct Result:Encodable {let action:String;let active:Bool;var atlas:Int?=nil}
@@ -750,17 +772,17 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             let flags:Set<String>=["--director-cloud-phase","--director-camera-cloud","--video-raster",
                                    "--director-display","--director-bloom","--director-sky","--director-terrain-aerial",
                                    "--director-terrain-sun","--director-land-climate","--director-ground-light",
-                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights","--director-exterior-precipitation","--director-spectral-water","--director-city-aerial","--director-city-curvature","--director-city-shadow-focus","--director-city-shadow-cadence"]
+                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights","--director-exterior-precipitation","--director-spectral-water","--director-city-aerial","--director-city-curvature","--director-city-shadow-focus","--director-city-shadow-cadence","--director-city-shrink"]
             guard !a[5].isEmpty,extras.count.isMultiple(of:2),
                   stride(from:0,to:extras.count,by:2).allSatisfy({flags.contains(extras[$0])})
             else {throw ShowcasePlan.Issue.plan}
             let rendering=try ShowcaseRendering(options:([archive.path]+extras)[...],director:true)
             guard rendering.raster != .originalUltra || rendering.sourceDisplay || rendering.sourceSky ||
                     rendering.sourceAerial || rendering.sourceTerrainSun || rendering.sourceLandClimate ||
-                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights || rendering.sourceExteriorPrecipitation || rendering.sourceSpectralWater || rendering.sourceCityAerial || rendering.sourceCityCurvature || rendering.sourceCityShadowFocus || rendering.sourceCityShadowCadence
+                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights || rendering.sourceExteriorPrecipitation || rendering.sourceSpectralWater || rendering.sourceCityAerial || rendering.sourceCityCurvature || rendering.sourceCityShadowFocus || rendering.sourceCityShadowCadence || rendering.sourceCityShrink
             else {throw ShowcaseRendering.Issue.options}
             let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
-            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus)
+            let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus,sourceCityShrink:rendering.sourceCityShrink)
             var report=take.report
             if rendering.sourceCamera {try take.validateCameraStartup();report.cameraStartupAdmitted=true}
             if rendering.sourceExteriorPrecipitation {report.plannedExteriorPrecipitation=true}
@@ -769,6 +791,7 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             if rendering.sourceCityCurvature {report.plannedCityCurvatureVertices=try take.cityCurvatureVertices()}
             if rendering.sourceCityShadowFocus {report.plannedCityShadowFocus=try take.cityShadowFocus().mapValues {[$0.x,$0.y,$0.z]}}
             if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence();report.plannedCityShadowCadence=true}
+            if rendering.sourceCityShrink {report.plannedShrunkCityVertices=try take.cityShrink()}
             if rendering.sourceDisplay {report.plannedDisplayTransform = .originalBrowser}
             if rendering.sourceBloom {report.plannedSourceBloom=true}
             if rendering.sourceSky {report.plannedSourceSky=true}
@@ -8038,7 +8061,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let take:ShowcasePreflight.Take
         if director {
             guard let archive else {throw ShowcasePlan.Issue.detail}
-            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus)
+            take=try await DirectedShowcase.prepare(plan:plan,catalog:catalog,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus,sourceCityShrink:rendering.sourceCityShrink)
         } else {
             take=try await ShowcasePreflight.prepare(plan:plan,catalog:catalog,input:input,archive:archive)
         }
@@ -8050,6 +8073,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let cityCurvature=try rendering.sourceCityCurvature ? take.cityCurvatureVertices():nil
         let cityFocus=try rendering.sourceCityShadowFocus ? take.cityShadowFocus():nil
         if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence()}
+        if rendering.sourceCityShrink {_=try take.cityShrink()}
         let thermal=try rendering.sourceThermalBasin ? take.packedThermalBasin():nil
         let packed:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
         if let coverage=take.capturedTerrain {

@@ -8,6 +8,25 @@ public enum VectorBuildingMesh {
         public var site:SIMD4<Float> = .zero
     }
     public typealias Point=SIMD2<Double>
+
+    /// Pinned city-shadows.ts shrink for the single locked covered survey
+    /// origin. Original aSite.w exempts authored landmark surface classes;
+    /// ordinary indexed building facade types are all <= 1.
+    public static func originalHeightScale(height:Float,center:SIMD2<Float>,focus:SIMD2<Float>,
+                                           radius:Float,style:Float)->Float? {
+        guard height.isFinite,center.x.isFinite,center.y.isFinite,focus.x.isFinite,focus.y.isFinite,
+              radius.isFinite,radius>0,style.isFinite else {return nil}
+        func smooth(_ a:Float,_ b:Float,_ x:Float)->Float {
+            let t=min(1,max(0,(x-a)/(b-a)))
+            return t*t*(3-2*t)
+        }
+        let elevation=smooth(16,135,height)
+        let extent=radius*(0.74+(1.14-0.74)*elevation)
+        let offset=center-focus
+        let t=(offset.x*offset.x+offset.y*offset.y)/(extent*extent)
+        let base=1-smooth(0.44,1.1,t),special=smooth(1,1.1,style)
+        return base+(1-base)*special
+    }
     private struct Edge {let a,b:Point}
 
     private static func cross(_ a:Point,_ b:Point)->Double {a.x*b.y-a.y*b.x}

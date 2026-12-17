@@ -548,6 +548,16 @@ try {
  assert.equal(validCadence.poses.length,48);assert.equal(validCadence.plannedCityShadowCadence,true);
  assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...shadowFocus]).status,0);
  writeFileSync(syntheticBuilding,empty);
+ const outer=join(cityAux,'city',sites.city.at(-1).key+'.pbf');
+ assert.notEqual(outer,syntheticBuilding);
+ writeFileSync(outer,building);
+ const beforeShrink=JSON.parse(execFileSync(cli,cityArgs));
+ const shrink=['--director-city-shrink','original-browser'];
+ const {plannedShrunkCityVertices,...noShrink}=JSON.parse(execFileSync(cli,[...cityArgs,...shrink]));
+ assert.deepEqual(noShrink,beforeShrink);
+ assert.deepEqual(plannedShrunkCityVertices,{0:counts[3]});
+ writeFileSync(outer,empty);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...shrink]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...shadowFocus]).status,0);
  console.log(`Exact locked city solar-atlas focus on 4 full-detail coastline taps: original elevation ${expectedFocusElevation.toFixed(6)} m, matching native plan; original control unchanged.`);
  assert.notEqual(spawnSync(cli,[...cityArgs,...cityOption]).status,0);

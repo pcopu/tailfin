@@ -46,6 +46,7 @@ enum ShowcasePreflight {
         var plannedCityCurvatureVertices:[Int:Int]?=nil
         var plannedCityShadowFocus:[Int:[Double]]?=nil
         var plannedCityShadowCadence:Bool?=nil
+        var plannedShrunkCityVertices:[Int:Int]?=nil
     }
 
     struct Take {
@@ -119,6 +120,16 @@ enum ShowcasePreflight {
             let closed=cutTerrain.keys.sorted()
             guard closed.first==0,closed.dropFirst().allSatisfy({frames.indices.contains($0) && frames[$0].director?.relocate==true})
             else {throw ShowcaseRendering.Issue.mappedCityShadowCadence}
+        }
+        func cityShrink()throws->[Int:Int] {
+            let counts=try admittedCityVertices(.mappedCityShrink)
+            var result=[Int:Int]()
+            for (cut,all) in counts {
+                guard let changed=ancillary[cut]?.shrunkVertices,(0...all).contains(changed),changed%3==0
+                else {throw ShowcaseRendering.Issue.mappedCityShrink}
+                result[cut]=changed
+            }
+            return result
         }
         private func admittedCityVertices(_ issue:ShowcaseRendering.Issue)throws->[Int:Int] {
             guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),

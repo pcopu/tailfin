@@ -16,14 +16,15 @@ public struct ShowcaseRendering {
         }
     }
     public enum Issue:LocalizedError {
-        case options,archive,airframe,nightCloudShadow,mappedCloudShadow,mappedNightLights,mappedSpectralWater,mappedCityAerial,mappedCityCurvature,mappedCityShadowFocus,mappedCityShadowCadence
+        case options,archive,airframe,nightCloudShadow,mappedCloudShadow,mappedNightLights,mappedSpectralWater,mappedCityAerial,mappedCityCurvature,mappedCityShadowFocus,mappedCityShadowCadence,mappedCityShrink
         public var errorDescription:String? {
             switch self {
-            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast] [--director-cloud-phase original-browser] [--director-camera-cloud original-browser] [--director-display original-browser] [--director-bloom original-browser] [--director-sky original-browser] [--director-terrain-aerial original-browser] [--director-terrain-sun original-browser] [--director-land-climate original-browser] [--director-ground-light original-browser] [--director-cloud-shadow original-daylight|original-browser] [--director-geometric-bump original-browser] [--director-thermal-basin original-browser] [--director-night-lights original-browser] [--director-exterior-precipitation original-browser] [--director-spectral-water original-browser] [--director-city-aerial original-browser] [--director-city-curvature original-browser] [--director-city-shadow-focus original-browser] [--director-city-shadow-cadence original-browser]. Optics require the rig; draft requires local ffmpeg; camera response requires the covered original director phase; original display also requires that camera response and the full Ultra raster, and original bloom requires original display. Covered exterior precipitation requires original camera response and Ultra. Covered city aerial requires the original terrain aerial pass and mapped city geometry. Original sky, terrain aerial perspective, terrain sun, land climate, ground light, cloud shadow and geometric bump require covered original phase and the full Ultra raster. The covered thermal basin requires those inputs plus original terrain sun, ground light and cloud shadow."
+            case .options: "After the dimensions, use [ARCHIVE] [--renderer experimental-hdr] [--airframe-rig enabled] [--airframe-optics experimental] [--video-raster original-ultra] [--ffmpeg /path/to/ffmpeg] [--fast] [--director-cloud-phase original-browser] [--director-camera-cloud original-browser] [--director-display original-browser] [--director-bloom original-browser] [--director-sky original-browser] [--director-terrain-aerial original-browser] [--director-terrain-sun original-browser] [--director-land-climate original-browser] [--director-ground-light original-browser] [--director-cloud-shadow original-daylight|original-browser] [--director-geometric-bump original-browser] [--director-thermal-basin original-browser] [--director-night-lights original-browser] [--director-exterior-precipitation original-browser] [--director-spectral-water original-browser] [--director-city-aerial original-browser] [--director-city-curvature original-browser] [--director-city-shadow-focus original-browser] [--director-city-shadow-cadence original-browser] [--director-city-shrink original-browser]. Optics require the rig; draft requires local ffmpeg; camera response requires the covered original director phase; original display also requires that camera response and the full Ultra raster, and original bloom requires original display. Covered exterior precipitation requires original camera response and Ultra. Covered city aerial requires the original terrain aerial pass and mapped city geometry. Original sky, terrain aerial perspective, terrain sun, land climate, ground light, cloud shadow and geometric bump require covered original phase and the full Ultra raster. The covered thermal basin requires those inputs plus original terrain sun, ground light and cloud shadow."
             case .archive: "Director and experimental HDR recordings require a covered capture archive."
             case .airframe: "The local model does not have the complete rig and material bindings requested for this aircraft."
             case .nightCloudShadow: "Original daylight cloud shadow requires sun elevation at or above -4° in every covered draw. Use original-browser for an admitted lunar take."
             case .mappedCityCurvature: "Original city curvature requires a covered Ultra mapped take with admitted building geometry."
+            case .mappedCityShrink: "Original city height fade requires a sealed Ultra mapped take with admitted building footprints."
             case .mappedCityShadowCadence: "Original city shadow cadence requires a sealed mapped take and each later cut to have a verified geographic reset."
             case .mappedCityShadowFocus: "Original city shadow focus requires the locked city survey point inside a complete covered DEM, with mapped building geometry."
             case .mappedCityAerial: "Original city haze requires the complete mapped take with at least one cut containing admitted building geometry."
@@ -38,7 +39,7 @@ public struct ShowcaseRendering {
     public let raster:ShowcaseExportPolicy.Raster
     public let sourceEncoder:URL?
     public let sourceFrame:ShowcaseSourceFrame
-    public let sourcePhase,sourceCamera,sourceDisplay,sourceBloom,sourceSky,sourceAerial,sourceTerrainSun,sourceLandClimate,sourceGroundLight,sourceGeometricBump,sourceThermalBasin,sourceNightLights,sourceExteriorPrecipitation,sourceSpectralWater,sourceCityAerial,sourceCityCurvature,sourceCityShadowFocus,sourceCityShadowCadence:Bool
+    public let sourcePhase,sourceCamera,sourceDisplay,sourceBloom,sourceSky,sourceAerial,sourceTerrainSun,sourceLandClimate,sourceGroundLight,sourceGeometricBump,sourceThermalBasin,sourceNightLights,sourceExteriorPrecipitation,sourceSpectralWater,sourceCityAerial,sourceCityCurvature,sourceCityShadowFocus,sourceCityShadowCadence,sourceCityShrink:Bool
     public let cloudShadow:CloudShadow?
     public var sourceCloudShadow:Bool {cloudShadow != nil}
     public var sourceLunarCloudShadow:Bool {cloudShadow == .original}
@@ -49,7 +50,7 @@ public struct ShowcaseRendering {
         if let first=remaining.first,!first.hasPrefix("--"),!first.isEmpty {
             archive=URL(fileURLWithPath:remaining.removeFirst(),isDirectory:true)
         } else {archive=nil}
-        var requireHDR=false,rig=false,optics=false,sourcePhase=false,sourceCamera=false,sourceDisplay=false,sourceBloom=false,sourceSky=false,sourceAerial=false,sourceTerrainSun=false,sourceLandClimate=false,sourceGroundLight=false,sourceGeometricBump=false,sourceThermalBasin=false,sourceNightLights=false,sourceExteriorPrecipitation=false,sourceSpectralWater=false,sourceCityAerial=false,sourceCityCurvature=false,sourceCityShadowFocus=false,sourceCityShadowCadence=false
+        var requireHDR=false,rig=false,optics=false,sourcePhase=false,sourceCamera=false,sourceDisplay=false,sourceBloom=false,sourceSky=false,sourceAerial=false,sourceTerrainSun=false,sourceLandClimate=false,sourceGroundLight=false,sourceGeometricBump=false,sourceThermalBasin=false,sourceNightLights=false,sourceExteriorPrecipitation=false,sourceSpectralWater=false,sourceCityAerial=false,sourceCityCurvature=false,sourceCityShadowFocus=false,sourceCityShadowCadence=false,sourceCityShrink=false
         var cloudShadow:CloudShadow?
         var raster=ShowcaseExportPolicy.Raster.nativeDefault
         var sourceEncoder:URL?
@@ -78,6 +79,7 @@ public struct ShowcaseRendering {
             case ("--director-city-curvature","original-browser") where director && !sourceCityCurvature: sourceCityCurvature=true
             case ("--director-city-shadow-focus","original-browser") where director && !sourceCityShadowFocus: sourceCityShadowFocus=true
             case ("--director-city-shadow-cadence","original-browser") where director && !sourceCityShadowCadence: sourceCityShadowCadence=true
+            case ("--director-city-shrink","original-browser") where director && !sourceCityShrink: sourceCityShrink=true
             case ("--director-city-aerial","original-browser") where director && !sourceCityAerial: sourceCityAerial=true
             case ("--director-spectral-water","original-browser") where director && !sourceSpectralWater: sourceSpectralWater=true
             case ("--director-exterior-precipitation","original-browser") where director && !sourceExteriorPrecipitation: sourceExteriorPrecipitation=true
@@ -95,14 +97,14 @@ public struct ShowcaseRendering {
         }
         guard (!optics || rig),(!sourceCamera || sourcePhase),
               (!sourceDisplay || (sourceCamera && raster == .originalUltra)),(!sourceBloom || sourceDisplay),
-              (!(sourceSky || sourceAerial || sourceTerrainSun || sourceLandClimate || sourceGroundLight || sourceGeometricBump || sourceNightLights || sourceSpectralWater || sourceCityCurvature || sourceCityShadowFocus || cloudShadow != nil) || (sourcePhase && raster == .originalUltra)),
+              (!(sourceSky || sourceAerial || sourceTerrainSun || sourceLandClimate || sourceGroundLight || sourceGeometricBump || sourceNightLights || sourceSpectralWater || sourceCityCurvature || sourceCityShadowFocus || sourceCityShrink || cloudShadow != nil) || (sourcePhase && raster == .originalUltra)),
               (!sourceCityAerial || sourceAerial),
               (!sourceCityShadowCadence || (sourceCityShadowFocus && sourceCityCurvature)),
               (!sourceExteriorPrecipitation || (sourceCamera && raster == .originalUltra)),
               (!sourceThermalBasin || (sourceTerrainSun && sourceGroundLight && cloudShadow == .original)),
               sourceFrame == .losslessPNG || sourceEncoder != nil else {throw Issue.options}
         guard archive != nil || !(director || requireHDR || raster == .originalUltra || sourceEncoder != nil) else {throw Issue.archive}
-        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame;self.sourcePhase=sourcePhase;self.sourceCamera=sourceCamera;self.sourceDisplay=sourceDisplay;self.sourceBloom=sourceBloom;self.sourceSky=sourceSky;self.sourceAerial=sourceAerial;self.sourceTerrainSun=sourceTerrainSun;self.sourceLandClimate=sourceLandClimate;self.sourceGroundLight=sourceGroundLight;self.sourceGeometricBump=sourceGeometricBump;self.sourceThermalBasin=sourceThermalBasin;self.sourceNightLights=sourceNightLights;self.sourceExteriorPrecipitation=sourceExteriorPrecipitation;self.sourceSpectralWater=sourceSpectralWater;self.sourceCityAerial=sourceCityAerial;self.sourceCityCurvature=sourceCityCurvature;self.sourceCityShadowFocus=sourceCityShadowFocus;self.sourceCityShadowCadence=sourceCityShadowCadence;self.cloudShadow=cloudShadow
+        self.rig=rig;self.optics=optics;self.raster=raster;self.sourceEncoder=sourceEncoder;self.sourceFrame=sourceFrame;self.sourcePhase=sourcePhase;self.sourceCamera=sourceCamera;self.sourceDisplay=sourceDisplay;self.sourceBloom=sourceBloom;self.sourceSky=sourceSky;self.sourceAerial=sourceAerial;self.sourceTerrainSun=sourceTerrainSun;self.sourceLandClimate=sourceLandClimate;self.sourceGroundLight=sourceGroundLight;self.sourceGeometricBump=sourceGeometricBump;self.sourceThermalBasin=sourceThermalBasin;self.sourceNightLights=sourceNightLights;self.sourceExteriorPrecipitation=sourceExteriorPrecipitation;self.sourceSpectralWater=sourceSpectralWater;self.sourceCityAerial=sourceCityAerial;self.sourceCityCurvature=sourceCityCurvature;self.sourceCityShadowFocus=sourceCityShadowFocus;self.sourceCityShadowCadence=sourceCityShadowCadence;self.sourceCityShrink=sourceCityShrink;self.cloudShadow=cloudShadow
     }
 
     public func validateBindings(model:AirframeMesh,profile:FlightAirframe)throws {
@@ -132,7 +134,8 @@ public struct ShowcaseRendering {
         let cityCurvatureNote=sourceCityCurvature ? " city-curvature=original-eye":""
         let cityFocusNote=sourceCityShadowFocus ? " city-shadow=original-survey-focus":""
         let cityCadenceNote=sourceCityShadowCadence ? " city-shadow-cadence=original":""
+        let cityShrinkNote=sourceCityShrink ? " city-shrink=original-footprint":""
         let cloudShadowNote=cloudShadow.map {" cloud-shadow="+$0.rawValue} ?? ""
-        return "Showcase: \(policy.frames) frames at \(policy.fps) fps; renderer=\(path) rig=\(rig) optics=\(optics) output=H.264/Rec.709 SDR, silent"+fullRaster+encoderNote+phaseNote+cameraNote+displayNote+bloomNote+skyNote+aerialNote+terrainSunNote+landNote+groundLightNote+cloudShadowNote+bumpNote+thermalNote+nightNote+precipitationNote+spectralWaterNote+cityAerialNote+cityCurvatureNote+cityFocusNote+cityCadenceNote
+        return "Showcase: \(policy.frames) frames at \(policy.fps) fps; renderer=\(path) rig=\(rig) optics=\(optics) output=H.264/Rec.709 SDR, silent"+fullRaster+encoderNote+phaseNote+cameraNote+displayNote+bloomNote+skyNote+aerialNote+terrainSunNote+landNote+groundLightNote+cloudShadowNote+bumpNote+thermalNote+nightNote+precipitationNote+spectralWaterNote+cityAerialNote+cityCurvatureNote+cityFocusNote+cityCadenceNote+cityShrinkNote
     }
 }

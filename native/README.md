@@ -679,6 +679,12 @@ projection between refreshes. The visible geometry still uses this
 picture's eye. A failed or partial GPU command cannot seed the cache.
 The option refuses a same-origin secondary cut with no original
 cache-invalidation evidence.
+`--director-city-shrink original-browser` independently applies the
+original frozen survey distance and building-height fade to admitted
+mapped footprint heights. Visible, shadow and harbor passes share that
+one changed mesh. Original phase and Ultra are required. This option
+does not substitute different footprints, change terrain anchoring,
+add landmark or roof geometry, or alter the city tile catalog.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.
