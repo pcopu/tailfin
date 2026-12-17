@@ -2893,11 +2893,16 @@ private enum Scene {
         const float2 inletVote=pairedShoreSurvey(groundHeight,macro.y,spectralSea,1.f-noPositiveWater);
         const float4 inletClasses=float4(inletInterior ? inletVote.y:0.f,0.f,0.f,0.f);
         #endif
+        #ifdef TAILFIN_LIVE_PAIRED_LAND_LIGHT
+        const float landTropical=p.waterHorizon.w;
+        #else
+        const float landTropical=0.f;
+        #endif
         const float3 litLand=biomeLand(s.world,groundHeight,pairedLandReflectance,macro,p.eye.xyz,p.up.xyz,p.sun.xyz,
         #ifdef TAILFIN_INLET_GRID_VOTE
             0.f,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),inletClasses,pairedPalette,normal);
         #else
-            0.f,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),float4(0),pairedPalette,normal
+            landTropical,p.ocean.w,solar,clamp(tap.grad,-.26f,.26f),float4(0),pairedPalette,normal
         #ifdef TAILFIN_RIDGE_PHOTO_LAND_MATERIAL
             ,landPhoto
         #endif
@@ -2998,7 +3003,7 @@ private enum Scene {
             waterClass=captureWaterClass(packed,capturePhoto,far.center,baseWeight,tropical,slope,snow,mapped,wMid);
             captureMidWeight=wMid;
             #else
-            const float tropical=p.waterWarm.w;
+            const float tropical=p.waterHorizon.w;
             #endif
             land=biomeLand(s.world,materialHeight,sharpened,normal,p.eye.xyz,p.up.xyz,p.sun.xyz,tropical,p.ocean.w,shadow,satSlope,waterClass,biomeSky);
             const float footprint=max(length(dfdx(s.world.xz)),length(dfdy(s.world.xz)));
@@ -5442,7 +5447,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let oceanPalette=(localOcean || directedAncillary != nil) ? FlightAtmosphere(weather:weather,cloudsVisible:layers.clouds,
             weatherEffects:layers.weatherEffects,cockpit:cockpit,rawCoverage:rawCoverage,altitude:Double(eye.y),
             sunElevation:oceanElevation,styleOverride:adjustedStyle).palette : nil
-        let latitude=localOcean ? surfaceViewAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
+        let liveLandGeography=(livePairedLand || terrainBiome) && scenery==nil && framedWarmup==nil && showcase==nil
+        let latitude=(localOcean || liveLandGeography) ? surfaceViewAnchor?.coordinates(at:SIMD2(flight.position.x,flight.position.z))?.x : nil
         let nightFrame:(texture:MTLTexture,view:NightEmissionMetal.View)?
         if let capture=directedAncillary {
             nightFrame=(capture.night,.init(transform:capture.nightTransform))
@@ -5451,7 +5457,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 nightFrame=nightLights.prepare(anchor:anchor,point:SIMD2(flight.position.x,flight.position.z),sunY:light.y)
             } else {nightFrame=(nightLights.blank,.init(transform:.zero))}
         } else {nightFrame=nil}
-        let tropical=tropicalOverride ?? latitude.map(OceanReef.tropical) ?? 0
+        let climates=OceanReef.opticalTropics(latitude:latitude,localWater:localOcean,waterOverride:tropicalOverride)
+        // Leave capture controls pinned. The fourth horizon component is
+        // the live land climate; water retains its own independent control.
+        let landTropical=liveLandGeography ? climates.land:(terrainBiome ? climates.water:0)
         var uniform=Uniforms(eye:SIMD4(eye,0),forward:SIMD4(forward,0),right:SIMD4(right,0),
             up:SIMD4(up,0),lens:SIMD4(projection/max(0.1,aspect),projection,haze,tint),grid:grid,sun:sun,
             fog:SIMD4(Float(style.cloudBase),Float(style.cloudTop),Float(visible.clouds ? style.densityMultiplier*style.extinctionSigma : 0),Float(style.coverageBias)),
@@ -5464,7 +5473,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                           (framedWaterCoverage || surfaceInput?.hasWaterCoverage==true) ? 1:0),
             ocean:SIMD4(layers.terrain ? 1 : 0,layers.ocean ? 1 : 0,Float(OceanReef.wind(SIMD2(style.windX,style.windZ))),Float(style.rainWetness)),
             waterSun:SIMD4(SIMD3<Float>((oceanPalette?.sun ?? .zero)*OceanReef.sunScale(elevation:oceanElevation,styleScale:style.sunIntensityScale)),0),waterSky:SIMD4(SIMD3<Float>(oceanPalette?.mid ?? .zero),0),
-            waterHorizon:SIMD4(SIMD3<Float>(oceanPalette?.horizon ?? .zero),0),waterWarm:SIMD4(SIMD3<Float>(oceanPalette?.warm ?? .zero),Float(tropical)),
+            waterHorizon:SIMD4(SIMD3<Float>(oceanPalette?.horizon ?? .zero),Float(landTropical)),
+            waterWarm:SIMD4(SIMD3<Float>(oceanPalette?.warm ?? .zero),Float(climates.water)),
             cloudOrigin:SIMD4(Float(cloudOrigin.x),Float(cloudOrigin.y),0,0),
             localOceanChart:LiveOceanPhaseMetal.uniforms(originalOceanPhase ? pairedRolling?.basis:nil))
         let animated:[AirframeAffine]?

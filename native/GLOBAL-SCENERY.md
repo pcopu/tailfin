@@ -687,3 +687,14 @@ cell, non-electrical weather, or reduced flashes binds zero. The switch is
 off by default. `node native/scripts/check-live-paired-land-flash.mjs`
 executes original versus native receiver arithmetic and host safety states;
 Apple display proof remains separate.
+
+## Geographic saturation on live land
+
+The opt-in live paired land light and the live experimental terrain biome
+now use the original aircraft-latitude 24°–36° transition for tropical land
+saturation and material response. A manual native `--ocean-tropical` choice
+still controls only the ocean in these live paths. Frozen comparisons and
+the archived director path retain their existing pinned inputs; masks, real
+imagery, coverage and terrain height do not change. The original window and
+receiver arithmetic is exercised by `check-live-terrain-tropics.mjs`; actual
+GPU color at tropical stock holdouts is unverified.

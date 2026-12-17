@@ -3,6 +3,12 @@ import Foundation
 
 public enum OceanReef {
     public static func tropical(latitude:Double)->Double {1-OceanSurface.smooth(24,36,abs(latitude))}
+    /// The source geographic land climate is independent of a diagnostic
+    /// override for the native water surface.
+    public static func opticalTropics(latitude:Double?,localWater:Bool,waterOverride:Double?)->(land:Double,water:Double) {
+        let geographic=latitude.map {tropical(latitude:$0)} ?? 0
+        return (geographic,waterOverride ?? (localWater ? geographic:0))
+    }
     public static func wind(_ velocity:SIMD2<Double>)->Double {max(0.25,hypot(velocity.x,velocity.y)/45)}
     public static func sunScale(elevation:Double,styleScale:Double)->Double {
         OceanSurface.smooth(-0.5,3,elevation)*styleScale
