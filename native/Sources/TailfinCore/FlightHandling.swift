@@ -81,6 +81,12 @@ public struct FlightHandling:Codable,Sendable,Equatable {
         if let file {try save(file)}
     }
 
+    public mutating func applyLanguage(_ choice:String?,savingAt file:URL?)throws {
+        guard choice.map(FlightLanguage.tags.contains) ?? true else {throw Issue.invalid}
+        language=choice
+        if let file {try save(file)}
+    }
+
     private static func verified(_ file:URL)throws ->URL {
         let url=file.standardizedFileURL,parent=url.deletingLastPathComponent()
         guard url.isFileURL,parent.resolvingSymlinksInPath().path==parent.path,

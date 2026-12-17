@@ -9,6 +9,10 @@ const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const upstream=p=>execFileSync('git',['show',pin+':src/'+p],{encoding:'utf8'});
 const options=upstream('ui/menu/FlightOptions.tsx');
 assert.match(options,/preferences\.reduceFlashes\.write\(checked\);\s*h\.setReducedFlashes\(checked\)/);
+const languages=upstream('i18n/session.ts');
+assert.match(languages,/stored = save\(choice\);/);
+assert.match(languages,/update\(\{ \.\.\.prepared, choice, pending: null, problem: stored \? null : 'session' \}\)/);
+assert.match(upstream('ui/LanguagePicker.tsx'),/if \(await select\(language\)\) setOpen\(false\)/);
 const director=stripTypeScriptTypes(upstream('app/create-flight.ts').match(/const setReducedFlashes = \(reduceFlashes: boolean\) => \{[\s\S]+?\n  \};/)[0]);
 const decode=stripTypeScriptTypes('const reduce = '+upstream('platform/storage/preferences.ts').match(/reduceFlashes: jsonSlot\(settings\.reduceFlashes, ([\s\S]+?)\n  \),/)[1].trimEnd().replace(/,$/,'')+';');
 const slot=stripTypeScriptTypes(upstream('platform/storage/json-slot.ts')).replaceAll('export ','');
@@ -92,6 +96,26 @@ do {
     let disk=try FlightHandling.load(controls)
     precondition(!handling.autoLevel && disk==stored)
 }
+for choice:String? in [nil]+FlightLanguage.tags.map(Optional.some) {
+    try handling.applyLanguage(choice,savingAt:controls)
+    let fresh=try FlightHandling.load(controls)
+    precondition(fresh==handling && fresh.language==choice && fresh.reduceFlashes==true && fresh.quality == .ultra)
+}
+let lastSaved=try FlightHandling.load(controls)
+do {
+    try handling.applyLanguage("invalid-language",savingAt:controls)
+    preconditionFailure("Unexpected invalid locale")
+} catch {
+    let current=try FlightHandling.load(controls)
+    precondition(handling==lastSaved && current==lastSaved)
+}
+do {
+    try handling.applyLanguage("de",savingAt:denied)
+    preconditionFailure("Unexpected linked locale write")
+} catch {
+    let current=try FlightHandling.load(controls)
+    precondition(handling.language=="de" && current==lastSaved && handling.quality==current.quality)
+}
 print(String(decoding:try JSONSerialization.data(withJSONObject:actual),as:UTF8.self))
 `);
   execFileSync('swiftc',[swift,lang,...['FlightHandling','FlightQuality','FlightHubStrings'].map(n=>core+n+'.swift'),'-o',exe]);
@@ -103,7 +127,9 @@ print(String(decoding:try JSONSerialization.data(withJSONObject:actual),as:UTF8.
   assert.match(menu,/case 0:onReducedFlashes\(nil\)\s+case 1:onReducedFlashes\(true\)\s+case 2:onReducedFlashes\(false\)/);
   assert.match(app,/onReducedFlashes:changeReducedFlashes/);
   assert.match(app,/try handling\.applyReducedFlashes\(requested,savingAt:handlingURL\)[\s\S]+?if !flashShutterAvailable \{shutter\.cancel\(\)\}/);
-  assert.ok(/var saved=handling\s+saved\.language=next\.flight\.language/.test(app),'Staged language must merge into current live preferences');
-  assert.doesNotMatch(menu.slice(menu.indexOf('let result=box.runModal()')),/onReducedFlashes\(/);
-  console.log('40 original live/blocked-store flash edits and disarm paths, both System defaults, handling response/level writes, and unrelated on-disk fields preserved.');
+  assert.ok(/try handling\.applyLanguage\(choice,savingAt:handlingURL\)/.test(app),'Selecting a language must not rewrite live flash preferences');
+  assert.match(menu,/language\.action=#selector\(selectLanguage\)/);
+  assert.match(menu,/func selectLanguage\(\)\{\s*onLanguage\(selectedLanguage\)/);
+  assert.doesNotMatch(menu.slice(menu.indexOf('let result=box.runModal()')),/onReducedFlashes\(|onLanguage\(|next\.flight/);
+  console.log('40 original live/blocked-store flash edits and disarm paths, both System defaults, 13 locale choices plus System, handling writes, and unrelated fields preserved.');
 } finally {rmSync(temp,{force:true,recursive:true});}

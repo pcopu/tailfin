@@ -4077,6 +4077,12 @@ private final class FlightView: MTKView, MTKViewDelegate {
         return flightMenuPresentation()
     }
 
+    private func changeFlightLanguage(_ choice:String?) {
+        do {try handling.applyLanguage(choice,savingAt:handlingURL)}
+        catch {photoStatus="\nCouldn’t save this language; it still applies to this flight."}
+        updateQuickControls();updateNavigationBadge()
+    }
+
     private func openFlightMenu(_ page:FlightHubPage?) {
         guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
         if let page {hubPage=page}
@@ -4085,25 +4091,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let wasPaused=flightPaused;flightPaused=true;keys.clear()
         defer {flightPaused=wasPaused;last=nil}
         let presentation=flightMenuPresentation()
-        let draft=presentation.settings
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
         let menu=NativeFlightHub(presentation,library:library,wasPaused:wasPaused,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
                                  quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,sceneryCredits:surfaceInput?.sceneryCredits,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality,onFlightControl:changeLiveFlightControl,onReset:resetForFlightMenu,
-                                 onRadio:{[weak self] action in self?.flightSound?.radioMenu(action)})
+                                 onRadio:{[weak self] action in self?.flightSound?.radioMenu(action)},onLanguage:changeFlightLanguage)
         do {
-            let result=menu.run();hubPage=menu.chosenPage
-            guard let result else {return}
-            let next=result.settings
-            // Only language is still staged. Never rewind the settings that
-            // were already applied, including after a storage refusal.
-            if next.flight.language != draft.flight.language {
-                var saved=handling
-                saved.language=next.flight.language
-                if let handlingURL,saved != handling {try saved.save(handlingURL)}
-                handling=saved
-            }
-            switch result.action {
+            let next=menu.run();hubPage=menu.chosenPage
+            guard let next else {return}
+            switch next {
             case .resume: break
             case .atlas: try openLiveAtlas()
             case .hangar: try swapLiveFinish()

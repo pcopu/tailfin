@@ -33,10 +33,6 @@ import TailfinCore
         case handling(FlightHandling.ControlEdit),effects(Double),music(Double)
     }
     private static let flapsValues=[0.0,0.5,1.0]
-    struct Result {
-        let settings:FlightHubSettings
-        let action:Action
-    }
     struct Presentation {
         let settings:FlightHubSettings
         let instruments:FlightHUD
@@ -94,10 +90,11 @@ import TailfinCore
     private let onFlightControl:(LiveFlight)->Void
     private let onReset:()->Presentation
     private let onRadio:(CabinRadio.MenuAction?)->CabinRadio.MenuSnapshot?
+    private let onLanguage:(String?)->Void
     private var measuring=false
 
-    init(_ initial:Presentation,library:FlightLibraryStorage,wasPaused:Bool,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,sceneryCredits:String?=nil,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void,onReset:@escaping ()->Presentation,onRadio:@escaping (CabinRadio.MenuAction?)->CabinRadio.MenuSnapshot?) {
-        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality;self.onFlightControl=onFlightControl;self.onReset=onReset;self.onRadio=onRadio
+    init(_ initial:Presentation,library:FlightLibraryStorage,wasPaused:Bool,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,sceneryCredits:String?=nil,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller,onFlightControl:@escaping (LiveFlight)->Void,onReset:@escaping ()->Presentation,onRadio:@escaping (CabinRadio.MenuAction?)->CabinRadio.MenuSnapshot?,onLanguage:@escaping (String?)->Void) {
+        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality;self.onFlightControl=onFlightControl;self.onReset=onReset;self.onRadio=onRadio;self.onLanguage=onLanguage
         let draft=initial.settings
         qualityMode=draft.flight.quality
         self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=initial.instruments;self.place=initial.place;self.terrainFloor=initial.terrainFloor
@@ -231,7 +228,11 @@ import TailfinCore
             slider.setAccessibilityValueDescription(amount.stringValue)
         }
     }
-    @objc private func changedLanguage(){
+    @objc private func selectLanguage(){
+        onLanguage(selectedLanguage)
+        changedLanguage()
+    }
+    private func changedLanguage(){
         language.item(at:0)?.title=t("language.system")
         box.messageText=t("menu.settings")
         box.buttons.first?.title=t(wasPaused ? "menu.return":"menu.resume")
@@ -373,10 +374,10 @@ import TailfinCore
     @objc private func openHangar(){localAction = .hangar;NSApp.stopModal()}
     @objc private func openAlbum(){localAction = .album;NSApp.stopModal()}
 
-    func run()->Result? {
+    func run()->Action? {
         language.addItems(withTitles:["System"]+FlightLanguage.names)
         language.selectItem(at:original.flight.language.flatMap {FlightLanguage.tags.firstIndex(of:$0)}.map {$0+1} ?? 0)
-        language.target=self;language.action=#selector(changedLanguage)
+        language.target=self;language.action=#selector(selectLanguage)
         box.messageText=t("menu.settings")
         box.addButton(withTitle:t(wasPaused ? "menu.return":"menu.resume"))
         box.addButton(withTitle:t("studio.cancel")).keyEquivalent="\u{1b}"
@@ -494,18 +495,11 @@ import TailfinCore
         radioStatusTimer?.invalidate()
         let slot=tabs.selectedTabViewItem.map {tabs.indexOfTabViewItem($0)}
         chosenPage=slot.flatMap {pages.indices.contains($0) ? pages[$0] : nil} ?? opening
-        // Opening a second panel still commits the unrelated draft choices.
-        // Conditions and layer controls already operated on the live scene.
-        let action:Action
-        if let localAction {action=localAction}
-        else if let shareButton,let slot=box.buttons.firstIndex(where:{$0 === shareButton}),
-                result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {action = .share}
-        else if result == .alertFirstButtonReturn {action = .resume}
-        else {return nil}
-        var next=original
-        // The already-used live controls are not replayed on dismissal.
-        next.flight.language=selectedLanguage
-        return Result(settings:next,action:action)
+        // The panel only returns navigation. All settings have already been used.
+        if let localAction {return localAction}
+        if let shareButton,let slot=box.buttons.firstIndex(where:{$0 === shareButton}),
+           result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {return .share}
+        return result == .alertFirstButtonReturn ? .resume:nil
     }
 }
 private extension Array {
