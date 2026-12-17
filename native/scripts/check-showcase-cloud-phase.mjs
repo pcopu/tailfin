@@ -35,6 +35,13 @@ const move=uniforms.match(/export function moveWeatherFrame\([^]*?\n\}/)[0].repl
 const windStep=cut(atmosphere,'    const stepWindX =','    cloudHistory.advect(');
 const stepClamp=atmosphere.match(/const dt = Math.min\(Math.max\(input.dt, 0\), 0.1\);/)[0];
 const settle=cut(scene,'  const settleWeather =','  const teleportToLocation =');
+const resetSource=cut(scene,'  const reset =','  const toggleAudioMute =');
+const defaults=read('src/config/constants.ts');
+const defaultSource=cut(defaults,'export const DEFAULT_FLIGHT_SETTINGS:','export {');
+const spawnSource=read('src/config/regions.catalog.ts');
+const spawnCatalog=cut(spawnSource,'export const REGION_SPAWNS:','export const GRAND_TOUR_WAYPOINTS:');
+const flightDynamicsSource=read('src/simulation/flight-dynamics.ts');
+assert.match(flightDynamicsSource,/reset: \(\) => \{\s*model\.setTargetAltitude\(initialTargetAltM\);\s*setRegion\(initialRegion\);\s*setAutopilot\(initialAutopilot\);\s*setCameraMode\(initialCameraMode\);/);
 const auto=cut(scene,'    const automatic =','    emitNavState();');
 assert.match(scene,/if \(automatic\) settleWeather\(\);\s*else stepSimulation\(0, state\.lastElapsed\);/);
 assert.match(scene,/const setTimeOfDay =[^]*?atlasWeather: false,/);
@@ -65,6 +72,14 @@ const params={atlasWeather:true,weather:'golden-cumulus'};
 const syncParams=patch=>Object.assign(params,patch);
 const stepSimulation=()=>{};
 let n=0;
+const DEFAULT_AIRCRAFT='sr22t';
+${preprocess(defaultSource)}
+${preprocess(spawnCatalog)}
+const deps={resetSession(){}},terrain={setAltitudeMeters(){},setGlobalOrigin(){}},audio={clearThunder(){}};
+const emitNavState=()=>{};let navRequestSeq=0;
+const resolveInitialLocationMeta=()=>({activeLocationId:'jungfrau-swiss-alps',locationLabel:'Jungfrau',locationTag:'LSZS'});
+flightDynamics.setTargetAltitude=()=>{};
+flightDynamics.reset=()=>Object.assign(flightDynamics.aircraftPosition,REGION_SPAWNS[DEFAULT_FLIGHT_SETTINGS.region]);
 function update(input) {
     n++;
     const curWindSpeedX=styles[params.weather].windSpeedX,curWindSpeedZ=styles[params.weather].windSpeedZ;
@@ -73,20 +88,25 @@ function update(input) {
 }
 const atmosphere={update};
 ${strip(launchSource)}
+Object.assign(atmosphere,{resetWeatherOrigin});
 ${strip(settle)}
+${strip(resetSource)}
 const atlasConditions=loc=>({weather:loc.weather});
 return {
     call(op,args,destination){
         const prev=n;
         switch(op){
         case 'overfly':
+            Object.assign(flightDynamics.aircraftPosition,{x:0,z:0});
             resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);
             const loc={...destination,frameDestination:true};
             ${auto}
             if(automatic)settleWeather();
             break;
-        case 'setRegion':resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);break;
-        case 'teleportToLocation':resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);break;
+        case 'setRegion':case 'teleportToLocation':
+            Object.assign(flightDynamics.aircraftPosition,{x:0,z:0});
+            resetWeatherOrigin(flightDynamics.aircraftPosition,destination.lat,destination.lon);break;
+        case 'reset':reset();break;
         case 'setWeather':setWeather(args[0]);break;
         case 'setCloudCoverage':case 'setTimeOfDay':params.atlasWeather=false;break;
         }
@@ -131,8 +151,20 @@ try {
    {at:.2,call:'setWeather',args:['golden-cumulus']},
    {at:.5,call:'teleportToLocation',args:[{lat:-25.0684,lon:179.75,label:'Synthetic second cut',headingDeg:-65,recommendedAltM:8200}]}
  ]};
- const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),authored,stock,pacific,coordinates];
- let frames=0,warmups=0,max=0,auto=0,manual=0,reset=0;
+ const resetCase={duration:1,initialShot:2,cues:[
+   {at:0,call:'setRegion',args:['norwegian-fjords']},
+   {at:0,call:'setWeather',args:['thunderstorm']},
+   {at:0,call:'setTimeOfDay',args:[-8,170]},
+   {at:0,call:'setCloudCoverage',args:[.87]},
+   {at:0,call:'setTargetAltitude',args:[9000]},
+   {at:0,call:'setAutopilot',args:[false]},
+   {at:0,call:'setFlaps',args:[.4]},
+   {at:.5,call:'reset',spanMeters:14000},
+   {at:.8,call:'setRegion',args:['open-ocean']}
+ ]};
+ const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),
+              authored,stock,pacific,coordinates,resetCase];
+ let frames=0,warmups=0,max=0,auto=0,manual=0,reset=0,stockReset=0;
  const check=(got,want)=>{for(const k of ['wind','hero'])for(let i=0;i<2;i++){
    const e=Math.abs(got[k][i]-want[k][i]);max=Math.max(max,e);assert(e<1e-8,k+' delta '+e);
  }};
@@ -157,6 +189,7 @@ try {
        const n=source.call(op,args,d);
        if(op==='overfly'&&n){assert.equal(n,6);counters.automaticSettles++;}
        if(op==='setWeather'&&n){assert.equal(n,6);counters.manualSettles++;}
+       if(op==='reset'){assert.equal(n,6);counters.reset=true;counters.resetSettles=1;stockReset++;}
      },async send(){}};
      await apply(cdp,{frame:index,...tracks,centerX:0,centerY:0});
      const cut=index===0||(tracks.instantByFrame.get(index)??[]).some(c=>c.shot!==undefined||c.spanMeters!==undefined||
@@ -168,24 +201,29 @@ try {
      auto+=counters.automaticSettles;manual+=counters.manualSettles;reset+=Number(counters.reset);
    }
  }
- assert.equal(auto,12);assert(manual>12);assert(reset>12);
+ assert.equal(auto,12);assert(manual>12);assert(reset>12);assert.equal(stockReset,3);
  // Real native archive admission on a synthetic original open-ocean cut.
  // No provider texture or elevation is requested or claimed.
- const ocean=lookup.get(regions['open-ocean']),archive=join(dir,'ocean'),cutDir=join(archive,'cut-0');
+ const ocean=lookup.get(regions['open-ocean']),archive=join(dir,'ocean');
  const center=[0,0],span=14000;
- const tiles=JSON.parse(execFileSync(cli,['--plan-capture-archive',String(ocean.lat),String(ocean.lon),
-    String(span),'0','0','0','0','0','0']));
  function sparse(path,bytes){const fd=openSync(path,'wx');try{ftruncateSync(fd,bytes);}finally{closeSync(fd);}}
- mkdirSync(join(cutDir,'atlases'),{recursive:true});
- writeFileSync(join(cutDir,'capture.json'),JSON.stringify({far:center,mid:center,focus:center}));
- let last;
- for(const [i,name] of tiles.files.entries()){
-   const n=[2048,1024,4096,1024,4096,1536][i];last=join(cutDir,'atlases',name);sparse(last,n*n*4);
+ function makeArchive(root,lat,lon) {
+  const cutDir=join(root,'cut-0');
+  const tiles=JSON.parse(execFileSync(cli,['--plan-capture-archive',String(lat),String(lon),
+     String(span),'0','0','0','0','0','0']));
+  mkdirSync(join(cutDir,'atlases'),{recursive:true});
+  writeFileSync(join(cutDir,'capture.json'),JSON.stringify({far:center,mid:center,focus:center}));
+  let last;
+  for(const [i,name] of tiles.files.entries()){
+    const n=[2048,1024,4096,1024,4096,1536][i];last=join(cutDir,'atlases',name);sparse(last,n*n*4);
+  }
+  for(const [layer,values] of [['elevation',tiles.elevation],['imagery',tiles.imagery]])for(const [z,x,y] of values){
+    const parent=join(cutDir,'tiles',layer,String(z));
+    mkdirSync(parent,{recursive:true});sparse(join(parent,x+'-'+y+'.rgb'),256*256*3);
+  }
+  return last;
  }
- for(const [layer,values] of [['elevation',tiles.elevation],['imagery',tiles.imagery]])for(const [z,x,y] of values){
-   const parent=join(cutDir,'tiles',layer,String(z));
-   mkdirSync(parent,{recursive:true});sparse(join(parent,x+'-'+y+'.rgb'),256*256*3);
- }
+ const last=makeArchive(archive,ocean.lat,ocean.lon);
  const named=make({...pacific,cues:[pacific.cues[0]]});
  const preflight=['--showcase-director-preflight',named,atlas,'24',archive];
  const control=JSON.parse(execFileSync(cli,preflight)),result=JSON.parse(execFileSync(cli,[...preflight,'--director-cloud-phase','original-browser']));
@@ -222,7 +260,26 @@ try {
  assert.equal(post.controls.selectedAltitude,8000);
  assert(Math.abs(post.position[1]-7000)<7,'Later altitude cue must not change the earlier native spawn');
  rmSync(last);assert.notEqual(spawnSync(cli,preflight).status,0);assert.notEqual(spawnSync(cli,directArgs).status,0);
+ const resetPlan=make({duration:1,initialShot:2,cues:[
+   ...resetCase.cues.filter(c=>c.at===0&&c.call!=='setRegion'),
+   {at:0,call:'setAircraft',args:['a350-1000']},
+   {at:0,call:'reset',spanMeters:span}
+ ]});
+ const alpineArchive=join(dir,'alpine'),alpineLast=makeArchive(alpineArchive,46.58,7.98);
+ const resetArgs=['--showcase-director-preflight',resetPlan,atlas,'24',alpineArchive,'--director-cloud-phase','original-browser'];
+ const alpine=JSON.parse(execFileSync(cli,resetArgs)),p=alpine.poses[0];
+ assert.equal(alpine.destination,'jungfrau-swiss-alps');assert.equal(alpine.aircraft,'a350-1000');
+ assert.equal(alpine.weather,'golden-cumulus');assert.deepEqual(alpine.sun,[12,318]);
+ assert.deepEqual(alpine.subject,[-1320,4158,4820,42]);assert.equal(alpine.shot,1);
+ assert.equal(alpine.preparedCloudFrames,24);
+ assert.equal(p.controls.selectedAltitude,7000);assert.equal(p.controls.flaps,0);assert.equal(p.controls.actualFlaps,0);
+ assert.equal(p.controls.autopilot,true);
+ assert(Math.hypot(p.position[0]-4200,p.position[2]-1800)<60&&p.position[2]<1800);
+ assert(Math.abs(p.position[1]-7000)<1,'Reset returns to the safe selected regional altitude');
+ rmSync(alpineLast);assert.notEqual(spawnSync(cli,resetArgs).status,0);
  const bad=[
+  {duration:1,initialShot:1,cues:[{at:0,call:'reset'},{at:0,call:'setRegion',args:['open-ocean']}]},
+
   {duration:2,initialShot:1,cues:[{at:0,call:'setRegion',args:['unknown-region'],spanMeters:12000}]},
   {...authored,cues:authored.cues.filter(c=>c.at!==0)},
   {...authored,cues:[authored.cues[0]]},

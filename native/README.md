@@ -551,6 +551,11 @@ choose the source safe altitude. Like the original basic teleport, it
 does not trigger automatic Atlas weather. The destination needs a real
 complete local archive and unsupported/multiple relocations fail before
 any render. This does not add online geography.
+An original `reset` cut returns to the Alpine circuit using its fixed
+46.58°N / 7.98°E chart, nonzero regional spawn and stock conditions.
+It preserves aircraft, clears controls to autopilot/zero flaps, keeps the
+recorder's clock, and settles the reset cloud field without advancing
+flight. A complete local archive is still required at this chart.
 This matches the explicit weather-coordinate schedule, not the whole
 browser prehistory/temporal render, recorded imagery, or an Apple run.
 

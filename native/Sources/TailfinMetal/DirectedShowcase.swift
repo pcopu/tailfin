@@ -9,7 +9,7 @@ enum DirectedShowcase {
             guard let destination=catalog.destinations.first(where:{$0.id==location.id})
             else {throw ShowcasePlan.Issue.detail}
             switch location {
-            case .coordinate:
+            case .coordinate,.alpineReset:
                 throw ShowcasePlan.Issue.unsupported // handled directly by the phase decoder
             case .region,.openOcean:
                 return .init(geographic:SIMD2(destination.lat,destination.lon))
@@ -43,10 +43,10 @@ enum DirectedShowcase {
             try Task.checkCancellation()
             let f=step.frame
             let destination=catalog.destinations.first(where:{$0.id==step.location.id})
-            let fix=step.location.fix
-            guard fix != nil || destination != nil else {throw ShowcasePlan.Issue.detail}
+            let fix=step.location.fix,alpineReset=step.location == .alpineReset
+            guard fix != nil || destination != nil || alpineReset else {throw ShowcasePlan.Issue.detail}
             var launch:PreparedFlyby?
-            var coordinateDeparture:FixedWing?
+            var preparedDeparture:FixedWing?
             let flyby:FlightPlaceCode.Frame?
             if case .overfly(_,let mode)=step.location {
                 guard let destination else {throw ShowcasePlan.Issue.detail}
@@ -56,8 +56,9 @@ enum DirectedShowcase {
                 let root=directory.appendingPathComponent("cut-\(f.index)",isDirectory:true)
                 let anchor:GeoAnchor
                 if f.relocate {
-                    guard let lat=flyby?.lat ?? fix?.geographic.x ?? destination?.lat,
-                          let lon=flyby?.lon ?? fix?.geographic.y ?? destination?.lon,
+                    let stock=alpineReset ? FlightRegion.swissAlps.reference:nil
+                    guard let lat=stock?.x ?? flyby?.lat ?? fix?.geographic.x ?? destination?.lat,
+                          let lon=stock?.y ?? flyby?.lon ?? fix?.geographic.y ?? destination?.lon,
                           let next=GeoAnchor(latitude:lat,longitude:lon)
                     else {throw ShowcasePlan.Issue.detail}
                     anchor=next
@@ -73,6 +74,17 @@ enum DirectedShowcase {
                     let launched:PreparedFlyby
                     if let flyby {
                         launched=try PreparedFlyby.make(flyby,anchor:anchor,mesh:packed.rings.far.mesh)
+                    } else if alpineReset {
+                        let region=FlightRegion.swissAlps
+                        guard packed.rings.height(at:region.spawn) != nil else {throw ShowcasePlan.Issue.detail}
+                        let seed=FixedWing.departure(tuning:step.profile.tuning,point:region.spawn,yaw:region.yaw,
+                            altitude:7000,waypoints:region.route,elevation:{packed.rings.height(at:$0) ?? .nan},
+                            regionalMax:{packed.rings.far.mesh.maximum(near:$0,radius:$1)})
+                        preparedDeparture=seed
+                        // Same landmark that syncRegion supplies to the camera rig.
+                        let subject=SurveyCamera.Subject(point:SIMD2(-1320,4820),elevation:4158,fov:42)
+                        launched=PreparedFlyby(anchor:anchor,position:seed.position,yaw:seed.yaw,
+                            weather:step.weather,sun:step.sun,coverage:step.coverage,camera:step.shot,orbit:nil,subject:subject)
                     } else {
                         guard let ground=packed.rings.height(at:.zero) else {throw ShowcasePlan.Issue.detail}
                         let recommendation:Double,heading:Double
@@ -92,16 +104,16 @@ enum DirectedShowcase {
                         }
                         let yaw=(-heading * .pi/180).truncatingRemainder(dividingBy:2 * .pi)
                         if fix != nil {
-                            coordinateDeparture=FixedWing.departure(tuning:step.profile.tuning,point:.zero,yaw:yaw,
+                            preparedDeparture=FixedWing.departure(tuning:step.profile.tuning,point:.zero,yaw:yaw,
                                 altitude:recommendation,waypoints:[],elevation:{packed.rings.height(at:$0) ?? .nan},
                                 regionalMax:{packed.rings.far.mesh.maximum(near:$0,radius:$1)})
                         }
                         let alt=Altitude.target(selected:recommendation,terrainPeak:ground).selected
-                        let position=coordinateDeparture?.position ?? SIMD3(0,max(ground+65,alt),0)
+                        let position=preparedDeparture?.position ?? SIMD3(0,max(ground+65,alt),0)
                         launched=PreparedFlyby(anchor:anchor,position:position,yaw:yaw,
                             weather:step.weather,sun:step.sun,coverage:step.coverage,camera:step.shot,orbit:nil,subject:nil)
                     }
-                    if sourcePhase {
+                    if sourcePhase && !alpineReset {
                         guard abs(launched.position.x)<1e-6,abs(launched.position.z)<1e-6
                         else {throw ShowcasePlan.Issue.detail}
                     }
@@ -127,7 +139,7 @@ enum DirectedShowcase {
                     guard let launch else {throw ShowcasePlan.Issue.detail}
                     // Like original spawn: reset trim/flaps/flight pose, but
                     // retain the current autopilot setting across the cut.
-                    if var seed=coordinateDeparture {
+                    if var seed=preparedDeparture {
                         seed.setAutopilot(state.autopilot);state=seed
                     } else {
                         state=depart(launch,autopilot:state.autopilot)
@@ -142,6 +154,10 @@ enum DirectedShowcase {
                         camera.select(mode,cockpitPitchDegrees:step.profile.cockpitPitchDegrees)
                         if mode == .cockpit {_ = camera.restore(old,mode:mode)}
                     }
+                case .resetAlpine:
+                    guard let seed=preparedDeparture,alpineReset else {throw ShowcasePlan.Issue.detail}
+                    state=seed;pointer=nil;cockpitSnap=nil
+                    camera.select(.chase,cockpitPitchDegrees:step.profile.cockpitPitchDegrees)
                 case .cockpitLook(let yaw,let pitch):
                     camera.setCockpitLook(yawDegrees:yaw,pitchDegrees:pitch);cockpitSnap=camera
                 case .autopilot(let value):state.setAutopilot(value)

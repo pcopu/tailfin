@@ -6,6 +6,7 @@ public struct ShowcaseDirector {
         case region(FlightRegion)
         case openOcean
         case coordinate(Fix)
+        case alpineReset
         case overfly(String,LocalAtlas.Mode)
         public var id:String {
             switch self {
@@ -13,6 +14,7 @@ public struct ShowcaseDirector {
                 return [FlightRegion.swissAlps:"jungfrau-swiss-alps",.norwegianFjords:"geirangerfjord",.sanFranciscoBay:"golden-gate-sf-bay"][r]!
             case .openOcean: return "bora-bora"
             case .coordinate: return "coordinate"
+            case .alpineReset: return "jungfrau-swiss-alps"
             case .overfly(let id,_): return id
             }
         }
@@ -52,7 +54,7 @@ public struct ShowcaseDirector {
         public let cameraReset,absoluteCockpitLook:Bool
     }
     public enum Command {
-        case shot(FlightCameraMode), relocation(FlightCameraMode?)
+        case shot(FlightCameraMode), relocation(FlightCameraMode?), resetAlpine
         case cockpitLook(yaw:Double,pitch:Double), autopilot(Bool), flaps(Double), altitude(Double)
     }
     public struct Step {
@@ -101,6 +103,13 @@ public struct ShowcaseDirector {
                     case "teleportToLocation":
                         location = .coordinate(try Fix.from(args));relocate=true;cameraReset=true
                         commands.append(.relocation(nil))
+                    case "reset":
+                        // Original recorder returns to the stock regional circuit,
+                        // not to the Atlas destination's separate launch chart.
+                        location = .alpineReset;relocate=true;cameraReset=true;absoluteLook=false
+                        shot = .chase
+                        weather = .goldenCumulus;coverage=0.51;sun=SIMD2(12,318)
+                        commands.append(.resetAlpine)
                     case "setAircraft":
                         guard index==0,let id=args.first?.string else {throw ShowcasePlan.Issue.unsupported}
                         if id=="sr22t" {profile = .light} else if id=="a350-1000" {profile = .heavy} else {throw ShowcasePlan.Issue.unsupported}
@@ -138,10 +147,10 @@ public struct ShowcaseDirector {
                     scale=t;actions.append("setTimeScale")
                 }
             }
-            if frame.cues.contains(where:{$0.call=="teleportToLocation"}) {
+            if frame.cues.contains(where:{$0.call=="teleportToLocation" || $0.call=="reset"}) {
                 // One real archive per frame; don't collapse two requested
                 // coordinate/region cuts into the same geographic scene.
-                guard commands.filter({if case .relocation=$0 {return true};return false}).count==1
+                guard commands.filter({switch $0 {case .relocation,.resetAlpine: true;default: false}}).count==1
                 else {throw ShowcasePlan.Issue.unsupported}
             }
             let warmup=frame.cut ? 8:0

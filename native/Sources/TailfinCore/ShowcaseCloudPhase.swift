@@ -10,6 +10,7 @@ public enum ShowcaseCloudPhase {
         public let warmup:[Sample]
         public let picture:Sample
         public let automaticSettles,manualSettles:Int
+        public let resetSettles:Int?
         public let reset:Bool
     }
     public struct Landmark:Sendable {
@@ -34,14 +35,14 @@ public enum ShowcaseCloudPhase {
         guard sequence.count==plan.total else {throw ShowcasePlan.Issue.plan}
         var axis:LiveCloudCoordinates?,policy=AtlasWeatherPolicy(),weather=Weather.goldenCumulus
         var coverage=0.51,sun=SIMD2(12.0,318.0)
-        var results=[Frame]()
+        var results=[Frame](),heroSpawn=SIMD2<Double>.zero
         func wind(_ weather:Weather)->SIMD2<Double> {
             let style=weather.style
             return SIMD2(style.windX,style.windZ)
         }
         for step in sequence {
             let shot=try plan.frame(step.frame.index)
-            var automaticSettles=0,manualSettles=0,reset=false
+            var automaticSettles=0,manualSettles=0,resetSettles:Int?,reset=false
             for cue in shot.cues {
                 switch cue.call {
                 case "overfly":
@@ -59,7 +60,7 @@ public enum ShowcaseCloudPhase {
                                                                weatherWind:wind(weather),
                                                                arrival:automatic ? .restoredWeather:.geographicOnly)
                     else {throw ShowcasePlan.Issue.detail}
-                    axis=coordinate;reset=true
+                    axis=coordinate;heroSpawn = .zero;reset=true
                 case "setWeather":
                     guard let value=cue.args?.first?.string,let preset=Weather(rawValue:value)
                     else {throw ShowcasePlan.Issue.unsupported}
@@ -89,7 +90,18 @@ public enum ShowcaseCloudPhase {
                     guard let coordinate=LiveCloudCoordinates(location:geographic,local:.zero,renderOrigin:.zero,
                                                                weatherWind:wind(weather),arrival:.geographicOnly)
                     else {throw ShowcasePlan.Issue.detail}
-                    axis=coordinate;reset=true
+                    axis=coordinate;heroSpawn = .zero;reset=true
+                case "reset":
+                    guard !reset else {throw ShowcasePlan.Issue.unsupported}
+                    let alpine=FlightRegion.swissAlps
+                    policy=AtlasWeatherPolicy()
+                    weather = .goldenCumulus;coverage=0.51;sun=SIMD2(12,318)
+                    // The original reset's chart is unchanged by the nonzero
+                    // regional spawn; only the hero point adds that spawn.
+                    guard let coordinate=LiveCloudCoordinates(location:alpine.reference,local:.zero,renderOrigin:.zero,
+                                                               weatherWind:wind(weather),arrival:.restoredWeather)
+                    else {throw ShowcasePlan.Issue.detail}
+                    axis=coordinate;heroSpawn=alpine.spawn;reset=true;resetSettles=1
                 default:
                     break
                 }
@@ -102,14 +114,14 @@ public enum ShowcaseCloudPhase {
             func tick(_ seconds:Double)throws->Sample {
                 current.advance(seconds:seconds,wind:wind(weather))
                 guard let offset=current.offset(renderOrigin:.zero) else {throw ShowcasePlan.Issue.detail}
-                return Sample(wind:offset,hero:current.hero)
+                return Sample(wind:offset,hero:current.hero+heroSpawn)
             }
             var warmup=[Sample]()
             for _ in 0..<step.frame.warmup {warmup.append(try tick(step.frame.warmupDt))}
             let picture=try tick(step.frame.dt)
             axis=current
             results.append(Frame(warmup:warmup,picture:picture,automaticSettles:automaticSettles,
-                                 manualSettles:manualSettles,reset:reset))
+                                 manualSettles:manualSettles,resetSettles:resetSettles,reset:reset))
         }
         return results
     }
