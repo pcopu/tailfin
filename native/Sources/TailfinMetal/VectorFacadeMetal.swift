@@ -59,7 +59,10 @@ enum VectorFacadeMetal {
         ,float3 coveredRoofWorld,float3 coveredRoofEye,constant CoveredCityRoof &coveredRoof,texture2d<float> roofMid,texture2d<float> roofDetail
     #endif
     ) {
-        bool tagged=m.x<0.f, equipment=m.z==3.f;
+        bool tagged=m.x<0.f;
+        // Legacy local plant keeps its classification. Covered original
+        // equipment uses the actual authored geometry height at each fragment.
+        bool equipment=m.z==3.f || (m.z==4.f && tagged && local.y>m.w+.13f);
         float seed=tagged ? city_hash(floor(center)):fract(m.x);
         float3 paint=city_paint(tagged ? -m.x-1.f:0.f);
         float3 patina=pow(paint,float3(2.2f))*(city_noise(local.xz*.24f)*.29f+.86f);

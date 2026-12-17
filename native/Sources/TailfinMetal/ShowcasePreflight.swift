@@ -59,6 +59,7 @@ enum ShowcasePreflight {
         var plannedHarborAerialVertices:[Int:Int]?=nil
         var plannedHarborCloudVertices:[Int:Int]?=nil
         var plannedCityPriority:[Int:LocalCaptureAncillary.PriorityEvidence]?=nil
+        var plannedCityRoofPlant:[Int:LocalCaptureAncillary.RoofEvidence]?=nil
     }
 
     struct Take {
@@ -179,6 +180,21 @@ enum ShowcasePreflight {
                 checked[cut]=proof
             }
             return checked
+        }
+        func cityRoofPlant()throws->[Int:LocalCaptureAncillary.RoofEvidence] {
+            _=try cityPriority()
+            _=try cityGrounding()
+            _=try cityShrink()
+            var result=[Int:LocalCaptureAncillary.RoofEvidence]()
+            for (cut,item) in ancillary {
+                guard let proof=item.roofPlant,(0...item.plan.cities.count*42).contains(proof.candidates),
+                      (0...proof.candidates).contains(proof.roofs),proof.vertices<=item.city.count,
+                      (proof.roofs*30...proof.roofs*120).contains(proof.vertices),proof.vertices%30==0,
+                      proof.restYRange.count==(proof.vertices==0 ? 0:2),proof.restYRange.allSatisfy(\.isFinite)
+                else {throw ShowcaseRendering.Issue.mappedCityRoofPlant}
+                result[cut]=proof
+            }
+            return result
         }
         func cityIrradianceVertices()throws->[Int:Int] {try admittedCityVertices(.mappedCityIrradiance)}
         func cityRoofVertices()throws->[Int:Int] {

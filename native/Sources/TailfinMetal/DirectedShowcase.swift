@@ -22,7 +22,7 @@ enum DirectedShowcase {
             }
         }
     }
-    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL,sourcePhase:Bool=false,sourceNightLights:Bool=false,sourceCityShadowFocus:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false)async throws->ShowcasePreflight.Take {
+    static func prepare(plan:ShowcasePlan,catalog:LocalAtlas,archives:URL,sourcePhase:Bool=false,sourceNightLights:Bool=false,sourceCityShadowFocus:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false,sourceHarborWetGate:Bool=false,sourceCityPriority:Bool=false,sourceCityRoofPlant:Bool=false)async throws->ShowcasePreflight.Take {
         let sequence=try ShowcaseDirector.compile(plan,sourceAtmosphere:sourcePhase)
         let phases=sourcePhase ? try cloudPhase(plan:plan,catalog:catalog,sequence:sequence):nil
         guard let first=sequence.first,sequence.filter({$0.frame.cut}).count<=12 else {throw ShowcasePlan.Issue.plan}
@@ -219,7 +219,7 @@ enum DirectedShowcase {
             if withAncillary {
                 let sunY=Daylight.direction(for:sun).y
                 let reserved=reservedNight.contains(cutIndex)
-                if f.cut {ancillary[cutIndex]=try LocalCaptureAncillary.prepare(covered,altitude:p.y,sunY:sunY,reservesNight:reserved,sourceCityShrink:sourceCityShrink,sourceCityGround:sourceCityGround,sourceHarborWetGate:sourceHarborWetGate,sourceCityPriority:sourceCityPriority)}
+                if f.cut {ancillary[cutIndex]=try LocalCaptureAncillary.prepare(covered,altitude:p.y,sunY:sunY,reservesNight:reserved,sourceCityShrink:sourceCityShrink,sourceCityGround:sourceCityGround,sourceHarborWetGate:sourceHarborWetGate,sourceCityPriority:sourceCityPriority,sourceCityRoofPlant:sourceCityRoofPlant)}
                 if reserved,ancillary[cutIndex]?.plan.night.isEmpty != false {throw ShowcaseRendering.Issue.mappedNightLights}
                 guard let ready=ancillary[cutIndex] else {throw ShowcasePlan.Issue.detail}
                 try ready.validate(CaptureAncillaryPlan(anchor:covered.anchor,focus:covered.plan.windows[2].center,

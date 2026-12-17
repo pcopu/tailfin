@@ -685,7 +685,15 @@ per covered tile, rather than relying on PBF record order. Same-weight
 ties keep their file order. This applies only to admitted covered
 footprints: the current native seam-owner check, validated local DEM,
 overall geometry safety cap and shared city geometry consumers stay in
-place. It does not add stock roof equipment or replace provider data.
+place. It does not replace provider data.
+`--director-city-roof-plant original-browser` additionally ports the
+regular mapped rooftop equipment on the currently admitted shells.
+It requires original city priority, packed grounding and height fade.
+As in the source, up to 42 eligible per-tile candidates are reserved
+before physical fit. Supplies stay within the original fit circle,
+keep tile-local wall normals and authored vertical material height,
+and join the same visible, shadow and mirror geometry. It does not add
+authored landmarks, expanded native caps or verified Apple pixels.
 `--director-city-shrink original-browser` independently applies the
 original frozen survey distance and building-height fade to admitted
 mapped footprint heights. Visible, shadow and harbor passes share that

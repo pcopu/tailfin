@@ -4,6 +4,33 @@ import Foundation
 /// single mapped roof; neither holes nor fallback dimensions are filled.
 public enum VectorRoofPlant {
     public typealias Point=SIMD2<Double>
+    /// Stock saves at most 42 *candidates* per tile, before testing size/fit.
+    /// A failed fit is still one consumed candidate, never a free slot.
+    public struct CoveredQueue {
+        public private(set) var reserved=0
+        public init() {}
+        public mutating func reserve(base:Double,height:Double,points:Int,holes:Int,variation:Double)->Bool {
+            guard base==0,height.isFinite,height>=46,(3...22).contains(points),holes==0,
+                  variation.isFinite,variation>0.17,reserved<42 else {return false}
+            reserved+=1
+            return true
+        }
+    }
+    /// Recover the original normalized tile vertex before computing fit and
+    /// choosing the longest edge. Do not use far-world offsets in that math.
+    public static func originalTileRing(_ ring:[Point],shape:VectorSurfaceTile.Shape,
+                                         origin:Point,metres:Double)->[Point]? {
+        guard (3...22).contains(ring.count),let extent=shape.sourceBuildingExtent,
+              extent>0,metres.isFinite,metres>0 else {return nil}
+        var points=[Point]();points.reserveCapacity(ring.count)
+        for p in ring {
+            let uv=(p-origin)/metres*extent
+            let raw=Point(uv.x.rounded(),uv.y.rounded())
+            guard abs(uv.x-raw.x)<1e-6,abs(uv.y-raw.y)<1e-6 else {return nil}
+            points.append(raw*(metres/extent))
+        }
+        return points
+    }
     public static func seed(featureID:UInt32?,height:Double)->Double {
         guard (18...1000).contains(height) else {return 0}
         return Double((featureID ?? UInt32(height)) &* 0x9e3779b1)/4_294_967_296

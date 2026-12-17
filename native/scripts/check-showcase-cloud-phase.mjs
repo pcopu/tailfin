@@ -606,6 +606,28 @@ try {
  assert.deepEqual(priorCurved,{0:33030});assert.deepEqual(rankedCurved,{0:33000});
  assert.deepEqual(densePriority,{0:{vertices:33000,indexedVertices:22000,tiles:1,truncatedTiles:1,firstHeight:210,lastHeight:60}});
  writeFileSync(syntheticBuilding,building);
+ const roofPlant=['--director-city-roof-plant','original-browser'];
+ const plantBase=[...cityArgs,...priority,'--director-city-ground','original-browser','--director-city-shrink','original-browser'];
+ const plantFeature=(r,tag)=>field(2,concat(number(1,1),number(3,3),field(2,[0,tag]),field(4,r)));
+ const roofTile=(features)=>field(3,concat(field(1,'building'),number(5,256),number(15,2),field(3,'render_height'),
+   field(4,field(1,'60')),field(4,field(1,'210')),...features));
+ const smallRing=concat(...[9,64,64,26,2,0,0,2,1,0,15].map(varint));
+ writeFileSync(syntheticBuilding,roofTile([plantFeature(ring,0)]));
+ const roofBase=JSON.parse(execFileSync(cli,plantBase));
+ assert.equal(roofBase.plannedPackedCityGround[0].vertices,30);
+ const planted=JSON.parse(execFileSync(cli,[...plantBase,...curvature,...roofPlant]));
+ const plantedProof=planted.plannedCityRoofPlant[0];
+ assert.equal(plantedProof.candidates,1);assert.equal(plantedProof.roofs,1);assert.equal(plantedProof.vertices,120);
+ const originalSeed=(Math.imul(1,0x9e3779b1)>>>0)/0x100000000;
+ assert(Math.abs(plantedProof.restYRange[0]-59.76)<1e-5 && Math.abs(plantedProof.restYRange[1]-(62.4+originalSeed*2.4))<1e-5);
+ assert.deepEqual(planted.plannedCityCurvatureVertices,{0:150});
+ assert.equal(planted.plannedPackedCityGround[0].vertices,150);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...priority,...roofPlant]).status,0);
+ writeFileSync(syntheticBuilding,roofTile([...Array(42).fill(plantFeature(smallRing,1)),plantFeature(ring,0)]));
+ const noSlot=JSON.parse(execFileSync(cli,[...plantBase,...roofPlant]));
+ assert.deepEqual(noSlot.plannedCityRoofPlant[0],{candidates:42,roofs:0,vertices:0,restYRange:[]});
+ assert.equal(noSlot.plannedCityPriority[0].vertices,1290);
+ writeFileSync(syntheticBuilding,building);
  const curvedHaze=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption,...curvature]));
  assert.deepEqual(curvedHaze.plannedCityAerialVertices,curvedHaze.plannedCityCurvatureVertices);
  const shadowFocus=['--director-city-shadow-focus','original-browser'];
