@@ -1,3 +1,4 @@
+import {beforeVerifiedStormWords} from './strict-cloud-storm-words-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -55,7 +56,11 @@ assert.match(readFileSync(dir+'CloudGraphInputs.swift','utf8'),/transform\(camer
 for(const p of [dir+'SceneDistanceMetal.swift',dir+'CloudGraphInputs.swift',dir+'CloudRawMetal.swift',
  dir+'CloudTemporalMetal.swift',dir+'StrictRawSceneDepth.swift',core+'NativeCloudCamera.swift',
  core+'OfflineFlightLibrary.swift',dir+'SceneryCapture.swift',dir+'PrecipitationMetal.swift',dir+'VaporMetal.swift']){
- assert.deepEqual(readFileSync(p),git(parent,p));
+ const live=readFileSync(p);
+ const name=p.slice(dir.length,-'.swift'.length);
+ const unchanged=['CloudGraphInputs','CloudRawMetal'].includes(name)
+   ?Buffer.from(beforeVerifiedStormWords(live.toString(),name)):live;
+ assert.deepEqual(unchanged,git(parent,p));
 }
 assert.equal(portion(host,'        let axes=FlightKeyboard.axes','        let cockpit = camera.mode == .cockpit'),
  portion(before,'        let axes=FlightKeyboard.axes','        let cockpit = camera.mode == .cockpit'));

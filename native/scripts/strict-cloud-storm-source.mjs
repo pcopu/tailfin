@@ -1,3 +1,4 @@
+import {beforeVerifiedStormWords} from './strict-cloud-storm-words-source.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -33,6 +34,7 @@ export function withoutVerifiedStormCue(text,kind){
  assert(Object.hasOwn(files,kind),'Unknown cloud-storm snapshot path');
  const [name,marker,spans]=files[kind];
  if(!text.includes(marker))return text;
+ if(kind==='reader')text=beforeVerifiedStormWords(text,'CloudScenePipeline');
  let prior=baselines.get(kind);
  if(prior===undefined){
   prior=execFileSync('git',['show','fdd74a2ee7d1a937f39b046d91f0b425b46caf1b:native/Sources/TailfinMetal/'+name],{encoding:'utf8'});

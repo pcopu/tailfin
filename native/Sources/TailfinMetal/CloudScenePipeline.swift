@@ -308,6 +308,7 @@ import TailfinCore
             }
             let boundStorm:StrictCloudStormGlow.Binding?
             if let strictStormGlow,let strictStormReduced,strictCameraSource != nil,
+               CloudRenderGraph.strictCloudScatterLayout,
                targets.transform == .nativeLinear,bloom==nil,flash==nil,wet==nil,
                !c.sourceVolumeKey,!waterReflection,!cloudSurfaceShadow,c.lightning==0,
                strictStormGlow.matches(command:ObjectIdentifier(command),drawable:ObjectIdentifier(drawable),
@@ -318,11 +319,11 @@ import TailfinCore
                 if strictStormGlow.light.intensity>0 {
                     rawResolve.flashPosition=strictStormGlow.light.position
                     rawResolve.flashAxis=strictStormGlow.light.axis
-                    rawResolve.lightning=strictStormGlow.light.intensity
                 }
                 boundStorm=strictStormGlow
             } else {boundStorm=nil}
-            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:rawResolve,caches:baked,volumeKey:baked.volumeKey)
+            let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:rawResolve,
+                caches:baked,volumeKey:baked.volumeKey,strictCloudScatter:boundStorm?.light.intensity)
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base,
                 storedRawDepth:storedRawDepth)

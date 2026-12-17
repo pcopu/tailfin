@@ -14,7 +14,7 @@ struct TailfinRawUniforms {
     float4 cacheNear, cacheFar; // center x/z, width in metres, unused
     float4 history; // phase index, rain column, lightning, IMC strength
     float4 midSky, horizon, warmSky, zenithSky; // horizon.w = Earth horizon dip
-    float4 nearSpecial,portWing,starboardWing,flash,flashAxis; // local cloud/start/sunVis/strobe; port.w = lights
+    float4 nearSpecial,portWing,starboardWing,flash,flashAxis; // near optics; port.w = lights; flashAxis.w = strict scatter only
     float4x4 inverseProjection,cameraWorld;
     float4 volumeLightDirection,volumeLightColor; // .w on direction selects the source moon key
 };
@@ -169,14 +169,15 @@ float3 tailfinWeatherPoint(float3 p,constant TailfinRawUniforms &u) {
     return p+float3(u.weather.z,dot(d,d)*(0.5f/6371000.0f),u.weather.w);
 }
 float3 tailfinFlash(float3 p,constant TailfinRawUniforms &u) {
-    if(u.history.z<=0.001f) return float3(0);
+    const float intensity=u.flashAxis.w>0.f ? u.flashAxis.w:u.history.z;
+    if(intensity<=0.001f) return float3(0);
     const float3 d=(p-u.flash.xyz)*0.001f,closest=u.flashAxis.xyz*clamp(dot(d,u.flashAxis.xyz),-2.7f,5.5f);
     const float3 perpendicular=d-closest;
     const float separation=dot(perpendicular,perpendicular);
     const float alignment=max(0.0f,dot(normalize(p-u.camera.xyz),normalize(u.flash.xyz-u.camera.xyz)));
     const float light=exp(dot(d,d)*(-0.0124f))*0.13f+exp(separation*(-0.325f))*0.76f+exp(separation*(-0.048f))*0.42f;
     const float diffuse=pow(alignment,17.0f)*0.16f+0.039f;
-    return float3(1.13f,1.38f,2.61f)*mix(light,diffuse,u.history.w)*u.history.z;
+    return float3(1.13f,1.38f,2.61f)*mix(light,diffuse,u.history.w)*intensity;
 }
 struct TailfinNear { float3 light; float trans,hit,weight; };
 void tailfinNearAccumulate(thread TailfinNear &r,float3 color,float next,float t) {

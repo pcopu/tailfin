@@ -1,3 +1,4 @@
+import {beforeVerifiedStormWords} from './strict-cloud-storm-words-source.mjs';
 import {withoutVerifiedStormCue} from './strict-cloud-storm-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -36,7 +37,7 @@ for(const [kind,name,text,mutations] of [
    ['!photographRequested,!photographInFlight','photographRequested,!photographInFlight'],
    ['let solarAngles=flybySun ?? daylight.anglesDegrees','let solarAngles=daylight.anglesDegrees'],
    ['private var strictCloudStormGlow=StrictCloudStormGlow()','private var removedGlow=StrictCloudStormGlow()']]],
- ['reader','CloudScenePipeline',graph,[['rawResolve.lightning=strictStormGlow.light.intensity','rawResolve.lightning=1'],
+ ['reader','CloudScenePipeline',graph,[['strictCloudScatter:boundStorm?.light.intensity','strictCloudScatter:strictStormGlow?.light.intensity'],
    ['!c.sourceVolumeKey,!waterReflection,!cloudSurfaceShadow','!c.sourceVolumeKey,waterReflection,!cloudSurfaceShadow'],
    ['let wantsSurfaceShadow=cloudSurfaceShadow && volumeDirection.y>0','let wantsSurfaceShadow=cloudSurfaceShadow'],
    ['var strictStormGlow:StrictCloudStormGlow.Binding?=nil','var removedGlow:StrictCloudStormGlow.Binding?=nil']]],
@@ -48,7 +49,11 @@ for(const [kind,name,text,mutations] of [
  }
 }
 for(const name of ['CloudRawMetal','CloudTemporalMetal','CloudGraphInputs','CloudSceneTargets','LightningMetal','StrictRenderCloudColumn','StrictRenderExposureObserver']){
- const path=root+name+'.swift';assert.deepEqual(readFileSync(path),fetch(parent,path));
+ const path=root+name+'.swift';
+ const live=readFileSync(path);
+ const unchanged=['CloudRawMetal','CloudGraphInputs'].includes(name)
+   ?Buffer.from(beforeVerifiedStormWords(live.toString(),name)):live;
+ assert.deepEqual(unchanged,fetch(parent,path));
 }
 assert.match(main,/guard !hdrPolicy.inFlight,!\(hdrPolicy.enabled && hdr\?\.canEncode==false\) else \{return\}/);
 assert.match(main,/case \.settleWeather:\s*weather=current.weather\s*settleLiveCloudWeather\(\)/);
@@ -61,7 +66,9 @@ assert.match(main,/strictStormGlow:stormAttempt\?\.binding,strictStormReduced:st
 assert.match(main,/let strictSolarCompletion=strictSolarAttempt,stormBound=work.strictStormGlow/);
 assert.match(main,/let ok=result.status == \.completed[\s\S]+?ObjectIdentifier\(result\):nil[\s\S]+?strictCloudStormGlow.finish\(stormAttempt,command:completedCommand,drawable:stormDrawable,\s*phase:phase,bound:stormBound,ok:ok/);
 assert.match(graph,/var rawResolve=c[\s\S]+?targets.transform == \.nativeLinear,bloom==nil,flash==nil,wet==nil,[\s\S]+?strictStormGlow.matches[\s\S]+?scene:\.init\(weather:c.weather,coverage:c.coverage,[\s\S]+?presetStyle:c.styleOverride==nil,base:s.cloudBase,top:s.cloudTop/);
-for(const f of ['flashPosition','flashAxis','lightning'])assert.equal((graph.match(new RegExp('rawResolve\\.'+f+'=', 'g'))||[]).length,1);
+for(const f of ['flashPosition','flashAxis'])assert.equal((graph.match(new RegExp('rawResolve\\.'+f+'=', 'g'))||[]).length,1);
+assert.doesNotMatch(graph,/rawResolve\.lightning\s*=/);
+assert.match(graph,/strictCloudScatter:boundStorm\?\.light\.intensity/);
 assert.match(graph,/rawSerial:graphTicket,cacheSerial:baked.ticket,strictStormGlow:boundStorm/);
 assert.match(graph,/let flashActive=discharge != nil && \(flash\?\.intensity \?\? 0\)>0.0005/);
 assert.match(proof,/prior.phase==before,prior.elapsed==elapsed,!prior.scene.electrical/);
@@ -70,7 +77,7 @@ assert.match(proof,/attempt.binding==bound else \{invalidate\(\);return false\}/
 assert.match(proof,/Light\(position:\.zero,axis:\.zero,intensity:0\):nil/);
 assert.match(proof,/LightningChannel.visual\(clock.state,enabled:true,reduced:scene.reduced\).intensity/);
 assert.doesNotMatch(proof,/LightningMetal|FlightAudio|shutter\.|write\(|fetch\(/);
-assert.match(raw,/float3 tailfinFlash[\s\S]+?if\(u.history.z<=0.001f\)/);
+assert.match(raw,/float3 tailfinFlash[\s\S]+?const float intensity=u\.flashAxis\.w>0\.f \? u\.flashAxis\.w:u\.history\.z;\s*if\(intensity<=0.001f\)/);
 console.log(JSON.stringify({onlyCloudGraph:true,linkedStormRendererUnmodifiedInOtherModes:true,
  verifiedOriginalBlobs:inputs.map(x=>x[1]),snapshotRefusals,rendered:false}));
 

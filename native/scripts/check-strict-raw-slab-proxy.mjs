@@ -1,3 +1,4 @@
+import {beforeVerifiedStormWords} from './strict-cloud-storm-words-source.mjs';
 import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import {withoutVerifiedStrictDrawableResize} from './strict-drawable-history-source.mjs';
 import assert from 'node:assert/strict';
@@ -33,7 +34,7 @@ const arm=/    #ifdef TAILFIN_STRICT_RAW_SCENE_DEPTH\n(    const float span=[^\n
 const arms=[...raw.matchAll(arm)];
 assert.equal(arms.length,1);
 const [,strictLine,legacyLine]=arms[0];
-assert.equal(raw.replace(arm,'$2'),oldRaw); // All ordinary/capture/fallback Metal bytes unchanged.
+assert.equal(beforeVerifiedStormWords(raw,'CloudRawMetal').replace(arm,'$2'),oldRaw); // All ordinary/capture/fallback Metal bytes unchanged.
 assert.equal(strictLine.replace(',40.0f,',',40000.0f,'),legacyLine);
 assert.equal(legacyLine.match(/40000\.0f/g)?.length,1);
 assert.match(raw,/const float front=mix\(min\(scene,51000\.0f\),hit\*1000,alpha\);\s*const float airEnd=min\(airExit,min\(scene,min\(front,51000\.0f\)\)\)/);
@@ -43,6 +44,7 @@ for(const f of ['CloudRenderGraph','CloudScenePipeline','SceneDistanceMetal','St
  const path=metal+f+'.swift';
  const current=readFileSync(path),previous=git(baseline,path);
  if(f==='CloudScenePipeline')assert.equal(withoutVerifiedSurveyProjection(current.toString(),'reader'),previous.toString());
+ else if(f==='CloudGraphInputs')assert.equal(beforeVerifiedStormWords(current.toString(),f),previous.toString());
  else if(f!=='main')assert.deepEqual(current,previous);
  else {
   const text=withoutVerifiedSurveyProjection(current.toString()),old=previous.toString();
