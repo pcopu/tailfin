@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync,openSync,ftruncateSync,closeSync} from 'node:fs';
-import {join} from 'node:path';
+import {readFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync,openSync,ftruncateSync,closeSync,linkSync} from 'node:fs';
+import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes as strip} from 'node:module';
 import {pathToFileURL} from 'node:url';
@@ -435,6 +435,56 @@ try {
  assert.equal(JSON.parse(execFileSync(cli,aerialPreflight)).plannedTerrainAerial,true);
  assert.equal(JSON.parse(execFileSync(cli,sunPreflight)).plannedPackedTerrainSun,true);
  assert.notEqual(spawnSync(cli,[...preflight,'--director-camera-cloud','original-browser']).status,0);
+ // This consumes real indexed synthetic PBFs through the actual native
+ // covered take, not a virtual building count or a rendered claim.
+ const cityOption=['--director-city-aerial','original-browser'];
+ const cityBaseOptions=[...aerialOptions,'--video-raster','original-ultra','--director-cloud-phase','original-browser'];
+ assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...cityOption]).status,0);
+ const publicCity={lat:40.76,lon:-73.98,label:'Synthetic urban fixture',recommendedAltM:4000,headingDeg:24};
+ const cityPlan=make({duration:1,initialShot:1,cues:[
+   {at:0,call:'teleportToLocation',args:[publicCity],spanMeters:span},
+   {at:0,call:'setWeather',args:['sky-clear']},{at:0,call:'setTimeOfDay',args:[23,140]}
+ ]});
+ const cityRoot=join(dir,'city-haze'),cityCut=join(cityRoot,'cut-0'),cityAux=join(cityCut,'ancillary');
+ makeArchive(cityRoot,publicCity.lat,publicCity.lon);
+ writeFileSync(join(cityCut,'capture.json'),JSON.stringify({far:center,mid:center,focus:center,cityFocus:center}));
+ writeFileSync(join(cityRoot,'ancillary-index.json'),'{"version":1}');
+ mkdirSync(cityAux,{recursive:true});
+ const ancillaryArgs=['--plan-capture-ancillary',String(publicCity.lat),String(publicCity.lon),
+    '0','0','0','0','4000',String(Math.sin(23*Math.PI/180))];
+ const sites=JSON.parse(execFileSync(cli,ancillaryArgs));
+ assert(sites.city.length>0);
+ writeFileSync(join(cityAux,'surface-index.json'),JSON.stringify({transportation:Object.fromEntries(sites.surface.map(t=>[t.key,69]))}));
+ const syntheticMask=join(cityRoot,'opaque-synthetic-mask.rgba'),rgba=Buffer.alloc(1024*1024*4);
+ for(let i=3;i<rgba.length;i+=4)rgba[i]=16;
+ writeFileSync(syntheticMask,rgba);
+ for(const t of sites.surface){
+   const dst=join(cityAux,'surface',t.key+'.rgba');mkdirSync(dirname(dst),{recursive:true});linkSync(syntheticMask,dst);
+ }
+ const concat=(...parts)=>Buffer.concat(parts.map(x=>Buffer.isBuffer(x)?x:Buffer.from(x)));
+ const varint=n=>{const a=[];while(n>=128){a.push(128+n%128);n=Math.floor(n/128);}a.push(n);return Buffer.from(a);};
+ const field=(n,b)=>{b=Buffer.from(b);return concat(varint(n*8+2),varint(b.length),b);};
+ const number=(n,b)=>concat(varint(n*8),varint(b));
+ const ring=concat(...[9,64,64,26,128,0,0,128,127,0,15].map(varint));
+ const feature=concat(number(3,3),field(2,[0,0]),field(4,ring));
+ const building=field(3,concat(field(1,'building'),number(5,256),number(15,2),field(2,feature),
+                                field(3,'render_height'),field(4,field(1,'60'))));
+ const empty=concat([26,10,10,8],'building');
+ let syntheticBuilding;
+ for(const [index,t] of sites.city.entries()){
+   const dst=join(cityAux,'city',t.key+'.pbf');mkdirSync(dirname(dst),{recursive:true});
+   writeFileSync(dst,index===0?building:empty);
+   if(index===0)syntheticBuilding=dst;
+ }
+ const counts=JSON.parse(execFileSync(cli,[...ancillaryArgs,cityAux]));
+ assert(counts[3]>0 && counts[3]%3===0);
+ const cityArgs=['--showcase-director-preflight',cityPlan,atlas,'24',cityRoot,...cityBaseOptions];
+ const cityControl=JSON.parse(execFileSync(cli,cityArgs));
+ const {plannedCityAerialVertices,...cityResult}=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption]));
+ assert.deepEqual(cityResult,cityControl);
+ assert.deepEqual(plannedCityAerialVertices,{0:counts[3]});
+ writeFileSync(syntheticBuilding,empty);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...cityOption]).status,0);
  assert.equal(startup,named);
 
  const limit=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setTimeOfDay',args:[-4,238]}]});

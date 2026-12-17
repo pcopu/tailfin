@@ -23,7 +23,9 @@ const cityPoint=cityShader.match(/,(float3\(v.point.x,v.point.y-dip,v.point.z\))
 assert.match(cityShader,/TerrainAerial &cityAerial \[\[buffer\(17\)\]\]/);
 assert.match(cityShader,/#ifdef TAILFIN_CITY_AERIAL\s+return half4\(half3\(terrainAerial\(rgb,p\.aerialPoint,cityAerial,0\.f\)\),1\);\s+#else\s+float fade=/);
 const cityHost=read('native/Sources/TailfinMetal/main.swift');
-assert.match(cityHost,/if hdrTarget,liveCityAerial \{[\s\S]+?guard admittedAerial,surface.heights === samples else/);
+assert.match(cityHost,/if hdrTarget,liveCityAerial \|\| sourcePackedCityAerial != nil \{[\s\S]+?guard admittedAerial,surface.heights === samples,\s+sourcePackedCityAerial==nil \|\| \(directedAncillary\?\.buildings === vertices\)/);
+assert.match(cityHost,/sourceAerial:liveCityAerial \|\| sourcePackedCityAerial != nil/);
+assert.match(cityHost,/expected==current.count,packedCityAerialVertices==expected/);
 assert.match(cityHost,/if liveTerrainAerial,actualHDR,rollingCascade != nil \{[\s\S]+?guard hasPairedBuffer,terrainCascade\?\.mid != nil,terrainCascade\?\.detail != nil,[\s\S]+?opacity==1,blend==nil else/);
 assert.match(cityHost,/sealedRolling:cascadeMotion && cascadeCohesion && rollingCascade\?\.sealedCohesive==true/);
 assert.match(original('src/world/city/city-shadows.ts'),/const curvature = dot\(offset, offset\)\.div\(2 \* 6_371_000\)/);

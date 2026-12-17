@@ -651,8 +651,12 @@ fully supported even beyond the contributing vector sheet or middle
 tier. It uses the same measured source color and DEM, not a new ocean
 apron. Incomplete or faded base data never qualifies. Original phase,
 Ultra and the complete mapped archive on every cut are required.
-These options do not extend terrain coverage, add building haze or
-verify Apple pixels.
+`--director-city-aerial original-browser` shares the actual covered
+scene's terrain aerial state with its HDR building pass after material
+lighting. It requires original terrain aerial perspective and complete
+mapped archives with nonempty admitted city geometry in at least one
+cut. It changes neither building geometry nor harbor/shadow placement.
+These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.
 Unknown region cuts or missing local archives fail before export. Leave the option off to

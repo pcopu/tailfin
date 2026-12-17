@@ -163,6 +163,16 @@ for (options,director) in [(held+spectral+raster,true),(held+spectral+phase,true
                            (spectralOptions+spectral,true)] {
     do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered spectral water accept")}catch{}
 }
+let cityAerial=["--director-city-aerial","original-browser"]
+let cityOptions=held+cityAerial+aerial+raster+phase
+let originalCityAerial=try ShowcaseRendering(options:cityOptions[...],director:true)
+precondition(originalCityAerial.sourceCityAerial && originalCityAerial.sourceAerial && !originalCityAerial.sourceSky)
+precondition(originalCityAerial.summary(displayPolicy).contains("city-aerial=original-covered"))
+precondition(!originalSpectral.sourceCityAerial)
+for (options,director) in [(held+cityAerial+raster+phase,true),(held+cityAerial+aerial+phase,true),
+                           (cityOptions,false),(cityOptions+cityAerial,true)] {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected covered city aerial accept")}catch{}
+}
 let cloudRefusals:[([String],Bool)]=[(held+cloudShadow+raster,true),(held+cloudShadow+phase,true),(held+cloudShadow+raster+phase,false),
                                      (held+cloudShadow+cloudShadow+raster+phase,true),
                                      (held+lunar+cloudShadow+raster+phase,true),

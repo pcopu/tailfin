@@ -42,6 +42,7 @@ enum ShowcasePreflight {
         var plannedMappedNightCuts:[Int]?=nil
         var plannedExteriorPrecipitation:Bool?=nil
         var plannedPackedSpectralWater:Bool?=nil
+        var plannedCityAerialVertices:[Int:Int]?=nil
     }
 
     struct Take {
@@ -96,6 +97,12 @@ enum ShowcasePreflight {
             guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),
                   cutTerrain.values.allSatisfy({$0.rings.mid?.opacity==1 && $0.rings.detail?.opacity==1})
             else {throw ShowcaseRendering.Issue.mappedSpectralWater}
+        }
+        func cityAerialVertices()throws->[Int:Int] {
+            guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),
+                  !ancillary.values.allSatisfy({$0.city.isEmpty})
+            else {throw ShowcaseRendering.Issue.mappedCityAerial}
+            return ancillary.mapValues(\.city.count)
         }
         func validateCameraStartup()throws {
             guard let phase=cloudPhase?.first,
