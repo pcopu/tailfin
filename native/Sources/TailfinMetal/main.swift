@@ -813,7 +813,7 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             if rendering.sourceCityCurvature {report.plannedCityCurvatureVertices=try take.cityCurvatureVertices()}
             if rendering.sourceCityShadowFocus {report.plannedCityShadowFocus=try take.cityShadowFocus().mapValues {[$0.x,$0.y,$0.z]}}
             if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence();report.plannedCityShadowCadence=true}
-            if rendering.sourceCityShrink {report.plannedShrunkCityVertices=try take.cityShrink()}
+            if rendering.sourceCityShrink {report.plannedShrunkCityVertices=try take.cityShrink();report.plannedCityRestY=try take.cityRestY()}
             if rendering.sourceCityGround {report.plannedPackedCityGround=try take.cityGrounding()}
             if rendering.sourceDisplay {report.plannedDisplayTransform = .originalBrowser}
             if rendering.sourceBloom {report.plannedSourceBloom=true}
@@ -6598,7 +6598,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     guard hdrTarget,surface.heights === samples,directedAncillary?.buildings === vertices,
                           eye.x.isFinite,eye.z.isFinite else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
                 }
-                var flags=SIMD4<Float>(localOcean && cityReflections ? 1:0,curve ? 1:0,0,0)
+                var flags=SIMD4<Float>(localOcean && cityReflections ? 1:0,curve ? 1:0,directedAncillary?.restY==true ? 1:0,0)
                 encoder.setVertexBytes(&flags,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
                 let vertexCount=directedAncillary?.count ?? surface.snapshot.buildings.count
                 encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertexCount)
@@ -6862,7 +6862,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let capture=directedAncillary {
                     harborView=try? harborRenderer?.encode(command,camera:bridge,elapsed:elapsed,
                         fov:Double(fov),aspect:Double(aspect),visible:layers.terrain && layers.ocean && blend==nil,
-                        indexed:.init(cut:stagedShowcaseCut,vertices:capture.buildings,count:capture.count),
+                        indexed:.init(cut:stagedShowcaseCut,vertices:capture.buildings,count:capture.count,restY:capture.restY),
                         sun:SIMD3(sun.x,sun.y,sun.z))
                 } else {
                     harborView=try harborRenderer?.encode(command,camera:bridge,elapsed:elapsed,
@@ -8096,7 +8096,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let cityCurvature=try rendering.sourceCityCurvature ? take.cityCurvatureVertices():nil
         let cityFocus=try rendering.sourceCityShadowFocus ? take.cityShadowFocus():nil
         if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence()}
-        if rendering.sourceCityShrink {_=try take.cityShrink()}
+        if rendering.sourceCityShrink {_=try take.cityShrink();_=try take.cityRestY()}
         if rendering.sourceCityGround {_=try take.cityGrounding()}
         let thermal=try rendering.sourceThermalBasin ? take.packedThermalBasin():nil
         let packed:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?

@@ -16,6 +16,13 @@ enum LocalCaptureAncillary {
         let stamps:[LocalCaptureTerrain.Stamp]
         let surfacePBF:Bool
         var counts:[Int] {[plan.surface.count,plan.cities.count,plan.night.count]}
+        var restYRange:[Float]? {
+            guard shrunkVertices != nil else {return nil}
+            guard let first=city.first?.position.w else {return []}
+            var low=first,high=first
+            for v in city {low=min(low,v.position.w);high=max(high,v.position.w)}
+            return [low,high]
+        }
         func validate(_ candidate:CaptureAncillaryPlan,allowsDormantNight:Bool=false)throws {
             guard candidate.surface==plan.surface,candidate.cities.map(\.key)==plan.cities.map(\.key),
                   candidate.night==plan.night || (allowsDormantNight && candidate.night.isEmpty && !plan.night.isEmpty)
@@ -129,7 +136,7 @@ enum LocalCaptureAncillary {
                         shrink=value
                     }
                     guard let vertices=VectorBuildingMesh.extrude(rings:polygon,bottom:bottom,height:tall,
-                        ground:shrink<1 ? 0:ground,maxVertices:120_000-city.count) else {throw ShowcasePlan.Issue.detail}
+                        ground:sourceCityShrink ? 0:ground,maxVertices:120_000-city.count) else {throw ShowcasePlan.Issue.detail}
                     if shrink<1 {shrunkVertices+=vertices.count}
                     if samplePacked != nil {
                         anchoredVertices+=vertices.count
@@ -138,7 +145,12 @@ enum LocalCaptureAncillary {
                     }
                     city+=vertices.map { item in
                         var v=item
-                        if shrink<1 {v.position.y=Float(ground)+item.position.y*shrink}
+                        if sourceCityShrink {
+                            // The source geometry node changes world height,
+                            // but facade positionGeometry.y stays author-local.
+                            v.position.y=Float(ground)+item.position.y*shrink
+                            v.position.w=item.position.y
+                        }
                         v.material=SIMD4(Float(style),Float(ground),2,Float(tall))
                         v.site=SIMD4(Float(tile.origin.x),Float(tile.origin.y),0,0);return v
                     }

@@ -12,8 +12,9 @@ import TailfinCore
         let cut:Int
         let vertices:MTLBuffer?
         let count:Int
+        let restY:Bool
     }
-    private enum Geometry:Equatable {case live(UInt64), indexed(Int)}
+    private enum Geometry:Equatable {case live(UInt64), indexed(Int,Bool)}
     private let target,depth:MTLTexture
     private let vertices:MTLBuffer?
     private var previousGeometry:Geometry?
@@ -59,7 +60,7 @@ import TailfinCore
                 visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0))throws -> View {
         let dynamic=vertices==nil
         if dynamic {
-            let key=indexed.map {Geometry.indexed($0.cut)} ?? surface.map {Geometry.live($0.snapshot.generation)}
+            let key=indexed.map {Geometry.indexed($0.cut,$0.restY)} ?? surface.map {Geometry.live($0.snapshot.generation)}
             if previousGeometry != key {invalidate();previousGeometry=key}
         }
         // An admitted empty indexed cut cannot borrow the live or previous city's geometry.
@@ -82,7 +83,7 @@ import TailfinCore
         e.setVertexBuffer(buffer,offset:0,index:0)
         e.setVertexBytes(&uniform,length:MemoryLayout<simd_float4x4>.stride,index:1)
         if dynamic {
-            var eye=SIMD4(Float(camera.eye.x),Float(camera.eye.z),0,0),light=SIMD4(sun,0)
+            var eye=SIMD4(Float(camera.eye.x),Float(camera.eye.z),indexed?.restY==true ? 1:0,0),light=SIMD4(sun,0)
             e.setVertexBytes(&eye,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
             e.setFragmentBytes(&light,length:MemoryLayout<SIMD4<Float>>.stride,index:0)
         }
@@ -121,9 +122,12 @@ import TailfinCore
             constant float4x4 &view [[buffer(1)]],constant float4 &eye [[buffer(2)]]) {
         const CityReflectionVertex g=geometry[i];
         float4 point=g.point;
+        // The .w slot carries material height only for the covered variant.
+        if(eye.z>.5f) point.w=1.f;
+        const float materialY=eye.z>.5f ? g.point.w:g.point.y-g.material.y;
         const float2 delta=point.xz-eye.xy;
         point.y-=dot(delta,delta)/(2.f*6371000.f);
-        return {view*point,float3(g.point.x-g.site.x,g.point.y-g.material.y,g.point.z-g.site.y),g.normal.xyz,g.material,g.site.zw};
+        return {view*point,float3(g.point.x-g.site.x,materialY,g.point.z-g.site.y),g.normal.xyz,g.material,g.site.zw};
     }
     fragment half4 cityHarborFragment(CityReflectionPixel p [[stage_in]],constant float4 &sun [[buffer(0)]]) {
         const float3 n=normalize(p.normal);

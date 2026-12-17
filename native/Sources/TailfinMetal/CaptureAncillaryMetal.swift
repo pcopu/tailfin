@@ -8,6 +8,7 @@ struct CaptureAncillaryMetal {
     let surface,night:MTLTexture
     let buildings:MTLBuffer?
     let count:Int
+    let restY:Bool
     struct Placement {var transform,center,geography:SIMD4<Float>}
     let placement:Placement
     let nightTransform:SIMD4<Float>
@@ -56,7 +57,7 @@ struct CaptureAncillaryMetal {
         if let w=local.plan.nightWindow {
             nightTransform=SIMD4(Float(w.uv.x-anchor.center.x*w.scale),Float(w.uv.y-anchor.center.y*w.scale),Float(w.scale),1)
         } else {nightTransform = .zero}
-        count=local.city.count
+        count=local.city.count;restY=local.shrunkVertices != nil
         buildings=count==0 ? nil:local.city.withUnsafeBytes {
             device.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
         }

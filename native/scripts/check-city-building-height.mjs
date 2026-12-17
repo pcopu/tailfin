@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes as strip} from 'node:module';
 
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
@@ -27,6 +28,39 @@ for(const radius of [190,1257,3550])for(const height of [18,35,80,119,135,185,10
 }
 const want=rows.map(oracle);
 assert(want.some(x=>x===0));assert(want.some(x=>x===1));assert(want.some(x=>x>.1&&x<.9));
+// positionNode deforms world geometry, but the original window graph
+// still takes its height from positionGeometry. The mirror renders that
+// same scene/material. Verify both exact emitted receiver branches.
+const show=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
+const facade=show('src/world/city/city-material.ts'),mirror=show('src/world/city/city-reflections.ts');
+assert.match(facade,/material.positionNode = shadows.position/);
+assert.match(facade,/positionGeometry.y.div\(height\)/);
+assert.match(facade,/dot\(positionGeometry.xz, vec2\(normal.z, normal.x.negate\(\)\)\),\s*positionGeometry.y/);
+assert.match(mirror,/renderer.render\(scene, eye\)/);
+const visible=readFileSync('native/Sources/TailfinMetal/VectorBuildingsMetal.swift','utf8');
+const harbor=readFileSync('native/Sources/TailfinMetal/HarborReflectionMetal.swift','utf8');
+const binding=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+const caster=readFileSync('native/Sources/TailfinMetal/CityShadowMetal.swift','utf8');
+assert.match(binding,/curve \? 1:0,directedAncillary\?\.restY==true \? 1:0,0/);
+assert.match(binding,/count:capture.count,restY:capture.restY/);
+assert.match(harbor,/if\(eye.z>\.5f\) point.w=1.f;/);
+assert.match(caster,/p=vertices\[index\].position.xyz;/);
+const emitted=s=>s.match(/const float materialY=([^;]+);/)[1].replace(/(\d)f\b/g,'$1');
+const visiblePick=new Function('v','geometryFlags','return '+emitted(visible));
+const harborPick=new Function('g','eye','return '+emitted(harbor));
+let restCases=0,compressed=0;
+for(const ground of [0,31.25,275,1004])for(const raw of [-13,0,1,3.5,43.25,60,134,290])
+ for(const scale of [0,.24,.67,1])for(const selected of [false,true]){
+  const world=Math.fround(Math.fround(ground)+Math.fround(raw*scale));
+  const v={point:{y:world,w:selected?Math.fround(raw):1},material:{y:Math.fround(ground)}};
+  const target=selected?Math.fround(raw):world-ground;
+  assert.equal(visiblePick(v,{z:Number(selected)}),target);
+  assert.equal(harborPick(v,{z:Number(selected)}),target);
+  if(selected && Math.abs(world-ground-target)>1)compressed++;
+  restCases++;
+ }
+assert(compressed>0);
+console.log(`${restCases} visible/harbor height bindings retain original material coordinates through the geometry fade or preserve the unmodified control.`);
 if(process.argv[2]==='--source-only'){
  console.log(`Executed ${rows.length} pinned original building-height cases (zero, transition, unchanged and authored exemptions).`);
  process.exit(0);

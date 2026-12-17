@@ -47,6 +47,7 @@ enum ShowcasePreflight {
         var plannedCityShadowFocus:[Int:[Double]]?=nil
         var plannedCityShadowCadence:Bool?=nil
         var plannedShrunkCityVertices:[Int:Int]?=nil
+        var plannedCityRestY:[Int:[Float]]?=nil
         var plannedPackedCityGround:[Int:LocalCaptureAncillary.GroundEvidence]?=nil
     }
 
@@ -129,6 +130,17 @@ enum ShowcasePreflight {
                 guard let changed=ancillary[cut]?.shrunkVertices,(0...all).contains(changed),changed%3==0
                 else {throw ShowcaseRendering.Issue.mappedCityShrink}
                 result[cut]=changed
+            }
+            return result
+        }
+        func cityRestY()throws->[Int:[Float]] {
+            let counts=try admittedCityVertices(.mappedCityShrink)
+            var result=[Int:[Float]]()
+            for (cut,all) in counts {
+                guard let range=ancillary[cut]?.restYRange,range.count==(all>0 ? 2:0),
+                      range.allSatisfy(\.isFinite)
+                else {throw ShowcaseRendering.Issue.mappedCityShrink}
+                result[cut]=range
             }
             return result
         }

@@ -41,8 +41,9 @@ enum VectorBuildingsMetal {
         const float dip=(geometryFlags.x>.5f || geometryFlags.y>.5f) ? dot(d.xz,d.xz)/(2.f*6371000.f):0.f;
         if(geometryFlags.x>.5f || geometryFlags.y>.5f) d.y-=dip;
         const float3 receiverWorld=geometryFlags.y>.5f ? float3(v.point.x,v.point.y-dip,v.point.z):v.point.xyz;
+        const float materialY=geometryFlags.z>.5f ? v.point.w:v.point.y-v.material.y;
         return {float4(dot(d,camera.right.xyz)*camera.lens.x,dot(d,camera.up.xyz)*camera.lens.y,.08f,dot(d,camera.fwd.xyz)),v.normal.xyz,length(d),v.material,
-                float3(v.point.x-v.site.x,v.point.y-v.material.y,v.point.z-v.site.y),v.site.zw,receiverWorld
+                float3(v.point.x-v.site.x,materialY,v.point.z-v.site.y),v.site.zw,receiverWorld
         #ifdef TAILFIN_CITY_AERIAL
                 ,float3(v.point.x,v.point.y-dip,v.point.z)
         #endif

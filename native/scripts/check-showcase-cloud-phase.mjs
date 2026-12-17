@@ -569,9 +569,10 @@ try {
  writeFileSync(outer,building);
  const beforeShrink=JSON.parse(execFileSync(cli,cityArgs));
  const shrink=['--director-city-shrink','original-browser'];
- const {plannedShrunkCityVertices,...noShrink}=JSON.parse(execFileSync(cli,[...cityArgs,...shrink]));
+ const {plannedShrunkCityVertices,plannedCityRestY,...noShrink}=JSON.parse(execFileSync(cli,[...cityArgs,...shrink]));
  assert.deepEqual(noShrink,beforeShrink);
  assert.deepEqual(plannedShrunkCityVertices,{0:counts[3]});
+ assert.deepEqual(plannedCityRestY,{0:[-13,60]});
  writeFileSync(outer,empty);
  assert.notEqual(spawnSync(cli,[...cityArgs,...shrink]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...shadowFocus]).status,0);

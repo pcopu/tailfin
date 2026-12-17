@@ -682,7 +682,10 @@ cache-invalidation evidence.
 `--director-city-shrink original-browser` independently applies the
 original frozen survey distance and building-height fade to admitted
 mapped footprint heights. Visible, shadow and harbor passes share that
-one changed mesh. Original phase and Ultra are required. This option
+one changed mesh. The visible and reflected material keep their
+authored local height even as geometry contracts, so windows and
+floor coordinates are not rewritten by the fade. Original phase and
+Ultra are required. This option
 does not substitute different footprints, change terrain anchoring,
 add landmark or roof geometry, or alter the city tile catalog.
 `--director-city-ground original-browser` independently anchors those
