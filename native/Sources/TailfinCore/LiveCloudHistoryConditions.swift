@@ -29,11 +29,17 @@ public struct LiveCloudHistoryConditions: Sendable {
             previous=key
             return Change(sun:false,discrete:false)
         }
-        let sun=abs(old.solar.x-key.solar.x)>=1 || abs(old.solar.y-key.solar.y)>2
+        let sun=Self.solarReset(from:old.solar,to:key.solar)
         let discrete=old.aircraft != key.aircraft || old.weather != key.weather || old.camera != key.camera ||
             old.region != key.region || old.cloudActive != key.cloudActive
         previous=key
         return Change(sun:sun,discrete:discrete)
+    }
+
+    /// Original intentionally compares the wrapped knob values directly.
+    /// Crossing 360/0 can invalidate even when the physical angle is close.
+    public static func solarReset(from old:SIMD2<Double>,to new:SIMD2<Double>)->Bool {
+        abs(old.x-new.x)>=1 || abs(old.y-new.y)>2
     }
 
     /// The original source rebases a translated history camera. A

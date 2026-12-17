@@ -5345,9 +5345,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     if f.cameraReset {
                         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
                         hdr?.resetHistory()
-                    } else if (take.cloudPhase?[index].manualSettles ?? 0)>0 {
-                        // Source setWeather resets history even if the preset
-                        // is unchanged; do not repeat it throughout cut warmup.
+                    } else if (take.cloudPhase?[index].manualSettles ?? 0)>0 ||
+                                take.cloudPhase?[index].explicitHistoryReset==true {
+                        // A same-shot cue, material solar change or weather
+                        // settle invalidates only history at the first draw.
                         hdr?.resetHistory()
                     }
                     if let aim=frame.cockpitSnap,camera.mode == .cockpit {cockpitCamera.snapLook(aim)}

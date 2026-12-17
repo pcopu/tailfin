@@ -20,6 +20,7 @@ public enum ShowcaseCloudPhase {
         public let beforePicture:BodyProbe
         public let automaticSettles,manualSettles:Int
         public let resetSettles:Int?
+        public let explicitHistoryReset:Bool?
         public let reset:Bool
         public let conditions:Landmark.Conditions
     }
@@ -87,8 +88,11 @@ public enum ShowcaseCloudPhase {
         }
         for step in sequence {
             let shot=try plan.frame(step.frame.index)
-            var automaticSettles=0,manualSettles=0,resetSettles:Int?,reset=false
+            var automaticSettles=0,manualSettles=0,resetSettles:Int?,reset=false,explicitHistoryReset=false
             for cue in shot.cues {
+                // Repeated calls still invalidate cloud history without
+                // resetting the camera or starting a new sample sequence.
+                if cue.shot != nil {explicitHistoryReset=true}
                 switch cue.call {
                 case "overfly":
                     guard !reset,let id=cue.args?.first?.string,
@@ -118,10 +122,12 @@ public enum ShowcaseCloudPhase {
                     if axis != nil {_=axis?.settle(wind:wind(weather));manualSettles+=1}
                 case "setTimeOfDay":
                     guard let y=cue.args?.first?.number else {throw ShowcasePlan.Issue.unsupported}
+                    let prior=sun
                     sun.x=min(65,max(-12,y))
                     if cue.args?.count==2,let x=cue.args?.last?.number {
                         sun.y=(x.truncatingRemainder(dividingBy:360)+360).truncatingRemainder(dividingBy:360)
                     }
+                    if LiveCloudHistoryConditions.solarReset(from:prior,to:sun) {explicitHistoryReset=true}
                     policy.editConditions()
                 case "setCloudCoverage":
                     guard let raw=cue.args?.first?.number else {throw ShowcasePlan.Issue.unsupported}
@@ -178,7 +184,8 @@ public enum ShowcaseCloudPhase {
             axis=current
             results.append(Frame(warmup:warmup,picture:picture,beforeWarmup:beforeWarmup,beforePicture:beforePicture,
                                  automaticSettles:automaticSettles,
-                                 manualSettles:manualSettles,resetSettles:resetSettles,reset:reset,
+                                 manualSettles:manualSettles,resetSettles:resetSettles,
+                                 explicitHistoryReset:explicitHistoryReset ? true:nil,reset:reset,
                                  conditions:.init(weather:weather,coverage:coverage,sun:sun)))
         }
         return results

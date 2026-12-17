@@ -546,7 +546,12 @@ each warmup and picture, including the original high-coverage Golden
 Cumulus rise. The same encoded field must report the planned height
 and wind before output is admitted; the live and legacy renderers
 still use their previous column inputs. The cross-source test verifies
-the planned CPU values, not a rendered Apple readback. Geographic wind/hero state is isolated from
+the planned CPU values, not a rendered Apple readback.
+The covered path also preserves original texture-history invalidation
+for repeated shot cues and light changes of at least 1° elevation or
+more than 2° azimuth. It evaluates each ordered cue, not just the net
+change, and resets only history before the cut's first draw without
+restarting the cloud sample clock or a repeated shot's camera pose. Geographic wind/hero state is isolated from
 terrain, water, and kinematic coordinate origins. Unknown region cuts or
 missing local archives fail before export. Leave the option off to
 reproduce the prior native weather behavior; the legacy path does not
