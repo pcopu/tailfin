@@ -3338,7 +3338,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     private func showMapzenPolarEdge(samples:Int) {
         guard mapzenPolarBoundary.enabled else {return}
-        if samples>0,samples==mesh?.heights.count {
+        let entirelyAnalytic=samples>0 && samples==mesh?.heights.count
+        mapzenCreditButton?.isHidden=entirelyAnalytic
+        if entirelyAnalytic {
             worldStatus="\nWorld: procedural polar elevation · no raster tiles"
         } else {
             worldStatus=samples>0 ? "\nWorld: Mapzen elevation with an analytic polar edge" :
@@ -3422,12 +3424,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         pairedRolling=PairedRollingFlight(anchor:geoAnchor,initial:surface.snapshot)
     }
     fileprivate var mapzenDiskCache:LocalTileDiskCache?
+    private var mapzenCreditButton:NSButton?
     fileprivate func enableMapzenRebase()throws {
         guard terrainStream != nil,let geoAnchor,let mesh else {throw MapzenRollingFlight.Issue.configuration}
         mapzenRolling=MapzenRollingFlight(anchor:geoAnchor,mesh:mesh)
     }
     fileprivate func enableMapzenCredits() {
+        guard mapzenCreditButton==nil else {return}
         let button=NSButton(title:MapzenTerrain.attribution,target:self,action:#selector(showMapzenCredits))
+        mapzenCreditButton=button
         button.bezelStyle = .rounded;button.toolTip="Open official elevation source credits"
         button.translatesAutoresizingMaskIntoConstraints=false
         addSubview(button)
@@ -7254,11 +7259,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             view.proceduralPole=polar
             view.mapzenDiskCache=streamInput?.diskCache
             if mapzenRebase {try view.enableMapzenRebase()}
-            if mapzenPolarBoundary.enabled {view.enableMapzenPolarEdge(mapzenPolarBoundary,samples:initialPolarSamples)}
             if pairedRebase {try view.enablePairedRebase()}
             view.flightAtlas=launchAtlas;view.flightAtlasState=atlasState;view.atlasCatalogs=launchAtlasCatalogs
             if let initialAtlasLabel {view.setInitialLocation(initialAtlasLabel,destinationID:initialAtlasID)}
             if mapzenOrigin != nil || esriImagery != nil {view.enableMapzenCredits()}
+            if mapzenPolarBoundary.enabled {view.enableMapzenPolarEdge(mapzenPolarBoundary,samples:initialPolarSamples)}
             if let esriImagery {view.enableImageryCredits(esriImagery.attribution)}
             if nasaNight {view.enableNASACredits(mapzen:mapzenOrigin != nil)}
             view.flybyShareBase=flybyShareBase
