@@ -794,14 +794,14 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             let flags:Set<String>=["--director-cloud-phase","--director-camera-cloud","--video-raster",
                                    "--director-display","--director-bloom","--director-sky","--director-terrain-aerial",
                                    "--director-terrain-sun","--director-land-climate","--director-ground-light",
-                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights","--director-exterior-precipitation","--director-spectral-water","--director-city-aerial","--director-city-curvature","--director-city-shadow-focus","--director-city-shadow-cadence","--director-city-shrink","--director-city-ground"]
+                                   "--director-cloud-shadow","--director-geometric-bump","--director-thermal-basin","--director-night-lights","--director-exterior-precipitation","--director-spectral-water","--director-city-aerial","--director-city-curvature","--director-city-shadow-focus","--director-city-shadow-cadence","--director-city-shrink","--director-city-ground","--director-city-irradiance"]
             guard !a[5].isEmpty,extras.count.isMultiple(of:2),
                   stride(from:0,to:extras.count,by:2).allSatisfy({flags.contains(extras[$0])})
             else {throw ShowcasePlan.Issue.plan}
             let rendering=try ShowcaseRendering(options:([archive.path]+extras)[...],director:true)
             guard rendering.raster != .originalUltra || rendering.sourceDisplay || rendering.sourceSky ||
                     rendering.sourceAerial || rendering.sourceTerrainSun || rendering.sourceLandClimate ||
-                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights || rendering.sourceExteriorPrecipitation || rendering.sourceSpectralWater || rendering.sourceCityAerial || rendering.sourceCityCurvature || rendering.sourceCityShadowFocus || rendering.sourceCityShadowCadence || rendering.sourceCityShrink || rendering.sourceCityGround
+                    rendering.sourceGroundLight || rendering.sourceCloudShadow || rendering.sourceGeometricBump || rendering.sourceThermalBasin || rendering.sourceNightLights || rendering.sourceExteriorPrecipitation || rendering.sourceSpectralWater || rendering.sourceCityAerial || rendering.sourceCityCurvature || rendering.sourceCityShadowFocus || rendering.sourceCityShadowCadence || rendering.sourceCityShrink || rendering.sourceCityGround || rendering.sourceCityIrradiance
             else {throw ShowcaseRendering.Issue.options}
             let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
             let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase,sourceNightLights:rendering.sourceNightLights,sourceCityShadowFocus:rendering.sourceCityShadowFocus,sourceCityShrink:rendering.sourceCityShrink,sourceCityGround:rendering.sourceCityGround)
@@ -815,6 +815,7 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence();report.plannedCityShadowCadence=true}
             if rendering.sourceCityShrink {report.plannedShrunkCityVertices=try take.cityShrink();report.plannedCityRestY=try take.cityRestY()}
             if rendering.sourceCityGround {report.plannedPackedCityGround=try take.cityGrounding()}
+            if rendering.sourceCityIrradiance {report.plannedCityIrradianceVertices=try take.cityIrradianceVertices()}
             if rendering.sourceDisplay {report.plannedDisplayTransform = .originalBrowser}
             if rendering.sourceBloom {report.plannedSourceBloom=true}
             if rendering.sourceSky {report.plannedSourceSky=true}
@@ -3491,7 +3492,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var vaporRenderer:VaporMetal?
     private var precipitation=FlightPrecipitation()
     private let sourceCoveredPrecipitation,sourcePackedSpectralWater:Bool
-    private let sourcePackedCityAerial,sourcePackedCityCurvature:[Int:Int]?
+    private let sourcePackedCityAerial,sourcePackedCityCurvature,sourcePackedCityIrradiance:[Int:Int]?
     private let sourcePackedCityFocus:[Int:SIMD3<Double>]?
     private let sourcePackedCityShadowCadence:Bool
     private typealias CompletedCityShadow=(stamp:CityShadowCadence.Stamp,params:CityShadowMetal.Params)
@@ -3865,7 +3866,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,liveGeographicWeather:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityIrradiance:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false) throws {
         guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
               !materialOptics && !controlRig && aircraft==nil && album==nil && worldInitial != nil &&
               worldInput==nil && terrainStream==nil && terrainCascade==nil && !clipmap &&
@@ -3967,6 +3968,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
               rollingPackedDEM && clipmap && !liveCityAerial && !localOcean && !photoFacades && scenery==nil && worldInput==nil)
         else {throw CloudRenderGraph.Issue.layout}
         self.sourcePackedCityAerial=sourcePackedCityAerial
+        guard sourcePackedCityIrradiance==nil || (sourcePackedGroundLight && experimentalHDR && useOriginalClouds &&
+              startingAncillary != nil && startingAtlas != nil && rollingPackedDEM && clipmap && terrainBiome &&
+              !localOcean && !photoFacades && scenery==nil && worldInput==nil && rollingCascade==nil)
+        else {throw CloudRenderGraph.Issue.layout}
+        self.sourcePackedCityIrradiance=sourcePackedCityIrradiance
         guard (sourcePackedCityCurvature==nil && sourcePackedCityFocus==nil) || (experimentalHDR && useOriginalClouds && startingAncillary != nil &&
               startingAtlas != nil && clipmap && rollingPackedDEM && terrainBiome && !localOcean && !distantOcean &&
               scenery==nil && worldInput==nil && rollingCascade==nil)
@@ -4153,7 +4159,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             let scene=try gpu.makeLibrary(source:inletPrefix+source+(sceneryOuter == nil ? "":"\n"+SceneryOuterMetal.source(photo:scenery?.outerPhoto != nil,seam:scenery?.outerSeam==true))+fineShader,options:nil)
             let buildings=worldInput?.hasLocalVectors==true || startingAncillary != nil
-                ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows,photoFacades:photoFacades,sourceAerial:liveCityAerial || sourcePackedCityAerial != nil):nil
+                ? try VectorBuildingsMetal.pipelines(gpu,cityShadows:indexedCityShadow,cloudShadows:shadows,photoFacades:photoFacades,sourceAerial:liveCityAerial || sourcePackedCityAerial != nil,sourceCoveredLight:sourcePackedCityIrradiance != nil):nil
             return (scene,buildings)
         }
         let lib:MTLLibrary
@@ -5978,7 +5984,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         var packedCloudShadowActive:Bool?,packedMappedReflectionActive:Bool?
         var packedGeometricBumpBound=false,packedThermalBound=false
         var coveredRainEncoded=false,coveredVaporEncoded=false,packedSpectralBound=false
-        var packedCityAerialVertices=0,packedCityCurvedVertices=0
+        var packedCityAerialVertices=0,packedCityCurvedVertices=0,packedCityLitVertices=0
         var stagedCityShadow:CompletedCityShadow?
         let packedThermalTarget=sourcePackedThermal?[stagedShowcaseCut]
         func render(_ buffer:MTLCommandBuffer,_ target:MTLRenderPassDescriptor,
@@ -5988,7 +5994,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             // have emitted geometry before the legacy retry uses a new buffer.
             encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
             encodedSurface=nil;shadowProof=nil;aerialProof=nil;admittedFixedPhotoMips=false;admittedAerial=false;admittedCityAerial=false;admittedLiveNormals=false;admittedLiveWaterReflection=false;wetSunProof=nil;photoRasterProof=nil;outerProof=nil;outerPhotoProof=nil;outerSeamProof=nil;normalProof=nil;landLightProof=nil;skyProof=nil;fineTerrainProof=nil;shoreRasterProof=nil;shoreSurveyProof=nil;waterOpticsProof=nil;ridgeWaterProof=nil
-            goldenProof=nil;packedTerrainSunBound=false;packedLandClimateBound=false;packedGroundLightBound=false;packedCloudShadowActive=nil;packedMappedReflectionActive=nil;packedGeometricBumpBound=false;packedThermalBound=false;coveredRainEncoded=false;coveredVaporEncoded=false;packedSpectralBound=false;packedCityAerialVertices=0;packedCityCurvedVertices=0
+            goldenProof=nil;packedTerrainSunBound=false;packedLandClimateBound=false;packedGroundLightBound=false;packedCloudShadowActive=nil;packedMappedReflectionActive=nil;packedGeometricBumpBound=false;packedThermalBound=false;coveredRainEncoded=false;coveredVaporEncoded=false;packedSpectralBound=false;packedCityAerialVertices=0;packedCityCurvedVertices=0;packedCityLitVertices=0
             stagedCityShadow=nil
             var goldenSunBound=false,goldenReflectionBound=false
             var shadow=CityShadowMetal.Params()
@@ -6580,6 +6586,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     }
                     if liveCityAerial {admittedCityAerial=true}
                 }
+                if sourcePackedCityIrradiance != nil {
+                    guard hdrTarget,packedGroundLightBound,surface.heights === samples,
+                          directedAncillary?.buildings === vertices
+                    else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
+                }
                 if hdrTarget,let palette,let facade=building.facade,let photoFacadeStage,
                    directedAncillary==nil,let image=photoFacadeStage.resolved(for:surface.color,on:queue) {
                     let scale=OceanReef.sunScale(elevation:oceanElevation,styleScale:style.sunIntensityScale)
@@ -6603,6 +6614,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let vertexCount=directedAncillary?.count ?? surface.snapshot.buildings.count
                 encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertexCount)
                 if sourcePackedCityAerial != nil,hdrTarget {packedCityAerialVertices=vertexCount}
+                if sourcePackedCityIrradiance != nil,hdrTarget {packedCityLitVertices=vertexCount}
                 if curve {packedCityCurvedVertices=vertexCount}
             }
             if scenery==nil,visible.aircraft,(!cockpit || materialOptics), let aircraftBuffer, let aircraftPipeline=modelPipeline {
@@ -6920,6 +6932,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let planned=sourcePackedCityCurvature {
                     guard let expected=planned[stagedShowcaseCut],let current=directedAncillary,
                           expected==current.count,packedCityCurvedVertices==expected
+                    else {throw CloudRenderGraph.Issue.layout}
+                }
+                if let planned=sourcePackedCityIrradiance {
+                    guard let expected=planned[stagedShowcaseCut],let current=directedAncillary,
+                          expected==current.count,packedCityLitVertices==expected
                     else {throw CloudRenderGraph.Issue.layout}
                 }
                 if let planned=sourcePackedCityAerial {
@@ -8093,6 +8110,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         if rendering.sourceGeometricBump {try take.validatePackedGeometricBump()}
         if rendering.sourceSpectralWater {try take.validateSpectralWater()}
         let cityAerial=try rendering.sourceCityAerial ? take.cityAerialVertices():nil
+        let cityIrradiance=try rendering.sourceCityIrradiance ? take.cityIrradianceVertices():nil
         let cityCurvature=try rendering.sourceCityCurvature ? take.cityCurvatureVertices():nil
         let cityFocus=try rendering.sourceCityShadowFocus ? take.cityShadowFocus():nil
         if rendering.sourceCityShadowCadence {try take.validateCityShadowCadence()}
@@ -8130,7 +8148,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             sourcePackedMappedCloudKey:rendering.sourceLunarCloudShadow && !take.ancillary.isEmpty,
             sourcePackedGeometricBump:rendering.sourceGeometricBump,sourcePackedThermal:thermal,
             sourceCoveredPrecipitation:rendering.sourceExteriorPrecipitation,sourcePackedSpectralWater:rendering.sourceSpectralWater,
-            sourcePackedCityAerial:cityAerial,sourcePackedCityCurvature:cityCurvature,sourcePackedCityFocus:cityFocus,sourcePackedCityShadowCadence:rendering.sourceCityShadowCadence)
+            sourcePackedCityAerial:cityAerial,sourcePackedCityIrradiance:cityIrradiance,sourcePackedCityCurvature:cityCurvature,sourcePackedCityFocus:cityFocus,sourcePackedCityShadowCadence:rendering.sourceCityShadowCadence)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
         let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder,

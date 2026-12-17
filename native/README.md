@@ -695,6 +695,12 @@ sealed packed base support at each site and does not synthesize an
 outer shelf or new buildings. It changes one shared mesh for visible,
 shadow and harbor passes; solar atlas focus still uses its separate
 original CPU DEM rule. Original phase and Ultra are required.
+`--director-city-irradiance original-browser` separately applies the
+same frame's admitted original terrain sun, sky, horizon and
+lightning to the visible indexed building faces. It requires
+`--director-ground-light original-browser` and fully mapped city
+geometry. It does not change the reflected city's lighting, roof
+photographs, or the older facade material when omitted.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

@@ -3,6 +3,16 @@ enum VectorFacadeMetal {
     // Original local facade/window terms. The optional HDR path reads a bounded
     // admitted photo and source-form lighting; late aerial perspective remains shared.
     static let code="""
+    #ifdef TAILFIN_COVERED_CITY_LIGHT
+    struct CoveredCityLight {float4 sun,sky,horizon,flash,thermal;};
+    float3 cityCoveredIrradiance(float3 face,float roof,float bounce,float direct,constant CoveredCityLight &sourceLight) {
+        const float3 sky=mix(sourceLight.horizon.xyz,sourceLight.sky.xyz,.61f)*bounce*(roof*.36f+.5f);
+        return face*(sky+sourceLight.sun.xyz*direct);
+    }
+    float3 cityCoveredFlash(float3 face,constant CoveredCityLight &sourceLight) {
+        return face*sourceLight.flash.w*.34f;
+    }
+    #endif
     float city_hash(float2 p) {
         float2 wrapped=p-floor(p/512.f)*512.f;
         float3 q=fract(wrapped.xyx*.1031f);
@@ -24,6 +34,9 @@ enum VectorFacadeMetal {
     float3 city_facade(float3 local, float3 normal, float4 m, float2 center, float3 sunDir,float shadow
     #ifdef TAILFIN_CITY_FACADES
         ,float3 world,float3 eye,constant CityFacadeLighting &lightState,texture2d<float> photo
+    #endif
+    #ifdef TAILFIN_COVERED_CITY_LIGHT
+        ,constant CoveredCityLight &coveredCityLight
     #endif
     ) {
         bool tagged=m.x<0.f, equipment=m.z==3.f;
@@ -68,6 +81,8 @@ enum VectorFacadeMetal {
             lightState.sun.xyz,lightState.sky.xyz,lightState.horizon.xyz,sky,stone,glass,shadow,
             bounce,roof,glazing,facade,frame,visibility,equipment,lightState.bounds,photo);
         lit+=face*lightState.sun.w*.34f;
+        #elif defined(TAILFIN_COVERED_CITY_LIGHT)
+        float3 lit=cityCoveredIrradiance(face,roof,bounce,direct,coveredCityLight);
         #else
         float3 lit=face*(float3(.56f,.65f,.77f)*bounce*(roof*.36f+.50f)+float3(1.f,.92f,.79f)*direct);
         #endif
@@ -77,6 +92,9 @@ enum VectorFacadeMetal {
             float3 lamps=mix(float3(1,.56f,.26f),float3(.71f,.85f,1),blocks)*(brightness*(1.f-roof)*bounce);
             lit+=lamps*mix(.91f,1.f-frame*.72f,visibility)*dusk;
         }
+        #ifdef TAILFIN_COVERED_CITY_LIGHT
+        lit+=cityCoveredFlash(face,coveredCityLight);
+        #endif
         return lit;
     }
     """
