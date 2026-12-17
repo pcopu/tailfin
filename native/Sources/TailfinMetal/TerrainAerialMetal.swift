@@ -2,8 +2,12 @@
 // Equivalent to createAerialPerspectiveFn with the no-disc/no-cirrus sky lookup.
 enum TerrainAerialMetal {
     enum Admission:Equatable {case inactive,bind,refuse}
-    static func admitsLive(hdr:Bool,originalClouds:Bool,localPair:Bool,proceduralHorizon:Bool)->Bool {
-        hdr && originalClouds && localPair && !proceduralHorizon
+    static func admitsFixedCascade(farPair:Bool,midPair:Bool,detailPair:Bool,rolling:Bool,clipmap:Bool)->Bool {
+        farPair && midPair && detailPair && !rolling && !clipmap
+    }
+    static func admitsLive(hdr:Bool,originalClouds:Bool,localPair:Bool,proceduralHorizon:Bool,
+                           fixedCascade:Bool=false)->Bool {
+        hdr && originalClouds && (localPair || fixedCascade) && !proceduralHorizon
     }
 
     /// Aerial extinction integrates the actual current fragment/eye path.

@@ -453,6 +453,18 @@ z9 pair. `node native/scripts/local-far-supply.mjs` drives the built
 reader and inventory with independent tile address math and disposable
 synthetic fixtures, not provider files or hardware results.
 
+## Original aerial perspective on fixed paired tiers
+
+`--terrain-aerial original-browser` can also be applied when separately
+loading a complete fixed local `--terrain-cascades-experimental` triplet
+with paired far, mid and detail, original clouds and HDR. This uses the
+same altitude-integrated fragment/eye path and existing paired far
+buffer, without modifying the tier composition, masks, source colors or
+camera. No procedural horizon is admitted. Rolling and clipmap cascades
+are outside this control; the ordinary single-pair and frozen paths keep
+their former checks. This is one source optical factor, not identical
+world coverage, provider data, Metal output or performance.
+
 ## Original water phase through paired local rebases
 
 The original browser carries ocean coordinates across an origin move.

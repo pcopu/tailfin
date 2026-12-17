@@ -3573,7 +3573,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard !sourceTerrainAerial || (experimentalHDR && worldInitial != nil && !distantOcean) else {throw CloudRenderGraph.Issue.layout}
         guard !liveTerrainAerial || (scenery==nil && sourceTerrainAerial &&
             TerrainAerialMetal.admitsLive(hdr:experimentalHDR,originalClouds:useOriginalClouds,
-                localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,proceduralHorizon:distantOcean))
+                localPair:worldInput?.acceptsFramingWindow==true && worldInitial != nil,proceduralHorizon:distantOcean,
+                fixedCascade:TerrainAerialMetal.admitsFixedCascade(farPair:terrainCascade != nil && worldInitial != nil,
+                    midPair:terrainCascade?.mid != nil,detailPair:terrainCascade?.detail != nil,rolling:rollingCascade != nil,clipmap:clipmap)))
         else {throw CloudRenderGraph.Issue.layout}
         self.sourceTerrainAerial=sourceTerrainAerial
         self.liveTerrainAerial=liveTerrainAerial
@@ -6978,8 +6980,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             if liveTerrainAerial && !TerrainAerialMetal.admitsLive(hdr:renderingRequested==true,originalClouds:originalClouds==true,
                 localPair:worldDirectory != nil && worldInput?.acceptsFramingWindow==true && worldInitial != nil,
-                proceduralHorizon:distantOcean) {
-                throw NSError(domain:"Original terrain haze requires original-cloud HDR and a local paired surface, without a procedural horizon.",code:3)
+                proceduralHorizon:distantOcean,
+                fixedCascade:TerrainAerialMetal.admitsFixedCascade(farPair:cascadeDirectory != nil && cascades != nil && worldInitial != nil,
+                    midPair:cascades?.mid != nil,detailPair:cascades?.detail != nil,rolling:cascadeMotion,clipmap:clipmap)) {
+                throw NSError(domain:"Original terrain haze requires original-cloud HDR and a local pair or complete fixed local cascade, without a procedural horizon.",code:3)
             }
             let admittedPairedLand=LivePairedTerrainNormalMetal.admitsLaunch(hdr:renderingRequested==true,
                 originalClouds:originalClouds==true,localPair:worldDirectory != nil &&

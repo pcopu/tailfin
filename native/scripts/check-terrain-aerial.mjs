@@ -69,11 +69,27 @@ let rows=all.enumerated().map {index,row -> [[Double]] in
     return [v(camera,weather.style.aerialExtinction),v(Daylight.direction(for:SIMD2(elevation,azimuth)),env.skyCover),
             v(p.sun,env.sunVisibility),v(p.zenith),v(p.mid),v(p.horizon,env.horizonDip),v(p.warm),v(p.cloudBase)]
 }
+for flags in 0..<32 {
+    let far = (flags & 1) != 0, mid = (flags & 2) != 0, detail = (flags & 4) != 0
+    let rolling = (flags & 8) != 0, clip = (flags & 16) != 0
+    let cascade=TerrainAerialMetal.admitsFixedCascade(farPair:far,midPair:mid,detailPair:detail,rolling:rolling,clipmap:clip)
+    precondition(cascade==(flags==7))
+    for option in 0..<16 {
+        let hdr = (option & 1) != 0, original = (option & 2) != 0
+        let pair = (option & 4) != 0, horizon = (option & 8) != 0
+        let use=TerrainAerialMetal.admitsLive(hdr:hdr,originalClouds:original,localPair:pair,
+            proceduralHorizon:horizon,fixedCascade:cascade)
+        precondition(use==(hdr && original && !horizon && (pair || flags==7)))
+    }
+}
+precondition(TerrainAerialMetal.admission(live:true,hdr:false,paired:false,visibleLand:true,blending:false) == .inactive)
+precondition(TerrainAerialMetal.admission(live:true,hdr:true,paired:false,visibleLand:true,blending:false) == .refuse)
+precondition(TerrainAerialMetal.admission(live:false,hdr:true,paired:true,visibleLand:true,blending:true) == .refuse)
 FileHandle.standardOutput.write(try JSONEncoder().encode(rows))
 `);
   const dir='native/Sources/TailfinCore/';
   const swifts=['Atmosphere','WeatherStyle','FlightLayers','FlightAtmosphere','SkyLighting'].map(n=>join(root,dir+n+'.swift'));
-  execFileSync('swiftc',[...swifts,f('main.swift'),'-o',f('swift')]);
+  execFileSync('swiftc',[...swifts,join(root,'native/Sources/TailfinMetal/TerrainAerialMetal.swift'),f('main.swift'),'-o',f('swift')]);
   const uniforms=JSON.parse(execFileSync(f('swift')));
   const probes=[];
   for(const [k,block] of uniforms.entries()){
@@ -150,7 +166,7 @@ int main(){
     const p=probes[i],baseline=p.rgb.map(x=>x.toFixed(4)),next=result[i].map(x=>x.toFixed(4));
     console.log(label+' example 9.8 km dark land: '+baseline.join('/')+' → '+next.join('/')+' linear RGB; not observed imagery.');
   }
-  console.log(apronCases+' synthetic apron passthroughs unchanged; no Apple shader or GPU pixel claims.');
+  console.log(apronCases+' synthetic apron passthroughs unchanged; 512 conservative single-pair/fixed-tier admission cases. No Apple shader or GPU pixel claims.');
 } finally {
   rmSync(work,{recursive:true,force:true});
 }
