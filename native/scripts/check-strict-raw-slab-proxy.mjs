@@ -1,3 +1,4 @@
+import {withoutVerifiedStrictDrawableResize} from './strict-drawable-history-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -39,7 +40,33 @@ assert.match(raw,/meta\.write\(float4\(hit,log2\(scene\+1\)/);
 for(const f of ['CloudRenderGraph','CloudScenePipeline','SceneDistanceMetal','StrictRawSceneDepth',
  'CloudTemporalMetal','CloudCompositeMetal','CloudSceneTargets','CloudGraphInputs','main']) {
  const path=metal+f+'.swift';
- assert.deepEqual(readFileSync(path),git(baseline,path));
+ const current=readFileSync(path),previous=git(baseline,path);
+ if(f!=='main')assert.deepEqual(current,previous);
+ else {
+  const text=current.toString(),old=previous.toString();
+  assert(withoutVerifiedStrictDrawableResize(text)===old,'Unexpected bytes outside the verified resize changes');
+  if(text!==old){
+   for(const [from,to] of [
+    ['strictDrawableCloudHistory.finish(strictResize,completed:ok)','strictDrawableCloudHistory.finish(strictResize,completed:true)'],
+    ['strictDrawableCloudHistory.seed(strictRaster)','strictDrawableCloudHistory.seed(nil)'],
+    ['if hdrPolicy.inFlight {hdr?.resetHistory()}','if !hdrPolicy.inFlight {hdr?.resetHistory()}'],
+   ]) {
+    assert(text.includes(from));
+    assert.throws(()=>withoutVerifiedStrictDrawableResize(text.replace(from,to)),/Unexpected resize source/);
+   }
+   for(const [from,to] of [
+    ['    private var elapsed = 0.0','    private var elapsed = 1.0'],
+    ['strictRawSceneDepth:offlineRenderer == .strictHDR','strictRawSceneDepth:offlineRenderer == .legacy']
+   ]) {
+    assert(text.includes(from));
+    assert.throws(()=>withoutVerifiedStrictDrawableResize(text.replace(from,to)),/Unexpected bytes outside/);
+   }
+   const anchor='    private var invalidateLayerHistory=false\n';
+   assert(text.includes(anchor));
+   assert.throws(()=>withoutVerifiedStrictDrawableResize(text.replace(anchor,anchor.repeat(2))),/Resize source anchors changed/);
+   console.log(JSON.stringify({verifiedResizeSections:6,mutatedResizeAndUnrelatedBytesRefused:6}));
+  }
+ }
 }
 const scene=readFileSync(metal+'CloudScenePipeline.swift','utf8'),graph=readFileSync(metal+'CloudRenderGraph.swift','utf8');
 const host=readFileSync(metal+'main.swift','utf8'),temporal=readFileSync(metal+'CloudTemporalMetal.swift','utf8');

@@ -212,6 +212,15 @@ flight starts in the original Auto mode at High. A saved choice still
 wins. This does not change render budgets, automatic adjustments, failure
 handling, capture presets, or the defaults of other command-line modes.
 
+Positive physical drawable resizes also invalidate strict cloud history
+even when the quality cap retains the same two cloud target sizes. A
+duplicate or zero-size notification does not trigger a reset. A pending
+resize is acknowledged only by a successfully completed HDR frame of the
+right size in the same chart generation; held, stale or failed work
+cannot acknowledge it. This does not replay flight or weather time,
+change the cloud sample sequence, or affect controlled/ordinary paths.
+Same-pixel logical-only resizing is not covered by this native hook.
+
 To check the opening paired data before starting the strict renderer:
 
 ```sh

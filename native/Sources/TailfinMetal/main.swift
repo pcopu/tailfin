@@ -4745,6 +4745,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private struct WaterCloudUniform {var camera,layer,wind,nearPlacement,farPlacement,tint,lightColor,lightDir:SIMD4<Float>}
     private let tropicalOverride:Double?
     private var invalidateLayerHistory=false
+    private var strictDrawableCloudHistory=StrictDrawableCloudHistory()
     private var geoAnchor:GeoAnchor?
     private let startingAnchor:GeoAnchor?
     private var renderBasis=TerrainRenderBasis()
@@ -6670,7 +6671,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
         super.viewWillMove(toWindow:newWindow)
     }
     @objc private func flightWindowResigned(_ note:Notification) {clearFlightInput()}
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    private var tracksStrictDrawableHistory:Bool {
+        offlineRenderer == .strictHDR && scenery==nil && showcase==nil &&
+            framedWarmup==nil && framedMotion==nil && framedDrawable==nil
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        guard view === self,tracksStrictDrawableHistory,
+              strictDrawableCloudHistory.resized(.init(width:Double(size.width),height:Double(size.height)))
+        else {return}
+        // An older command can finish, but cannot revalidate its history.
+        if hdrPolicy.inFlight {hdr?.resetHistory()}
+    }
 
     /// A frame boundary is the only place where a new world basis becomes visible.
     private func shiftRollingOrigin() {
@@ -7208,6 +7220,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
             if offlineRenderer == .strictHDR {strictExposureObserver.invalidate()}
             return
         }
+        let strictRaster:StrictDrawableCloudHistory.Raster?
+        if tracksStrictDrawableHistory {
+            strictRaster = .init(width:Double(drawable.texture.width),height:Double(drawable.texture.height))
+            strictDrawableCloudHistory.seed(strictRaster)
+        } else {strictRaster=nil}
         if let locked=framedDrawable {
             let texture=drawable.texture
             guard locked.matches(width:texture.width,height:texture.height),
@@ -8973,11 +8990,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         if let hdr,let hdrScenePSO,let hdrSkyPSO,let visualCloud,case .experimental(let ticket)=hdrPolicy.begin() {
             let strictBaseHistoryReset:Bool
+            let strictResizePending:Bool
+            let strictResize:StrictDrawableCloudHistory.Change?
+            let strictResizePhase:StrictRenderCloudPhase.CameraPhase?
             if offlineRenderer == .strictHDR {
                 let reset=strictRenderCloudPhase.takeHistoryReset(chart:strictWeatherChart,origin:cloudOrigin)
-                strictBaseHistoryReset=invalidateLayerHistory || reset
+                strictResizePending=tracksStrictDrawableHistory && strictDrawableCloudHistory.needsReset
+                strictResizePhase=strictResizePending ? strictRenderCloudPhase.cameraPhase(chart:strictWeatherChart,origin:cloudOrigin):nil
+                strictResize=strictResizePhase == nil ? nil:strictDrawableCloudHistory.stage(actual:strictRaster)
+                strictBaseHistoryReset=invalidateLayerHistory || reset || strictResizePending
                 if strictBaseHistoryReset {hdr.resetHistory();invalidateLayerHistory=false}
-            } else {strictBaseHistoryReset=false}
+            } else {strictBaseHistoryReset=false;strictResizePending=false;strictResize=nil;strictResizePhase=nil}
             let bridge=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),up:SIMD3<Double>(up),
                                          forward:SIMD3<Double>(forward),lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
             let detailField=originalCloudField,travel=weatherTravel,hero=weatherHero
@@ -9233,6 +9256,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                    strictBackground:background)
                     }
                 }) else {throw CloudRenderGraph.Issue.encoder}
+                if strictResizePending,strictResize==nil {
+                    // An interim drawable may still present, but its raw/resolve
+                    // work cannot become valid history for the pending resize.
+                    hdr.resetHistory()
+                }
                 if let exposure=work.displayExposure,let displayLocalCloud {
                     outputTransfer=FlightCapture.Output(exposure:exposure,settledCameraDensity:displayLocalCloud)
                 }
@@ -9384,6 +9412,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                         if let cityShadowSnapshot,ok {self.completedCityShadow=cityShadowSnapshot}
                         self.hdrPolicy.finish(ticket,succeeded:ok)
                         if self.offlineRenderer == .strictHDR {
+                            if let strictResize,let expected=strictResizePhase,
+                               let phase=self.strictRenderCloudPhase.cameraPhase(chart:self.strictRenderCloudChart,origin:self.cloudOrigin),
+                               phase.chart==expected.chart,phase.origin==expected.origin,phase.revision==expected.revision {
+                                self.strictDrawableCloudHistory.finish(strictResize,completed:ok)
+                            }
                             guard ok else {self.stopStrictOfflineRenderer(failure);return}
                             self.hdrStatus="\nStrict offline HDR · original cloud field enabled"
                         }

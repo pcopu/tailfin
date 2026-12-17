@@ -1,3 +1,4 @@
+import {withoutVerifiedStrictDrawableResize} from './strict-drawable-history-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
@@ -16,7 +17,7 @@ assert(/static func resolveOpening\([\s\S]*?let input=try open\(directory,cache:
 assert(/if offlineRenderer == \.strictHDR \{try view.requireStrictOfflineRenderer\(\)\}/.test(main));
 assert(/guard renderer.admits\(paired:surfaceInput != nil && initialSurface != nil,\s*hdr:hdrPolicy.enabled && hdr != nil && hdrScenePSO != nil && hdrSkyPSO != nil,\s*originalCloudField:originalCloudField != nil\)/.test(main));
 assert(/if offlineRenderer == \.strictHDR \{\s*guard detailField != nil,work.renderedClouds==visible.clouds,\s*strictLunarKey==nil \|\| strictLunarKey==work\.volumeKey,\s*!visible.terrain \|\| encodedSurface != nil/.test(main));
-assert(/if self.offlineRenderer == \.strictHDR \{\s*guard ok else \{self.stopStrictOfflineRenderer\(failure\);return\}/.test(main));
+assert(/if self.offlineRenderer == \.strictHDR \{\s*guard ok else \{self.stopStrictOfflineRenderer\(failure\);return\}/.test(withoutVerifiedStrictDrawableResize(main)));
 assert(/if useLegacy \{\s*if offlineRenderer.frame\(hdrEncoded:false\) == \.withhold \{[^}]*return/.test(main));
 if(process.argv.includes('--source-only')) {
  const pin='522c6550e0181cd64bef41434d4a724f6037a105';
