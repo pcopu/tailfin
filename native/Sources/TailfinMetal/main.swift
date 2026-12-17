@@ -703,6 +703,13 @@ if ["--landmark-flyby-plan","--landmark-flyby-check"].contains(CommandLine.argum
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-handling-launch" {
+    do {
+        guard CommandLine.arguments.count==2 else {throw FlightHandling.Issue.invalid}
+        FileHandle.standardOutput.write(try FlightHandlingLaunchCheck.run());exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if [3,5,6].contains(CommandLine.arguments.count) && CommandLine.arguments[1]=="--handling-local" {
     do {
         let a=CommandLine.arguments,url=URL(fileURLWithPath:a[2])
@@ -4801,7 +4808,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var alpineSurfaceCell:SIMD2<Int>?
     private let sourceAlpineEntry:SourceAlpineEntry?
     private var sourceAlpineOpening=SourceAlpineEntry.OpeningStep()
-    fileprivate var handling=FlightHandling(),handlingURL:URL?
+    fileprivate var handling=FlightHandling()
+    fileprivate var handlingLocation=FlightHandlingLocation.isolated
+    private var handlingURL:URL? {handlingLocation.file}
     private var last: TimeInterval?
     private var elapsed = 0.0
     private var weather = Weather.skyClear
@@ -5632,7 +5641,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     private func changeReducedFlashes(_ requested:Bool?) {
         flashOverride=nil
-        do {try handling.applyReducedFlashes(requested,savingAt:handlingURL)}
+        do {try handlingLocation.apply(.flashes(requested),to:&handling)}
         catch {photoStatus="\nCouldn’t save the flash preference; it still applies to this flight."}
         if !flashShutterAvailable {shutter.cancel()}
         updateQuickControls()
@@ -5654,7 +5663,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         guard hdrPolicy.enabled else {return renderQuality}
         renderQuality.select(choice.manual)
         invalidateLayerHistory=true
-        do {try handling.applyQuality(choice,savingAt:handlingURL)}
+        do {try handlingLocation.apply(.quality(choice),to:&handling)}
         catch {photoStatus="\nCouldn’t save this quality setting; it still applies to this flight."}
         return renderQuality
     }
@@ -5668,7 +5677,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case .camera(let mode):cutCamera(mode)
         case .hud(let visible):hud.isHidden = !visible
         case .handling(let edit):
-            do {try handling.applyControl(edit,savingAt:handlingURL)}
+            do {try handlingLocation.apply(.control(edit),to:&handling)}
             catch {photoStatus="\nCouldn’t save this handling setting; it still applies to this flight."}
         case .effects(let amount):flightSound?.changeEffectsVolume(amount)
         case .music(let amount):_=flightSound?.changeRadioVolume(amount)
@@ -5700,7 +5709,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func changeFlightLanguage(_ choice:String?) {
-        do {try handling.applyLanguage(choice,savingAt:handlingURL)}
+        do {try handlingLocation.apply(.language(choice),to:&handling)}
         catch {photoStatus="\nCouldn’t save this language; it still applies to this flight."}
         updateQuickControls();updateNavigationBadge()
     }
@@ -10063,10 +10072,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if nasaNight || alpineNightLights != nil {view.enableNASACredits(mapzen:mapzenOrigin != nil)}
             view.flybyShareBase=flybyShareBase
             if let hangarURL {view.flightHangar=try LocalHangar(root:hangarURL,useFleetPaint:fleetLaunch);view.flightHangarState=hangarState}
-            if let handlingURL {
-                view.handling=try FlightHandling.load(handlingURL);view.handlingURL=handlingURL
-                view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)
-            }
+            let ordinarySupport=supplied.isEmpty && handlingURL==nil ?
+                FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first:nil
+            let handlingLocation=FlightHandlingLocation.choose(supplied:supplied,explicit:handlingURL,applicationSupport:ordinarySupport)
+            view.handlingLocation=handlingLocation
+            view.handling=try handlingLocation.load()
+            view.renderQuality=FlightQuality.Preference.controller(view.handling.quality)
             if let courseConfiguration {
                 guard terrain != nil,chosenPhoto == nil else {throw TimedCourse.Issue.invalid}
                 try view.startCourse(courseConfiguration)
