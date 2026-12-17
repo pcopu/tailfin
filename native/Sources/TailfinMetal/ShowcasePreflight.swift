@@ -53,6 +53,7 @@ enum ShowcasePreflight {
         var plannedCityRoofVertices:[Int:Int]?=nil
         var plannedCityStreetVertices:[Int:Int]?=nil
         var plannedHarborWetTiles:[Int:Int]?=nil
+        var plannedHarborIrradianceVertices:[Int:Int]?=nil
     }
 
     struct Take {
@@ -184,6 +185,13 @@ enum ShowcasePreflight {
                 checked[cut]=wet
             }
             return checked
+        }
+        func harborIrradianceVertices()throws->[Int:Int] {
+            let cities=try cityIrradianceVertices(),wet=try harborWetTiles()
+            guard Set(cities.keys)==Set(wet.keys) else {throw ShowcaseRendering.Issue.mappedHarborIrradiance}
+            let reflected=Dictionary(uniqueKeysWithValues:cities.map {($0.key,wet[$0.key,default:0]>0 ? $0.value:0)})
+            guard reflected.values.contains(where:{$0>0}) else {throw ShowcaseRendering.Issue.mappedHarborIrradiance}
+            return reflected
         }
         private func admittedCityVertices(_ issue:ShowcaseRendering.Issue)throws->[Int:Int] {
             guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),

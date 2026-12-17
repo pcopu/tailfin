@@ -6,6 +6,16 @@ const src=execFileSync('git',['show','522c6550e0181cd64bef41434d4a724f6037a105:s
 const msl=readFileSync('native/Sources/TailfinMetal/VectorFacadeMetal.swift','utf8');
 const building=readFileSync('native/Sources/TailfinMetal/VectorBuildingsMetal.swift','utf8');
 const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+const harbor=readFileSync('native/Sources/TailfinMetal/HarborReflectionMetal.swift','utf8');
+assert.match(harbor,/var sun,sky,horizon,flash,thermal:SIMD4<Float>/);
+assert.match(harbor,/sun=SIMD4\(SIMD3<Float>\(palette.sun\*sunScale\),0\)/);
+assert.match(harbor,/sky=SIMD4\(SIMD3<Float>\(palette.mid\),0\)/);
+assert.match(harbor,/horizon=SIMD4\(SIMD3<Float>\(palette.horizon\),0\)/);
+assert.match(harbor,/constant CoveredCityLight &mirrorLight \[\[buffer\(13\)\]\]/);
+assert.match(harbor,/sourceIrradiance==\(irradiance != nil\)/);
+assert.match(harbor,/e.setFragmentBytes\(&irradiance,length:MemoryLayout<Irradiance>.stride,index:13\)/);
+assert.match(host,/let reflected=sourcePackedHarborIrradiance==nil \? harborView:try prepareHarbor\(palette:palette\)/);
+assert.match(host,/irradiance = \.init\(palette:palette,sunScale:directScale,flash:flash\)/);
 assert.match(msl,/struct CoveredCityLight \{float4 sun,sky,horizon,flash,thermal;\}/);
 assert.match(host,/struct BiomeUniform \{var sun,sky,horizon,flash,thermal:SIMD4<Float>\}/);
 assert.match(host,/setFragmentBytes\(&biome,length:MemoryLayout<BiomeUniform>.stride,index:13\)/);

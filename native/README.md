@@ -719,6 +719,12 @@ a dry, off-stride or non-red value does not arm the mirror. The result
 is bound to the current cut with existing geometry, visibility and
 altitude gates. Original phase and Ultra are required, and unknown
 masks or an unavailable selected pass are rejected.
+`--director-harbor-irradiance original-browser` also supplies the
+regular reflected city material with the same current HDR sun, sky,
+horizon and lightning palette. It requires original visible-city
+irradiance and harbor wet activation with at least one wet cut and
+admitted indexed buildings. The old reflected shadow, photographic
+layers and aerial transfer are not changed by this factor.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

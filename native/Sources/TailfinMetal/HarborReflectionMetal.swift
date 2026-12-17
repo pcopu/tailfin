@@ -4,6 +4,15 @@ import simd
 import TailfinCore
 
 @MainActor final class HarborReflectionMetal {
+    struct Irradiance {
+        var sun,sky,horizon,flash,thermal:SIMD4<Float>
+        init(palette:SkyLighting,sunScale:Double,flash:Double) {
+            sun=SIMD4(SIMD3<Float>(palette.sun*sunScale),0)
+            sky=SIMD4(SIMD3<Float>(palette.mid),0)
+            horizon=SIMD4(SIMD3<Float>(palette.horizon),0)
+            self.flash=SIMD4(0,0,0,Float(flash));thermal = .zero
+        }
+    }
     struct View {
         var matrix:simd_float4x4
         var state:SIMD4<Float>
@@ -18,7 +27,7 @@ import TailfinCore
     private let target,depth:MTLTexture
     private let vertices:MTLBuffer?
     private var previousGeometry:Geometry?
-    private let count:Int
+    private let count:Int,sourceIrradiance:Bool
     private let pipeline:MTLRenderPipelineState
     private let depthState:MTLDepthStencilState
     private var timing=LocalHarbor.Timing(),last=matrix_identity_float4x4
@@ -26,7 +35,9 @@ import TailfinCore
     private(set) var available=false
     var texture:MTLTexture {target}
 
-    init(gpu:MTLDevice,scene:LocalHarbor?)throws {
+    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false)throws {
+        guard !sourceIrradiance || scene==nil else {throw CloudRenderGraph.Issue.layout}
+        self.sourceIrradiance=sourceIrradiance
         func texture(_ format:MTLPixelFormat, sampled:Bool)throws ->MTLTexture {
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:896,height:504,mipmapped:false)
             d.storageMode = .private;d.usage=sampled ? [.renderTarget,.shaderRead] : [.renderTarget]
@@ -42,7 +53,8 @@ import TailfinCore
             guard let buffer else {throw CloudRenderGraph.Issue.texture}
             vertices=buffer
         } else {vertices=nil}
-        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? VectorFacadeMetal.code+Self.citySource:""),options:nil)
+        let lightSource=sourceIrradiance ? "\n#define TAILFIN_COVERED_CITY_LIGHT 1\n":""
+        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+VectorFacadeMetal.code+Self.citySource:""),options:nil)
         let p=MTLRenderPipelineDescriptor()
         p.vertexFunction=lib.makeFunction(name:scene==nil ? "cityHarborVertex":"harborVertex")
         p.fragmentFunction=lib.makeFunction(name:scene==nil ? "cityHarborFragment":"harborFragment")
@@ -57,8 +69,11 @@ import TailfinCore
     }
     func invalidate() {serial &+= 1;timing.invalidate();available=false}
     func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
-                visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0))throws -> View {
+                visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0),
+                irradiance:Irradiance?=nil)throws -> View {
         let dynamic=vertices==nil
+        guard sourceIrradiance==(irradiance != nil),!sourceIrradiance || (dynamic && indexed != nil)
+        else {throw CloudRenderGraph.Issue.layout}
         if dynamic {
             let key=indexed.map {Geometry.indexed($0.cut,$0.restY)} ?? surface.map {Geometry.live($0.snapshot.generation)}
             if previousGeometry != key {invalidate();previousGeometry=key}
@@ -86,6 +101,9 @@ import TailfinCore
             var eye=SIMD4(Float(camera.eye.x),Float(camera.eye.z),indexed?.restY==true ? 1:0,0),light=SIMD4(sun,0)
             e.setVertexBytes(&eye,length:MemoryLayout<SIMD4<Float>>.stride,index:2)
             e.setFragmentBytes(&light,length:MemoryLayout<SIMD4<Float>>.stride,index:0)
+            if var irradiance {
+                e.setFragmentBytes(&irradiance,length:MemoryLayout<Irradiance>.stride,index:13)
+            }
         }
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertexCount)
         e.endEncoding()
@@ -129,11 +147,19 @@ import TailfinCore
         point.y-=dot(delta,delta)/(2.f*6371000.f);
         return {view*point,float3(g.point.x-g.site.x,materialY,g.point.z-g.site.y),g.normal.xyz,g.material,g.site.zw};
     }
-    fragment half4 cityHarborFragment(CityReflectionPixel p [[stage_in]],constant float4 &sun [[buffer(0)]]) {
+    fragment half4 cityHarborFragment(CityReflectionPixel p [[stage_in]],constant float4 &sun [[buffer(0)]]
+    #ifdef TAILFIN_COVERED_CITY_LIGHT
+        ,constant CoveredCityLight &mirrorLight [[buffer(13)]]
+    #endif
+    ) {
         const float3 n=normalize(p.normal);
         float3 light=float3(.35);
         if(p.paint.z==1) light=pow(city_paint(p.paint.x),float3(2.2f))*(.42f+.58f*max(0.f,dot(n,sun.xyz)));
-        if(p.paint.z>=2) light=city_facade(p.local,n,p.paint,p.site,sun.xyz,1.f);
+        if(p.paint.z>=2) light=city_facade(p.local,n,p.paint,p.site,sun.xyz,1.f
+        #ifdef TAILFIN_COVERED_CITY_LIGHT
+            ,mirrorLight
+        #endif
+        );
         return half4(half3(light),1);
     }
     """
