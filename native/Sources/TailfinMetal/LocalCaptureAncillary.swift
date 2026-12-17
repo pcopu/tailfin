@@ -5,10 +5,14 @@ import TailfinCore
 /// path never calls a downloader, substitutes a stub, or retries a missing key.
 enum LocalCaptureAncillary {
     struct Index:Decodable {let transportation:[String:Int]?;let surfaceFormat:String?}
+    struct GroundEvidence:Encodable {
+        let vertices,changedVertices:Int
+        let groundRange:[Float]
+    }
     struct Prepared {
         let plan:CaptureAncillaryPlan,root:URL,city:[VectorBuildingMesh.Vertex]
         let cityFocus:SIMD2<Double>,transportation:[String:Int]
-        let shrunkVertices:Int?
+        let shrunkVertices:Int?,packedGround:GroundEvidence?
         let stamps:[LocalCaptureTerrain.Stamp]
         let surfacePBF:Bool
         var counts:[Int] {[plan.surface.count,plan.cities.count,plan.night.count]}
@@ -34,14 +38,33 @@ enum LocalCaptureAncillary {
             root.appendingPathComponent(layer).appendingPathComponent(key+"."+ext)
         }
     }
-    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false)throws->Prepared {
+    static func prepare(_ coverage:LocalCaptureTerrain.Result,altitude:Double,sunY:Double,reservesNight:Bool=false,sourceCityShrink:Bool=false,sourceCityGround:Bool=false)throws->Prepared {
         guard let focus=coverage.cityFocus else {throw ShowcasePlan.Issue.detail}
         let root=coverage.source.root.deletingLastPathComponent().appendingPathComponent("ancillary",isDirectory:true)
+        var packed:[TerrainPackedDEM.CityGroundTier]?
+        let samplePacked:((SIMD2<Float>)throws->Float?)? = sourceCityGround ? { site in
+            if packed==nil {
+                packed=try coverage.plan.windows.indices.map { tier in
+                    let window=coverage.plan.windows[tier]
+                    let key=try RollingAtlasSource.Key(captureTier:tier,window:window,level:coverage.plan.levels[tier])
+                    let file=coverage.source.root.appendingPathComponent(key.demFilename)
+                    guard let pinned=coverage.stamps.first(where:{$0.url==file}),try LocalCaptureTerrain.Stamp(file)==pinned
+                    else {throw RollingAtlasSource.Issue.stale}
+                    let grid=try TerrainPackedDEM.CityGroundTier(file:file,tier:tier,window:window)
+                    guard try LocalCaptureTerrain.Stamp(file)==pinned else {throw RollingAtlasSource.Issue.stale}
+                    return grid
+                }
+            }
+            guard let packed else {throw ShowcaseRendering.Issue.mappedCityGround}
+            return TerrainPackedDEM.cityGround(at:site,tiers:packed)
+        }:nil
         return try prepare(root,anchor:coverage.anchor,focus:coverage.plan.windows[2].center,cityFocus:focus,
-                           altitude:altitude,sunY:sunY,reservesNight:reservesNight,sourceCityShrink:sourceCityShrink,height:{coverage.rings.height(at:$0)})
+                           altitude:altitude,sunY:sunY,reservesNight:reservesNight,sourceCityShrink:sourceCityShrink,
+                           samplePacked:samplePacked,height:{coverage.rings.height(at:$0)})
     }
     static func prepare(_ root:URL,anchor:GeoAnchor,focus:SIMD2<Double>,cityFocus:SIMD2<Double>,altitude:Double,sunY:Double,
-                        reservesNight:Bool=false,sourceCityShrink:Bool=false,height:(SIMD2<Double>)->Double?)throws->Prepared {
+                        reservesNight:Bool=false,sourceCityShrink:Bool=false,samplePacked:((SIMD2<Float>)throws->Float?)?=nil,
+                        height:(SIMD2<Double>)->Double?)throws->Prepared {
         let index=root.appendingPathComponent("surface-index.json")
         let stamp=try LocalCaptureTerrain.Stamp(index)
         let info=try JSONDecoder().decode(Index.self,from:HangarFinishes.read(index,cap:16384))
@@ -54,7 +77,8 @@ enum LocalCaptureAncillary {
             guard Set(transportation.keys)==Set(indexed.surface.map(\.key)),
                   transportation.values.allSatisfy({(0...100_000).contains($0)}) else {throw ShowcasePlan.Issue.detail}
         } else if info.transportation != nil {throw ShowcasePlan.Issue.detail}
-        var stamps=[stamp],city=[VectorBuildingMesh.Vertex](),shrunkVertices=0
+        var stamps=[stamp],city=[VectorBuildingMesh.Vertex](),shrunkVertices=0,anchoredVertices=0,movedVertices=0
+        var lowest=Float.infinity,highest = -Float.infinity
         func open(_ layer:String,_ key:String,_ ext:String,_ cap:Int)throws -> Data {
             try Task.checkCancellation()
             let f=root.appendingPathComponent(layer).appendingPathComponent(key+"."+ext)
@@ -87,14 +111,18 @@ enum LocalCaptureAncillary {
                 for polygon in polygons {
                     let points=polygon.flatMap{$0}
                     let centroid=points.reduce(.zero,+)/Double(points.count)
-                    guard let ground=height(centroid) else {throw ShowcasePlan.Issue.detail}
+                    guard let legacyGround=height(centroid) else {throw ShowcasePlan.Issue.detail}
+                    // Match the original Float32 site, then add the tile transform.
+                    let center=SIMD2<Float>(centroid-tile.origin)+SIMD2<Float>(tile.origin)
+                    let ground:Double
+                    if let samplePacked {
+                        guard let value=try samplePacked(center),value.isFinite else {throw ShowcaseRendering.Issue.mappedCityGround}
+                        ground=Double(value)
+                    } else {ground=legacyGround}
                     let seed=VectorRoofPlant.seed(featureID:shape.featureID,height:tall)
                     let style=VectorFacade.style(shape.facadeColor,seed:seed)
                     var shrink:Float=1
                     if sourceCityShrink {
-                        // Retain the original Float32 site in tile-local space
-                        // before adding the same tile transform as the source.
-                        let center=SIMD2<Float>(centroid-tile.origin)+SIMD2<Float>(tile.origin)
                         guard let value=VectorBuildingMesh.originalHeightScale(height:Float(tall),center:center,
                             focus:SIMD2<Float>(cityFocus),radius:Float(tile.meters*1.91),style:Float(style))
                         else {throw ShowcaseRendering.Issue.mappedCityShrink}
@@ -103,6 +131,11 @@ enum LocalCaptureAncillary {
                     guard let vertices=VectorBuildingMesh.extrude(rings:polygon,bottom:bottom,height:tall,
                         ground:shrink<1 ? 0:ground,maxVertices:120_000-city.count) else {throw ShowcasePlan.Issue.detail}
                     if shrink<1 {shrunkVertices+=vertices.count}
+                    if samplePacked != nil {
+                        anchoredVertices+=vertices.count
+                        if Float(ground) != Float(legacyGround) {movedVertices+=vertices.count}
+                        lowest=min(lowest,Float(ground));highest=max(highest,Float(ground))
+                    }
                     city+=vertices.map { item in
                         var v=item
                         if shrink<1 {v.position.y=Float(ground)+item.position.y*shrink}
@@ -115,7 +148,9 @@ enum LocalCaptureAncillary {
         for tile in plan.night {
             guard try open("night",tile.key,"alpha",65536).count==65536 else {throw ShowcasePlan.Issue.detail}
         }
-        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,stamps:stamps,surfacePBF:format=="pbf")
+        let groundProof=samplePacked == nil ? nil:GroundEvidence(vertices:anchoredVertices,changedVertices:movedVertices,
+            groundRange:anchoredVertices==0 ? []:[lowest,highest])
+        let ready=Prepared(plan:plan,root:root,city:city,cityFocus:cityFocus,transportation:transportation,shrunkVertices:sourceCityShrink ? shrunkVertices:nil,packedGround:groundProof,stamps:stamps,surfacePBF:format=="pbf")
         try ready.ensure()
         return ready
     }

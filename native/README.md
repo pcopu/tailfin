@@ -685,6 +685,13 @@ mapped footprint heights. Visible, shadow and harbor passes share that
 one changed mesh. Original phase and Ultra are required. This option
 does not substitute different footprints, change terrain anchoring,
 add landmark or roof geometry, or alter the city tile catalog.
+`--director-city-ground original-browser` independently anchors those
+footprints to the same half-float elevation, endpoint sampling and
+three-tier feather used by terrain, clamped at sea level. It requires
+sealed packed base support at each site and does not synthesize an
+outer shelf or new buildings. It changes one shared mesh for visible,
+shadow and harbor passes; solar atlas focus still uses its separate
+original CPU DEM rule. Original phase and Ultra are required.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

@@ -47,6 +47,7 @@ enum ShowcasePreflight {
         var plannedCityShadowFocus:[Int:[Double]]?=nil
         var plannedCityShadowCadence:Bool?=nil
         var plannedShrunkCityVertices:[Int:Int]?=nil
+        var plannedPackedCityGround:[Int:LocalCaptureAncillary.GroundEvidence]?=nil
     }
 
     struct Take {
@@ -128,6 +129,18 @@ enum ShowcasePreflight {
                 guard let changed=ancillary[cut]?.shrunkVertices,(0...all).contains(changed),changed%3==0
                 else {throw ShowcaseRendering.Issue.mappedCityShrink}
                 result[cut]=changed
+            }
+            return result
+        }
+        func cityGrounding()throws->[Int:LocalCaptureAncillary.GroundEvidence] {
+            let counts=try admittedCityVertices(.mappedCityGround)
+            var result=[Int:LocalCaptureAncillary.GroundEvidence]()
+            for (cut,all) in counts {
+                guard let proof=ancillary[cut]?.packedGround,proof.vertices==all,
+                      (0...all).contains(proof.changedVertices),proof.changedVertices%3==0,
+                      proof.groundRange.count==(all>0 ? 2:0),proof.groundRange.allSatisfy({$0.isFinite && $0>=0})
+                else {throw ShowcaseRendering.Issue.mappedCityGround}
+                result[cut]=proof
             }
             return result
         }

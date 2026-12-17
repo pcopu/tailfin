@@ -504,6 +504,15 @@ try {
  }
  const counts=JSON.parse(execFileSync(cli,[...ancillaryArgs,cityAux]));
  assert(counts[3]>0 && counts[3]%3===0);
+ // Independent captured-site anchor. This is clear land, separate from
+ // the four near-coast values used for the solar survey-focus test.
+ const cityTile=sites.city[0],site=cityTile.origin.map(x=>Math.fround(Math.fround(x)+Math.fround(cityTile.meters*.25)));
+ const ij=site.map(x=>Math.floor((x/span+.5)*(n-1)));
+ const footingCells=[ij[1]*n+ij[0],ij[1]*n+ij[0]+1,(ij[1]+1)*n+ij[0],(ij[1]+1)*n+ij[0]+1];
+ const footingFile=openSync(fineCityDEM,'r+');
+ changed.writeFloatLE(275);
+ try {for(const index of footingCells)writeSync(footingFile,changed,0,4,index*4);}
+ finally {closeSync(footingFile);}
  const cityArgs=['--showcase-director-preflight',cityPlan,atlas,'24',cityRoot,...cityBaseOptions];
  const cityControl=JSON.parse(execFileSync(cli,cityArgs));
  const {plannedCityAerialVertices,...cityResult}=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption]));
@@ -524,6 +533,13 @@ try {
  const focusedCurvature=JSON.parse(execFileSync(cli,[...cityArgs,...curvature,...shadowFocus]));
  assert.deepEqual(focusedCurvature.plannedCityShadowFocus,plannedCityShadowFocus);
  assert.deepEqual(focusedCurvature.plannedCityCurvatureVertices,plannedCityCurvatureVertices);
+ const cityGround=['--director-city-ground','original-browser'];
+ const {plannedPackedCityGround,...beforeGround}=JSON.parse(execFileSync(cli,[...cityArgs,...cityGround]));
+ assert.deepEqual(beforeGround,cityControl);
+ assert.equal(plannedPackedCityGround[0].vertices,counts[3]);
+ assert.equal(plannedPackedCityGround[0].changedVertices,counts[3]);
+ assert(plannedPackedCityGround[0].groundRange.every(x=>Math.abs(x-275)<.002));
+ assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...cityGround]).status,0);
  const shadowCadence=['--director-city-shadow-cadence','original-browser'];
  const {plannedCityShadowCadence,...oldCadence}=JSON.parse(execFileSync(cli,[...cityArgs,...curvature,...shadowFocus,...shadowCadence]));
  assert.equal(plannedCityShadowCadence,true);assert.deepEqual(oldCadence,focusedCurvature);
