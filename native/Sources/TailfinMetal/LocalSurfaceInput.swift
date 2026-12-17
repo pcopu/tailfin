@@ -37,6 +37,7 @@ struct LocalSurfaceInput:Sendable {
     var originalCityShadowFocus=false
     var originalCityShadowCadence=false
     var sceneryCredits:String?=nil
+    var admitsOpeningRGB=false
 
     static func open(_ folder:URL,cache parent:URL?=nil,allowCascade:Bool=false,allowWideFar:Bool=false,
                      sealedAlpineSource:Bool=false)throws -> Self {
@@ -118,7 +119,9 @@ struct LocalSurfaceInput:Sendable {
         return Self(anchor:anchor,stream:stream,base:base,detail:detail,diskCache:diskCache,
                     hasLocalVectors:m.vectorSurfaceZoom != nil,waterCoverageZoom:m.waterCoverageZoom,acceptsFramingWindow:true,wideFarCoverage:wide,
                     originalCityAltitude:m.vectorCityAltitude=="original-browser",originalCityShadowFocus:m.vectorCityShadowFocus=="original-browser",
-                    originalCityShadowCadence:m.vectorCityShadowCadence=="original-browser",sceneryCredits:LocalSceneryCredits.read(from:root))
+                    originalCityShadowCadence:m.vectorCityShadowCadence=="original-browser",sceneryCredits:LocalSceneryCredits.read(from:root),
+                    admitsOpeningRGB:!allowCascade && parent==nil && m.offlineAlternates != true &&
+                        m.vectorSurfaceZoom==nil && m.waterCoverageZoom==nil)
     }
 
     static func existingCache(_ folder:URL,parent:URL)throws ->LocalTileDiskCache {
@@ -145,11 +148,12 @@ struct LocalSurfaceInput:Sendable {
     /// Share the actual initial paired input between portable preflight and
     /// the flight window. Nil cache retains the read-only local source.
     static func resolveOpening(_ directory:URL,position:SIMD2<Double>?,cache:URL?=nil,
-                               atlasCoverageError:Bool=false)async throws->Opening {
+                               atlasCoverageError:Bool=false,retainOpeningRGB:Bool=false)async throws->Opening {
         let input=try open(directory,cache:cache)
         let point=try input.origin(position)
         do {
-            let result=try await input.initial(position)
+            let result=try await input.initial(position,retainOpeningRGB:retainOpeningRGB && !atlasCoverageError &&
+                                               cache==nil && position==nil)
             return Opening(input:input,point:point,result:result)
         } catch {
             if atlasCoverageError {throw LocalAtlas.Issue.terrain}
@@ -171,8 +175,9 @@ struct LocalSurfaceInput:Sendable {
                     originalCityAltitude:originalCityAltitude,originalCityShadowFocus:originalCityShadowFocus,originalCityShadowCadence:originalCityShadowCadence,sceneryCredits:sceneryCredits)
     }
 
-    func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false)async throws -> SurfaceStream.Result {
-        try await stream.request(at:origin(position),base:base,detail:checkDetail ? detail : nil)
+    func initial(_ position:SIMD2<Double>?,checkDetail:Bool=false,retainOpeningRGB:Bool=false)async throws -> SurfaceStream.Result {
+        try await stream.request(at:origin(position),base:base,detail:checkDetail ? detail : nil,
+                                 retainOpeningRGB:retainOpeningRGB && admitsOpeningRGB && position==nil && !checkDetail)
     }
 
     /// Nil means the fixed lattice cannot cover all required points. A

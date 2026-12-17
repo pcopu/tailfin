@@ -312,6 +312,19 @@ old positive-interior draw gate still applies, including at the border,
 and filtering does not change terrain or lighting order. This bounded arm
 does not help mixed coast packs and has no rendered Apple evidence.
 
+A fresh default strict opening may also use one 320² area-centred RGB
+raster from the **same already-decoded opening tiles** rather than
+enlarging the node texture. The exact whole dry assertion must also
+cover the complete source texel boxes at all four edges. The path does
+not ask for another tile, change any window budget, paint through a
+water/vector overlay, or reuse an alternate, Atlas, reprojected,
+updated, or reset scene. It stages at most a 546,120-byte opaque mip
+payload and an isolated Metal texture (accepted allocation at most
+1 MiB). The exact old node-mip or non-mip path remains the fallback
+for any refusal or missing shader variant. This is input and shader
+staging for local dry texel detail, not more scenery coverage, stock
+imagery equality, or an Apple render result.
+
 On these same admitted dry pixels only, a matched HDR frame can apply
 the original altitude-integrated aerial transport once, after the dry
 material and before cloud composition. Missing or incompatible aerial

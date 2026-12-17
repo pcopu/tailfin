@@ -1,3 +1,4 @@
+import {beforeExactDryOpening} from './strict-dry-opening-photo-snapshot-source.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -25,6 +26,7 @@ const seals={
 const known=new Map();
 export function beforeVerifiedStrictWetNight(text,name){
  assert(Object.hasOwn(seals,name),'Unknown wet-night snapshot file');
+ if(name==='main')text=beforeExactDryOpening(text,name);
  const [marker,parentSeal,spans]=seals[name];
  if(!text.includes(marker))return text;
  let prior=known.get(name);

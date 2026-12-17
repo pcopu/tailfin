@@ -1,3 +1,4 @@
+import {beforeExactDryOpening} from './strict-dry-opening-photo-snapshot-source.mjs';
 import {beforeVerifiedStormWords} from './strict-cloud-storm-words-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -23,7 +24,9 @@ const vec=readFileSync(dir+'VectorBuildingsMetal.swift','utf8'),scene=readFileSy
 assert.match(native,/#ifdef TAILFIN_STRICT_SURVEY_NEAR\s*#define TAILFIN_VIEW_NEAR\(eye,baseline\) \(\(eye\).w==55.0f \? 55.0f : \(baseline\)\)\s*#else\s*#define TAILFIN_VIEW_NEAR\(eye,baseline\) baseline/);
 const portion=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
 const body=portion(host,'    private static let renderBody = """','private final class FlightView: MTKView, MTKViewDelegate');
-assert.equal(body.replace('    \\(StrictSurveyProjection.shader)\n','')
+const historicalBody=portion(beforeExactDryOpening(host,'main'),'    private static let renderBody = """',
+ 'private final class FlightView: MTKView, MTKViewDelegate');
+assert.equal(historicalBody.replace('    \\(StrictSurveyProjection.shader)\n','')
  .replaceAll(/TAILFIN_VIEW_NEAR\(p.eye,([.0-9]+f)\)/g,'$1'),
  portion(before,'    private static let renderBody = """','private final class FlightView: MTKView, MTKViewDelegate'));
 assert.equal([...body.matchAll(/TAILFIN_VIEW_NEAR\(p.eye,/g)].length,3);

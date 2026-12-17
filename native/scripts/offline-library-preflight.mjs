@@ -12,8 +12,9 @@ const preflight=host.slice(host.indexOf('if CommandLine.arguments.dropFirst().fi
 assert(/let pending=launch.library.report.atlas/.test(preflight));
 assert(/resolvedOpeningPair:!pending,atlasChoicePending:pending/.test(preflight));
 assert(!/LocalAtlas|AtlasPicker|AtlasPreferences|FlightHandling|initialAtlasLabel/.test(preflight));
-assert(/LocalSurfaceInput.resolveOpening\(worldDirectory,position:geographicStart,[^]*?cache:tileCacheParent,atlasCoverageError:atlasFile != nil\)/.test(host));
-assert(/let input=try open\(directory,cache:cache\)\s*let point=try input.origin\(position\)\s*do \{\s*let result=try await input.initial\(position\)\s*return Opening\(input:input,point:point,result:result\)/.test(resolver));
+assert(/LocalSurfaceInput.resolveOpening\(worldDirectory,position:geographicStart,\s*cache:tileCacheParent,atlasCoverageError:atlasFile != nil,\s*retainOpeningRGB:offlineRenderer == \.strictHDR && atlasFile==nil && framed==nil &&\s*geographicStart==nil && !pairedRebase\)/.test(host));
+assert(/let input=try open\(directory,cache:cache\)\s*let point=try input.origin\(position\)\s*do \{\s*let result=try await input.initial\(position,retainOpeningRGB:retainOpeningRGB && !atlasCoverageError &&\s*cache==nil && position==nil\)\s*return Opening\(input:input,point:point,result:result\)/.test(resolver));
+assert(!preflight.includes('retainOpeningRGB'));
 if(process.argv.includes('--source-only')) {
  console.log(JSON.stringify({sharedNativeOpeningResolver:true,reportedFieldsAreAggregate:true,gpuChecked:false}));
 } else {

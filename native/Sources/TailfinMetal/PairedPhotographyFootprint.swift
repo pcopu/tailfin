@@ -14,7 +14,20 @@ enum PairedPhotographyFootprint {
               rgba.count==side*side*4 else {return nil}
         var first=rgba
         for k in stride(from:3,to:first.count,by:4) {first[k]=255}
-        var result=[Level(side:side,rgba:first)]
+        return chain(side:side,rgba:first)
+    }
+
+    static func opaqueOpeningChain(_ rgba:[UInt8])->[Level]? {
+        let side=320
+        guard rgba.count==side*side*4,stride(from:3,to:rgba.count,by:4).allSatisfy({rgba[$0]==255})
+        else {return nil}
+        // The top level is already opaque. Do not copy or re-encode it.
+        let result=chain(side:side,rgba:rgba)
+        return result.count==9 && result.reduce(0,{$0+$1.rgba.count})==546_120 ? result:nil
+    }
+
+    private static func chain(side:Int,rgba:[UInt8])->[Level] {
+        var result=[Level(side:side,rgba:rgba)]
         while let last=result.last,last.side>1 {
             let n=last.side,m=max(n/2,1),samples=last.rgba
             // Three r187 samples the preceding level's normalized texel

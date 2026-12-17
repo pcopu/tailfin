@@ -12,9 +12,31 @@ assert(/self == \.legacy \|\| \(paired && hdr && originalCloudField\)/.test(poli
 assert(/return self == \.strictHDR \? \.withhold:\.legacy/.test(policy));
 assert(/renderer == \.strictHDR \? \["--renderer","experimental-hdr","--cloud-field","original"\]/.test(policy));
 const surface=readFileSync('native/Sources/TailfinMetal/LocalSurfaceInput.swift','utf8');
-assert(/LocalSurfaceInput\.resolveOpening\(worldDirectory,position:geographicStart,\s*cache:tileCacheParent,atlasCoverageError:atlasFile != nil\)/.test(main));
-assert(/LocalSurfaceInput\.resolveOpening\(launch\.library\.worldDirectory,position:nil\)/.test(main));
-assert(/static func resolveOpening\([\s\S]*?let input=try open\(directory,cache:cache\)\s*let point=try input\.origin\(position\)\s*do \{\s*let result=try await input\.initial\(position\)\s*return Opening\(input:input,point:point,result:result\)/.test(surface));
+const liveOpening=/LocalSurfaceInput\.resolveOpening\(worldDirectory,position:geographicStart,\s*cache:tileCacheParent,atlasCoverageError:atlasFile != nil,\s*retainOpeningRGB:offlineRenderer == \.strictHDR && atlasFile==nil && framed==nil &&\s*geographicStart==nil && !pairedRebase\)/;
+const sharedOpening=/static func resolveOpening\([\s\S]*?let input=try open\(directory,cache:cache\)\s*let point=try input\.origin\(position\)\s*do \{\s*let result=try await input\.initial\(position,retainOpeningRGB:retainOpeningRGB && !atlasCoverageError &&\s*cache==nil && position==nil\)\s*return Opening\(input:input,point:point,result:result\)/;
+assert.match(main,liveOpening);
+assert.match(main,/LocalSurfaceInput\.resolveOpening\(launch\.library\.worldDirectory,position:nil\)/);
+assert.match(surface,sharedOpening);
+// These are direct live-path guards, not historical snapshots.
+for(const [file,re,from,to] of [
+ [main,liveOpening,'resolveOpening(worldDirectory,position:geographicStart','resolveOpening(worldDirectory,position:nil'],
+ [main,liveOpening,'cache:tileCacheParent,atlasCoverageError:atlasFile != nil','cache:nil,atlasCoverageError:atlasFile != nil'],
+ [main,liveOpening,'cache:tileCacheParent,atlasCoverageError:atlasFile != nil','cache:tileCacheParent,atlasCoverageError:atlasFile==nil'],
+ [main,liveOpening,'retainOpeningRGB:offlineRenderer == .strictHDR','retainOpeningRGB:true'],
+ [main,liveOpening,'&& atlasFile==nil && framed==nil &&','&& atlasFile != nil && framed==nil &&'],
+ [main,liveOpening,'&& atlasFile==nil && framed==nil &&','&& atlasFile==nil && framed != nil &&'],
+ [main,liveOpening,'geographicStart==nil && !pairedRebase)','geographicStart != nil && !pairedRebase)'],
+ [main,liveOpening,'geographicStart==nil && !pairedRebase)','geographicStart==nil && pairedRebase)'],
+ [surface,sharedOpening,'let input=try open(directory,cache:cache)','let input=try open(otherDirectory,cache:cache)'],
+ [surface,sharedOpening,'let point=try input.origin(position)','let point=try input.origin(nil)'],
+ [surface,sharedOpening,'retainOpeningRGB:retainOpeningRGB && !atlasCoverageError','retainOpeningRGB:retainOpeningRGB && atlasCoverageError'],
+ [surface,sharedOpening,'cache==nil && position==nil)','cache != nil && position==nil)'],
+ [surface,sharedOpening,'cache==nil && position==nil)','cache==nil && position != nil)'],
+ [surface,sharedOpening,'return Opening(input:input,point:point,result:result)','return Opening(input:input,point:wrongPoint,result:result)'],
+]){
+ assert(file.includes(from));
+ assert.doesNotMatch(file.replace(from,to),re);
+}
 assert(/if offlineRenderer == \.strictHDR \{try view.requireStrictOfflineRenderer\(\)\}/.test(main));
 assert(/guard renderer.admits\(paired:surfaceInput != nil && initialSurface != nil,\s*hdr:hdrPolicy.enabled && hdr != nil && hdrScenePSO != nil && hdrSkyPSO != nil,\s*originalCloudField:originalCloudField != nil\)/.test(main));
 assert(/if offlineRenderer == \.strictHDR \{\s*guard detailField != nil,work.renderedClouds==visible.clouds,\s*strictLunarKey==nil \|\| strictLunarKey==work\.volumeKey,\s*!visible.terrain \|\| encodedSurface != nil/.test(main));
@@ -31,7 +53,7 @@ if(process.argv.includes('--source-only')) {
  assert(/const renderPipeline = new THREE.RenderPipeline\(renderer\)/.test(browser));
  assert(/await precompileSceneAsync\(renderer, scene, camera, disposables\)/.test(browser));
  assert(/atmosphere.updateCloudPass\?\.\(renderer, camera, null\)/.test(browser));
- console.log(JSON.stringify({pinnedOriginal:pin,atmosphere:true,rendererGraph:true,nativeSourceGates:true,rendered:false}));
+ console.log(JSON.stringify({pinnedOriginal:pin,atmosphere:true,rendererGraph:true,nativeSourceGates:true,liveResolverMutationRefusals:14,rendered:false}));
 } else {
  const binary=process.env.TAILFIN_METAL??'native/.build/debug/TailfinMetal';
  const tmp=mkdtempSync(join(tmpdir(),'tailfin-strict-offline-'));

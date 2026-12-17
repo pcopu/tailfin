@@ -67,6 +67,73 @@ public actor SurfaceStream {
         public enum Detail:String,Sendable {case base,detail,retained}
         public let surface:Snapshot
         public let status:Detail
+        public let openingRGB:OpeningRGB?
+        fileprivate init(surface:Snapshot,status:Detail,openingRGB:OpeningRGB?=nil) {
+            (self.surface,self.status,self.openingRGB)=(surface,status,openingRGB)
+        }
+    }
+
+    /// A one-shot view of the decoded RGB already used by a fresh fixed
+    /// assembly. No reader, cache callback, or mutable frame state is retained.
+    public struct OpeningRGB:Sendable {
+        public static let side=320
+        fileprivate let owner:ObjectIdentifier
+        fileprivate let anchor:GeoAnchor
+        fileprivate let snapshot:Snapshot
+        fileprivate let tiles:[TerrainStream.Address:Data]
+
+        public func matches(stream:SurfaceStream,anchor:GeoAnchor,snapshot other:Snapshot)->Bool {
+            let a=snapshot.mesh,b=other.mesh
+            return owner==ObjectIdentifier(stream) && self.anchor==anchor &&
+                snapshot.generation==other.generation && snapshot.level==other.level &&
+                snapshot.mixedLevels==nil && other.mixedLevels==nil &&
+                a.count==b.count && a.origin==b.origin && a.spacing==b.spacing &&
+                a.heights==b.heights && snapshot.rgba==other.rgba && other.buildings.isEmpty
+        }
+
+        // In raw source pixel-center coordinates the entire contributing
+        // texel occupies [index-.5,index+.5]. Equality is not positive margin.
+        static func containsSourceBoxes(first:Double,last:Double,lo:Double,hi:Double)->Bool {
+            let margin=0.00001 // larger than raw-coordinate rounding through zoom 22
+            return [first,last,lo,hi].allSatisfy(\.isFinite) && first<=last &&
+                floor(first-margin)-0.5>lo+margin && ceil(last+margin)+0.5<hi-margin
+        }
+
+        public func areaRGBA(stream:SurfaceStream,anchor:GeoAnchor,snapshot other:Snapshot)->[UInt8]? {
+            guard matches(stream:stream,anchor:anchor,snapshot:other),
+                  !tiles.isEmpty,tiles.count<=24,!Task.isCancelled else {return nil}
+            let m=snapshot.mesh,n=Self.side,span=Double(m.count-1)*m.spacing
+            guard m.count==129 || m.count==257,span.isFinite,span>0,
+                  m.origin==SIMD2(repeating:-span*0.5) else {return nil}
+            let zoom=snapshot.level.color,step=span/Double(n),end=m.origin+SIMD2(repeating:span)
+            let offset=SIMD2(repeating:step*0.5),texel=Double(TerrariumTile.width)
+            guard let low=anchor.tileFraction(world:m.origin,zoom:zoom),
+                  let high=anchor.tileFraction(world:end,zoom:zoom),
+                  let first=anchor.tileFraction(world:m.origin+offset,zoom:zoom),
+                  let last=anchor.tileFraction(world:end-offset,zoom:zoom) else {return nil}
+            let half=SIMD2(repeating:0.5),a=low*texel-half,b=high*texel-half
+            let u=first*texel-half,v=last*texel-half,limit=Double(1<<zoom)*texel
+            // One finite unwrapped chart only. Wrapped/polar edges, even if
+            // the regular paired sampler can read them, are not this arm.
+            guard a.x>=0,a.y>=0,b.x<limit-1,b.y<limit-1,
+                  b.x-a.x>=Double(n),b.y-a.y>=Double(n),
+                  Self.containsSourceBoxes(first:u.x,last:v.x,lo:a.x,hi:b.x),
+                  Self.containsSourceBoxes(first:u.y,last:v.y,lo:a.y,hi:b.y)
+            else {return nil}
+
+            var rgba=[UInt8](repeating:255,count:n*n*4)
+            for y in 0..<n {
+                guard !Task.isCancelled else {return nil}
+                for x in 0..<n {
+                    let world=m.origin+(SIMD2(Double(x),Double(y))+half)*step
+                    guard let coord=anchor.tileFraction(world:world,zoom:zoom),
+                          let rgb=SurfaceStream.color(coord,zoom:zoom,tiles:tiles) else {return nil}
+                    let index=(y*n+x)*4
+                    rgba[index]=rgb.x;rgba[index+1]=rgb.y;rgba[index+2]=rgb.z
+                }
+            }
+            return rgba
+        }
     }
     public enum Issue:Error {case uncovered,stale,invalid,missing(Key)}
     public typealias Source=@Sendable (Key) async throws -> Data?
@@ -226,8 +293,12 @@ public actor SurfaceStream {
         }
         throw Issue.uncovered
     }
-    public func request(at point:SIMD2<Double>,base:Level,detail:Level?=nil,snap:Double?=nil)async throws -> Result {
+    public func request(at point:SIMD2<Double>,base:Level,detail:Level?=nil,snap:Double?=nil,
+                        retainOpeningRGB:Bool=false)async throws -> Result {
         let (origin,end)=try footprint(point,snap:snap)
+        let retain=retainOpeningRGB && generation==0 && current==nil && cache.isEmpty &&
+            detail==nil && snap==nil && overlay==nil && budgetFallbacks.isEmpty &&
+            fixedLayerLimit==nil && !sealedAlpineSource && (point-anchor.center).x.magnitude<0.000001 && (point-anchor.center).y.magnitude<0.000001
         generation &+= 1
         let ticket=generation
         let levels:[Level]
@@ -239,10 +310,12 @@ public actor SurfaceStream {
                 if let current,current.mesh.origin==origin,current.level==level {
                     return Result(surface:current,status:detail==level && rank==0 && level != base ? .detail : .base)
                 }
-                let made=try await assemble(origin:origin,end:end,level:level,ticket:ticket,spacing:spacing,grid:count)
+                let made=try await assemble(origin:origin,end:end,level:level,ticket:ticket,spacing:spacing,grid:count,
+                                            retainOpeningRGB:retain)
                 try check(ticket)
-                current=made
-                return Result(surface:made,status:detail==level && rank==0 && level != base ? .detail : .base)
+                current=made.surface
+                return Result(surface:made.surface,status:detail==level && rank==0 && level != base ? .detail : .base,
+                              openingRGB:made.openingRGB)
             } catch {
                 try check(ticket)
                 // Honest coarse retry on a missing or failed detail layer.
@@ -280,7 +353,7 @@ public actor SurfaceStream {
             return current
         }
         let proposed=try await assemble(origin:plan.origin,end:plan.end,level:plan.level,ticket:ticket,spacing:cell,
-                                        grid:count,alpineDetail:profile)
+                                        grid:count,alpineDetail:profile).surface
         try check(ticket)
         current=proposed
         return proposed
@@ -303,7 +376,7 @@ public actor SurfaceStream {
             guard (try? keys(origin:origin,end:end,level:level,fixed:false)) != nil else {continue}
             if let current,current.mesh.origin==origin,current.mesh.spacing==sampleSpacing,current.level==level {return current}
             do {
-                let staged=try await assemble(origin:origin,end:end,level:level,ticket:ticket,spacing:sampleSpacing,grid:grid,fixed:false)
+                let staged=try await assemble(origin:origin,end:end,level:level,ticket:ticket,spacing:sampleSpacing,grid:grid,fixed:false).surface
                 try check(ticket)
                 current=staged
                 return staged
@@ -391,7 +464,8 @@ public actor SurfaceStream {
         guard generation==ticket else {throw Issue.stale}
     }
     private func assemble(origin:SIMD2<Double>,end:SIMD2<Double>,level:Level,ticket:UInt64,spacing:Double,
-                          grid:Int,fixed:Bool=true,alpineDetail:SurfaceDetail.Profile?=nil)async throws -> Snapshot {
+                          grid:Int,fixed:Bool=true,alpineDetail:SurfaceDetail.Profile?=nil,
+                          retainOpeningRGB:Bool=false)async throws -> (surface:Snapshot,openingRGB:OpeningRGB?) {
         var heights=[EarthElevation.Key:TerrariumTile](),image=[TerrainStream.Address:Data]()
         for key in try keys(origin:origin,end:end,level:level,fixed:fixed,alpineDetail:alpineDetail) {
             try check(ticket)
@@ -420,7 +494,11 @@ public actor SurfaceStream {
         }}
         let (painted,buildings)=try overlay?(anchor,mesh,rgba) ?? (rgba,[])
         guard painted.count==rgba.count else {throw Issue.invalid}
-        return Snapshot(mesh:mesh,rgba:painted,buildings:buildings,level:level,generation:ticket)
+        let snapshot=Snapshot(mesh:mesh,rgba:painted,buildings:buildings,level:level,generation:ticket)
+        let sealed=retainOpeningRGB && fixed && alpineDetail==nil && overlay==nil && buildings.isEmpty &&
+            image.count<=24 && !image.isEmpty ? OpeningRGB(owner:ObjectIdentifier(self),anchor:anchor,
+                                                           snapshot:snapshot,tiles:image):nil
+        return (snapshot,sealed)
     }
     private static let linear=(0...255).map { k -> Double in
         let s=Double(k)/255
