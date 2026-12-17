@@ -65,17 +65,21 @@ import TailfinCore
     private let place:String?
     private let terrainFloor:Double
     private let rendering:String
-    private let quality:FlightQuality.Controller?
+    private var quality:FlightQuality.Controller?
+    private var qualityMode:FlightQuality.Preference?
+    private var qualityReading:NSTextField?
     private let localOcean:Bool
     private let tileCache:LocalTileDiskCache?
     private let library:FlightLibraryStorage
     private let onConditions:(FlightConditions.Action)->FlightConditions
     private let onReducedFlashes:(Bool?)->Void
     private let onLayerVisibility:(FlightLayers.Layer,Bool)->Void
+    private let onQuality:(FlightQuality.Preference)->FlightQuality.Controller
     private var measuring=false
 
-    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void) {
-        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility
+    init(_ draft:FlightHubSettings,library:FlightLibraryStorage,wasPaused:Bool,instruments:FlightHUD,place:String?,terrainFloor:Double,heavy:Bool,hasAlbum:Bool,rendering:String,tileCache:LocalTileDiskCache?=nil,quality:FlightQuality.Controller?=nil,localOcean:Bool=false,hasAtlas:Bool=false,hasHangar:Bool=false,hasShare:Bool=false,previousPage:FlightHubPage = .atlas,onConditions:@escaping (FlightConditions.Action)->FlightConditions,onReducedFlashes:@escaping (Bool?)->Void,onLayerVisibility:@escaping (FlightLayers.Layer,Bool)->Void,onQuality:@escaping (FlightQuality.Preference)->FlightQuality.Controller) {
+        self.onConditions=onConditions;self.onReducedFlashes=onReducedFlashes;self.onLayerVisibility=onLayerVisibility;self.onQuality=onQuality
+        qualityMode=draft.flight.quality
         self.library=library;self.wasPaused=wasPaused;self.previousPage=previousPage;self.instruments=instruments;self.place=place;self.terrainFloor=terrainFloor
         original=draft;self.heavy=heavy;self.hasAlbum=hasAlbum;self.rendering=rendering;self.tileCache=tileCache;self.quality=quality;self.localOcean=localOcean;self.hasAtlas=hasAtlas;self.hasHangar=hasHangar;self.hasShare=hasShare
         altitude=NSSlider(value:draft.altitude,minValue:4000,maxValue:12000,target:nil,action:nil)
@@ -180,9 +184,7 @@ import TailfinCore
         rate.removeAllItems()
         rate.addItems(withTitles:FlightPlaybackRate.options.map {(number.string(from:NSNumber(value:$0)) ?? String($0))+"×"})
         rate.selectItem(at:index>=0 ? index : (FlightPlaybackRate.options.firstIndex(of:original.rate) ?? 2))
-        if let quality, original.flight.quality == .auto {
-            qualityMenu.item(at:0)?.title=t("quality.auto")+" · "+t("quality."+quality.level.rawValue)
-        }
+        showQuality()
         flashes.item(at:0)?.title="System Reduce Motion"
         flashes.item(at:2)?.title="Full lightning effects"
         for item in tabs.tabViewItems {
@@ -192,6 +194,18 @@ import TailfinCore
             }
         }
         showValues()
+    }
+    @objc private func changedQuality(){
+        guard quality != nil,let next=FlightQuality.Preference.allCases[safe:qualityMenu.indexOfSelectedItem] else {return}
+        quality=onQuality(next)
+        qualityMode=next
+        showQuality()
+    }
+    private func showQuality(){
+        guard let quality else {return}
+        qualityMenu.item(at:0)?.title=t("quality.auto")+(qualityMode == .auto ? " · "+t("quality."+quality.level.rawValue):"")
+        let ms=quality.measured.map {$0.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier:locale)))+" ms"}
+        qualityReading?.stringValue=ms ?? t("graphics.sampling")
     }
     @objc private func changedLayer(_ button:NSButton) {
         let layer:FlightLayers.Layer
@@ -318,13 +332,15 @@ import TailfinCore
         for button in [aircraft,clouds,terrain,ocean,weatherFx] {
             button.target=self;button.action=#selector(changedLayer(_:))
         }
-        if let quality {
-            let options=FlightQuality.Preference.allCases,active=original.flight.quality ?? .balanced
+        if quality != nil {
+            let options=FlightQuality.Preference.allCases,active=qualityMode ?? .balanced
             choose(qualityMenu,options.map {"quality."+$0.rawValue},options.firstIndex(of:active) ?? 2)
+            qualityMenu.target=self;qualityMenu.action=#selector(changedQuality)
             renderingControls.insert(row("graphics.title",qualityMenu),at:1)
-            if let ms=quality.measured {
-                renderingControls.insert(row("graphics.frame",NSTextField(labelWithString:String(format:"%.1f ms",ms))),at:2)
-            }
+            let reading=NSTextField(labelWithString:"")
+            qualityReading=reading
+            renderingControls.insert(row("graphics.frame",reading),at:2)
+            showQuality()
         }
         tab("graphics",renderingControls)
         if hasAlbum {localTab(.album,action:#selector(openAlbum))}
@@ -364,8 +380,6 @@ import TailfinCore
         var next=original
         next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:original.flight.reduceFlashes,
                                    language:selectedLanguage,quality:original.flight.quality)
-        if quality != nil,let option=FlightQuality.Preference.allCases[safe:qualityMenu.indexOfSelectedItem],
-           option != (original.flight.quality ?? .balanced) {next.flight.quality=option}
         if let speed=FlightPlaybackRate.options[safe:rate.indexOfSelectedItem] {next.rate=speed}
         next.autopilot=autopilot.state == .on;next.flaps=wing
         if altitude.doubleValue != original.altitude {next.altitude=min(12000,max(4000,(altitude.doubleValue/1000).rounded()*1000))}

@@ -4029,6 +4029,15 @@ private final class FlightView: MTKView, MTKViewDelegate {
         updateQuickControls()
     }
 
+    private func changeFlightQuality(_ choice:FlightQuality.Preference)->FlightQuality.Controller {
+        guard hdrPolicy.enabled else {return renderQuality}
+        renderQuality.select(choice.manual)
+        invalidateLayerHistory=true
+        do {try handling.applyQuality(choice,savingAt:handlingURL)}
+        catch {photoStatus="\nCouldn’t save this quality setting; it still applies to this flight."}
+        return renderQuality
+    }
+
     private func openFlightMenu(_ page:FlightHubPage?) {
         guard showcase==nil,!quickMenuOpen,albumPresentation==nil else {return}
         if let page {hubPage=page}
@@ -4050,21 +4059,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
         let menu=NativeFlightHub(draft,library:library,wasPaused:wasPaused,instruments:current,place:navigationStatus.location,terrainFloor:flight.msaFloor,heavy:profile == .heavy,hasAlbum:album != nil,
                                  rendering:hdrPolicy.enabled ? "Experimental HDR" : "Metal",tileCache:surfaceInput?.diskCache ?? mapzenDiskCache,
-                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer)
+                                 quality:hdrPolicy.enabled ? renderQuality : nil,localOcean:localOcean,hasAtlas:flightAtlas != nil,hasHangar:flightHangar != nil && animatedAircraft != nil,hasShare:geoAnchor != nil,previousPage:hubPage,onConditions:changeFlightConditions,onReducedFlashes:changeReducedFlashes,onLayerVisibility:changeFlightLayer,onQuality:changeFlightQuality)
         do {
             let result=menu.run();hubPage=menu.chosenPage
             guard let result else {return}
             let next=result.settings
-            // Do not overwrite the already-applied flash preference with
-            // the original dialog draft, including after a storage refusal.
+            // Keep both live preferences, even if a storage write was refused.
             if next.flight != draft.flight {
                 var saved=next.flight
                 saved.reduceFlashes=handling.reduceFlashes
+                saved.quality=handling.quality
                 if let handlingURL,saved != handling {try saved.save(handlingURL)}
-                if saved.quality != handling.quality {
-                    renderQuality.select(saved.quality == .auto ? nil : saved.quality?.manual ?? .balanced)
-                    invalidateLayerHistory=true
-                }
                 handling=saved
             }
             flightRate=next.rate

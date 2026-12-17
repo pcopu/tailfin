@@ -67,6 +67,11 @@ public struct FlightHandling:Codable,Sendable,Equatable {
         sessionOverride ?? reduceFlashes ?? system
     }
 
+    public mutating func applyQuality(_ choice:FlightQuality.Preference,savingAt file:URL?)throws {
+        quality=choice
+        if let file {try save(file)}
+    }
+
     private static func verified(_ file:URL)throws ->URL {
         let url=file.standardizedFileURL,parent=url.deletingLastPathComponent()
         guard url.isFileURL,parent.resolvingSymlinksInPath().path==parent.path,
