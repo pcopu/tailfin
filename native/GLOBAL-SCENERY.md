@@ -501,8 +501,9 @@ packed for the exact admitted rectangle before the entire replacement
 commits; an unchanged middle keeps its texture. The physical flight
 grid and source photos still use the existing 256-sample rasters, and
 the 256² far and near inputs are not substituted. The option requires
-original-cloud HDR and refuses water on the packed route. Chart rebase
-and land material separately require the complete packed tuple. The separately opted-in
+original-cloud HDR. Chart rebase and land material independently require
+the complete packed tuple; water additionally requires the separate
+packed Arctic receiver opt-in below. The separately opted-in
 dry terrain-sun path may also use its red channel. The
 separate macro-normal opt-in can use the same admitted middle texture's
 green/blue slopes while far and near slopes stay at 256 square. With
@@ -549,7 +550,7 @@ sample the same far shelf and red height fields as the vertices, including
 the 1536² near texel centers. The existing 256² material and its raw
 photo inputs are unchanged; images, material appearance and GPU precision
 are still not validated against the browser. Partial high-resolution
-material, Arctic material and water remain refused.
+material and Arctic land material remain refused.
 
 A named same-cap `--polar-rebase original-browser` can also use the
 complete dry packed tuple. At the original 30 km threshold the active
@@ -564,6 +565,17 @@ previously committed set. A partial packed tuple cannot use this mode.
 The offline check crosses the date line in both hemispheres, checks the
 held physical flight and source digests, and refuses a wrong displacement
 or changed held pixels. This is not an observed Apple transition.
+
+The separate `--polar-packed-water original-browser` option is only for
+the Arctic scene with the complete packed tuple, original macro normals
+and explicit Arctic-water option. The existing lead shader then receives
+the original per-fragment packed elevation, slopes and coverage (R/GB/A),
+including the original far shelf and both ring feather weights. It does
+not change imagery, waves, reflection or cloud shader rules. The prior
+256² water branch remains byte-identical; partial bands, Antarctic water,
+terrain sun and chart rebase cannot use this option. The linked check
+evaluates the original TSL using the exact stored analytic packs, not
+measured shore data or a Metal render.
 
 Ordinary same-chart native cap refreshes now retain unchanged Metal
 band resources by exact generation, placement and payload bytes. The

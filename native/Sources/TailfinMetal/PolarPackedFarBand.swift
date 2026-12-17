@@ -36,14 +36,14 @@ enum PolarPackedFarShader {
     #define TAILFIN_POLAR_PACKED_FAR 1
     #define POLAR_PACKED_FAR_PHASE ,constant float2 &polarShelfPhase [[buffer(24)]]
     #define POLAR_PACKED_FAR_VT ,texture2d<float> polarPackedFarDEM [[texture(21)]] POLAR_PACKED_FAR_PHASE
-    float polarPackedFarHeight(float2 xz,float4 grid,texture2d<float> dem,float2 shelfPhase) {
+    float4 polarPackedFarSample(float2 xz,float4 grid,texture2d<float> dem,float2 shelfPhase) {
         constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
         const float2 uvRaw=(xz-grid.xy)*(1.f/(grid.z*(grid.w-1.f)));
         const float2 uv=clamp(uvRaw,.0005f,.9995f);
         const float2 centered=abs(uvRaw-.5f)*2.f;
         const float edge=mix(max(centered.x,centered.y),length(centered),.65f);
         const float inBase=1.f-smoothstep(.76f,.96f,edge);
-        const float base=dem.sample(linear,uv*(1023.f/1024.f)+(.5f/1024.f),level(0)).r;
+        const float4 base=dem.sample(linear,uv*(1023.f/1024.f)+(.5f/1024.f),level(0));
         const float q00=dem.sample(linear,float2(.25f,.25f),level(0)).r;
         const float q10=dem.sample(linear,float2(.75f,.25f),level(0)).r;
         const float q01=dem.sample(linear,float2(.25f,.75f),level(0)).r;
@@ -52,8 +52,20 @@ enum PolarPackedFarShader {
         const float outerFbm=tbFbm((xz+shelfPhase)*.000042f+float2(1.9f,-2.7f));
         const float outerDecay=1.f-smoothstep(.94f,1.65f,edge);
         const float outerShelf=mix(14.f,18.f+outerFbm*135.f,outerDecay);
-        return mix(mix(-46.f,outerShelf,inland),base,inBase);
+        const float outer=mix(-46.f,outerShelf,inland);
+        return mix(float4(outer,0.f,0.f,smoothstep(-1.f,1.f,outer)),base,inBase);
     }
+    float polarPackedFarHeight(float2 xz,float4 grid,texture2d<float> dem,float2 shelfPhase) {
+        return polarPackedFarSample(xz,grid,dem,shelfPhase).x;
+    }
+    #ifdef TAILFIN_POLAR_PACKED_WATER
+    float4 polarPackedWetLevel(float2 xz,float4 bounds,texture2d<float> dem) {
+        constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
+        const float2 uv=clamp((xz-bounds.xy)*bounds.z,.0008f,.9992f);
+        const float2 centered=dem.get_width()==1536u ? uv*(1535.f/1536.f)+(.5f/1536.f):uv*(1023.f/1024.f)+(.5f/1024.f);
+        return dem.sample(linear,centered,level(0));
+    }
+    #endif
     """
     static let disabled="#define POLAR_PACKED_FAR_VT\n#define POLAR_PACKED_FAR_PHASE"
 }

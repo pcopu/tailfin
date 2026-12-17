@@ -147,7 +147,7 @@ assert.match(demSampler,/const baseRaw = texture\(baseDemTex, demUv\(uvBase, BAS
 assert.match(demSampler,/const outerShelfH = mix\(float\(14\.0\), float\(18\.0\)\.add\(outerFbm\.mul\(135\.0\)\), outerDecay\)/);
 assert.match(farShader,/uv\*\(1023\.f\/1024\.f\)\+\(\.5f\/1024\.f\)/);
 assert.match(farShader,/const float inland=smoothstep\(-12\.f,4\.f,min\(min\(q00,q10\),min\(q01,q11\)\)\);/);
-assert.match(farShader,/return mix\(mix\(-46\.f,outerShelf,inland\),base,inBase\);/);
+assert.match(farShader,/const float outer=mix\(-46\.f,outerShelf,inland\);\s*return mix\(float4\(outer,0\.f,0\.f,smoothstep\(-1\.f,1\.f,outer\)\),base,inBase\);/);
 assert.match(host,/polarPackedFarHeight\(xz,p.grid,polarPackedFarDEM,polarShelfPhase\)/);
 assert.match(host,/const float farH=polarPackedFarHeight\(mapXZ,p.grid,polarNormalFar,polarShelfPhase\);/);
 assert.match(host,/const float polarHeight=mix\(mix\(farH,midH,polarMidWeight\),nearH,polarNearWeight\);/);
