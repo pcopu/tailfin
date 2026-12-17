@@ -37,11 +37,11 @@ if ["--check-polar-water-option","--check-polar-atmosphere-option"].contains(Com
         guard let polar=try PolarSurface.option(a) else {throw PolarSurface.Issue.launch}
         struct Report:Encodable {
             let kind:String;let wide,water,aerial,sky,normals,terrainSun,landMaterial,detailProfile,waterClouds:Bool
-            let history,cloudPhase,display,bloom,packedMid:Bool?
+            let history,cloudPhase,display,bloom,packedMid,packedDetail:Bool?
             let rendered=false;let provider=false
         }
         let value=Report(kind:polar.kind.rawValue,wide:polar.wide,water:polar.water,aerial:polar.aerial,sky:polar.sky,normals:polar.normals,terrainSun:polar.terrainSun,landMaterial:polar.landMaterial,detailProfile:polar.detailProfile,waterClouds:polar.waterClouds,history:polar.history ? true:nil,cloudPhase:polar.cloudPhase ? true:nil,
-                         display:polar.display ? true:nil,bloom:polar.bloom ? true:nil,packedMid:polar.packedMid ? true:nil)
+                         display:polar.display ? true:nil,bloom:polar.bloom ? true:nil,packedMid:polar.packedMid ? true:nil,packedDetail:polar.packedDetail ? true:nil)
         FileHandle.standardOutput.write(try JSONEncoder().encode(value));exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
@@ -67,6 +67,31 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-packed-mid" {
         else {throw PolarSurface.Issue.launch}
         let packed=try PolarPackedMidBand(kind,mid:mid)
         guard packed.matches(kind,mid:mid) else {throw TerrainCascade.Issue.invalid}
+        FileHandle.standardOutput.write(packed.words.withUnsafeBytes {Data($0)})
+        exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
+if CommandLine.arguments.dropFirst().first=="--check-polar-packed-detail" {
+    do {
+        let a=CommandLine.arguments
+        guard a.count==4,let kind=PolarSurface(rawValue:a[2]),["standard","lens"].contains(a[3])
+        else {throw PolarSurface.Issue.launch}
+        let direction=SIMD2<Double>(0,-1)
+        let lens:(SIMD2<Double>,Double)?=a[3]=="lens" ? (SIMD2(2175,-1725),520):nil
+        guard let intent=PolarSurface.DetailIntent(point:.zero,look:direction,altitude:5000,lens:lens),
+              let nextIntent=PolarSurface.DetailIntent(point:.zero,look:direction,altitude:7000),
+              let wide=try kind.expanded(point:.zero,direction:direction,detailIntent:intent),
+              let changed=try kind.expanded(point:.zero,direction:direction,previous:wide,detailIntent:nextIntent)
+        else {throw TerrainCascade.Issue.invalid}
+        let packed=try PolarPackedDetailBand(kind,wide:wide)
+        guard packed.matches(kind,wide:wide),
+              !packed.matches(kind == .arctic ? .antarctic:.arctic,wide:wide),
+              !packed.matches(kind,wide:changed),
+              !PolarPackedDetailBand.updates(from:wide,to:wide,rebuild:false),
+              PolarPackedDetailBand.updates(from:wide,to:wide,rebuild:true),
+              PolarPackedDetailBand.updates(from:wide,to:changed,rebuild:false)
+        else {throw TerrainCascade.Issue.invalid}
         FileHandle.standardOutput.write(packed.words.withUnsafeBytes {Data($0)})
         exit(0)
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
@@ -2683,7 +2708,7 @@ private enum Scene {
         1900 + 710 * sin(x / 1750) * cos(z / 2400)
             + 310 * cos((x + z) / 880) + 145 * sin((x - z) / 410)
     }
-    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false,shoreSurvey:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,tierGeometricBump:Bool=false,ridgeWaterReceiver:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedThermal:Bool=false,sourcePackedSpectralWater:Bool=false,polarLandMaterial:Bool=false,polarWaterClouds:Bool=false,mapzenCapWater:Bool=false,polarPackedMid:Bool=false)->String {
+    static func shader(useOriginalClouds:Bool,localOcean:Bool,reflections:Bool,harbor:Bool,cascades:Bool,clipmap:Bool,nasaNight:Bool,cityShadows:Bool=false,cloudShadows:Bool=false,terrainShadows:Bool=false,biome:Bool=false,outerSkirt:Bool=false,packedDEM:Bool=false,captureAncillary:Bool=false,aircraftEnvironment:Bool=false,airbusExterior:Bool=false,airbusSelfShadow:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:Bool=false,sceneryFar:Double?=nil,sourceTerrainNormals:Bool=false,sourcePairedLand:Bool=false,sceneryShore:Bool=false,shoreSurvey:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,tierGeometricBump:Bool=false,ridgeWaterReceiver:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedThermal:Bool=false,sourcePackedSpectralWater:Bool=false,polarLandMaterial:Bool=false,polarWaterClouds:Bool=false,mapzenCapWater:Bool=false,polarPackedMid:Bool=false,polarPackedDetail:Bool=false)->String {
         let aerial=sourceTerrainAerial ? TerrainAerialMetal.enabled : TerrainAerialMetal.disabled
         let waterSun=(sourceOceanTerrainSun || sourcePairedLand || ridgeWaterReceiver) ? PairedWaterSunMetal.source : PairedWaterSunMetal.disabled
         let waterSwitch=(sourcePairedLand || ridgeWaterReceiver) && !sourceOceanTerrainSun ? "\n#undef TAILFIN_PAIRED_WATER_TERRAIN_SUN\n":""
@@ -2729,6 +2754,7 @@ private enum Scene {
             "\n#ifdef TAILFIN_MAPZEN_CURVATURE\n",MapzenCurvatureMetal.shader,"\n#endif\n",
             "\n#ifdef TAILFIN_POLAR_WATER\n",PolarWaterMetal.source,"\n#else\n#define POLAR_WATER_INPUTS\n#endif\n",
             (polarPackedMid ? PolarPackedMidShader.source:PolarPackedMidShader.disabled), "\n",
+            (polarPackedDetail ? PolarPackedDetailShader.source:PolarPackedDetailShader.disabled), "\n",
             "\n#ifdef TAILFIN_INLET_GRID_VOTE\n",PairedShoreRaster.trustedArithmetic,"\n#endif\n",
             groundCode, "\n",
             (polarLandMaterial ? "" : "#undef POLAR_LAND_ARGS\n"+PolarLandMaterialMetal.disabled), "\n",
@@ -3181,7 +3207,7 @@ private enum Scene {
                            #ifdef TAILFIN_OUTER_SKIRT
                            ,device const float *outerDem [[buffer(9)]]
                            #endif
-                           PACKED_VT POLAR_PACKED_MID_VT
+                           PACKED_VT POLAR_PACKED_MID_VT POLAR_PACKED_DETAIL_VT
                            #ifdef TAILFIN_LOCAL_OCEAN
                            ,constant ushort *oceanArcs [[buffer(10)]]
                            #endif
@@ -3237,7 +3263,11 @@ private enum Scene {
         #else
         if(m>0.f) h=mix(h,ringHeight(xz,rings.mid,midHeight),m);
         #endif
+        #ifdef TAILFIN_POLAR_PACKED_DETAIL
+        if(d>0.f) h=mix(h,polarPackedDetailHeight(xz,rings.detail,polarPackedDetailDEM),d);
+        #else
         if(d>0.f) h=mix(h,ringHeight(xz,rings.detail,detailHeight),d);
+        #endif
         #endif
         #ifdef TAILFIN_PACKED_DEM
         if(p.cloudOrigin.w>.5f) h=packedTerrain(xz,float4(p.grid.xy,1.f/(p.grid.z*(p.grid.w-1.f)),1.f),
@@ -4167,6 +4197,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var polarCoverage,initialPolarCoverage:PolarSurface.Wide?
     private var polarPackedMid:PolarPackedMidMetal?
     private let initialPolarPackedMid:PolarPackedMidMetal?
+    private var polarPackedDetail:PolarPackedDetailMetal?
+    private let initialPolarPackedDetail:PolarPackedDetailMetal?
     private let polarArcticWater,polarAerial,mapzenAerial,polarNormals,polarLandMaterial:Bool
     private var polarPatchChangedChart=false
     private let polarDetailProfile,polarWaterClouds:Bool
@@ -4178,6 +4210,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
               terrainCascade.mid != nil,terrainCascade.detail != nil,
               surface.snapshot.mesh.origin==coverage.rings.far.mesh.origin
         else {throw PolarSurface.Issue.launch}
+        if let initialPolarPackedDetail {
+            guard let kind=proceduralPole,let gpu=device,
+                  initialPolarPackedDetail.matches(kind,coverage:coverage,gpu:gpu)
+            else {throw PolarSurface.Issue.launch}
+        }
         initialPolarCoverage=coverage;polarCoverage=coverage
         worldStatus="\nWorld: procedural polar · 220 km coverage"
     }
@@ -4485,7 +4522,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
     init(gpu: MTLDevice, terrain: OfflineTerrain.SceneData? = nil, aircraft: AirframeMesh? = nil, profile: FlightAirframe = .light, useOriginalClouds:Bool = false,
          terrainStream:TerrainStream? = nil,album:FlightAlbum? = nil,openingFlyby:PreparedFlyby? = nil,flightSound:FlightAudioMetal? = nil,experimentalHDR:Bool = false,airframeClip:String? = nil,controlRig:Bool = false,worldInput:LocalSurfaceInput? = nil,worldInitial:SurfaceStream.Snapshot? = nil,stormVisual:Bool=false,reducedFlashes:Bool?=nil,localOcean:Bool=false,distantOcean:Bool=false,tropicalOverride:Double?=nil,waterReflections:Bool=false,harborScene:LocalHarbor?=nil,exteriorRain:Bool=false,wingSpill:Bool=false,materialOptics:Bool=false,airbusPlate:URL?=nil,terrainCascade:TerrainCascade?=nil,rollingCascade:RollingTerrainCascade?=nil,adaptiveCascades:Bool=false,clipmap:Bool=false,nasaNight:Bool=false,cityShadows:Bool=false,cityReflections:Bool=false,cloudSurfaceShadows:Bool=false,terrainHorizonShadows:Bool=false,terrainBiome:Bool=false,hydrothermal:Bool=false,baseAtlas:Data?=nil,outerDEM:[Float]?=nil,fineAtlases:(mid:Data,detail:Data)?=nil,rollingAtlasSource:RollingAtlasSource?=nil,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,
-         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,polarArcticWater:Bool=false,polarAerial:Bool=false,polarNormals:Bool=false,polarTerrainSun:Bool=false,polarLandMaterial:Bool=false,polarDetailProfile:Bool=false,polarWaterClouds:Bool=false,startingPolarPackedMid:PolarPackedMidBand?=nil,liveGeographicWeather:Bool=false,standalonePolarCloudChart:PolarChart?=nil,mapzenCloudBoundary:TerrainStream.PolarBoundary?=nil,mapzenCurvature:Bool=false,mapzenWidePolar:Bool=false,mapzenCapWater:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityIrradiance:[Int:Int]?=nil,sourcePackedCityRoof:[Int:Int]?=nil,sourcePackedCityStreet:[Int:Int]?=nil,sourcePackedCityCustomMaterial:Bool=false,sourcePackedHarborWet:[Int:Int]?=nil,sourcePackedHarborIrradiance:[Int:Int]?=nil,sourcePackedHarborPhoto:[Int:Int]?=nil,sourcePackedHarborSolar:[Int:Int]?=nil,sourcePackedHarborAerial:[Int:Int]?=nil,sourcePackedHarborCloud:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false) throws {
+         startingAtlas:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?=nil,rollingPackedDEM:Bool=false,startingAncillary:CaptureAncillaryMetal?=nil,airlinerPaint:LocalAirlinerPaint?=nil,photoFacades:Bool=false,airbusExteriorOptics:Bool=false,airbusSelfShadowOptics:Bool=false,sourceTerrainAerial:Bool=false,sourceOceanTerrainSun:Bool=false,pairedPhotoRaster:PairedPhotoRaster?=nil,scenery:SceneryCapture?=nil,liveSourceSky:Bool=false,liveTerrainAerial:Bool=false,polarArcticWater:Bool=false,polarAerial:Bool=false,polarNormals:Bool=false,polarTerrainSun:Bool=false,polarLandMaterial:Bool=false,polarDetailProfile:Bool=false,polarWaterClouds:Bool=false,startingPolarPackedMid:PolarPackedMidBand?=nil,startingPolarPackedDetail:PolarPackedDetailBand?=nil,liveGeographicWeather:Bool=false,standalonePolarCloudChart:PolarChart?=nil,mapzenCloudBoundary:TerrainStream.PolarBoundary?=nil,mapzenCurvature:Bool=false,mapzenWidePolar:Bool=false,mapzenCapWater:Bool=false,liveSourceDisplay:Bool=false,liveCloudTurrets:Bool=false,liveCloudCamera:Bool=false,liveCockpitWisps:Bool=false,livePairedNormals:Bool=false,livePairedLand:Bool=false,sourceCloudHistory:Bool=false,originalOceanPhase:Bool=false,livePairedWaterReflection:Bool=false,livePairedWaterSun:Bool=false,livePairedWetTerrainSun:Bool=false,livePhotoMips:Bool=false,livePairedWaterFlash:Bool=false,sourceCloudVolumeKey:Bool=false,liveCityAerial:Bool=false,fixedPhotoMips:Bool=false,livePairedLandFlash:Bool=false,fixedTerrainNormals:Bool=false,rollingTerrainNormals:Bool=false,rollingPhotoMips:Bool=false,tierGeometricBump:Bool=false,showcaseCamera:Bool=false,sourcePackedTerrainSun:Bool=false,sourcePackedLandClimate:Bool=false,sourcePackedGroundLight:Bool=false,sourcePackedCloudShadow:Bool=false,sourcePackedLunarCloudShadow:Bool=false,sourcePackedMappedCloudKey:Bool=false,sourcePackedGeometricBump:Bool=false,sourcePackedThermal:[Int:SIMD2<Double>]?=nil,sourceCoveredPrecipitation:Bool=false,sourcePackedSpectralWater:Bool=false,sourcePackedCityAerial:[Int:Int]?=nil,sourcePackedCityIrradiance:[Int:Int]?=nil,sourcePackedCityRoof:[Int:Int]?=nil,sourcePackedCityStreet:[Int:Int]?=nil,sourcePackedCityCustomMaterial:Bool=false,sourcePackedHarborWet:[Int:Int]?=nil,sourcePackedHarborIrradiance:[Int:Int]?=nil,sourcePackedHarborPhoto:[Int:Int]?=nil,sourcePackedHarborSolar:[Int:Int]?=nil,sourcePackedHarborAerial:[Int:Int]?=nil,sourcePackedHarborCloud:[Int:Int]?=nil,sourcePackedCityCurvature:[Int:Int]?=nil,sourcePackedCityFocus:[Int:SIMD3<Double>]?=nil,sourcePackedCityShadowCadence:Bool=false) throws {
         guard scenery == nil || (experimentalHDR && useOriginalClouds && localOcean && !distantOcean &&
               !materialOptics && !controlRig && aircraft==nil && album==nil && worldInitial != nil &&
               worldInput==nil && terrainStream==nil && terrainCascade==nil && !clipmap &&
@@ -4787,6 +4824,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
             initialPolarPackedMid=try PolarPackedMidMetal(startingPolarPackedMid,gpu:gpu)
         } else {initialPolarPackedMid=nil}
         polarPackedMid=initialPolarPackedMid
+        if let startingPolarPackedDetail {
+            guard let startingPolarPackedMid,polarDetailProfile,startingPolarPackedDetail.kind==startingPolarPackedMid.kind,
+                  let near=terrainCascade?.detail,PolarBandReuse.matches(startingPolarPackedDetail.source,ring:near)
+            else {throw PolarSurface.Issue.launch}
+            initialPolarPackedDetail=try PolarPackedDetailMetal(startingPolarPackedDetail,gpu:gpu)
+        } else {initialPolarPackedDetail=nil}
+        polarPackedDetail=initialPolarPackedDetail
         let admittedCascade=try terrainCascade.map {
             try TerrainCascadeMetal($0,gpu:gpu,sourcePhotography:photoField,sourceNormals:normalField ? $0:nil,polarNormals:polarNormals)
         }
@@ -4861,7 +4905,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         func makeScene(_ shadows:Bool,_ horizon:Bool,_ biome:Bool=false)throws->(MTLLibrary,VectorBuildingsMetal.Pipelines?) {
             let source=Scene.shader(useOriginalClouds:useOriginalClouds,localOcean:localOcean,
                 reflections:waterReflections,harbor:harborScene != nil || cityReflections,cascades:terrainCascade != nil || mapzenWidePolar,
-                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection || scenery?.goldenLight?.reflectedClouds==true,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,fixedPhotoMips:photoField,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:normalField,tierGeometricBump:tierGeometricBump || sourcePackedGeometricBump || polarLandMaterial,ridgeWaterReceiver:scenery?.ridgeWaterReceiver==true,sourcePackedTerrainSun:sourcePackedTerrainSun,sourcePackedCloudShadow:sourcePackedCloudShadow,sourcePackedThermal:sourcePackedThermal != nil,sourcePackedSpectralWater:sourcePackedSpectralWater,polarLandMaterial:polarLandMaterial,polarWaterClouds:polarWaterClouds,mapzenCapWater:mapzenCapWater,polarPackedMid:startingPolarPackedMid != nil)
+                clipmap:clipmap,nasaNight:nasaNight || startingAncillary != nil,cityShadows:indexedCityShadow,cloudShadows:shadows,terrainShadows:horizon,biome:biome,outerSkirt:biome && outerDEM != nil,packedDEM:biome && rollingPackedDEM,captureAncillary:startingAncillary != nil,aircraftEnvironment:aircraftEnvironment != nil,airbusExterior:airbusExteriorOptics,airbusSelfShadow:airbusSelfShadowOptics,sourceTerrainAerial:sourceTerrainAerial,sourceOceanTerrainSun:sourceOceanTerrainSun,pairedPhotoRaster:pairedPhoto != nil,sceneryFar:scenery.map {_ in SceneryCapture.clip[1]},sourceTerrainNormals:scenery?.normals==true,sourcePairedLand:scenery?.landLighting==true,sceneryShore:sceneryShore != nil,shoreSurvey:scenery?.shoreSurvey==true,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection || scenery?.goldenLight?.reflectedClouds==true,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,fixedPhotoMips:photoField,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:normalField,tierGeometricBump:tierGeometricBump || sourcePackedGeometricBump || polarLandMaterial,ridgeWaterReceiver:scenery?.ridgeWaterReceiver==true,sourcePackedTerrainSun:sourcePackedTerrainSun,sourcePackedCloudShadow:sourcePackedCloudShadow,sourcePackedThermal:sourcePackedThermal != nil,sourcePackedSpectralWater:sourcePackedSpectralWater,polarLandMaterial:polarLandMaterial,polarWaterClouds:polarWaterClouds,mapzenCapWater:mapzenCapWater,polarPackedMid:startingPolarPackedMid != nil,polarPackedDetail:startingPolarPackedDetail != nil)
             let fineShader=sceneryFineTerrain == nil ? "":"\n"+SceneryFineTerrainMetal.source
             var inletPrefix=scenery?.pairedWaterOptics==true ?
                 "#define TAILFIN_INLET_MAPPED_WATER 1\n"+(scenery?.inletTransition?.prefix ?? ""):""
@@ -5915,6 +5959,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         if let initialPolarCoverage {
             polarCoverage=initialPolarCoverage;terrainCascade=initialTerrainCascade;polarPackedMid=initialPolarPackedMid
+            polarPackedDetail=initialPolarPackedDetail
             polarLiveIntent=nil;polarDetailAircraft=nil;polarDetailWarp=0;polarAppliedDetailWarp=0
             worldStatus="\nWorld: procedural polar · 220 km coverage"
         }
@@ -6244,20 +6289,27 @@ private final class FlightView: MTKView, MTKViewDelegate {
               worldTask==nil,now>=nextStreamRequest else {return}
         let token=resetGeneration,rebuild=polarPatchChangedChart,warp=polarDetailWarp
         let dueToWarp=warp != polarAppliedDetailWarp,highMid=initialPolarPackedMid != nil
+        let highDetail=initialPolarPackedDetail != nil
         nextStreamRequest=now+1
         worldTask=Task { [weak self] in
             defer {self?.worldTask=nil}
             do {
                 let stage=Task.detached(priority:.userInitiated) {
-                    () throws -> (PolarSurface.Wide?,PolarPackedMidBand?) in
+                    () throws -> (PolarSurface.Wide?,PolarPackedMidBand?,PolarPackedDetailBand?) in
                     let next=try kind.expanded(point:point,direction:direction,previous:prior,rebuildChart:rebuild,
                                                detailIntent:intent,warp:dueToWarp)
-                    guard highMid,let next,let nextMid=next.rings.mid,let oldMid=prior.rings.mid
-                    else {return (next,nil)}
-                    if !rebuild,PolarBandReuse.matches(oldMid.surface,ring:nextMid) {return (next,nil)}
-                    return (next,try PolarPackedMidBand(kind,mid:nextMid))
+                    guard let next else {return (nil,nil,nil)}
+                    var mid:PolarPackedMidBand?,detail:PolarPackedDetailBand?
+                    if highMid {
+                        guard let after=next.rings.mid,let before=prior.rings.mid else {throw TerrainCascade.Issue.invalid}
+                        if rebuild || !PolarBandReuse.matches(before.surface,ring:after) {mid=try PolarPackedMidBand(kind,mid:after)}
+                    }
+                    if highDetail,PolarPackedDetailBand.updates(from:prior,to:next,rebuild:rebuild) {
+                        detail=try PolarPackedDetailBand(kind,wide:next)
+                    }
+                    return (next,mid,detail)
                 }
-                let (next,packed)=try await withTaskCancellationHandler(operation:{try await stage.value},
+                let (next,packed,packedNear)=try await withTaskCancellationHandler(operation:{try await stage.value},
                                                                         onCancel:{stage.cancel()})
                 guard let self,self.resetGeneration==token,!Task.isCancelled,
                       self.polarPatchChangedChart==rebuild,self.polarDetailWarp==warp else {return}
@@ -6283,8 +6335,17 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     guard let staged,staged.matches(kind:kind,mid:mid,gpu:gpu) else {throw TerrainCascade.Issue.invalid}
                     packedMid=staged
                 } else {packedMid=nil}
+                let packedDetail:PolarPackedDetailMetal?
+                if highDetail {
+                    let staged:PolarPackedDetailMetal?
+                    if let packedNear {staged=try PolarPackedDetailMetal(packedNear,gpu:gpu)}
+                    else {staged=self.polarPackedDetail}
+                    guard let staged,staged.matches(kind,coverage:next,gpu:gpu) else {throw TerrainCascade.Issue.invalid}
+                    packedDetail=staged
+                } else {packedDetail=nil}
                 // The actual renderer sees one complete old or new tuple.
                 self.polarCoverage=next;self.terrainCascade=cascade;self.surface=far;self.polarPackedMid=packedMid
+                self.polarPackedDetail=packedDetail
                 self.mesh=far.snapshot.mesh;self.samples=far.heights
                 self.polarAppliedDetailWarp=warp
                 if rebuild {self.polarPatchChangedChart=false}
@@ -7499,6 +7560,14 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
                     encoder.setVertexTexture(polarPackedMid.texture,index:PolarPackedMidShader.slot)
                 }
+                if initialPolarPackedDetail != nil {
+                    guard let polarPackedDetail,let kind=proceduralPole,let coverage=polarCoverage,
+                          let near=coverage.rings.detail,let actual=terrainCascade?.rings.detail,
+                          let gpu=device,blend==nil,PolarBandReuse.matches(near.surface,ring:actual),
+                          polarPackedDetail.matches(kind,coverage:coverage,gpu:gpu)
+                    else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
+                    encoder.setVertexTexture(polarPackedDetail.texture,index:PolarPackedDetailShader.slot)
+                }
                 if (skirtDem != nil || rollingPackedDEM), palette != nil {
                     var terrainPose=uniform
                     terrainPose.cloudOrigin.w=1
@@ -8561,7 +8630,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             guard args.count%2==0, args.count<=52 else { throw NSError(domain:"TailfinMetal: use --terrain DIRECTORY, --terrain-stream DIRECTORY, --destination-root DIRECTORY with --destination ID, --airframe GLB, --aircraft light|heavy or --cloud-field development|original",code:3) }
             let polarLaunch=try PolarSurface.option(args),polar=polarLaunch?.kind
-            var polarWide:PolarSurface.Wide?,initialPackedPolarMid:PolarPackedMidBand?
+            var polarWide:PolarSurface.Wide?,initialPackedPolarMid:PolarPackedMidBand?,initialPackedPolarDetail:PolarPackedDetailBand?
             var terrain: OfflineTerrain.SceneData?
             var streamInput:TerrainStreamInput?,streamDirectory:URL?,geographicStart:SIMD2<Double>?,mapzenOrigin:SIMD2<Double>?
             var esriOrigin:SIMD2<Double>?,esriImagery:EsriImagery?
@@ -8784,6 +8853,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     break
                 case "--polar-packed-mid" where polarLaunch?.packedMid==true && args[i+1]=="original-browser":
                     break
+                case "--polar-packed-detail" where polarLaunch?.packedDetail==true && args[i+1]=="original-browser":
+                    break
                 case "--polar-cloud-phase" where polarLaunch?.cloudPhase==true && args[i+1]=="original-browser":
                     break
                 case "--polar-rebase" where polarLaunch?.rebase==true:
@@ -8856,6 +8927,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                         guard let mid=expanded.rings.mid else {throw PolarSurface.Issue.launch}
                         initialPackedPolarMid=try await Task.detached(priority:.userInitiated) {
                             try PolarPackedMidBand(polar,mid:mid)
+                        }.value
+                    }
+                    if polarLaunch?.packedDetail==true {
+                        initialPackedPolarDetail=try await Task.detached(priority:.userInitiated) {
+                            try PolarPackedDetailBand(polar,wide:expanded)
                         }.value
                     }
                     if polarLaunch?.water==true {localOcean=true}
@@ -9270,7 +9346,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             let view = try FlightView(gpu:gpu,terrain:terrain,aircraft:aircraft,profile:profile ?? .light,
                 useOriginalClouds:originalClouds ?? false,terrainStream:stream,album:album,openingFlyby:flyby,flightSound:sound,experimentalHDR:renderingRequested ?? false,airframeClip:airframeClip,controlRig:controlRig,worldInput:worldInput,worldInitial:worldInitial,
-                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap || polarWide != nil || mapzenWidePolar,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,polarArcticWater:polarLaunch?.water==true,polarAerial:polarLaunch?.aerial==true,polarNormals:polarLaunch?.normals==true,polarTerrainSun:polarLaunch?.terrainSun==true,polarLandMaterial:polarLaunch?.landMaterial==true,polarDetailProfile:polarLaunch?.detailProfile==true,polarWaterClouds:polarLaunch?.waterClouds==true,startingPolarPackedMid:initialPackedPolarMid,liveGeographicWeather:liveGeographicWeather,standalonePolarCloudChart:polarLaunch?.cloudPhase==true ? polarLaunch?.chart:nil,mapzenCloudBoundary:mapzenCloudPhase ? mapzenPolarBoundary:nil,mapzenCurvature:mapzenCurvature,mapzenWidePolar:mapzenWidePolar,mapzenCapWater:mapzenCapWater,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,sourceCloudHistory:sourceCloudHistory,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,sourceCloudVolumeKey:sourceCloudVolumeKey,liveCityAerial:liveCityAerial,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals,rollingTerrainNormals:rollingTerrainNormals,rollingPhotoMips:rollingPhotoMips,tierGeometricBump:tierGeometricBump)
+                stormVisual:stormVisual,reducedFlashes:reducedFlashes,localOcean:localOcean,distantOcean:distantOcean,tropicalOverride:tropicalOverride,waterReflections:waterReflections,harborScene:harborScene,exteriorRain:exteriorRain,wingSpill:wingSpill,materialOptics:materialOptics,airbusPlate:airbusPlate,terrainCascade:cascades,rollingCascade:rollingCascade,adaptiveCascades:adaptiveCascades,clipmap:clipmap || polarWide != nil || mapzenWidePolar,nasaNight:nasaNight,cityShadows:cityShadows,cityReflections:cityReflections,cloudSurfaceShadows:cloudSurfaceShadows,terrainHorizonShadows:terrainHorizonShadows,terrainBiome:terrainBiome,hydrothermal:hydrothermal,baseAtlas:baseAtlas,outerDEM:outerDEM,fineAtlases:fineAtlases,rollingAtlasSource:atlasSource,outputTransform:liveSourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:liveSourceBloom,startingAtlas:startingAtlas,rollingPackedDEM:packedDEM,airlinerPaint:airlinerPaint,photoFacades:photoFacades,airbusExteriorOptics:airbusExteriorOptics,airbusSelfShadowOptics:airbusSelfShadowOptics,sourceTerrainAerial:liveTerrainAerial,liveSourceSky:liveSourceSky,liveTerrainAerial:liveTerrainAerial,polarArcticWater:polarLaunch?.water==true,polarAerial:polarLaunch?.aerial==true,polarNormals:polarLaunch?.normals==true,polarTerrainSun:polarLaunch?.terrainSun==true,polarLandMaterial:polarLaunch?.landMaterial==true,polarDetailProfile:polarLaunch?.detailProfile==true,polarWaterClouds:polarLaunch?.waterClouds==true,startingPolarPackedMid:initialPackedPolarMid,startingPolarPackedDetail:initialPackedPolarDetail,liveGeographicWeather:liveGeographicWeather,standalonePolarCloudChart:polarLaunch?.cloudPhase==true ? polarLaunch?.chart:nil,mapzenCloudBoundary:mapzenCloudPhase ? mapzenPolarBoundary:nil,mapzenCurvature:mapzenCurvature,mapzenWidePolar:mapzenWidePolar,mapzenCapWater:mapzenCapWater,liveSourceDisplay:liveSourceDisplay,liveCloudTurrets:liveCloudTurrets,liveCloudCamera:liveCloudCamera,liveCockpitWisps:liveCockpitWisps,livePairedNormals:livePairedNormals,livePairedLand:livePairedLand,sourceCloudHistory:sourceCloudHistory,originalOceanPhase:originalOceanPhase,livePairedWaterReflection:livePairedWaterReflection,livePairedWaterSun:livePairedWaterSun,livePairedWetTerrainSun:livePairedWetTerrainSun,livePhotoMips:livePhotoMips,livePairedWaterFlash:livePairedWaterFlash,sourceCloudVolumeKey:sourceCloudVolumeKey,liveCityAerial:liveCityAerial,fixedPhotoMips:fixedPhotoMips,livePairedLandFlash:livePairedLandFlash,fixedTerrainNormals:fixedTerrainNormals,rollingTerrainNormals:rollingTerrainNormals,rollingPhotoMips:rollingPhotoMips,tierGeometricBump:tierGeometricBump)
             view.proceduralPole=polar;view.poleChart=polarLaunch?.chart;view.poleRebase=polarLaunch?.rebase==true
             if let polarWide {try view.enablePolarCoverage(polarWide)}
             view.mapzenDiskCache=streamInput?.diskCache

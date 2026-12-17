@@ -510,6 +510,23 @@ normals off, the higher middle height does not enable the normal
 shader. Linked source packing, height and slope comparisons are not
 Metal or full polar parity.
 
+The separate `--polar-packed-detail original-browser` option requires
+both the explicit stock moving detail profile and the 1024² packed middle
+option. It supplies the clipmap's detail **vertex** heights from the
+original 1536² packed analytic lattice, with the source's .0008 UV clamp,
+endpoint texel centers, and existing ring feather. The far ring, 256²
+flight collision/height check, detail photo, and detail shading/normal
+inputs remain unchanged. Altitude and lens-driven profile changes pack
+only a changed detail band; the prior texture may be reused only for an
+identical covered profile, chart, source generation and payload. Both
+packed textures stage before publishing the single new scene, while
+stale, canceled and incomplete requests leave the old scene intact.
+Reset restores the exact initial resources. This is still a dry,
+original-cloud HDR experiment, not a measured coverage or Apple visual
+result. `node native/scripts/check-polar-packed-detail.mjs` compares both
+poles at the standard 14 km and lens-focused 920 m extents to the complete
+pinned browser payload and exercises the mismatch and option guards.
+
 Ordinary same-chart native cap refreshes now retain unchanged Metal
 band resources by exact generation, placement and payload bytes. The
 complete new render tuple is installed only after all changed bands are

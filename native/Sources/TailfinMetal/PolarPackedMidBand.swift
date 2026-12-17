@@ -9,12 +9,20 @@ struct PolarPackedMidBand:Sendable {
     let words:[UInt16]
 
     init(_ kind:PolarSurface,mid:TerrainCascade.Ring)throws {
-        let span=PolarSurface.Wide.midSpan,n=Self.side,cell=span/Double(n-1)
-        guard mid.opacity==1,mid.mesh.count==PolarSurface.side,
-              mid.mesh.spacing==span/Double(PolarSurface.side-1),
-              mid.surface.level.dem==0,mid.surface.level.color==0,
-              mid.surface.mixedLevels==nil,mid.surface.buildings.isEmpty else {throw TerrainCascade.Issue.invalid}
-        let origin=mid.mesh.origin
+        self.kind=kind;source=mid.surface
+        words=try Self.sourceWords(kind,ring:mid,span:PolarSurface.Wide.midSpan,side:Self.side)
+    }
+
+    static func admits(_ ring:TerrainCascade.Ring,span:Double)->Bool {
+        ring.opacity==1 && ring.mesh.count==PolarSurface.side &&
+            ring.mesh.spacing==span/Double(PolarSurface.side-1) &&
+            ring.surface.level.dem==0 && ring.surface.level.color==0 &&
+            ring.surface.mixedLevels==nil && ring.surface.buildings.isEmpty
+    }
+
+    static func sourceWords(_ kind:PolarSurface,ring:TerrainCascade.Ring,span:Double,side n:Int)throws->[UInt16] {
+        guard admits(ring,span:span) else {throw TerrainCascade.Issue.invalid}
+        let cell=span/Double(n-1),origin=ring.mesh.origin
         var raw=[Float]()
         raw.reserveCapacity(n*n)
         for y in 0..<n {
@@ -25,8 +33,7 @@ struct PolarPackedMidBand:Sendable {
                 raw.append(Float(PolarTerrain.height(north:kind == .arctic,world:SIMD2(wx,z))))
             }
         }
-        self.kind=kind;source=mid.surface
-        words=try TerrainPackedDEM.pack(raw,size:n,span:span)
+        return try TerrainPackedDEM.pack(raw,size:n,span:span)
     }
 
     func matches(_ kind:PolarSurface,mid:TerrainCascade.Ring)->Bool {
