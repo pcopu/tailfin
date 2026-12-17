@@ -30,6 +30,7 @@ enum ShowcasePreflight {
         var plannedDisplayTransform:FlightDisplayTransform?=nil
         var plannedSourceBloom:Bool?=nil
         var plannedSourceSky:Bool?=nil
+        var plannedTerrainAerial:Bool?=nil
     }
 
     struct Take {

@@ -21,7 +21,9 @@ const bloomWitness=writer.match(/func admitsBloom\(_ actual:\[SIMD2<Int>\]\?\)->
 assert(bloomWitness);
 assert.match(writer,/scene.pixelFormat == \.rgba16Float,depth.pixelFormat == \.depth32Float/);
 assert.match(host,/if showcase != nil,liveSourceSky,skyProof==nil \{\s*throw CloudRenderGraph.Issue.layout/);
-assert.match(host,/liveSourceSky:rendering.sourceSky,showcaseCamera:rendering.sourceCamera/);
+assert.match(host,/sourceTerrainAerial:rendering.sourceAerial,liveSourceSky:rendering.sourceSky,\s+showcaseCamera:rendering.sourceCamera/);
+assert.match(host,/guard aerialProof != nil,coveredShowcaseReady,rollingAtlas\?\.values.count==3,\s*terrainCascade\?\.mid != nil,terrainCascade\?\.detail != nil/);
+assert.match(host,/if admittedAerial,let encodedSurface \{\s*aerialProof=FlightCapture.TerrainAerial/);
 assert.match(writer,/guard size.width==CGFloat\(policy.width\),size.height==CGFloat\(policy.height\)/);
 assert.match(writer,/CMSampleBufferGetPresentationTimeStamp\(frame\)/);
 const values=[0,1,2,15,16,640,720,1080,1082,1440,1920,1922,2160,2162,2560,3840,4096,8192,8194];
@@ -37,7 +39,7 @@ struct MovieBloomWitness {
     ${bloomWitness}
 }
 let normal=try ShowcaseRendering(options:[],director:false)
-precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky)
+precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom && !normal.sourceSky && !normal.sourceAerial)
 let ultra=try ShowcaseRendering(options:["/local/held-archive","--renderer","experimental-hdr","--video-raster","original-ultra"][...],director:false)
 precondition(ultra.raster == .originalUltra && ultra.hdr && !ultra.sourceCamera)
 let camera=try ShowcaseRendering(options:["/local/held-archive","--director-cloud-phase","original-browser",
@@ -63,6 +65,18 @@ let originalScenic=try ShowcaseRendering(options:(held+sky+bloom+display+raster+
 precondition(originalScenic.sourceSky && originalScenic.sourceDisplay && originalScenic.sourceCamera && originalScenic.sourceBloom)
 precondition(originalSky.summary(displayPolicy).contains("sky=original-browser"))
 precondition(!originalBloom.summary(displayPolicy).contains("sky="))
+let aerial=["--director-terrain-aerial","original-browser"]
+let originalAerial=try ShowcaseRendering(options:(held+aerial+raster+phase)[...],director:true)
+precondition(originalAerial.sourceAerial && !originalAerial.sourceSky && !originalAerial.sourceDisplay &&
+             !originalAerial.sourceCamera && !originalAerial.sourceBloom)
+precondition(originalAerial.summary(displayPolicy).contains("terrain-aerial=original-browser"))
+precondition(!originalScenic.sourceAerial && !originalScenic.summary(displayPolicy).contains("terrain-aerial="))
+let aerialRefusals:[([String],Bool)]=[(held+aerial+raster,true),(held+aerial+phase,true),(held+aerial+raster+phase,false),
+                                      (held+aerial+aerial+raster+phase,true),
+                                      (held+["--director-terrain-aerial","true"]+raster+phase,true)]
+for (options,director) in aerialRefusals {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected aerial option accept")}catch{}
+}
 let skyRefusals:[([String],Bool)]=[(held+sky+raster,true),(held+sky+phase,true),(held+sky+raster+phase,false),
                                    (held+sky+sky+raster+phase,true),
                                    (held+["--director-sky","true"]+raster+phase,true)]
@@ -133,5 +147,5 @@ while let line=readLine(){
     assert.equal(output[i],allowed?`${mode?'ultra':'balanced'} ${stride} ${stride*height}`:'-');
     if(allowed){if(mode)ultra++;else legacy++}
   });
-  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky requests. Real GPU/AVFoundation export not run.`);
+  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom/sky/aerial requests. Real GPU/AVFoundation export not run.`);
 } finally {rmSync(tmp,{recursive:true,force:true})}

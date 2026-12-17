@@ -718,12 +718,12 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             // The dry route admits only the covered scenic graph options,
             // using the same gating and values as the real export.
             let flags:Set<String>=["--director-cloud-phase","--director-camera-cloud","--video-raster",
-                                   "--director-display","--director-bloom","--director-sky"]
+                                   "--director-display","--director-bloom","--director-sky","--director-terrain-aerial"]
             guard !a[5].isEmpty,extras.count.isMultiple(of:2),
                   stride(from:0,to:extras.count,by:2).allSatisfy({flags.contains(extras[$0])})
             else {throw ShowcasePlan.Issue.plan}
             let rendering=try ShowcaseRendering(options:([archive.path]+extras)[...],director:true)
-            guard rendering.raster != .originalUltra || rendering.sourceDisplay || rendering.sourceSky
+            guard rendering.raster != .originalUltra || rendering.sourceDisplay || rendering.sourceSky || rendering.sourceAerial
             else {throw ShowcaseRendering.Issue.options}
             let atlas=try LocalAtlas(file:URL(fileURLWithPath:a[3]))
             let take=try await DirectedShowcase.prepare(plan:plan,catalog:atlas,archives:archive,sourcePhase:rendering.sourcePhase)
@@ -732,6 +732,7 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             if rendering.sourceDisplay {report.plannedDisplayTransform = .originalBrowser}
             if rendering.sourceBloom {report.plannedSourceBloom=true}
             if rendering.sourceSky {report.plannedSourceSky=true}
+            if rendering.sourceAerial {report.plannedTerrainAerial=true}
             FileHandle.standardOutput.write(try JSONEncoder().encode(report))
         }
         exit(0)
@@ -6540,6 +6541,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if showcase != nil,liveSourceSky,skyProof==nil {
                     throw CloudRenderGraph.Issue.layout
                 }
+                if showcase != nil,sourceTerrainAerial {
+                    // A fog toggle alone is not evidence. The actual HDR
+                    // terrain pass must bind haze on this committed packed cut.
+                    guard aerialProof != nil,coveredShowcaseReady,rollingAtlas?.values.count==3,
+                          terrainCascade?.mid != nil,terrainCascade?.detail != nil
+                    else {throw CloudRenderGraph.Issue.layout}
+                }
                 if let writer=showcaseWriter,!writer.admitsBloom(work.bloomMipSizes) {
                     throw ShowcaseExportPolicy.Issue.sequence
                 }
@@ -6603,7 +6611,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if framedWarmup != nil {abortCapture("Frozen HDR frame encoding failed: "+error.localizedDescription)}
                 hdrPolicy.finish(ticket,succeeded:false)
                 harborRenderer?.invalidate()
-                if showcase != nil,(outputTransform == .originalBrowser || liveSourceSky) {showcaseWriter?.fail(error);return}
+                if showcase != nil,(outputTransform == .originalBrowser || liveSourceSky || sourceTerrainAerial) {showcaseWriter?.fail(error);return}
                 hdrStatus="\nExperimental HDR failed · using legacy renderer"
                 guard let retry=queue.makeCommandBuffer() else {return}
                 submitted=retry
@@ -7651,7 +7659,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard (9...31).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...33).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
@@ -7693,7 +7701,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             terrainCascade:take.capturedTerrain?.rings,clipmap:packed != nil,terrainBiome:packed != nil,
             outputTransform:rendering.sourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:rendering.sourceBloom,
             startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary,
-            liveSourceSky:rendering.sourceSky,showcaseCamera:rendering.sourceCamera)
+            sourceTerrainAerial:rendering.sourceAerial,liveSourceSky:rendering.sourceSky,
+            showcaseCamera:rendering.sourceCamera)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
         let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder,

@@ -587,7 +587,12 @@ or verify Apple pixel values and decoded movie color. Separately,
 the full Ultra raster. It enables the original daytime sky, cirrus and
 celestial backdrop in covered views using that frame's eye, light and
 weather. It neither depends on the display/bloom switches nor labels
-missing terrain as sky. The sampled render is still unverified on Apple.
+missing terrain as sky. The independent `--director-terrain-aerial original-browser`
+uses original height-dependent aerial perspective on the covered packed
+terrain, with that frame's eye and weather. It too needs original phase
+and the full Ultra raster. Missing packed tiers or an unbound HDR terrain
+pass abort the take. This does not extend terrain coverage, add building
+haze or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.
 Unknown region cuts or missing local archives fail before export. Leave the option off to
@@ -603,8 +608,9 @@ also verifies admission of a complete covered terrain take. Append
 to validate camera startup and report the planned display choice. Add
 `--director-bloom original-browser` to include its planned bloom choice.
 The independent sky path only needs phase, Ultra and
-`--director-sky original-browser`. These graph options use the same
-admission as export and may be reordered. Preflight writes no movie and
+`--director-sky original-browser`; use `--director-terrain-aerial original-browser`
+instead or in addition for the planned ground effect. These graph options
+use the same admission as export and may be reordered. Preflight writes no movie and
 does not admit a drawable.
 The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
 director's Open Ocean region resolves to the original Bora Bora Atlas

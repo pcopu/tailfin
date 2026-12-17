@@ -372,12 +372,24 @@ try {
  assert.equal(combined.plannedDisplayTransform,'original-browser');
  assert.notEqual(spawnSync(cli,[...preflight,...skyOptions]).status,0);
  assert.notEqual(spawnSync(cli,[...skyPreflight,'--renderer','experimental-hdr']).status,0);
+ const aerialOptions=['--director-terrain-aerial','original-browser'];
+ const aerialPreflight=[...preflight,...aerialOptions,'--video-raster','original-ultra','--director-cloud-phase','original-browser'];
+ const aerial=JSON.parse(execFileSync(cli,aerialPreflight));
+ assert.equal(aerial.plannedTerrainAerial,true);
+ assert.equal(aerial.plannedSourceSky,undefined);assert.equal(aerial.cameraStartupAdmitted,undefined);
+ const {plannedTerrainAerial,...aerialControl}=aerial;
+ assert.deepEqual(aerialControl,result);
+ const entire=JSON.parse(execFileSync(cli,[...cameraPreflight,...displayOptions,...skyOptions,...bloomOptions,...aerialOptions]));
+ assert.equal(entire.plannedTerrainAerial,true);assert.equal(entire.plannedSourceSky,true);
+ assert.equal(entire.plannedSourceBloom,true);assert.equal(entire.plannedDisplayTransform,'original-browser');
+ assert.notEqual(spawnSync(cli,[...preflight,...aerialOptions]).status,0);
  const startup=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setWeather',args:['golden-cumulus']}]});
  const unknown=spawnSync(cli,cameraPreflight,{encoding:'utf8'});
  assert.notEqual(unknown.status,0);assert.match(unknown.stderr,/needs an admitted previous camera/);
  const unknownDisplay=spawnSync(cli,[...cameraPreflight,...displayOptions],{encoding:'utf8'});
  assert.notEqual(unknownDisplay.status,0);assert.match(unknownDisplay.stderr,/needs an admitted previous camera/);
  assert.equal(JSON.parse(execFileSync(cli,skyPreflight)).plannedSourceSky,true);
+ assert.equal(JSON.parse(execFileSync(cli,aerialPreflight)).plannedTerrainAerial,true);
  assert.notEqual(spawnSync(cli,[...preflight,'--director-camera-cloud','original-browser']).status,0);
  assert.equal(startup,named);
 
