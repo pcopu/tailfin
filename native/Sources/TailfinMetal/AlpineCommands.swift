@@ -59,6 +59,25 @@ enum AlpineCommands {
             } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
         }
 
+        if CommandLine.arguments.dropFirst().first=="--check-alpine-water-clouds" {
+            do {
+                guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}
+                struct Report:Encodable {
+                    let rendered=false,provider=false,cases:Int,active:[Double]
+                }
+                let solar=[-90.0,-4,-0.001,0,12,59,90,90.001,Double.nan,Double.infinity]
+                var active=[Double]()
+                for mask in 0..<16 {for angle in solar {
+                    if AlpineMappedSurfaceMetal.reflection(enabled:mask&1 != 0,mapped:mask&2 != 0,
+                        wetVisible:mask&4 != 0,cloudy:mask&8 != 0,sun:angle) {
+                        guard mask==15 else {throw AlpineMappedSurface.Issue.invalid}
+                        active.append(angle)
+                    }
+                }}
+                let report=Report(cases:solar.count*16,active:active)
+                FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
         if CommandLine.arguments.dropFirst().first=="--plan-alpine-surface" {
             do {
                 guard CommandLine.arguments.count==2 else {throw AlpineMappedSurface.Issue.invalid}

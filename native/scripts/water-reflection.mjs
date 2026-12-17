@@ -84,7 +84,7 @@ assert(originalOrder.every((token,i,all)=>ocean.indexOf(token)>=0 && (!i || ocea
 const nativeOrder=['const float3 clouded=waterCloudReflection','harborEnvironment(clouded,s.world,water.normal,mappedBank','mappedWaterColor=oceanComposite(water,environment)','mappedWaterColor*=1.f-cast','mappedWaterColor+=shore'];
 assert(nativeOrder.every((token,i,all)=>main.indexOf(token)>=0 && (!i || main.indexOf(token)>main.indexOf(all[i-1]))));
 assert(scene.indexOf('try note(.bake)')<scene.indexOf('try renderScene(buffer.pass(clear:sky),light,baked)'));
-assert.match(main,/waterReflection:\(waterReflections \|\| livePairedWaterReflection \|\| goldenReflection \|\| directedAncillary != nil \|\| polarWaterClouds\) && layers.ocean/);
+assert.match(main,/waterReflection:\(waterReflections \|\| livePairedWaterReflection \|\| goldenReflection \|\| directedAncillary != nil \|\| polarWaterClouds(?: \|\| alpineReflection)?\) && layers.ocean/);
 assert.match(main,/admitted == nil \? 0:1/);
 assert.match(main,/indexed:\.init\(cut:stagedShowcaseCut,vertices:capture.buildings,count:capture.count\)/);
 assert.match(cache,/if previousGeometry != key \{invalidate\(\);previousGeometry=key\}/);

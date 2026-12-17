@@ -1548,8 +1548,13 @@ scenery. The relative map origin is reduced before Float32 conversion and
 keeps the same keys across world-coordinate rebases. Trusted wet fragments
 feed the source sea/inland partition, mid-photo mip references, bank distance,
 sun, lightning and filtered bridge shadow. Outside the admitted map and paired
-terrain, the dry land-only arm is retained. This candidate does not port
-moving cloud/harbor reflections, night lights, or the provider fallback.
+terrain, the dry land-only arm is retained. A separate `--alpine-water-clouds original-browser` opt-in
+uses the completed HDR scene's already-baked near/far cloud field and light
+textures in the original three-band reflection function, only on admitted wet
+fragments in daylight. Clear sky, night, hidden water or terrain, missing map coverage,
+and the old base-only opt-in never use the reflection. No second scene render,
+cached prior frame, or change to the photographed shoreline is involved.
+Harbor reflections, night lighting and the provider fallback remain separate.
 `--check-alpine-surface SEALED_TERRAIN SHELF` verifies local admission and
 coverage on CPU; it does not generate a picture, establish data rights, or
 certify actual Metal pixels.

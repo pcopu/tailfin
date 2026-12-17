@@ -1,5 +1,10 @@
 // Original relative 3x3 surface-map sampler, separated from the held capture path.
 enum AlpineMappedSurfaceMetal {
+    static let clouds="#define TAILFIN_ALPINE_WATER_CLOUDS 1\n"
+    static func reflection(enabled:Bool,mapped:Bool,wetVisible:Bool,cloudy:Bool,sun:Double)->Bool {
+        enabled && mapped && wetVisible && cloudy && sun.isFinite && (0...90).contains(sun)
+    }
+
     static let disabled="#define ALPINE_WATER_ARGS"
     static let source="""
     #define TAILFIN_ALPINE_MAPPED_WATER 1

@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'||process.env.TAILFIN_CHECK_ALPINE_LAND==='1'||process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'||process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -218,6 +218,22 @@ function supplyCase(){
      firstHeight:heightValues[i],firstColor:[...paint[i],255]})));
    const legacy=spawnSync(check,['--check-alpine-entry',local],{encoding:'utf8',timeout:50000});
    assert.equal(legacy.status,1);assert.equal(legacy.stdout,'');
+   if(process.env.TAILFIN_CHECK_ALPINE_WATER_CLOUDS==='1'){
+     const cliProof=JSON.parse(execFileSync(check,['--check-alpine-water-clouds'],{encoding:'utf8',timeout:10000}));
+     assert.deepEqual(cliProof,{rendered:false,provider:false,cases:160,active:[0,12,59,90]});
+     const metal=readFileSync('native/Sources/TailfinMetal/CloudScenePipeline.swift','utf8');
+     const shader=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
+     const original=read('src/world/terrain/ocean-shader.ts');
+     assert.match(original,/sampleReflection\(position, envRay, sky\)/);
+     assert.match(shader,/enabled && mapped && wetVisible && cloudy && sun.isFinite/);
+     assert.match(denseHost,/if\(alpineWet.z>.001f\)[^]*?waterCloudReflection\(s.world,water.ray,water.sky,liveWaterCloud/);
+     assert.match(denseHost,/!alpineWaterClouds \|\| alpineReflection\) \? cloudSurface:nil/);
+     assert.match(denseHost,/aligned\(admitted.nearField,.near\),aligned\(admitted.nearLight,.near\)/);
+     assert.match(denseHost,/aligned\(admitted.farField,.far\),aligned\(admitted.farLight,.far\)/);
+     assert.match(denseHost,/waterReflection:\([^\n]*\|\| alpineReflection\) && layers.ocean/);
+     assert.match(metal,/try note\(\.bake\)[^]*?if sceneNeedsCurrentCaches[^]*?renderScene\(buffer.pass\(clear:sky\),light,baked\)/);
+     console.log(JSON.stringify({alpineWaterCloudGates:cliProof,sameCommandSceneBinding:true}));
+   }
    if(process.env.TAILFIN_CHECK_ALPINE_SURFACE==='1'){
      const op=read('src/world/streaming/surface-map.ts'),tileSource=read('src/world/streaming/surface-tiles.ts');
      const msl=readFileSync('native/Sources/TailfinMetal/AlpineMappedSurfaceMetal.swift','utf8');
