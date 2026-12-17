@@ -34,23 +34,39 @@ const constantsJS=js(constants.split('\n').filter(s=>/^export const (?:DETAIL_|F
  .filter(s=>!s.includes('=>')).join('\n'));
 const calc=src('src/world/streaming/tile-layout.ts');
 const originalImageryZoom=js(cut(constants,'export const imageryZoom','export const ESRI_IMAGERY_URL'));
-const makeLayout=new Function('geo',constantsJS+'\n'+originalImageryZoom+'\n'
- +js(calc.slice(calc.indexOf('const CLOSE =')))+'\nreturn tileLayout(geo,detailProfile(7000));');
-const sourceLayout=makeLayout(chart);
+const makeLayout=new Function('geo','altitude','width',constantsJS+'\n'+originalImageryZoom+'\n'
+ +js(calc.slice(calc.indexOf('const CLOSE =')))+'\nconst profile=detailProfile(altitude,width);return {profile,tiles:tileLayout(geo,profile)};');
+const sourceLayout=makeLayout(chart,7000,Infinity).tiles;
 const levels=[sourceLayout.farColors,sourceLayout.midColors,sourceLayout.detailColors];
 assert.deepEqual(levels,[[9,10],[9,10,12,13],[9,10,12,13,14]]);
 const native=process.env.TAILFIN_METAL_BIN ?? 'native/.build/debug/TailfinMetal';
 const plan=JSON.parse(execFileSync(native,['--plan-alpine-source'],{encoding:'utf8'}));
 assert(plan.boundsOnly&&!plan.rendered&&!plan.provider);
-const bindings=plan.bands.map((band,i)=>{
+const mode=process.argv[2]??'--plan';
+const moving=mode.endsWith('-detail');
+const choices=[[14000,6500,Infinity],[9200,4500,Infinity],[6650,4500,3970],[3850,4500,2120],[1860,4500,1070],[920,4500,520]];
+const desired=moving ? choices.find(c=>String(c[0])===process.argv[3]):null;
+if(moving && !desired) throw Error('Choose one of the six stock moving spans: '+choices.map(c=>c[0]).join(', '));
+const word=v=>{const b=Buffer.alloc(8);b.writeDoubleBE(v===0?0:v);return b.readBigUInt64BE().toString(16);};
+let bindings=plan.bands.map((band,i)=>{
   const [cx,cz]=band.center,half=band.span/2,n=atlasSides[i],x=cx-half,z=cz-half;
   assert.deepEqual([band.name, cx,cz,band.span,band.imagery.zoom],[
     ['far','mid','detail'][i],[6000,1500,500][i],[0,-6000,-8500][i],[220000,64000,28000][i],levels[i].at(-1)]);
-  const word=v=>{const b=Buffer.alloc(8);b.writeDoubleBE(v===0?0:v);return b.readBigUInt64BE().toString(16);};
   return {tier:band.name,n,bytes:n*n*4,zooms:levels[i],rect:{minX:x,minZ:z,maxX:x+band.span,maxZ:z+band.span},
     filename:[band.name,...[x,z,band.span].map(word),band.elevation.zoom,band.imagery.zoom].join('-')+'.rgba'};
 });
 
+if (desired){
+  const [span,altitude,width]=desired,q=makeLayout(chart,altitude,width);
+  const route=JSON.parse(execFileSync(native,['--plan-alpine-moving-detail'],{encoding:'utf8'}));
+  const source=route.windows.find(w=>w.span===span);
+  assert.equal(route.rendered,false);assert.equal(route.provider,false);
+  assert(source);assert.equal(q.profile.window,span);assert.equal(source.dem,q.tiles.detail);
+  assert.equal(source.rgb,q.tiles.detailColor);
+  const [[cx,cz],half,n]=[source.center,span/2,atlasSides[2]],x=cx-half,z=cz-half;
+  bindings=[{tier:'detail',n,bytes:n*n*4,zooms:q.tiles.detailColors,rect:{minX:x,minZ:z,maxX:x+span,maxZ:z+span},
+    filename:['detail',...[x,z,span].map(word),source.dem,source.rgb].join('-')+'.rgba'}];
+}
 const deviceFns='const TILE_PX=256,POLAR_FALLBACK_LAT=85.05112878;'
  +'const isPolarLatitude=lat=>Math.abs(lat)>POLAR_FALLBACK_LAT;'
  +'const isValidTileY=(y,z)=>y>=0&&y<2**z;'
@@ -82,28 +98,35 @@ const bands=bindings.map(b=>{
   return {...b,tiles:result.queries,draws:result.draws.length};
 });
 const tiles=[...new Set(bands.flatMap(b=>b.tiles))].sort();
-assert.equal(tiles.length,1224);
-assert.deepEqual(bands.map(b=>[b.tiles.length,b.draws]),[[194,100],[670,429],[583,293]]);
-const receipt={version:1,upstream:pin,rendered:false,provider:false,colorEncoding:'srgb-rgba8',
-  cachePolicy:'fully-loaded original parent/neighbor compositor, pinned first Alpine view',
+if(!moving){
+  assert.equal(tiles.length,1224);
+  assert.deepEqual(bands.map(b=>[b.tiles.length,b.draws]),[[194,100],[670,429],[583,293]]);
+} else {
+  assert(bands.length===1 && tiles.length>200 && tiles.length<=1200);
+}
+const receipt={version:moving ? 2:1,upstream:pin,rendered:false,provider:false,colorEncoding:'srgb-rgba8',
+  cachePolicy:moving ? 'fully-loaded original parent/neighbor compositor, pinned moving Alpine detail'
+                     :'fully-loaded original parent/neighbor compositor, pinned first Alpine view',
+  ...(moving?{profileSpan:desired[0]}:{}),
   sourceTileBytes:196608,plannedInputBytes:196608*tiles.length,tiles,bands};
 
-const mode=process.argv[2]??'--plan';
-if((mode==='--plan' || mode==='--self-test') && process.argv.length<=3){
-  if(mode==='--self-test'){
+if((mode==='--plan'||mode==='--self-test'||mode==='--plan-detail'||mode==='--self-test-detail') &&
+    process.argv.length<=(moving?4:3)){
+
+  if(mode.startsWith('--self-test')){
     // Evict precisely one real child/neighbor; the source must expose the
     // draw difference, rather than treating a high-zoom-only pack as complete.
-    const near=bands[2],pick=planDraws(near).draws.find(x=>x.tile.startsWith('14/'));
+    const near=bands.at(-1),zoom=near.zooms.at(-1),pick=planDraws(near).draws.find(x=>x.tile.startsWith(zoom+'/'));
     assert(pick);
     const removed=planDraws(near,key=>key!==pick.tile);
     assert(!removed.draws.some(d=>d.tile===pick.tile));
-    assert(removed.draws.some(d=>d.tile?.startsWith('13/')));
+    assert(removed.draws.some(d=>d.tile?.startsWith((zoom-1)+'/')));
     assert(removed.fills.length>1);
-    assert.deepEqual(bands.map(b=>b.bytes),[16_777_216,67_108_864,67_108_864]);
+    assert.deepEqual(bands.map(b=>b.bytes),moving?[67_108_864]:[16_777_216,67_108_864,67_108_864]);
     console.log(JSON.stringify({rendered:false,provider:false,tiles:tiles.length,
         perBand:bands.map(b=>[b.tier,b.tiles.length,b.draws,b.bytes]),missingFineChangesReference:true}));
   } else console.log(JSON.stringify(receipt,null,2));
-} else if(mode==='--stage' && process.argv.length===4) {
+} else if((mode==='--stage'||mode==='--stage-detail') && process.argv.length===(moving?5:4)) {
   const body='const receipt='+JSON.stringify(receipt)+';\nconst chart='+JSON.stringify(chart)+';\n'
     +deviceFns+compositor+'\n'+browserMain.toString()+'\nvoid browserMain();';
   const csp=createHash('sha256').update(body).digest('base64');
@@ -113,9 +136,9 @@ if((mode==='--plan' || mode==='--self-test') && process.argv.length<=3){
     +'<p>Select only your authorized local stock RGB tile directory. Nothing uploads. The source imagery must already exist locally.</p>'
     +'<label>Local source pack <input type="file" webkitdirectory id="input"></label><p id="status" aria-live="polite"></p>'
     +'<ul id="out"></ul><script>'+body+'</script>';
-  writeFileSync(process.argv[3],page,{flag:'wx'});
+  writeFileSync(process.argv[moving?4:3],page,{flag:'wx'});
   console.log(JSON.stringify({staged:true,rendered:false,provider:false,sha256:createHash('sha256').update(page).digest('hex')}));
-} else throw Error('Usage: prepare-alpine-color.mjs --plan | --self-test | --stage NEW.html');
+} else throw Error('Usage: --plan | --self-test | --stage NEW.html | --plan-detail SPAN | --self-test-detail SPAN | --stage-detail SPAN NEW.html');
 
 async function browserMain(){
   const $=id=>document.getElementById(id),label=$('status'),out=$('out'),picker=$('input');
@@ -173,7 +196,7 @@ async function browserMain(){
       }
       const outputs=results.map(r=>({file:r.file,bytes:r.bytes.length,sha256:r.sha256,inputs:r.inputs}));
       results.push({file:'source-revision',bytes:revision},
-        {file:'alpine-color-receipt.json',bytes:JSON.stringify({...receipt,revision:revision.trimEnd(),
+        {file:receipt.profileSpan ? 'alpine-color-'+receipt.profileSpan+'-receipt.json':'alpine-color-receipt.json',bytes:JSON.stringify({...receipt,revision:revision.trimEnd(),
           browser:navigator.userAgent,composited:true,outputs},null,2)});
       for(const row of results){
         const item=document.createElement('li'),link=document.createElement('a');
@@ -181,7 +204,8 @@ async function browserMain(){
         const url=URL.createObjectURL(new Blob([row.bytes],{type:'application/octet-stream'}));
         urls.push(url);link.href=url;item.append(link);out.append(item);
       }
-      label.textContent='All three Canvas outputs are complete. Save them and the source-revision into a new local folder. This does not verify a flight render.';
+      label.textContent=receipt.profileSpan ? 'The requested detail Canvas is complete. Save the raw atlas, receipt and matching revision with your prepared window files. This is not a flight render.'
+        :'All three Canvas outputs are complete. Save them and the source-revision into a new local folder. This does not verify a flight render.';
     }catch(error){label.textContent=String(error?.message??error);}
     finally{picker.disabled=false;}
   }

@@ -191,7 +191,7 @@ function supplyCase(){
  rmSync(invalid);rmSync(linked);
  for(const path of [invalid,linked]){const fd=openSync(path,'wx');ftruncateSync(fd,tileBytes);closeSync(fd);}
  assert.equal(call(local).inventoryComplete,false);
- if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'){
+ if(process.env.TAILFIN_CHECK_EXACT_LOCAL==='1'||process.env.TAILFIN_CHECK_ALPINE_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_COLOR==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'){
    writeFileSync(changed,JSON.stringify({latitude:anchor[0],longitude:anchor[1],spacing:span[2]/256,cascadeGrid:257,
      baseDEM:zooms[2][0],baseColor:zooms[2][1],revision:'size-only-test'}));
    const refused=()=>{
@@ -356,7 +356,7 @@ function supplyCase(){
      console.log(JSON.stringify({rendered:false,provider:false,photoBytes:outputs.reduce((a,b)=>a+b.bytes,0),
        inputTiles:recipe.tiles.length,verifiedAlignedRebase:true,keptLastComplete:true,sourcePinsAndRefusals:3}));
    }
-   if(process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'){
+   if(process.env.TAILFIN_CHECK_ALPINE_MOVING==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_DENSE==='1'||process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'){
      const ref=new Function('geo','altitude','width',settingLines+'\n'+levelConstants+'\n'+imageryZoom+'\n'+snap+'\n'+
        strip(read('src/world/streaming/tile-layout.ts').split('const CLOSE =').slice(1).map(x=>'const CLOSE ='+x).join(''))
         .replaceAll('export ','')+'\nconst p=detailProfile(altitude,width);return {p,layout:tileLayout(geo,p),snapCoord};');
@@ -470,6 +470,49 @@ function supplyCase(){
        linkSync(shared,extraDEM);
        console.log(JSON.stringify({rendered:false,provider:false,movingDenseWords:matched,hashSealedWindows:9,
          corruptedNextWindowRetainedPrior:true,outputDirectoryNotReplaced:true,noPartialOutputOnMissing:true}));
+     }
+     if(process.env.TAILFIN_CHECK_ALPINE_MOVING_PHOTO==='1'){
+       const script='native/scripts/prepare-alpine-color.mjs';
+       const recipe=(...opts)=>JSON.parse(execFileSync(process.execPath,[script,...opts],{encoding:'utf8',timeout:30000}));
+       const prepared=[recipe('--plan'),...kept.spans.slice(1).map(w=>recipe('--plan-detail',String(w)))];
+       assert.deepEqual(prepared.slice(1).map(p=>p.tiles.length),[627,1040,654,790,822,786]);
+       const folder=join(root,'moving-photo-fixtures');mkdirSync(folder);
+       writeFileSync(join(folder,'source-revision'),'size-only-test\n');
+       const hash=b=>createHash('sha256').update(b).digest('hex');
+       const colors=[];
+       let total=0;
+       for(const [i,recipe] of prepared.entries()){
+         assert.equal(recipe.rendered,false);assert.equal(recipe.provider,false);
+         if(i)assert.equal(recipe.profileSpan,kept.spans[i]);
+         const rgb=[19+i*21,76+i*11,176-i*19,255];
+         const outputs=recipe.bands.map(band=>{
+           const bytes=Buffer.alloc(band.bytes,Buffer.from(rgb)),file=band.filename;
+           writeFileSync(join(folder,file),bytes);total+=bytes.length;
+           return {file,bytes:bytes.length,sha256:hash(bytes),
+             inputs:band.tiles.map(tile=>({tile,sha256:hash('authorized synthetic tile #'+tile)}))};
+         });
+         colors.push(rgb);
+         const name=i?'alpine-color-'+recipe.profileSpan+'-receipt.json':'alpine-color-receipt.json';
+         writeFileSync(join(folder,name),JSON.stringify({...recipe,revision:'size-only-test',
+           browser:'Synthetic color input acceptance, no Canvas renderer',composited:true,outputs}));
+       }
+       assert.equal(total,553648128);
+       const verify=(...extra)=>spawnSync(check,['--check-alpine-moving-source-color',local,folder,...extra],
+          {encoding:'utf8',timeout:490000});
+       const accepted=verify();assert.equal(accepted.status,0,accepted.stderr);
+       assert.deepEqual(JSON.parse(accepted.stdout),{rendered:false,provider:false,spans:kept.spans,
+         admittedBytes:total,colors,verified:true,heldOnMissing:false,rebase:true});
+       // Refuse a bad revision with all nine correctly hashed texture files still present.
+       const file=join(folder,'alpine-color-920-receipt.json'),exact=readFileSync(file,'utf8'),bad=JSON.parse(exact);
+       bad.revision='stale-source';writeFileSync(file,JSON.stringify(bad));
+       const refused=verify();assert.equal(refused.status,1);assert.equal(refused.stdout,'');
+       writeFileSync(file,exact);
+       const missing=join(folder,prepared[1].bands[0].filename);rmSync(missing);
+       const held=verify('expect-missing-first-detail');assert.equal(held.status,0,held.stderr);
+       assert.deepEqual(JSON.parse(held.stdout),{rendered:false,provider:false,spans:[28000],
+         admittedBytes:150994944,colors:colors.slice(0,1),verified:false,heldOnMissing:true,rebase:true});
+       console.log(JSON.stringify({rendered:false,provider:false,movingPhotoBytes:total,
+         sourceSide:4096,windows:kept.spans,missingNextRetained:true,staleReceiptRejected:true}));
      }
      console.log(JSON.stringify({rendered:false,provider:false,stockDetailSpans:kept.spans,
         exactSourceZooms:kept.pairs,keptPriorOnMissing:true,fixedLegacyUnchanged:true,

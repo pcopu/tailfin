@@ -145,6 +145,21 @@ if CommandLine.arguments.dropFirst().first=="--check-alpine-moving-detail" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+if CommandLine.arguments.dropFirst().first=="--check-alpine-moving-source-color" {
+    do {
+        let args=CommandLine.arguments
+        guard args.count==4 || (args.count==5 && args[4]=="expect-missing-first-detail")
+        else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
+        let folder=URL(fileURLWithPath:args[2],isDirectory:true)
+        let local=try await LocalTerrainCascade.load(folder,cohesive:true,sourceAlpine:true,sealedAlpineSource:true)
+        guard let revision=local.revision else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
+        let windows=try await AlpineMovingDetail.plan().windows
+        let source=try AlpinePhotoAtlas(URL(fileURLWithPath:args[3],isDirectory:true),revision:revision,rings:local.rings,moving:windows)
+        let proof=try await source.checkMoving(initial:local,folder:folder,expectMissing:args.count==5)
+        FileHandle.standardOutput.write(try JSONEncoder().encode(proof));exit(0)
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-alpine-source-color" {
     do {
         let args=CommandLine.arguments
@@ -6729,7 +6744,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 let stagedPhoto:RollingAtlasSource.Staged<TerrainBaseAtlasMetal.Texture>?
                 if let source=self.alpinePhotoSource {
                     let next=try await source.stageGPU(candidate.rings,device:gpu,previous:self.alpinePhoto)
-                    guard self.resetGeneration==token,!Task.isCancelled,next.matches(candidate.rings) else {return}
+                    guard self.resetGeneration==token,!Task.isCancelled,next.matches(candidate.rings,adaptive:source.moving) else {return}
                     stagedPhoto=next
                 } else {stagedPhoto=nil}
                 let rings=try basis.convert(candidate.rings)
@@ -9676,8 +9691,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                   !waterReflections && rollingAtlasFolder==nil && baseAtlasFile==nil && midAtlasFile==nil &&
                   detailAtlasFile==nil && outerDEMFile==nil && !fixedPhotoMips && !rollingPhotoMips && tropicalOverride==nil)
             else {throw TerrainCascade.Issue.invalid}
-            guard !movingAlpineDetail || (sealedAlpineSource && alpinePhotoDirectory==nil)
-            else {throw SourceAlpineEntry.Issue.localCoverage}
+            guard !movingAlpineDetail || sealedAlpineSource else {throw SourceAlpineEntry.Issue.localCoverage}
             if alpineRequested {
                 guard profile==nil || profile == .light else {throw SourceAlpineEntry.Issue.localCoverage}
                 guard cascadeDirectory != nil,clipmap,renderingRequested==true,originalClouds==true,airframeURL != nil,
@@ -9884,7 +9898,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if let alpinePhotoDirectory {
                 guard let cascades,let revision=cascadeRevision,rollingCascade?.sealedCohesive==true
                 else {throw SourceAlpineEntry.Issue.incompleteSourceTiles}
-                let input=try AlpinePhotoAtlas(alpinePhotoDirectory,revision:revision,rings:cascades)
+                let windows=movingAlpineDetail ? try await AlpineMovingDetail.plan().windows:[]
+                let input=try AlpinePhotoAtlas(alpinePhotoDirectory,revision:revision,rings:cascades,moving:windows)
                 sourcePhoto=try await input.stageGPU(cascades,device:gpu)
                 photoSource=input
             } else {photoSource=nil;sourcePhoto=nil}

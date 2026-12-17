@@ -160,7 +160,7 @@ invent photos beyond the verified area, change native terrain material
 lighting, or change physical geometry. Dense relief can be selected separately
 or combined with the photo option. Missing moving companions keep the last
 complete tuple; paired low-resolution color, unclassified water, and the
-default non-opt-in path remain unchanged. The current receipt supports the
+default non-opt-in path remain unchanged. The initial receipt supports the
 three stock terrain bands at the initial view, not full original worldwide
 streaming. `TAILFIN_CHECK_ALPINE_COLOR=1 node native/scripts/check-alpine-entry.mjs`
 uses author-owned synthetic byte buffers for receipt, hash, rebase and
@@ -175,8 +175,8 @@ pair leaves the admitted tuple unchanged. Only the sealed moving reader permits 
 stock footprint needs 529 z16 RGB tiles after exact alignment and bilinear
 borders, not a 512-file estimate. Ordinary paired, originally fixed Alpine
 and adaptive stream budgets stay unchanged. This route does not introduce a
-new imagery source or let the initial-only full-size photo receipts carry into
-a different view. `--plan-alpine-moving-detail` lists exact local input
+new imagery source or let any full-size photo receipt carry into a different
+view. `--plan-alpine-moving-detail` lists exact local input
 tiles for the seven stock-profile check poses before reading any tile.
 `TAILFIN_CHECK_ALPINE_MOVING=1 node native/scripts/check-alpine-entry.mjs`
 compares all seven plans with the pinned browser, uses synthetic bytes to
@@ -191,13 +191,31 @@ far and middle DEMs plus seven exact 1536² detail windows, with a hash seal for
 all nine planes and no imagery. The first three retain the fixed-format names.
 A normal startup-only dense archive cannot masquerade as a moving archive.
 Admit only the prepared stock view keys; a different window or corrupted
-payload leaves the previous coarse/dense tuple intact. The full-size photo
-option remains initial-only.
+payload leaves the previous coarse/dense tuple intact.
 `TAILFIN_CHECK_ALPINE_MOVING_DENSE=1 node native/scripts/check-alpine-entry.mjs`
 compares every moving Float32 word to the original sampler, exercises the
 actual staged height-only words and a deliberately corrupted next plane,
 and refuses replacement of completed exports. These portable checks do
 not establish rendered motion or Apple output.
+
+For full-size moving photography on those same finite windows, generate each
+detail operator independently: `node native/scripts/prepare-alpine-color.mjs
+--stage-detail SPAN NEW.html`, with `SPAN` set to `14000`, `9200`, `6650`,
+`3850`, `1860` or `920`. Use `--plan-detail SPAN` to list its complete cache
+requirements and `--self-test-detail SPAN` to check the pinned draw-call logic.
+The six 4096² exports and receipts supplement the initial three atlases in
+one directory on one unchanged source revision. Each input location shared
+across receipts must agree byte-for-byte by hash. Add `--alpine-source-color`
+to the moving route only with this merged preparation, not with the initial
+receipt alone. The upload only moves required changing buffers; the prior
+common tuple is retained if the next photograph is absent. Dense elevation
+can be enabled or omitted independently. Nine prepared opaque color buffers
+total 528 MiB; the browser composes one supplemental buffer at a time rather
+than requiring all moving canvases in memory. This is finite local input
+support, not worldwide imagery provenance or a GPU proof.
+`TAILFIN_CHECK_ALPINE_MOVING_PHOTO=1 node native/scripts/check-alpine-entry.mjs`
+drives the actual synthetic nine-buffer admission, rebase and missing/stale
+refusals through the linked portable code.
 
 ## Reproduce without network
 
