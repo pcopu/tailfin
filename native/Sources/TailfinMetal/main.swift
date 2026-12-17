@@ -3911,6 +3911,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     required init(coder: NSCoder) { fatalError("Use init(gpu:)") }
     private var quickMenuOpen = false
+    private var cameraGesture=FlightCameraGesture()
     private let quickRow=NSStackView()
     private var quickLabelState:(language:String?,armed:Bool,hud:Bool,full:Bool)?
     private var quickButtons:[FlightQuickControls.Action:NSButton] = [:]
@@ -4097,7 +4098,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         if let page {hubPage=page}
         quickMenuOpen=true;updateQuickControls()
         defer {quickMenuOpen=false;updateQuickControls();focusFlight()}
-        let wasPaused=flightPaused;flightPaused=true;keys.clear()
+        let wasPaused=flightPaused;flightPaused=true;clearFlightInput()
         defer {flightPaused=wasPaused;last=nil}
         let presentation=flightMenuPresentation()
         let library=FlightLibraryStorage(atlas:flightAtlasState,handling:handlingURL,finishes:flightHangarState,album:album)
@@ -4141,7 +4142,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
             if event.keyCode==32,let flightSound {
                 if event.modifierFlags.contains(.shift) {
-                    let wasPaused=flightPaused;flightPaused=true;keys.clear()
+                    let wasPaused=flightPaused;flightPaused=true;clearFlightInput()
                     defer {flightPaused=wasPaused;last=nil}
                     if let next=FlightAudioPanel.choose(effects:flightSound.effectsVolume,music:flightSound.radioVolume) {
                         flightSound.changeEffectsVolume(next.effects)
@@ -4228,7 +4229,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
             defer {self.albumPresentation=nil}
             guard !Task.isCancelled,self.window===parent else {return}
             let wasPaused=self.flightPaused
-            self.flightPaused=true;self.keys.clear()
+            self.flightPaused=true;self.clearFlightInput()
             defer {self.flightPaused=wasPaused;self.last=nil;self.focusFlight()}
             do {
                 let gallery=try LocalPhotoHandoff(album:album,deployment:self.flybyShareBase,
@@ -4328,7 +4329,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         camera.select(plan.camera,cockpitPitchDegrees:profile.cockpitPitchDegrees)
         if let orbit=plan.orbit {_=camera.restore(orbit,mode:plan.camera)}
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera();surveySubject=plan.subject
-        keys.clear();weatherDisplacement = .zero;terrainIssue=false;nextStreamRequest=0
+        clearFlightInput();weatherDisplacement = .zero;terrainIssue=false;nextStreamRequest=0
         let photoLocation=photo.frame.lat.flatMap {lat in photo.frame.lon.map {SIMD2(lat,$0)}}
         restartLiveCloudCoordinates(anchor:surfaceViewAnchor,knownLocation:photoLocation,arrival:.restoredWeather)
         invalidateLayerHistory=true;harborRenderer?.invalidate()
@@ -4433,7 +4434,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // camera smoothing and offsets for the incoming aircraft.
         camera.select(camera.mode,cockpitPitchDegrees:next.cockpitPitchDegrees)
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
-        course=nil;courseStart=nil;keys.clear()
+        course=nil;courseStart=nil;clearFlightInput()
         aircraftEnvironment?.suspend();aircraftLocalCloud=AircraftEnvironment.LocalCloud()
         invalidateLayerHistory=true
     }
@@ -4569,7 +4570,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         openingWeatherArrival=restoresWeather ? .restoredWeather:.geographicOnly
         weatherDisplacement = .zero;nextStreamRequest=0;terrainIssue=false
         exterior=ExteriorCamera();cockpitCamera=CockpitCamera();survey=SurveyCamera()
-        invalidateLayerHistory=true;harborRenderer?.invalidate();keys.clear()
+        invalidateLayerHistory=true;harborRenderer?.invalidate();clearFlightInput()
         applyFlyby(destination,cloudArrival:openingWeatherArrival)
         if !navigationStatus.finish(token:atlasSequence,committed:true) {navigationStatus.arrive(at:label)};updateNavigationBadge()
         photoStatus="\n"+label+" · "+mode+" · local terrain"
@@ -4711,7 +4712,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         flightPaused=false;elapsed=0;flightRate=FlightPlaybackRate.standard;last=nil;weatherDisplacement = .zero;thunder=FlightThunder.Clock();lightningCell=nil
         camera.select(.chase);exterior=ExteriorCamera();cockpitCamera=CockpitCamera()
         survey=SurveyCamera();surveySubject=nil
-        keys.clear();flybySun=nil;flybyCoverage=nil
+        clearFlightInput();flybySun=nil;flybyCoverage=nil
         if let openingFlyby {applyFlyby(openingFlyby,cloudArrival:openingWeatherArrival)}
         else {restartLiveCloudCoordinates(anchor:surfaceViewAnchor,arrival:.geographicOnly)}
     }
@@ -4724,25 +4725,37 @@ private final class FlightView: MTKView, MTKViewDelegate {
         // A change of shot resets the orbit, not the Flyby/Atlas landmark.
         // Only a world/scene replacement or a rebase changes its coordinates.
     }
+    private var acceptsFlightPointer:Bool {
+        showcase==nil && framedWarmup==nil && scenery==nil && !quickMenuOpen && albumPresentation==nil
+    }
+    private func pointerLocation(_ event:NSEvent)->SIMD2<Double> {
+        // AppKit window Y grows upward. Browser client Y grows downward.
+        let p=event.locationInWindow
+        return SIMD2(Double(p.x),-Double(p.y))
+    }
+    private func clearFlightInput() {keys.clear();cameraGesture.clear()}
     override func mouseDown(with event:NSEvent) {
-        // A click on the flight surface returns keyboard control from a
-        // toolbar button. Text inputs in other windows retain their own focus.
-        guard showcase==nil,!quickMenuOpen else {return}
+        // One AppKit primary pointer; other buttons use separate dispatch.
+        guard acceptsFlightPointer,event.buttonNumber==0 else {return}
         unlockFlightAudioFromInput();focusFlight()
+        cameraGesture.press(id:0,button:0,at:pointerLocation(event),controlled:true)
     }
-    override func mouseDragged(with event: NSEvent) {
-        guard showcase==nil else {return}
-        camera.drag(horizontal:event.deltaX,vertical:event.deltaY,subjectFOV:surveySubject?.fov ?? 26)
+    override func mouseDragged(with event:NSEvent) {
+        guard let delta=cameraGesture.move(id:0,to:pointerLocation(event),controlled:acceptsFlightPointer) else {return}
+        camera.drag(horizontal:delta.x,vertical:delta.y,subjectFOV:surveySubject?.fov ?? 26)
     }
-    override func scrollWheel(with event: NSEvent) {
-        guard showcase==nil else {return}; camera.scroll(event.scrollingDeltaY,subjectFOV:surveySubject?.fov ?? 26) }
-    override func keyUp(with event: NSEvent) { if let key=FlightKeyboardMetal.browser[event.keyCode] {keys.release(key)} }
-    override func resignFirstResponder() -> Bool { keys.clear(); return super.resignFirstResponder() }
+    override func mouseUp(with event:NSEvent) {cameraGesture.release(id:0)}
+    override func scrollWheel(with event:NSEvent) {
+        guard cameraGesture.acceptsWheel(controlled:acceptsFlightPointer,cockpit:camera.mode == .cockpit) else {return}
+        camera.scroll(event.scrollingDeltaY,subjectFOV:surveySubject?.fov ?? 26)
+    }
+    override func keyUp(with event:NSEvent) {if let key=FlightKeyboardMetal.browser[event.keyCode] {keys.release(key)}}
+    override func resignFirstResponder()->Bool {clearFlightInput();return super.resignFirstResponder()}
     override func viewWillMove(toWindow newWindow:NSWindow?) {
         if let window {
             NotificationCenter.default.removeObserver(self,name:NSWindow.didResignKeyNotification,object:window)
         }
-        keys.clear()
+        clearFlightInput()
         if newWindow==nil {albumPresentation?.cancel();albumShortcut?.cancel()}
         if let newWindow {
             NotificationCenter.default.addObserver(self,selector:#selector(flightWindowResigned(_:)),
@@ -4750,7 +4763,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         }
         super.viewWillMove(toWindow:newWindow)
     }
-    @objc private func flightWindowResigned(_ note:Notification) {keys.clear()}
+    @objc private func flightWindowResigned(_ note:Notification) {clearFlightInput()}
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     /// A frame boundary is the only place where a new world basis becomes visible.

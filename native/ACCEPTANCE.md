@@ -9,7 +9,7 @@ their native passes are checked.
 
 | Area | Verified off Apple hardware | Still to accept |
 | --- | --- | --- |
-| Flight inputs and Hub | Original key latching and pause/blur clearing, page order and local capability fallbacks | Real keyboard focus across app/window switches, hardware gestures and wheel direction, actual modal tab focus and return to the prior pause state |
+| Flight inputs and Hub | Original key latching and pause/blur clearing, primary-pointer lifetime and cockpit wheel exclusion, page order and local capability fallbacks | Real keyboard focus across app/window switches, hardware gestures and wheel direction, actual modal tab focus and return to the prior pause state |
 | Atlas, Flyby, album, Hangar | Original query and framing cases, local preview tile plan, paired-terrain gating and compatible model/album revisit staging | Original Lofoten camera shot and full sequence with real admitted imagery/elevation and correct local A350; negative tests also on Apple for wrong model, stale transfer and missing detail |
 | Flight renderer | Pinned portable math and local texture/geometry admission for experimental terrain, weather and cockpit branches | Compile and run real Metal pipelines; compare depth/history resets, resize, origin shifts, native defaults, genuine cockpit and optical fixtures against original |
 | Capture and audio | Offline showcase schedule/epoch and album metadata, audio/control policy, native source wiring | Inspect actual native output including no hidden fallback, dropped frames, broken timestamps or missing movies; listen to authorized audio and test OS share/capture permissions |
