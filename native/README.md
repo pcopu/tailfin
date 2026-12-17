@@ -577,7 +577,11 @@ TailfinMetal --record-showcase-director-experimental PLAN.json ATLAS.json SURFAC
 This feeds the same staged camera sample into the original Three.js r187
 ACES/sRGB drawable transform on every covered draw. A missing sample or
 legacy fallback aborts the take. The default, codecs and audio behavior
-are unchanged. The display switch does not enable original bloom/FXAA
+are unchanged. The display switch does not enable original bloom by
+itself. Add `--director-bloom original-browser` to that command to
+use the original five-mip bloom before ACES. Both drawable axes must
+be at least 32 pixels, and every encoded chain must match the planned
+sizes exactly. This does not enable the browser's airframe-only FXAA
 or verify Apple pixel values and decoded movie color. Geographic wind/hero
 state is isolated from terrain, water, and kinematic coordinate origins.
 Unknown region cuts or missing local archives fail before export. Leave the option off to
@@ -591,8 +595,9 @@ caller-supplied local destination catalog.
 also verifies admission of a complete covered terrain take. Append
 `--director-camera-cloud original-browser --video-raster original-ultra --director-display original-browser`
 in that order to validate camera startup and report the planned display
-choice. It writes no movie and does not preflight a drawable. The
-source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
+choice. Append `--director-bloom original-browser` to include its planned
+bloom choice; the preflight writes no movie and does not admit a drawable.
+The source oracle is `node native/scripts/check-showcase-cloud-phase.mjs`. The
 director's Open Ocean region resolves to the original Bora Bora Atlas
 point. Unlike an automatic Atlas overflight, it keeps current conditions
 until the plan changes them. It needs a complete local archive at that

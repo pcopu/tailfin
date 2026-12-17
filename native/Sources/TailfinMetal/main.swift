@@ -711,7 +711,8 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
         let phaseOptions=["--director-cloud-phase","original-browser"]
         let cameraOptions=phaseOptions+["--director-camera-cloud","original-browser"]
         let displayOptions=cameraOptions+["--video-raster","original-ultra","--director-display","original-browser"]
-        let sourceDisplay = extras==displayOptions
+        let sourceBloom = extras==displayOptions+["--director-bloom","original-browser"]
+        let sourceDisplay = extras==displayOptions || sourceBloom
         let sourceCamera = extras==cameraOptions || sourceDisplay
         let sourcePhase = extras==phaseOptions || sourceCamera
         guard (plansOnly ? a.count==4 : a.count>=6 && (extras.isEmpty || sourcePhase)),
@@ -727,6 +728,7 @@ if ["--showcase-director-plan","--showcase-director-preflight"].contains(Command
             var report=take.report
             if sourceCamera {try take.validateCameraStartup();report.cameraStartupAdmitted=true}
             if sourceDisplay {report.plannedDisplayTransform = .originalBrowser}
+            if sourceBloom {report.plannedSourceBloom=true}
             FileHandle.standardOutput.write(try JSONEncoder().encode(report))
         }
         exit(0)
@@ -6532,6 +6534,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     guard let outputTransfer,let amount=stagedCameraCloud?.amount,outputTransfer.settledCameraDensity==amount
                     else {throw ShowcaseCameraCloud.Issue.missingEvidence}
                 }
+                if let writer=showcaseWriter,!writer.admitsBloom(work.bloomMipSizes) {
+                    throw ShowcaseExportPolicy.Issue.sequence
+                }
                 if let sizes=work.bloomMipSizes {
                     bloomMipSizes=sizes.map {[$0.x,$0.y]}
                 }
@@ -7640,7 +7645,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps:true)
     }
     private func openShowcase(_ args:[String],gpu:MTLDevice) async throws {
-        guard (9...27).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
+        guard (9...29).contains(args.count),let fps=Double(args[6]),let width=Int(args[7]),let height=Int(args[8])
         else {throw ShowcaseExportPolicy.Issue.invalid}
         let destination=URL(fileURLWithPath:args[5])
         let plan=try ShowcasePlan.read(URL(fileURLWithPath:args[1]),fps:fps)
@@ -7649,6 +7654,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let director=args[0]=="--record-showcase-director-experimental"
         let rendering=try ShowcaseRendering(options:args.dropFirst(9),director:director)
         let policy=try ShowcaseExportPolicy(fps:plan.fps,frames:plan.total,width:width,height:height,raster:rendering.raster)
+        let bloom=rendering.sourceBloom ? FlightBloomPlan(width:width,height:height):nil
+        guard !rendering.sourceBloom || bloom != nil else {throw ShowcaseExportPolicy.Issue.invalid}
         let archive=rendering.archive
         let take:ShowcasePreflight.Take
         if director {
@@ -7678,11 +7685,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             useOriginalClouds:true,openingFlyby:start,experimentalHDR:rendering.hdr,controlRig:rendering.rig,
             worldInitial:take.surface,materialOptics:rendering.optics,
             terrainCascade:take.capturedTerrain?.rings,clipmap:packed != nil,terrainBiome:packed != nil,
-            outputTransform:rendering.sourceDisplay ? .originalBrowser:.nativeLinear,
+            outputTransform:rendering.sourceDisplay ? .originalBrowser:.nativeLinear,sourceBloom:rendering.sourceBloom,
             startingAtlas:packed,rollingPackedDEM:packed != nil,startingAncillary:ancillary,showcaseCamera:rendering.sourceCamera)
         if packed != nil,!view.coveredShowcaseReady {throw ShowcasePlan.Issue.detail}
         try await take.capturedTerrain?.ensure()
-        let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder,sourceFrame:rendering.sourceFrame) { [weak self] result in
+        let writer=try ShowcaseVideoMetal(gpu:gpu,policy:policy,destination:destination,sourceExecutable:rendering.sourceEncoder,
+                                          sourceFrame:rendering.sourceFrame,bloom:bloom) { [weak self] result in
             self?.showcaseView=nil
             switch result {
             case .success(let file):

@@ -10,6 +10,7 @@ import TailfinCore
     private let writer:AVAssetWriter?,input:AVAssetWriterInput?,adaptor:AVAssetWriterInputPixelBufferAdaptor?
     private let source:ShowcaseX264Pipe?
     private let sourceFrame:ShowcaseSourceFrame
+    private let expectedBloom:[SIMD2<Int>]?
     private let buffer:MTLBuffer,stage:URL,temporary:URL,destination:URL
     private var policy:ShowcaseExportPolicy
     private var ending=false,terminated=false,sourcePending=false
@@ -27,9 +28,15 @@ import TailfinCore
                                drawable:SIMD2(drawable.width,drawable.height))
     }
 
+    /// Validate the actual encoded textures, not a requested flag or nominal quality.
+    func admitsBloom(_ actual:[SIMD2<Int>]?)->Bool {actual==expectedBloom}
+
     init(gpu:MTLDevice,policy:ShowcaseExportPolicy,destination:URL,sourceExecutable:URL?=nil,sourceFrame:ShowcaseSourceFrame = .losslessPNG,
-         finish:@escaping @MainActor (Result<URL,Error>)->Void)throws {
-        guard sourceFrame == .losslessPNG || sourceExecutable != nil else {throw ShowcaseExportPolicy.Issue.invalid}
+         bloom:FlightBloomPlan?=nil,finish:@escaping @MainActor (Result<URL,Error>)->Void)throws {
+        guard (sourceFrame == .losslessPNG || sourceExecutable != nil),
+              bloom.map({policy.raster == .originalUltra && $0.drawable==SIMD2(policy.width,policy.height)}) ?? true
+        else {throw ShowcaseExportPolicy.Issue.invalid}
+        expectedBloom=bloom?.levels.map(\.size)
         self.sourceFrame=sourceFrame
         let manager=FileManager.default,url=destination.standardizedFileURL
         let parent=url.deletingLastPathComponent()

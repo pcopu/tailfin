@@ -355,6 +355,12 @@ try {
  assert.deepEqual(unchanged,camera);
  assert.notEqual(spawnSync(cli,[...cameraPreflight,...displayOptions.slice(2)]).status,0);
  assert.notEqual(spawnSync(cli,[...preflight,...displayOptions]).status,0);
+ const bloomOptions=['--director-bloom','original-browser'];
+ const bloom=JSON.parse(execFileSync(cli,[...cameraPreflight,...displayOptions,...bloomOptions]));
+ assert.equal(bloom.plannedSourceBloom,true);assert.equal(display.plannedSourceBloom,undefined);
+ const {plannedSourceBloom,...displayControl}=bloom;
+ assert.deepEqual(displayControl,display);
+ assert.notEqual(spawnSync(cli,[...cameraPreflight,...bloomOptions]).status,0);
  const startup=make({...pacific,cues:[pacific.cues[0],{at:0,call:'setWeather',args:['golden-cumulus']}]});
  const unknown=spawnSync(cli,cameraPreflight,{encoding:'utf8'});
  assert.notEqual(unknown.status,0);assert.match(unknown.stderr,/needs an admitted previous camera/);

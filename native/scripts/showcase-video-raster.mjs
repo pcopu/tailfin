@@ -15,7 +15,10 @@ assert.match(host,/!writer\.admitsHDR\(scene:target.colorAttachments\[0\]\.textu
 assert.match(host,/if showcase\?\.capturedTerrain != nil \{showcaseWriter\?\.fail/);
 assert.match(host,/if outputTransform == \.originalBrowser,showcase != nil \{[\s\S]*?guard let amount=stagedCameraCloud\?\.amount[\s\S]*?displayLocalCloud=amount/);
 assert.match(host,/guard let outputTransfer,let amount=stagedCameraCloud\?\.amount,outputTransfer.settledCameraDensity==amount/);
-assert.match(host,/outputTransform:rendering.sourceDisplay \? \.originalBrowser:\.nativeLinear/);
+assert.match(host,/outputTransform:rendering.sourceDisplay \? \.originalBrowser:\.nativeLinear,sourceBloom:rendering.sourceBloom/);
+assert.match(host,/!writer\.admitsBloom\(work\.bloomMipSizes\)[\s\S]*?throw ShowcaseExportPolicy.Issue.sequence/);
+const bloomWitness=writer.match(/func admitsBloom\(_ actual:\[SIMD2<Int>\]\?\)->Bool \{[^\n]+\}/)?.[0];
+assert(bloomWitness);
 assert.match(writer,/scene.pixelFormat == \.rgba16Float,depth.pixelFormat == \.depth32Float/);
 assert.match(writer,/guard size.width==CGFloat\(policy.width\),size.height==CGFloat\(policy.height\)/);
 assert.match(writer,/CMSampleBufferGetPresentationTimeStamp\(frame\)/);
@@ -27,8 +30,12 @@ try {
   writeFileSync(probe,`
 public struct AirframeMesh { func admitsSwitch(to:FlightAirframe,optics:Bool)->Bool {true} }
 public enum FlightAirframe {case light}
+struct MovieBloomWitness {
+    let expectedBloom:[SIMD2<Int>]?
+    ${bloomWitness}
+}
 let normal=try ShowcaseRendering(options:[],director:false)
-precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay)
+precondition(normal.raster == .nativeDefault && !normal.hdr && !normal.sourceDisplay && !normal.sourceBloom)
 let ultra=try ShowcaseRendering(options:["/local/held-archive","--renderer","experimental-hdr","--video-raster","original-ultra"][...],director:false)
 precondition(ultra.raster == .originalUltra && ultra.hdr && !ultra.sourceCamera)
 let camera=try ShowcaseRendering(options:["/local/held-archive","--director-cloud-phase","original-browser",
@@ -39,9 +46,30 @@ let raster=["--video-raster","original-ultra"], display=["--director-display","o
 let held=["/local/held-archive"]
 let sourceDisplay=try ShowcaseRendering(options:(held+display+raster+phase+eye)[...],director:true)
 let displayPolicy=try ShowcaseExportPolicy(fps:60,frames:3,width:2000,height:1300,raster:sourceDisplay.raster)
-precondition(sourceDisplay.sourceDisplay && displayPolicy.raster == .originalUltra)
+precondition(sourceDisplay.sourceDisplay && !sourceDisplay.sourceBloom && displayPolicy.raster == .originalUltra)
 precondition(sourceDisplay.summary(displayPolicy).contains("display=original-browser ACES/sRGB drawable"))
 precondition(!camera.summary(displayPolicy).contains("display="))
+let bloom=["--director-bloom","original-browser"]
+let originalBloom=try ShowcaseRendering(options:(held+bloom+display+raster+phase+eye)[...],director:true)
+precondition(originalBloom.sourceBloom && originalBloom.sourceDisplay)
+precondition(originalBloom.summary(displayPolicy).contains("bloom=original-browser (five mips)"))
+precondition(!sourceDisplay.summary(displayPolicy).contains("bloom="))
+let expectedBloom=[SIMD2(1000,650),SIMD2(500,325),SIMD2(250,162),SIMD2(125,81),SIMD2(62,40)]
+precondition(FlightBloomPlan(width:2000,height:1300)?.levels.map(\\.size)==expectedBloom)
+let liveWitness=MovieBloomWitness(expectedBloom:expectedBloom)
+precondition(liveWitness.admitsBloom(expectedBloom) && !liveWitness.admitsBloom(nil))
+precondition(!liveWitness.admitsBloom(Array(expectedBloom.dropLast())))
+precondition(!liveWitness.admitsBloom(Array(expectedBloom.reversed())))
+precondition(!liveWitness.admitsBloom(Array(expectedBloom.dropLast())+[SIMD2(63,40)]))
+let offWitness=MovieBloomWitness(expectedBloom:nil)
+precondition(offWitness.admitsBloom(nil) && !offWitness.admitsBloom(expectedBloom))
+precondition(FlightBloomPlan(width:32,height:32)?.levels.last?.size==SIMD2(1,1))
+precondition(FlightBloomPlan(width:30,height:32)==nil && FlightBloomPlan(width:8192,height:1024)==nil)
+for (options,director) in [(held+bloom+raster+phase+eye,true), (held+bloom+display+raster+phase+eye,false),
+                          (held+bloom+bloom+display+raster+phase+eye,true),
+                          (held+["--director-bloom","true"]+display+raster+phase+eye,true)] {
+    do {_=try ShowcaseRendering(options:options[...],director:director);fatalError("unexpected bloom option accept")}catch{}
+}
 for (options, director) in [(held+display+phase+eye,true), (held+display+phase+raster,true),
                              (display+raster+phase+eye,true),(held+display+raster+phase+eye,false),
                              (held+display+display+raster+phase+eye,true),
@@ -79,7 +107,7 @@ while let line=readLine(){
 }
 `);
   const core='native/Sources/TailfinCore/';
-  execFileSync('swiftc',[...['FlightQuality','ShowcaseExportPolicy','ShowcaseRendering'].map(x=>core+x+'.swift'),probe,'-o',exe]);
+  execFileSync('swiftc',[...['FlightQuality','FlightBloomPlan','ShowcaseExportPolicy','ShowcaseRendering'].map(x=>core+x+'.swift'),probe,'-o',exe]);
   const output=execFileSync(exe,{input:rows.map(r=>r.join(' ')).join('\n')}).toString().trimEnd().split('\n');
   assert.equal(output.length,rows.length);
   let ultra=0,legacy=0;
@@ -90,5 +118,5 @@ while let line=readLine(){
     assert.equal(output[i],allowed?`${mode?'ultra':'balanced'} ${stride} ${stride*height}`:'-');
     if(allowed){if(mode)ultra++;else legacy++}
   });
-  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display requests. Real GPU/AVFoundation export not run.`);
+  console.log(`${rows.length} exact stock/native raster admission and readback sizes (${ultra} Ultra, ${legacy} unchanged legacy); rejects three partial HDR surfaces and invalid raster/phase/camera/display/bloom requests. Real GPU/AVFoundation export not run.`);
 } finally {rmSync(tmp,{recursive:true,force:true})}
