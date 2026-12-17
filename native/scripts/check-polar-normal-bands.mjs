@@ -6,6 +6,11 @@ import {stripTypeScriptTypes as strip} from 'node:module';
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const read=p=>execFileSync('git',['show',pin+':'+p],{encoding:'utf8'});
 const source=read('src/world/streaming/dem-stitcher.ts');
+assert.match(read('src/world/world-constants.ts'),/export const MID_DEM_SIZE = 1024;/);
+const demSampler=read('src/world/terrain/terrain-dem-sampler.ts');
+assert.match(demSampler,/const uvMid = clamp\(xz\.sub\(uMidBounds\.xy\)\.mul\(uMidBounds\.z\), vec2\(0\.0008\), vec2\(0\.9992\)\);/);
+assert.match(demSampler,/texture\(midDemTex, demUv\(uvMid, MID_DEM_SIZE\)\)\.level\(float\(0\)\)/);
+assert.match(demSampler,/const farMid = mix\(farSample, midSample, wMid\);/);
 const packed=source.slice(source.indexOf('const HEIGHT_LUT_MIN'),source.indexOf('type DemCache'))
  +source.slice(source.indexOf('export function sweepShelfForward'));
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
@@ -20,7 +25,7 @@ const shot=geo.slice(geo.indexOf('export function clampCPU'),geo.indexOf('export
  geo.slice(geo.indexOf('export function evaluatePolarElevation'),geo.indexOf('export function classifyRegionFromGeo'));
 const elevation=new Function(strip(shot).replaceAll('export ','')+'\nreturn evaluatePolarElevation;')();
 const cli='native/.build/debug/TailfinMetal',n=256,words=n*n*4;
-let verified=0,normalWords=0;
+let verified=0,normalWords=0,highMidWords=0,maxHeightDelta=0,highLaunches=0,highRefusals=0;
 for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  const output=execFileSync(cli,['--check-polar-normal-bands',mode],{maxBuffer:4*1024*1024});
  assert.equal(output.length,words*3*2);
@@ -34,11 +39,39 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
    assert(expected.some((v,k)=>k%4===1&&v!==0));assert(expected.some((v,k)=>k%4===2&&v!==0));
    verified+=words;normalWords+=words/2;
  }
+ const hi=1024,total=hi*hi,span=64000,x0=-32000,z0=-41000,cut=span/(hi-1);
+ const input=new Float32Array(total),prediction=new Uint16Array(total*4);
+ for(let y=0;y<hi;y++)for(let x=0;x<hi;x++)input[y*hi+x]=elevation(latitude,x0+x*cut,z0+y*cut);
+ bake(input,prediction,hi,span);
+ const packedMid=execFileSync(cli,['--check-polar-packed-mid',mode],{maxBuffer:10*1024*1024,timeout:120000});
+ assert(packedMid.equals(Buffer.from(prediction.buffer)),mode+' whole source-resolution mid');
+ highMidWords+=prediction.length;
+ const old=output.subarray(words*2,words*4);
+ const decoded=(v)=>{const f=(v&1023)/1024,e=(v>>>10)&31;return (v&32768?-1:1)*(e===0?f/16384:(1+f)*2**(e-15));};
+ function at(bytes,side,u,v){
+   const p=u*(side-1),q=v*(side-1),x=Math.floor(p),z=Math.floor(q),fx=p-x,fz=q-z;
+   const read=(i,j)=>decoded(bytes.readUInt16LE((j*side+i)*8));
+   const a=read(x,z)*(1-fx)+read(x+1,z)*fx,b=read(x,z+1)*(1-fx)+read(x+1,z+1)*fx;
+   return Math.max(0,a*(1-fz)+b*fz);
+ }
+ for(let z=1;z<49;z++)for(let x=1;x<49;x++) {
+   const u=.16+x*.013,v=.16+z*.013;
+   maxHeightDelta=Math.max(maxHeightDelta,Math.abs(at(old,n,u,v)-at(packedMid,hi,u,v)));
+ }
  const flag='--check-polar-atmosphere-option',polar=['--polar-surface',mode,'--renderer','experimental-hdr'],
   wide=['--polar-coverage','original-browser'],option=['--polar-macro-normals','original-browser'];
  assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...option])).normals,true);
  assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide])).normals,false);
  assert.equal(spawnSync(cli,[flag,...polar,...option]).status,1);
+ const high=['--polar-packed-mid','original-browser'],cloud=['--cloud-field','original'];
+ assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud])).packedMid,undefined);
+ assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud,...high])).packedMid,true);highLaunches++;
+ for(const invalid of [[...polar,...wide,...high],[...polar,...cloud,...high],
+   [...polar,...wide,...cloud,...high,...high],[...polar,...wide,...cloud,...high,...option],
+   [...polar,...wide,...cloud,...high,'--polar-origin',(latitude>0?'88':'-88')+',90','--polar-rebase','original-browser'],
+   [...polar,...wide,...cloud,...high,'--polar-arctic-water','original-browser']]){
+   const r=spawnSync(cli,[flag,...invalid],{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');highRefusals++;
+ }
 }
 const original=read('src/world/terrain/terrain-shader.ts');
 assert.match(original,/const ny = sqrt\(max\(float\(1\.0\)\.sub\(nx\.mul\(nx\)\)\.sub\(nz\.mul\(nz\)\), float\(0\.02\)\)\)/);
@@ -49,4 +82,11 @@ assert.match(host,/if polarNormals,palette != nil \{[^]*surface\.heights === sam
 assert.match(host,/const float3 landNormal=polarMacroNormal\(polarSlope\);/);
 const metal=readFileSync('native/Sources/TailfinMetal/TerrainCascadeMetal.swift','utf8');
 assert.match(metal,/init\(relocatingPolar old:[^]*sourceNormalTextures=old\.sourceNormalTextures/);
-console.log(JSON.stringify({rendered:false,provider:false,originalPackedWords:verified,originalSlopeWords:normalWords,opaqueThreeRingSets:2}));
+const highSource=readFileSync('native/Sources/TailfinMetal/PolarPackedMidBand.swift','utf8');
+assert.match(highSource,/dem\.sample\(linear,\(uv\*1023\.f\+\.5f\)\/1024\.f,level\(0\)\)\.r/);
+assert.match(host,/if\(m>0\.f\) h=mix\(h,polarPackedMidHeight\(xz,rings\.mid,polarPackedMidDEM\),m\);[^]*if\(d>0\.f\) h=mix\(h,ringHeight/);
+assert.match(host,/staged\.matches\(kind:kind,mid:mid,gpu:gpu\)[^]*self\.polarPackedMid=packedMid/);
+assert.match(host,/encoder\.setVertexTexture\(polarPackedMid\.texture,index:PolarPackedMidShader\.slot\)/);
+assert(maxHeightDelta>1);
+console.log(JSON.stringify({rendered:false,provider:false,originalPackedWords:verified,originalSlopeWords:normalWords,
+  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals}));

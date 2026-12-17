@@ -492,6 +492,17 @@ whole wide tuple independently at both poles and across the date line.
 The default narrow path, measured raster, stock mixed bands and Apple
 hardware remain separate.
 
+For standalone dry wide polar flight, `--polar-packed-mid original-browser`
+optionally uses the stock 1024² packed analytic middle elevation in
+the clipmap's vertex heights. A changed middle tile is generated and
+packed for the exact admitted rectangle before the entire replacement
+commits; an unchanged middle keeps its texture. The physical flight
+grid and source photos still use the existing 256-sample rasters, and
+the 256² far and near inputs are not substituted. The option requires
+original-cloud HDR and refuses water, macro-normal, terrain-sun and
+chart-rebase experiments rather than mixing unverified bands. Linked
+source packing/height comparisons are not Metal or full polar parity.
+
 Ordinary same-chart native cap refreshes now retain unchanged Metal
 band resources by exact generation, placement and payload bytes. The
 complete new render tuple is installed only after all changed bands are
