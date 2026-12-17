@@ -54,7 +54,8 @@ import TailfinCore
         bloom=sourceBloom ? try FlightBloomEncoder(gpu:gpu) : nil
         caches=try CloudNativeCaches(gpu:gpu)
         depth=try SceneDistanceEncoder(gpu:gpu)
-        clouds=try CloudRenderGraph(gpu:gpu,cockpitWisps:cockpitWisps,strictRawDepth:retainStrictCameraSource)
+        clouds=try CloudRenderGraph(gpu:gpu,cockpitWisps:cockpitWisps,strictRawDepth:retainStrictCameraSource,
+                                    strictCockpitWisps:retainStrictCameraSource)
         windshield=glass ? try WindshieldMetal(gpu:gpu) : nil
         discharge=lightning ? try LightningMetal(gpu:gpu) : nil
         func two(_ size:Int,_ data:[UInt8])throws->MTLTexture {
@@ -156,7 +157,7 @@ import TailfinCore
                 displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
                 pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,strictDryCloud:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,strictCloudPreview:StrictCloudPreview?=nil,
-                strictRawSceneDepth:Bool=false,
+                strictCockpitWispsVelocity:SIMD3<Double>?=nil,strictRawSceneDepth:Bool=false,
                 strictSurveyProjection:StrictSurveyProjection.Selection = .init(source:false),
                 strictStormGlow:StrictCloudStormGlow.Binding?=nil,strictStormReduced:Bool?=nil,beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
@@ -301,10 +302,21 @@ import TailfinCore
             let snapshot=history.begin(position:camera.eye,rotation:camera.rotation,viewProjection:camera.viewProjection)
             previousWind=c.wind
             var rawResolve=c
+            var strictWispsForward:SIMD3<Float>?=nil
             if let strictCloudPreview,targets.transform == .nativeLinear,bloom==nil,
                let graph=strictExposureGraph(consume:false),let density=strictCameraDensity(for:graph),
                let witnessed=strictCloudPreview(graph,density) {
                 rawResolve.inCloud=witnessed.rawResolveAmount(for:graph,baseline:c.inCloud)
+                if let velocity=strictCockpitWispsVelocity,let storedRawDepth,
+                   c.cockpit,c.cockpitWispsForward==nil,c.lightning==0,
+                   strictStormGlow==nil,flash==nil,glass==nil,wet==nil,
+                   storedRawDepth.attachment === buffer.depth {
+                    strictWispsForward=StrictCockpitCloudWisps.forward(graph:graph,
+                        command:ObjectIdentifier(command),drawable:ObjectIdentifier(drawable),
+                        depthOwner:storedRawDepth.owner,detail:ObjectIdentifier(detail),camera:StrictRenderCameraExposure.Camera(camera),
+                        cameraAmount:witnessed.rawResolveAmount(for:graph,baseline:-1),rawAmount:rawResolve.inCloud,
+                        velocity:velocity,wind:c.wind,elapsed:elapsed)
+                }
             }
             let boundStorm:StrictCloudStormGlow.Binding?
             if let strictStormGlow,let strictStormReduced,strictCameraSource != nil,
@@ -328,7 +340,8 @@ import TailfinCore
                 farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base,
                 storedRawDepth:storedRawDepth)
             guard let encoded=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,
-                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve,observeTemporal:observeTemporal,cockpitWispsForward:c.cockpitWispsForward,notify:note) else {
+                    history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve,observeTemporal:observeTemporal,
+                    cockpitWispsForward:c.cockpitWispsForward,strictCockpitWispsForward:strictWispsForward,notify:note) else {
                 if let ticket=baked.ticket {caches.abandon(ticket:ticket)}
                 resetHistory()
                 return nil

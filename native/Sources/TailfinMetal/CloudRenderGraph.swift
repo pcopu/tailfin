@@ -44,7 +44,7 @@ import TailfinCore
     private let gpu:MTLDevice
     private let storage:MTLStorageMode
     private let rawState,resolveState,compositeState,clearState:MTLComputePipelineState
-    private let cockpitWispsState,strictRawState:MTLComputePipelineState?
+    private let cockpitWispsState,strictCockpitWispsState,strictRawState:MTLComputePipelineState?
     private var schedule=CloudFrameSchedule()
     private var targets:Targets?
     private var tracking:UInt64?
@@ -54,7 +54,7 @@ import TailfinCore
     private(set) var completedOutput:MTLTexture?
 
     init(gpu:MTLDevice, storage:MTLStorageMode = .private,cockpitWisps:Bool=false,
-         strictRawDepth:Bool=false) throws {
+         strictRawDepth:Bool=false,strictCockpitWisps:Bool=false) throws {
         self.gpu=gpu;self.storage=storage
         let clear="""
             kernel void tailfinClearCloud(texture2d<float,access::write> image [[texture(0)]],
@@ -92,6 +92,14 @@ import TailfinCore
         compositeState=try named("tailfinCompositeClouds")
         cockpitWispsState=cockpitWisps ? try named("tailfinCompositeCockpitWisps"):nil
         clearState=try named("tailfinClearCloud")
+        if strictCockpitWisps {
+            // A missing optional strict program never withholds the base HDR graph.
+            let strictComposite=source+"\n"+(cockpitWisps ? "" : CloudCockpitWispsMetal.source)
+            if let library=try? gpu.makeLibrary(source:strictComposite,options:nil),
+               let function=library.makeFunction(name:"tailfinCompositeCockpitWisps") {
+                strictCockpitWispsState=try? gpu.makeComputePipelineState(function:function)
+            } else {strictCockpitWispsState=nil}
+        } else {strictCockpitWispsState=nil}
     }
 
     func resetHistory() {schedule.reset()}
@@ -101,7 +109,7 @@ import TailfinCore
     /// A successful encoding must be committed or explicitly abandoned.
     func encode(_ command:MTLCommandBuffer,inputs:Inputs,target:MTLTexture,quality:FlightQuality,
                 history:CloudHistory.Step,enabled:Bool,rawUniform:Raw,resolveUniform:Resolve,observeTemporal:Bool=false,
-                cockpitWispsForward:SIMD3<Float>?=nil,
+                cockpitWispsForward:SIMD3<Float>?=nil,strictCockpitWispsForward:SIMD3<Float>?=nil,
                 notify:(LiveHDRPolicy.Stage)throws->Void = {_ in}) throws -> Encoded? {
         guard target.width==inputs.scene.width,target.height==inputs.scene.height,
               target.width==inputs.distance.width,target.height==inputs.distance.height,
@@ -165,6 +173,23 @@ import TailfinCore
             }
             pendingResolved=textures.accum[work.writeSlot]
             try notify(.composite)
+            var encodedStrictWisps=false
+            if enabled,cockpitWispsForward==nil,let forward=strictCockpitWispsForward,
+               let strictCockpitWispsState,rawUniform.nearSpecial.x>Float(0.16),rawUniform.nearSpecial.y<6,
+               forward.x.isFinite,forward.y==0,forward.z.isFinite {
+                var raw=rawUniform,axis=SIMD4(forward,0)
+                // stage can fail only before creating the encoder; no partly
+                // encoded wisp pass can precede this ordinary fallback.
+                do {
+                    try stage(command,strictCockpitWispsState,
+                              [inputs.scene,inputs.distance,textures.accum[work.writeSlot],target,inputs.detail],
+                              width:target.width,height:target.height) {
+                        $0.setBytes(&raw,length:MemoryLayout<Raw>.stride,index:0)
+                        $0.setBytes(&axis,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
+                    }
+                    encodedStrictWisps=true
+                } catch Issue.encoder {}
+            }
             if enabled,let forward=cockpitWispsForward {
                 guard let cockpitWispsState,rawUniform.nearSpecial.y<6,
                       forward.x.isFinite,forward.y.isFinite,forward.z.isFinite else {throw Issue.layout}
@@ -174,7 +199,7 @@ import TailfinCore
                     $0.setBytes(&raw,length:MemoryLayout<Raw>.stride,index:0)
                     $0.setBytes(&axis,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
                 }
-            } else {
+            } else if !encodedStrictWisps {
                 var enable:Float=enabled ? 1 : 0
                 try stage(command,compositeState,[inputs.scene,inputs.distance,textures.accum[work.writeSlot],target],
                     width:target.width,height:target.height) {

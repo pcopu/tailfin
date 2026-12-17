@@ -1,3 +1,4 @@
+import {beforeVerifiedStrictCockpitWisps} from './strict-cockpit-wisps-source.mjs';
 import {beforeVerifiedStormWords} from './strict-cloud-storm-words-source.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -34,6 +35,7 @@ export function withoutVerifiedStormCue(text,kind){
  assert(Object.hasOwn(files,kind),'Unknown cloud-storm snapshot path');
  const [name,marker,spans]=files[kind];
  if(!text.includes(marker))return text;
+ text=beforeVerifiedStrictCockpitWisps(text,name.slice(0,-'.swift'.length));
  if(kind==='reader')text=beforeVerifiedStormWords(text,'CloudScenePipeline');
  let prior=baselines.get(kind);
  if(prior===undefined){

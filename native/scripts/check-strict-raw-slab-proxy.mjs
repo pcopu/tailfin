@@ -1,3 +1,4 @@
+import {beforeVerifiedStrictCockpitWisps} from './strict-cockpit-wisps-source.mjs';
 import {beforeVerifiedStormWords} from './strict-cloud-storm-words-source.mjs';
 import {withoutVerifiedSurveyProjection} from './strict-survey-projection-source.mjs';
 import {withoutVerifiedStrictDrawableResize} from './strict-drawable-history-source.mjs';
@@ -44,6 +45,7 @@ for(const f of ['CloudRenderGraph','CloudScenePipeline','SceneDistanceMetal','St
  const path=metal+f+'.swift';
  const current=readFileSync(path),previous=git(baseline,path);
  if(f==='CloudScenePipeline')assert.equal(withoutVerifiedSurveyProjection(current.toString(),'reader'),previous.toString());
+ else if(f==='CloudRenderGraph')assert.equal(beforeVerifiedStrictCockpitWisps(current.toString(),f),previous.toString());
  else if(f==='CloudGraphInputs')assert.equal(beforeVerifiedStormWords(current.toString(),f),previous.toString());
  else if(f!=='main')assert.deepEqual(current,previous);
  else {

@@ -1,3 +1,4 @@
+import {beforeVerifiedStrictCockpitWisps} from './strict-cockpit-wisps-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
@@ -24,14 +25,18 @@ for(const [n,live,inside,outside] of [
  ['CloudScenePipeline',pipeline,'strictCloudScatter:boundStorm?.light.intensity','let wind=c.wind-'],
 ]){
  const previous=old(n);
- assert.equal(beforeVerifiedStormWords(live,n),previous);
+ const comparison=n==='CloudScenePipeline'?beforeVerifiedStrictCockpitWisps(live,n):live;
+ assert.equal(beforeVerifiedStormWords(comparison,n),previous);
  for(const needle of [inside,outside]){
   assert(live.includes(needle));
   assert.throws(()=>beforeVerifiedStormWords(live.replace(needle,needle+'_Changed'),n));
  }
 }
 for(const n of ['CloudPipelineSmoke','CloudRenderGraph','CloudTemporalMetal','CloudCompositeMetal',
- 'LightningMetal','PrecipitationMetal','StrictCloudStormGlow','main'])assert.equal(read(n),old(n));
+ 'LightningMetal','PrecipitationMetal','StrictCloudStormGlow','main']){
+ const historical=['CloudRenderGraph','main'].includes(n)?beforeVerifiedStrictCockpitWisps(read(n),n):read(n);
+ assert.equal(historical,old(n));
+}
 
 function fields(text,kind){
  let stride=0;

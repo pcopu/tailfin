@@ -9272,6 +9272,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
                             before:strictExposureBefore,after:phase,elapsed:elapsed,seconds:dt,density:density)
                     }
                 } else {strictCloudPreview=nil}
+                let strictWispsVelocity:SIMD3<Double>?
+                if strictCloudPreview != nil,cockpit,scenery==nil,showcase==nil,framedWarmup==nil,framedMotion==nil,
+                   openingFlyby==nil,sourceAlpineEntry==nil,!photographRequested,!photographInFlight {
+                    strictWispsVelocity=flight.velocity
+                } else {strictWispsVelocity=nil}
                 let stormAttempt:StrictCloudStormGlow.Attempt?
                 let stormDrawable=ObjectIdentifier(drawable.texture)
                 if offlineRenderer == .strictHDR,openingFlyby==nil,sourceAlpineEntry==nil,strictSolarPhase != nil,
@@ -9294,6 +9299,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                          alpineLunarClouds) && wantsCloudSurface,
                                      strictDryCloud:strictDryShadowBasis != nil,
                                      sourceConditions:sourceConditions,strictCloudPreview:strictCloudPreview,
+                                     strictCockpitWispsVelocity:strictWispsVelocity,
                                      strictRawSceneDepth:offlineRenderer == .strictHDR && strictSolarPhase != nil,
                                      strictSurveyProjection:surveyProjection,
                                      strictStormGlow:stormAttempt?.binding,strictStormReduced:stormAttempt == nil ? nil:reducedFlashes,
