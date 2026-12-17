@@ -30,6 +30,7 @@ import TailfinCore
     enum Action { case resume,album,atlas,hangar,share,photograph }
     enum LiveFlight {
         case autopilot(Bool),flaps(Double),altitude(Double),rate(Double),camera(FlightCameraMode),hud(Bool)
+        case handling(FlightHandling.ControlEdit),effects(Double),music(Double)
     }
     private static let flapsValues=[0.0,0.5,1.0]
     struct Result {
@@ -143,10 +144,15 @@ import TailfinCore
             let selected=Altitude.target(selected:sender.doubleValue,terrainPeak:0).selected
             sender.doubleValue=selected
             onFlightControl(.altitude(selected));showValues()
-        } else {showValues()}
+        } else if sender === effects {onFlightControl(.effects(sender.doubleValue));showValues()}
+        else if sender === music {onFlightControl(.music(sender.doubleValue));showValues()}
+        else {showValues()}
     }
     @objc private func changedFlightControl(_ sender:NSControl) {
-        if sender === autopilot {onFlightControl(.autopilot(autopilot.state == .on))}
+        if sender === trim,let mode=FlightHandling.Response.allCases[safe:trim.indexOfSelectedItem] {
+            onFlightControl(.handling(.response(mode)))
+        } else if sender === level {onFlightControl(.handling(.autoLevel(level.state == .on)))}
+        else if sender === autopilot {onFlightControl(.autopilot(autopilot.state == .on))}
         else if sender === hud {onFlightControl(.hud(hud.state == .on))}
         else if sender === flaps,let value=Self.flapsValues[safe:flaps.indexOfSelectedItem] {onFlightControl(.flaps(value))}
         else if sender === rate,let value=FlightPlaybackRate.options[safe:rate.indexOfSelectedItem] {onFlightControl(.rate(value))}
@@ -313,7 +319,7 @@ import TailfinCore
         toggle(autopilot,"flight.auto",original.autopilot)
         toggle(level,"flight.level",original.flight.autoLevel)
         toggle(hud,"flight.hud",original.hud)
-        let liveControls:[NSControl]=[autopilot,hud,flaps,rate,camera]
+        let liveControls:[NSControl]=[autopilot,hud,flaps,rate,camera,trim,level]
         for control in liveControls {
             control.target=self;control.action=#selector(changedFlightControl(_:))
         }
@@ -341,7 +347,10 @@ import TailfinCore
         displayConditions(FlightConditions(weather:original.weather,sun:original.sun,coverage:original.coverage,automatic:original.atlasWeather))
         tab("conditions",[row("sky.weather",weather),autoAtlasWeather,row("sky.time",daylight),row("sky.elevation",elevation),
                            row("sky.direction",azimuth),row("sky.cover",coverage),row("sky.reduce",flashes)])
-        if original.effects != nil {tab("audio",[row("radio.effects",effects),row("radio.music",music)])}
+        if original.effects != nil {
+            effects.isContinuous=true;music.isContinuous=true
+            tab("audio",[row("radio.effects",effects),row("radio.music",music)])
+        }
         toggle(aircraft,"layers.aircraft",original.layers.aircraft)
         toggle(clouds,"layers.clouds",original.layers.clouds)
         toggle(terrain,"layers.terrain",original.layers.terrain)
@@ -395,12 +404,9 @@ import TailfinCore
                 result.rawValue==NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+slot {action = .share}
         else if result == .alertFirstButtonReturn {action = .resume}
         else {return nil}
-        guard let mode=mode[safe:trim.indexOfSelectedItem] else {return nil}
         var next=original
-        next.flight=FlightHandling(turnResponse:mode,autoLevel:level.state == .on,reduceFlashes:original.flight.reduceFlashes,
-                                   language:selectedLanguage,quality:original.flight.quality)
         // The already-used live controls are not replayed on dismissal.
-        if original.effects != nil {next.effects=effects.doubleValue;next.music=music.doubleValue}
+        next.flight.language=selectedLanguage
         return Result(settings:next,action:action)
     }
 }

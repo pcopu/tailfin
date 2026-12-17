@@ -72,6 +72,15 @@ public struct FlightHandling:Codable,Sendable,Equatable {
         if let file {try save(file)}
     }
 
+    public enum ControlEdit:Sendable {case response(Response),autoLevel(Bool)}
+    public mutating func applyControl(_ edit:ControlEdit,savingAt file:URL?)throws {
+        switch edit {
+        case .response(let choice):turnResponse=choice
+        case .autoLevel(let enabled):autoLevel=enabled
+        }
+        if let file {try save(file)}
+    }
+
     private static func verified(_ file:URL)throws ->URL {
         let url=file.standardizedFileURL,parent=url.deletingLastPathComponent()
         guard url.isFileURL,parent.resolvingSymlinksInPath().path==parent.path,

@@ -10,7 +10,11 @@ const source=p=>execFileSync('git',['show',pin+':src/'+p],{encoding:'utf8'});
 const flight=source('ui/menu/FlightOptions.tsx');
 for(const binding of [/onChange=\{h\.setAutopilot\}/,/onChange=\{h\.setFlaps\}/,/onValue=\{h\.setTargetAltitude\}/,
   /onChange=\{\(v\) => viewportControls\.setTimeScale\(v\)\}/,/if \(shot\) h\.setShot\(shot\.id\)/,
-  /onChange=\{chrome\.setHudVisible\}/]) assert.match(flight,binding);
+  /onChange=\{chrome\.setHudVisible\}/,/preferences\.turnResponse\.write\(response\);\s*h\.setTurnResponse\(response\)/,
+  /preferences\.autoLevel\.write\(enabled\);\s*h\.setAutoLevel\(enabled\)/]) assert.match(flight,binding);
+const audio=source('ui/menu/AudioPanel.tsx');
+assert.match(audio,/onValue=\{handle\.setEffectsVolume\}/);
+assert.match(audio,/onValue=\{handle\.setRadioVolume\}/);
 const sky=source('simulation/flight-atmosphere.ts');
 const constants=[...sky.matchAll(/export const ALTITUDE_(?:MIN|MAX|STEP)_M = [^;]+;/g)].map(m=>m[0].slice(7)).join('\n');
 const cruise=source('config/constants.ts').match(/export const CRUISE_ALTITUDE_METERS = [^;]+;/)[0].slice(7);
@@ -32,12 +36,14 @@ while let row=readLine() {
   const base='native/Sources/TailfinMetal/';
   const app=readFileSync(base+'main.swift','utf8'),ui=readFileSync(base+'NativeFlightHub.swift','utf8');
   for(const [name,native] of [['autopilot','flight.setAutopilot'],['flaps','flight.setFlaps'],['altitude','flight.selectAltitude'],
-      ['rate','flightRate='],['camera','cutCamera'],['hud','hud.isHidden']]) {
+      ['rate','flightRate='],['camera','cutCamera'],['hud','hud.isHidden'],['effects','flightSound?.changeEffectsVolume'],['music','flightSound?.changeRadioVolume']]) {
     assert.ok(ui.includes('onFlightControl(.'+name+'('),name+' must operate before closing AppKit');
     const callback=app.slice(app.indexOf('func changeLiveFlightControl('),app.indexOf('func openFlightMenu('));
     assert.ok(callback.split('\n').some(s=>s.includes('case .'+name+'(')&&s.includes(native)),name+' must update the actual flight');
   }
   assert.ok(/altitude\.isContinuous=true/.test(ui)&&/onFlightControl:changeLiveFlightControl/.test(app));
+  assert.ok(/onFlightControl\(\.handling\(\.response\(mode\)\)\)/.test(ui)&&/onFlightControl\(\.handling\(\.autoLevel\(level\.state == \.on\)\)\)/.test(ui));
+  assert.ok(/handling\.applyControl\(edit,savingAt:handlingURL\)/.test(app));
   assert.ok(!/onFlightControl\(|next\.(altitude|autopilot|flaps|rate|camera|hud)/.test(ui.slice(ui.indexOf('let result=box.runModal()'))));
-  console.log(`${result.length} exact pinned altitude choices/refusals and all six original immediate flight control bindings.`);
+  console.log(`${result.length} exact pinned altitude choices/refusals and all ten original immediate controls (flights, handling preferences and audio gain).`);
 } finally {rmSync(temp,{force:true,recursive:true});}

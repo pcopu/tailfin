@@ -71,6 +71,27 @@ for system in [false,true] {
         precondition(state.effectiveReducedFlashes(sessionOverride:nil,system:system)==system)
     }
 }
+let controls=root.appendingPathComponent("controls.json")
+let denied=root.appendingPathComponent("controls-link.json")
+var handling=FlightHandling(turnResponse:.quick,autoLevel:true,reduceFlashes:true,language:"de",quality:.ultra)
+try handling.save(controls)
+try FileManager.default.createSymbolicLink(at:denied,withDestinationURL:controls)
+for response in FlightHandling.Response.allCases {
+    try handling.applyControl(.response(response),savingAt:controls)
+    for enabled in [false,true] {
+        try handling.applyControl(.autoLevel(enabled),savingAt:controls)
+        let read=try FlightHandling.load(controls)
+        precondition(handling==read && read.autoLevel==enabled && read.turnResponse==response && read.reduceFlashes==true && read.language=="de" && read.quality == .ultra)
+    }
+}
+let stored=handling
+do {
+    try handling.applyControl(.autoLevel(false),savingAt:denied)
+    preconditionFailure("Unexpected write through symlink")
+} catch {
+    let disk=try FlightHandling.load(controls)
+    precondition(!handling.autoLevel && disk==stored)
+}
 print(String(decoding:try JSONSerialization.data(withJSONObject:actual),as:UTF8.self))
 `);
   execFileSync('swiftc',[swift,lang,...['FlightHandling','FlightQuality','FlightHubStrings'].map(n=>core+n+'.swift'),'-o',exe]);
@@ -82,7 +103,7 @@ print(String(decoding:try JSONSerialization.data(withJSONObject:actual),as:UTF8.
   assert.match(menu,/case 0:onReducedFlashes\(nil\)\s+case 1:onReducedFlashes\(true\)\s+case 2:onReducedFlashes\(false\)/);
   assert.match(app,/onReducedFlashes:changeReducedFlashes/);
   assert.match(app,/try handling\.applyReducedFlashes\(requested,savingAt:handlingURL\)[\s\S]+?if !flashShutterAvailable \{shutter\.cancel\(\)\}/);
-  assert.match(app,/saved\.reduceFlashes=handling\.reduceFlashes/);
+  assert.ok(/var saved=handling\s+saved\.language=next\.flight\.language/.test(app),'Staged language must merge into current live preferences');
   assert.doesNotMatch(menu.slice(menu.indexOf('let result=box.runModal()')),/onReducedFlashes\(/);
-  console.log('40 original live/blocked-store flash edits and disarm paths, both System defaults, and unrelated on-disk fields preserved.');
+  console.log('40 original live/blocked-store flash edits and disarm paths, both System defaults, handling response/level writes, and unrelated on-disk fields preserved.');
 } finally {rmSync(temp,{force:true,recursive:true});}

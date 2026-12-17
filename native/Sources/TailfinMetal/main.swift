@@ -4046,6 +4046,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         case .rate(let speed):flightRate=speed
         case .camera(let mode):cutCamera(mode)
         case .hud(let visible):hud.isHidden = !visible
+        case .handling(let edit):
+            do {try handling.applyControl(edit,savingAt:handlingURL)}
+            catch {photoStatus="\nCouldn’t save this handling setting; it still applies to this flight."}
+        case .effects(let amount):flightSound?.changeEffectsVolume(amount)
+        case .music(let amount):_=flightSound?.changeRadioVolume(amount)
         }
     }
 
@@ -4075,17 +4080,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
             let result=menu.run();hubPage=menu.chosenPage
             guard let result else {return}
             let next=result.settings
-            // Keep both live preferences, even if a storage write was refused.
-            if next.flight != draft.flight {
-                var saved=next.flight
-                saved.reduceFlashes=handling.reduceFlashes
-                saved.quality=handling.quality
+            // Only language is still staged. Never rewind the settings that
+            // were already applied, including after a storage refusal.
+            if next.flight.language != draft.flight.language {
+                var saved=handling
+                saved.language=next.flight.language
                 if let handlingURL,saved != handling {try saved.save(handlingURL)}
                 handling=saved
-            }
-            if let flightSound,let effects=next.effects,let music=next.music {
-                if effects != draft.effects {flightSound.changeEffectsVolume(effects)}
-                if music != draft.music {_=flightSound.changeRadioVolume(music)}
             }
             switch result.action {
             case .resume: break
