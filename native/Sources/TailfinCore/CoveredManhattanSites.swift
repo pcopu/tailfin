@@ -5,54 +5,35 @@ import Foundation
 public enum CoveredManhattanSites {
     public enum Model:String,CaseIterable,Sendable {
         // Keep the stock relative order for overlapping footprint exclusions.
-        case towerBridge,brooklyn,empire,gate,oneWorld,harbour
-        public var isBridge:Bool {
-            switch self {
-            case .towerBridge,.brooklyn,.gate,.harbour: true
-            case .empire,.oneWorld: false
-            }
-        }
-        public var coordinates:SIMD2<Double> {
-            switch self {
-            case .towerBridge: BridgeLandmark.towerBridge.placement.coordinates
-            case .brooklyn: BrooklynBridgeMesh.location
-            case .gate: BridgeLandmark.gate.placement.coordinates
-            case .harbour: BridgeLandmark.harbour.placement.coordinates
-            case .empire: CityLandmark.empire.coordinates
-            case .oneWorld: CityLandmark.oneWorld.coordinates
-            }
-        }
+        case taipei,petronas,finance,jinMao,ifc,taj,marina,flyer,towerBridge,brooklyn,needle,skytree,cnTower,willis,empire,burj,gate,eiffel,oneWorld,opera,harbour,khufu,khafre,menkaure,giA,giB,giC,giiiA,giiiB,giiiC,pearl,shanghai
+        private var bridgeModel:BridgeLandmark? {BridgeLandmark(rawValue:rawValue)}
+        private var cityModel:CityLandmark? {CityLandmark(rawValue:rawValue)}
+        public var isBridge:Bool {bridgeModel != nil}
+        public var isManhattan:Bool {self == .empire || self == .oneWorld}
+        public var coordinates:SIMD2<Double>? {bridgeModel?.placement.coordinates ?? cityModel?.coordinates}
         public var exclusionRadius:Double {
             switch self {
             case .towerBridge: 57
             case .brooklyn: 42
             case .gate: 0
             case .harbour: 316
-            case .empire: CityLandmark.empire.exclusionRadius
-            case .oneWorld: CityLandmark.oneWorld.exclusionRadius
+            default: cityModel?.exclusionRadius ?? 0
             }
         }
         public func localMesh()->[VectorBuildingMesh.Vertex] {
-            switch self {
-            case .towerBridge: BridgeLandmark.towerBridge.mesh()
-            case .brooklyn: BrooklynBridgeMesh.make()
-            case .gate: BridgeLandmark.gate.mesh()
-            case .harbour: BridgeLandmark.harbour.mesh()
-            case .empire: CityLandmark.empire.localMesh()
-            case .oneWorld: CityLandmark.oneWorld.localMesh()
-            }
+            if let bridgeModel {return bridgeModel.mesh()}
+            return cityModel?.localMesh() ?? []
         }
     }
     public struct Site:Sendable {
         public let model:Model,position:SIMD2<Double>
         public var id:String {model.rawValue}
     }
-    public static func active(anchor:GeoAnchor,focus:SIMD2<Double>,towers:Bool=true,brooklyn:Bool=false,allBridges:Bool=false)->[Site] {
+    public static func active(anchor:GeoAnchor,focus:SIMD2<Double>,towers:Bool=true,brooklyn:Bool=false,allBridges:Bool=false,allMonuments:Bool=false)->[Site] {
         guard focus.x.isFinite,focus.y.isFinite,let start=anchor.coordinates(at:anchor.center) else {return []}
         return Model.allCases.compactMap { model in
-            let requested = model.isBridge ? (allBridges || (model == .brooklyn && brooklyn)) : towers
-            guard requested else {return nil}
-            let loc=model.coordinates
+            let requested = model.isBridge ? (allBridges || (model == .brooklyn && brooklyn)) : (allMonuments || (model.isManhattan && towers))
+            guard requested,let loc=model.coordinates else {return nil}
             guard abs(loc.x-start.x)<=0.5,let point=anchor.world(latitude:loc.x,longitude:loc.y),
                   hypot(point.x-anchor.center.x,point.y-anchor.center.y)<53_000,
                   hypot(point.x-focus.x,point.y-focus.y)<20_000 else {return nil}
@@ -72,8 +53,7 @@ public enum CoveredManhattanSites {
         let latitude=atan(sinh(.pi*(1-2*Double(key[2])/16_384)))*180 / .pi
         guard let zero=GeoAnchor(latitude:latitude,longitude:Double(key[1])/16_384*360-180) else {return []}
         return sites.compactMap { site in
-            let loc=site.model.coordinates
-            guard site.model.exclusionRadius>0,abs(loc.x-latitude)<=0.5,let point=zero.world(latitude:loc.x,longitude:loc.y),
+            guard let loc=site.model.coordinates,site.model.exclusionRadius>0,abs(loc.x-latitude)<=0.5,let point=zero.world(latitude:loc.x,longitude:loc.y),
                   hypot(point.x,point.y)<tile.meters*1.7 else {return nil}
             return Exclusion(point:point,radius:site.model.exclusionRadius,id:site.id)
         }

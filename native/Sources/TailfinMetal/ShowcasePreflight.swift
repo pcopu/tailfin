@@ -64,6 +64,7 @@ enum ShowcasePreflight {
         var plannedCityManhattanMaterials:[Int:Int]?=nil
         var plannedCoveredBrooklyn:[Int:LocalCaptureAncillary.BrooklynEvidence]?=nil
         var plannedCoveredBridges:[Int:[String:LocalCaptureAncillary.BrooklynEvidence]]?=nil
+        var plannedCoveredMonuments:[Int:[String:LocalCaptureAncillary.MonumentEvidence]]?=nil
     }
 
     struct Take {
@@ -258,6 +259,25 @@ enum ShowcasePreflight {
                 result[cut]=group
             }
             guard result.values.contains(where:{!$0.isEmpty}) else {throw ShowcaseRendering.Issue.mappedCoveredBridges}
+            return result
+        }
+        func cityMonuments()throws->[Int:[String:LocalCaptureAncillary.MonumentEvidence]] {
+            _=try cityGrounding()
+            let allowed=Set(CityLandmark.allCases.map(\.rawValue))
+            var result=[Int:[String:LocalCaptureAncillary.MonumentEvidence]]()
+            for (cut,item) in ancillary {
+                guard let group=item.coveredMonuments,Set(group.keys).isSubset(of:allowed),
+                      group.values.allSatisfy({$0.vertices>0 && $0.vertices%3==0 &&
+                          $0.vertices==$0.groundAnchoredVertices+$0.seaAnchoredVertices &&
+                          $0.groundAnchoredVertices>=0 && $0.seaAnchoredVertices>=0 &&
+                          $0.restYRange.count==2 && $0.restYRange.allSatisfy(\.isFinite) &&
+                          $0.groundRange.count==2 && $0.groundRange.allSatisfy({$0.isFinite && $0>=0}) &&
+                          $0.excludedFootprints>=0}),
+                      group.values.reduce(0,{$0+$1.vertices})<=min(item.city.count,LocalCaptureAncillary.authoredVertexBudget)
+                else {throw ShowcaseRendering.Issue.mappedCoveredMonuments}
+                result[cut]=group
+            }
+            guard result.values.contains(where:{!$0.isEmpty}) else {throw ShowcaseRendering.Issue.mappedCoveredMonuments}
             return result
         }
         func cityIrradianceVertices()throws->[Int:Int] {try admittedCityVertices(.mappedCityIrradiance)}

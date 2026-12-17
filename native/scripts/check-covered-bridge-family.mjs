@@ -53,6 +53,8 @@ assert(deltaPos<.0002&&deltaNormals<.000001);
 const core=readFileSync('native/Sources/TailfinCore/CoveredManhattanSites.swift','utf8');
 const host=readFileSync('native/Sources/TailfinMetal/LocalCaptureAncillary.swift','utf8');
 const main=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
+const order=core.match(/^        case ([a-zA-Z,]+)$/m)?.[1].split(',');
+assert.deepEqual(order,Object.keys(SITES));
 assert.match(core,/case \.gate: 0/);
 assert.match(core,/site.model.exclusionRadius>0,abs\(loc.x-latitude\)<=0.5/);
 assert.match(host,/bridge=site.model.isBridge/);

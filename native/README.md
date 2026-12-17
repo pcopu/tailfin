@@ -723,7 +723,16 @@ Brooklyn if both flags are selected. Golden Gate has zero source
 footprint exclusion radius; it never removes a mapped footprint.
 The portable `node native/scripts/check-covered-bridge-family.mjs --sealed` probe
 compares the exact source recipes and all four complete local raised-DEM archives.
-Other covered landmarks and actual Apple appearance remain unverified.
+`--director-city-monuments original-browser` keeps the other original
+authored skyline models distinct from ordinary tile priority. Local
+footprint exclusion, ground or sea/beacon placement, and authored rest
+height all use the pinned source model. A separate bounded 160,000
+authored-vertex allowance does not grow the 120,000 ordinary city
+allowance. The linked synthetic Singapore archive proves 58,188
+authored draw vertices fit alongside 66,000 ordinary draw vertices
+across two full priority tiles, which would exceed the prior aggregate
+ceiling. This is locked local cut evidence, not rendered live-city
+admission, true provider coverage, or tested Apple appearance.
 `--director-city-shrink original-browser` independently applies the
 original frozen survey distance and building-height fade to admitted
 mapped footprint heights. Visible, shadow and harbor passes share that
