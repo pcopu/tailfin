@@ -53,7 +53,7 @@ import TailfinCore
         bloom=sourceBloom ? try FlightBloomEncoder(gpu:gpu) : nil
         caches=try CloudNativeCaches(gpu:gpu)
         depth=try SceneDistanceEncoder(gpu:gpu)
-        clouds=try CloudRenderGraph(gpu:gpu,cockpitWisps:cockpitWisps)
+        clouds=try CloudRenderGraph(gpu:gpu,cockpitWisps:cockpitWisps,strictRawDepth:retainStrictCameraSource)
         windshield=glass ? try WindshieldMetal(gpu:gpu) : nil
         discharge=lightning ? try LightningMetal(gpu:gpu) : nil
         func two(_ size:Int,_ data:[UInt8])throws->MTLTexture {
@@ -153,7 +153,7 @@ import TailfinCore
                 displayLocalCloud:Double?=nil,observeTemporal:Bool=false,
                 pairedVolumeWater:Bool=false,pairedVolumeSurface:Bool=false,strictDryCloud:Bool=false,
                 sourceConditions:LiveCloudHistoryConditions.Key?=nil,strictCloudPreview:StrictCloudPreview?=nil,
-                beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
+                strictRawSceneDepth:Bool=false,beforeBake:((SkyLighting,Bool,SIMD3<Double>,CloudNativeCaches.View?)throws->Void)?=nil,
                 renderScene:(MTLRenderPassDescriptor,SkyLighting,CloudNativeCaches.View?)throws->Void)throws -> Work? {
         guard canEncode else {return nil}
         guard let size=quality.sceneSize(drawableWidth:drawable.width,drawableHeight:drawable.height)
@@ -226,9 +226,23 @@ import TailfinCore
             try beforeBake(light,active,volumeDirection,active ? caches.priorSurface():nil)
         }
         let sky=MTLClearColor(red:light.horizon.x,green:light.horizon.y,blue:light.horizon.z,alpha:1)
+        var storedRawDepth:CloudRenderGraph.StoredRawDepth?
+        func encodeScene(_ lighting:CloudNativeCaches.View?)throws {
+            let pass=buffer.pass(clear:sky)
+            try renderScene(pass,light,lighting)
+            if strictRawSceneDepth,strictCameraSource != nil,env.enabled,
+               targets.transform == .nativeLinear,bloom==nil,camera.near==0.08,
+               camera.lens.x.isFinite,camera.lens.y.isFinite,camera.lens.x>0,camera.lens.y>0,
+               pass.colorAttachments[0].texture === buffer.scene,
+               let sceneDepth=pass.depthAttachment,sceneDepth.texture === buffer.depth,
+               sceneDepth.loadAction == .clear,sceneDepth.storeAction == .store,sceneDepth.clearDepth==0,
+               sceneDepth.level==0,sceneDepth.slice==0 {
+                storedRawDepth = .init(owner:ObjectIdentifier(command),attachment:buffer.depth)
+            }
+        }
         if !env.enabled || !sceneNeedsCurrentCaches {
             try note(.scene)
-            try renderScene(buffer.pass(clear:sky),light,nil)
+            try encodeScene(nil)
         }
         if !env.enabled {
             // Do not bake disabled clouds. Reset queues so prior history is
@@ -263,7 +277,7 @@ import TailfinCore
         do {
             if sceneNeedsCurrentCaches {
                 try note(.scene)
-                try renderScene(buffer.pass(clear:sky),light,baked)
+                try encodeScene(baked)
             }
             try note(.depth)
             try depth.encode(command:command,depth:buffer.depth,distance:buffer.distance,lens:SIMD2<Float>(camera.lens),near:Float(camera.near))
@@ -279,7 +293,8 @@ import TailfinCore
             }
             let (raw,resolve,_)=CloudRenderGraph.uniforms(camera:camera,conditions:rawResolve,caches:baked,volumeKey:baked.volumeKey)
             let input=CloudRenderGraph.Inputs(scene:buffer.scene,distance:buffer.distance,ranks:rank,nearField:baked.nearField,
-                farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base)
+                farField:baked.farField,nearLight:baked.nearLight,farLight:baked.farLight,detail:detail,weather:weather,noise:base,
+                storedRawDepth:storedRawDepth)
             guard let encoded=try clouds.encode(command,inputs:input,target:buffer.composed,quality:quality,
                     history:snapshot,enabled:true,rawUniform:raw,resolveUniform:resolve,observeTemporal:observeTemporal,cockpitWispsForward:c.cockpitWispsForward,notify:note) else {
                 if let ticket=baked.ticket {caches.abandon(ticket:ticket)}

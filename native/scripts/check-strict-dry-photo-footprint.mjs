@@ -1,3 +1,4 @@
+import {withoutStrictRawDepth} from './strict-raw-depth-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
@@ -36,7 +37,7 @@ for(const [a,b] of [
  assert.equal(range(host,a,b),range(strictBase,a,b));
 }
 assert.equal(file('PairedPhotographyFootprint'),git('fbaca4694a63ff0aab7706e69a5856f9b32647ea','native/Sources/TailfinMetal/PairedPhotographyFootprint.swift'));
-assert.equal(file('CloudScenePipeline'),git('fbaca4694a63ff0aab7706e69a5856f9b32647ea','native/Sources/TailfinMetal/CloudScenePipeline.swift'));
+assert.equal(withoutStrictRawDepth(file('CloudScenePipeline')),git('fbaca4694a63ff0aab7706e69a5856f9b32647ea','native/Sources/TailfinMetal/CloudScenePipeline.swift'));
 
 function rgb(n) {
  const out=Buffer.alloc(n*n*4);

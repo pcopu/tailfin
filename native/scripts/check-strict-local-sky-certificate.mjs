@@ -1,3 +1,4 @@
+import {withoutStrictRawDepth} from './strict-raw-depth-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -8,7 +9,7 @@ const source=(name)=>readFileSync(join(native,'Sources','TailfinMetal',name+'.sw
 const host=source('main'),helper=source('StrictOfflineSkyBackdrop');
 const old=(file)=>execFileSync('git',['show','0bcbcfe4cf4d2e2ff47eb8735ba07198a8219a96:'+file],{encoding:'utf8'});
 assert.equal(source('FlightDaylightSkyMetal'),old('native/Sources/TailfinMetal/FlightDaylightSkyMetal.swift'));
-assert.equal(source('CloudScenePipeline'),old('native/Sources/TailfinMetal/CloudScenePipeline.swift'));
+assert.equal(withoutStrictRawDepth(source('CloudScenePipeline')),old('native/Sources/TailfinMetal/CloudScenePipeline.swift'));
 const guard=host.slice(host.indexOf('            func encodeStrictBackdrop()->Bool'),host.indexOf('            encoder.setDepthStencilState(skyDepth)'));
 for(const required of ['offlineRenderer == .strictHDR','originalCloudField != nil','surface.heights === samples','blend==nil',
  'visible.terrain','input.acceptsFramingWindow','surfaceViewAnchor==input.anchor','strictRenderCloudChart==input.anchor',

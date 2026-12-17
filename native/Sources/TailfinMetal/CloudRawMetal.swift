@@ -244,12 +244,22 @@ kernel void tailfinRawClouds(texture2d<float,access::sample> sceneDistance [[tex
                             texture2d<float,access::write> meta [[texture(8)]],
                             texture2d<float,access::sample> weatherMap [[texture(9)]],
                             texture3d<float,access::sample> noiseBase [[texture(10)]],
-                            constant TailfinRawUniforms &u [[buffer(0)]],uint2 i [[thread_position_in_grid]]) {
+                            constant TailfinRawUniforms &u [[buffer(0)]],uint2 i [[thread_position_in_grid]]
+    #ifdef TAILFIN_STRICT_RAW_SCENE_DEPTH
+                            ,depth2d<float,access::sample> storedSceneDepth [[texture(11)]]
+    #endif
+                            ) {
     if(any(i>=uint2(raw.get_width(),raw.get_height()))) return;
     constexpr sampler nearestClamp(coord::normalized,address::clamp_to_edge,filter::nearest);
     constexpr sampler nearestRepeat(coord::normalized,address::repeat,filter::nearest);
     const float2 uv=(float2(i)+0.5f+u.rawSetup.zw)/u.rawSetup.xy;
+    #ifdef TAILFIN_STRICT_RAW_SCENE_DEPTH
+    const float baselineScene=sceneDistance.sample(nearestClamp,uv,level(0.0f)).r;
+    const float scene=tailfinStrictRawSceneDepth(baselineScene,storedSceneDepth.sample(nearestClamp,uv,level(0.0f)),
+                                                uv,u.inverseProjection);
+    #else
     const float scene=sceneDistance.sample(nearestClamp,uv,level(0.0f)).r;
+    #endif
     const float3 ray=normalize((u.cameraWorld*float4(normalize(tailfinRawView(uv,0.5f,u.inverseProjection)),0)).xyz);
     const float2 bounds=min(tailfinRawBounds(u.camera.y,ray.y,max(100.0f,u.weather.x-360),u.weather.y+160),float2(scene));
     const float span=bounds.y-bounds.x,slab=clamp(bounds.x+span*0.36f,40000.0f,115000.0f)*0.001f;

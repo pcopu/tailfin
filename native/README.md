@@ -189,6 +189,16 @@ Cloud history, cloud
 composition, and proof/capture modes are unchanged. This is a background
 selection, not rendered cloud evidence.
 
+On a strict original-cloud draw with matching stored reverse-depth, the raw
+marcher reconstructs positive foreground distance at the jittered cloud pixel
+using the same sampled depth and the actual native camera inverse. Previously
+the raw pass reused distance at the nearest full-scene texel centre. This
+changes only local ray clipping and its raw depth metadata. The depth pass,
+resolve/composite inputs, temporal scheduling, ordinary/capture variants and
+the 115 km clear/capped case keep their original behavior. An unavailable or
+unmatched depth input or shader uses the old strict raw path. The source
+differential is not Apple GPU, cloud appearance or terrain coverage evidence.
+
 To check the opening paired data before starting the strict renderer:
 
 ```sh

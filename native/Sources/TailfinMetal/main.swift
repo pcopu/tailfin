@@ -9191,6 +9191,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                                          alpineLunarClouds) && wantsCloudSurface,
                                      strictDryCloud:strictDryShadowBasis != nil,
                                      sourceConditions:sourceConditions,strictCloudPreview:strictCloudPreview,
+                                     strictRawSceneDepth:offlineRenderer == .strictHDR && strictSolarPhase != nil,
                                      beforeBake:beforeBake,renderScene:{ target,palette,cloudSurface in
                     if let writer=showcaseWriter,
                        !writer.admitsHDR(scene:target.colorAttachments[0].texture,depth:target.depthAttachment.texture,

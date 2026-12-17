@@ -1,3 +1,4 @@
+import {withoutStrictRawDepth} from './strict-raw-depth-source.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
@@ -29,7 +30,8 @@ const paths=[
  'native/Sources/TailfinMetal/StrictRenderExposureObserver.swift','native/Sources/TailfinCore/FlightPrecipitation.swift'
 ];
 for(const path of paths){
- const now=readFileSync(join(native,'../',path),'utf8');
+ const live=readFileSync(join(native,'../',path),'utf8');
+ const now=path.endsWith('/CloudScenePipeline.swift') ? withoutStrictRawDepth(live):live;
  const old=read(path,'2521e99b175e6c94a3fa760803b05aaa3a8237e9');
  if(path.endsWith('/main.swift')){
    for(const [a,b] of [

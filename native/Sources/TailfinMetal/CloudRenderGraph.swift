@@ -29,8 +29,13 @@ import TailfinCore
         let serial:UInt64
         let temporal:TemporalState?
     }
+    struct StoredRawDepth {
+        let owner:ObjectIdentifier
+        let attachment:MTLTexture
+    }
     struct Inputs {
         let scene,distance,ranks,nearField,farField,nearLight,farLight,detail,weather,noise:MTLTexture
+        var storedRawDepth:StoredRawDepth?=nil
     }
     private struct Targets {
         let raw,metadata:MTLTexture
@@ -39,7 +44,7 @@ import TailfinCore
     private let gpu:MTLDevice
     private let storage:MTLStorageMode
     private let rawState,resolveState,compositeState,clearState:MTLComputePipelineState
-    private let cockpitWispsState:MTLComputePipelineState?
+    private let cockpitWispsState,strictRawState:MTLComputePipelineState?
     private var schedule=CloudFrameSchedule()
     private var targets:Targets?
     private var tracking:UInt64?
@@ -48,7 +53,8 @@ import TailfinCore
     var isEncoding:Bool {tracking != nil}
     private(set) var completedOutput:MTLTexture?
 
-    init(gpu:MTLDevice, storage:MTLStorageMode = .private,cockpitWisps:Bool=false) throws {
+    init(gpu:MTLDevice, storage:MTLStorageMode = .private,cockpitWisps:Bool=false,
+         strictRawDepth:Bool=false) throws {
         self.gpu=gpu;self.storage=storage
         let clear="""
             kernel void tailfinClearCloud(texture2d<float,access::write> image [[texture(0)]],
@@ -72,6 +78,16 @@ import TailfinCore
             return try gpu.makeComputePipelineState(function:f)
         }
         rawState=try named("tailfinRawClouds")
+        if strictRawDepth {
+            // Optional specialization: compilation failure keeps the old HDR path.
+            let strictSource=["#include <metal_stdlib>\nusing namespace metal;",
+                "#define TAILFIN_STRICT_RAW_SCENE_DEPTH 1",CloudMoistureMetal.source,
+                StrictRawSceneDepth.source,CloudRawMetal.source].joined(separator:"\n")
+            if let library=try? gpu.makeLibrary(source:strictSource,options:nil),
+               let f=library.makeFunction(name:"tailfinRawClouds") {
+                strictRawState=try? gpu.makeComputePipelineState(function:f)
+            } else {strictRawState=nil}
+        } else {strictRawState=nil}
         resolveState=try named("tailfinResolveClouds")
         compositeState=try named("tailfinCompositeClouds")
         cockpitWispsState=cockpitWisps ? try named("tailfinCompositeCockpitWisps"):nil
@@ -117,10 +133,19 @@ import TailfinCore
                 let prev=history.previous
                 resolve.previousViewProjection=simd_float4x4(columns:(SIMD4<Float>(prev.c0),SIMD4<Float>(prev.c1),
                     SIMD4<Float>(prev.c2),SIMD4<Float>(prev.c3)))
+                let rawProgram:MTLComputePipelineState,storedDepth:MTLTexture?
+                if let strictRawState,let stored=inputs.storedRawDepth,stored.owner==ObjectIdentifier(command),
+                   stored.attachment.device === gpu,stored.attachment.pixelFormat == .depth32Float,
+                   stored.attachment.textureType == .type2D,stored.attachment.sampleCount==1,
+                   stored.attachment.usage.contains(.shaderRead),stored.attachment.width==inputs.distance.width,
+                   stored.attachment.height==inputs.distance.height {
+                    rawProgram=strictRawState;storedDepth=stored.attachment
+                } else {rawProgram=rawState;storedDepth=nil}
                 try notify(.raw)
-                try stage(command,rawState,[inputs.distance,inputs.ranks,inputs.nearField,inputs.farField,
+                try stage(command,rawProgram,[inputs.distance,inputs.ranks,inputs.nearField,inputs.farField,
                     inputs.nearLight,inputs.farLight,inputs.detail,textures.raw,textures.metadata,inputs.weather,inputs.noise],
                     width:textures.raw.width,height:textures.raw.height) {
+                        if let storedDepth {$0.setTexture(storedDepth,index:StrictRawSceneDepth.textureSlot)}
                         $0.setBytes(&raw,length:MemoryLayout<Raw>.stride,index:0)
                 }
                 let resolved=textures.accum[work.writeSlot]
