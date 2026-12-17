@@ -1559,6 +1559,27 @@ Harbor reflections, night lighting and the provider fallback remain separate.
 coverage on CPU; it does not generate a picture, establish data rights, or
 certify actual Metal pixels.
 
+#### Prepare an existing local shelf
+
+`TailfinMetal --prepare-alpine-ancillary SEALED_TERRAIN RAW_DIR NEW_DIR MODE`
+packages already-held files for the initial windows above. Use `surface` for
+the nine exact Canvas `Z/X-Y.rgba` keys from `--plan-alpine-surface`,
+`night-alpha` for the nine `Z/X-Y.alpha` planes from `--plan-alpine-night`,
+or `night-png` for those same night keys ending in `.png`. PNG mode reads
+the alpha of non-interlaced 256² 8-bit RGBA PNGs directly, never RGB, luma,
+resizing or a generated mask. The surface channels are copied byte-for-byte.
+
+`RAW_DIR/source-revision` must match the admitted exact-local Alpine terrain
+revision. Outputs include the existing version-one manifest, exact file hashes
+and revision; the corresponding unmodified reader must admit the full staged
+shelf before it is published. `NEW_DIR` must not exist and must be outside
+both inputs: partial, corrupt, mismatched or linked files cannot replace a
+prior shelf. This is an offline tool, not proof of producer identity or data
+rights. Do not put raw files or shelves in Git. The command makes no service
+requests and does not change render settings. Run the author's synthetic
+integration fixture with
+`TAILFIN_CHECK_ALPINE_ANCILLARY=1 node native/scripts/check-alpine-entry.mjs`.
+
 ### Opt-in local Alpine ground lights
 
 `--alpine-night-lights DIRECTORY` adds the source street and window emitter

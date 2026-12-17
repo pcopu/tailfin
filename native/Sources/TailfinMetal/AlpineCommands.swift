@@ -4,6 +4,19 @@ import TailfinCore
 
 enum AlpineCommands {
     static func run() async {
+        if CommandLine.arguments.dropFirst().first=="--prepare-alpine-ancillary" {
+            do {
+                let args=CommandLine.arguments
+                guard args.count==6,let kind=AlpineShelfPreparation.Kind(rawValue:args[5])
+                else {throw AlpineShelfPreparation.Issue.source}
+                let terrain=URL(fileURLWithPath:args[2],isDirectory:true)
+                let raw=URL(fileURLWithPath:args[3],isDirectory:true)
+                let output=URL(fileURLWithPath:args[4],isDirectory:true)
+                let proof=try await AlpineShelfPreparation.prepare(terrain,source:raw,out:output,kind:kind)
+                FileHandle.standardOutput.write(try JSONEncoder().encode(proof));exit(0)
+            } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+        }
+
         if ["--prepare-alpine-dense-dem","--prepare-alpine-moving-dense-dem"].contains(CommandLine.arguments.dropFirst().first ?? "") {
             do {
                 let args=CommandLine.arguments
