@@ -4779,7 +4779,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
         self.polarLandMaterial=polarLandMaterial
         self.polarNormals=polarNormals
         if let startingPolarPackedMid {
-            guard experimentalHDR,useOriginalClouds,clipmap,!localOcean,!polarArcticWater,!polarNormals,
+            guard experimentalHDR,useOriginalClouds,clipmap,!localOcean,!polarArcticWater,
                   !polarTerrainSun,!polarLandMaterial,!terrainBiome,!rollingPackedDEM,mapzenCloudBoundary==nil,
                   scenery==nil,worldInput==nil,terrainStream==nil,startingAncillary==nil,
                   let mid=terrainCascade?.mid,startingPolarPackedMid.matches(startingPolarPackedMid.kind,mid:mid)
@@ -7420,7 +7420,16 @@ private final class FlightView: MTKView, MTKViewDelegate {
                           textures.allSatisfy({$0.width==PolarSurface.side && $0.height==PolarSurface.side &&
                                                 $0.pixelFormat == .rgba16Float})
                     else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
-                    for (texture,slot) in zip(textures,PolarMacroNormalMetal.slots) {
+                    var middleNormal=textures[1]
+                    if initialPolarPackedMid != nil {
+                        guard let polarPackedMid,let kind=proceduralPole,let mid=terrainCascade.rings.mid,
+                              let gpu=device,polarPackedMid.matches(kind:kind,mid:mid,gpu:gpu)
+                        else {encoder.endEncoding();throw CloudRenderGraph.Issue.layout}
+                        // Color and vertices use the same admitted middle
+                        // payload; the texture's G/B supply the source slopes.
+                        middleNormal=polarPackedMid.texture
+                    }
+                    for (texture,slot) in zip([textures[0],middleNormal,textures[2]],PolarMacroNormalMetal.slots) {
                         encoder.setFragmentTexture(texture,index:slot)
                     }
                 }

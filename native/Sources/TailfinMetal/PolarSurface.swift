@@ -69,7 +69,7 @@ enum PolarSurface: String, Sendable {
             let clouds=options.filter {args[$0]=="--cloud-field"}
             guard hdr,renderers.count==1,clouds.count==1,args[clouds[0]+1]=="original" else {throw Issue.launch}
         }
-        guard !packedMid || (wide && !rebase && !water && !normals && !terrainSun && !landMaterial)
+        guard !packedMid || (wide && !rebase && !water && !terrainSun && !landMaterial)
         else {throw Issue.launch}
         let anchored=cloudPhase && chart != nil
         guard (!cloudPhase || anchored),FlightDisplayTransform.admitsLive(output:display,bloom:bloom,hdr:hdr,

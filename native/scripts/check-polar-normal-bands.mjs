@@ -26,6 +26,7 @@ const shot=geo.slice(geo.indexOf('export function clampCPU'),geo.indexOf('export
 const elevation=new Function(strip(shot).replaceAll('export ','')+'\nreturn evaluatePolarElevation;')();
 const cli='native/.build/debug/TailfinMetal',n=256,words=n*n*4;
 let verified=0,normalWords=0,highMidWords=0,maxHeightDelta=0,highLaunches=0,highRefusals=0;
+let highNormalLaunches=0,midSlopeSites=0,maxSlopeAngle=0;
 for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  const output=execFileSync(cli,['--check-polar-normal-bands',mode],{maxBuffer:4*1024*1024});
  assert.equal(output.length,words*3*2);
@@ -48,15 +49,23 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  highMidWords+=prediction.length;
  const old=output.subarray(words*2,words*4);
  const decoded=(v)=>{const f=(v&1023)/1024,e=(v>>>10)&31;return (v&32768?-1:1)*(e===0?f/16384:(1+f)*2**(e-15));};
- function at(bytes,side,u,v){
+ function at(bytes,side,u,v,channel=0){
    const p=u*(side-1),q=v*(side-1),x=Math.floor(p),z=Math.floor(q),fx=p-x,fz=q-z;
-   const read=(i,j)=>decoded(bytes.readUInt16LE((j*side+i)*8));
+   const read=(i,j)=>decoded(bytes.readUInt16LE((j*side+i)*8+channel*2));
    const a=read(x,z)*(1-fx)+read(x+1,z)*fx,b=read(x,z+1)*(1-fx)+read(x+1,z+1)*fx;
-   return Math.max(0,a*(1-fz)+b*fz);
+   const h=a*(1-fz)+b*fz;
+   return channel===0?Math.max(0,h):h;
  }
+ const normal=(bytes,side,u,v)=>{
+   const x=at(bytes,side,u,v,1),z=at(bytes,side,u,v,2),y=Math.sqrt(Math.max(.02,1-x*x-z*z));
+   const len=Math.hypot(x,y,z);return [x/len,y/len,z/len];
+ };
  for(let z=1;z<49;z++)for(let x=1;x<49;x++) {
    const u=.16+x*.013,v=.16+z*.013;
    maxHeightDelta=Math.max(maxHeightDelta,Math.abs(at(old,n,u,v)-at(packedMid,hi,u,v)));
+   const a=normal(old,n,u,v),b=normal(packedMid,hi,u,v);
+   const d=a.reduce((sum,x,k)=>sum+x*b[k],0),angle=Math.acos(clamp(d,-1,1))*180/Math.PI;
+   maxSlopeAngle=Math.max(maxSlopeAngle,angle);midSlopeSites++;
  }
  const flag='--check-polar-atmosphere-option',polar=['--polar-surface',mode,'--renderer','experimental-hdr'],
   wide=['--polar-coverage','original-browser'],option=['--polar-macro-normals','original-browser'];
@@ -65,9 +74,12 @@ for(const [mode,latitude] of [['arctic',88],['antarctic',-88]]) {
  assert.equal(spawnSync(cli,[flag,...polar,...option]).status,1);
  const high=['--polar-packed-mid','original-browser'],cloud=['--cloud-field','original'];
  assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud])).packedMid,undefined);
- assert.equal(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud,...high])).packedMid,true);highLaunches++;
+ const highOnly=JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud,...high]));
+ assert.equal(highOnly.packedMid,true);assert.equal(highOnly.normals,false);highLaunches++;
+ assert.deepEqual(JSON.parse(execFileSync(cli,[flag,...polar,...wide,...cloud,...high,...option])),{...highOnly,normals:true});
+ highNormalLaunches++;
  for(const invalid of [[...polar,...wide,...high],[...polar,...cloud,...high],
-   [...polar,...wide,...cloud,...high,...high],[...polar,...wide,...cloud,...high,...option],
+   [...polar,...wide,...cloud,...high,...high],[...polar,...wide,...cloud,...high,...option,'--polar-terrain-sun','original-browser'],
    [...polar,...wide,...cloud,...high,'--polar-origin',(latitude>0?'88':'-88')+',90','--polar-rebase','original-browser'],
    [...polar,...wide,...cloud,...high,'--polar-arctic-water','original-browser']]){
    const r=spawnSync(cli,[flag,...invalid],{encoding:'utf8'});assert.equal(r.status,1);assert.equal(r.stdout,'');highRefusals++;
@@ -87,6 +99,8 @@ assert.match(highSource,/dem\.sample\(linear,\(uv\*1023\.f\+\.5f\)\/1024\.f,leve
 assert.match(host,/if\(m>0\.f\) h=mix\(h,polarPackedMidHeight\(xz,rings\.mid,polarPackedMidDEM\),m\);[^]*if\(d>0\.f\) h=mix\(h,ringHeight/);
 assert.match(host,/staged\.matches\(kind:kind,mid:mid,gpu:gpu\)[^]*self\.polarPackedMid=packedMid/);
 assert.match(host,/encoder\.setVertexTexture\(polarPackedMid\.texture,index:PolarPackedMidShader\.slot\)/);
-assert(maxHeightDelta>1);
+assert.match(host,/var middleNormal=textures\[1\][^]*polarPackedMid\.matches\(kind:kind,mid:mid,gpu:gpu\)[^]*middleNormal=polarPackedMid\.texture/);
+assert.match(host,/zip\(\[textures\[0\],middleNormal,textures\[2\]\],PolarMacroNormalMetal\.slots\)/);
+assert(maxHeightDelta>1);assert(maxSlopeAngle>.1);assert.equal(midSlopeSites,4608);
 console.log(JSON.stringify({rendered:false,provider:false,originalPackedWords:verified,originalSlopeWords:normalWords,
-  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals}));
+  opaqueThreeRingSets:2,highMidWords,maxHeightDeltaMetres:maxHeightDelta,highLaunches,highRefusals,highNormalLaunches,midSlopeSites,maxMiddleSlopeDifferenceDegrees:maxSlopeAngle}));

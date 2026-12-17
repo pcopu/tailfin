@@ -499,9 +499,13 @@ packed for the exact admitted rectangle before the entire replacement
 commits; an unchanged middle keeps its texture. The physical flight
 grid and source photos still use the existing 256-sample rasters, and
 the 256² far and near inputs are not substituted. The option requires
-original-cloud HDR and refuses water, macro-normal, terrain-sun and
-chart-rebase experiments rather than mixing unverified bands. Linked
-source packing/height comparisons are not Metal or full polar parity.
+original-cloud HDR and refuses water, terrain-sun, land-material and
+chart-rebase experiments rather than mixing unverified bands. The
+separate macro-normal opt-in can use the same admitted middle texture's
+green/blue slopes while far and near slopes stay at 256 square. With
+normals off, the higher middle height does not enable the normal
+shader. Linked source packing, height and slope comparisons are not
+Metal or full polar parity.
 
 Ordinary same-chart native cap refreshes now retain unchanged Metal
 band resources by exact generation, placement and payload bytes. The
