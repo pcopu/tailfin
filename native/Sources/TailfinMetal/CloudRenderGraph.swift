@@ -21,6 +21,7 @@ import TailfinCore
         let windStepMetres:[Float]
         let windOffsetMetres:[Float]
         let localInCloud:Float
+        let cloudTop:Float
         let rawSize:[Int]
         let resolveSize:[Int]
     }
@@ -133,7 +134,7 @@ import TailfinCore
                         subpixel:[resolve.subpixelHistory.x,resolve.subpixelHistory.y],
                         historyValid:resolve.subpixelHistory.z>0.5,motionFactor:resolve.subpixelHistory.w,
                         windStepMetres:[resolve.windAndEffects.x,resolve.windAndEffects.y],
-                        windOffsetMetres:[raw.weather.z,raw.weather.w],localInCloud:resolve.atmosphere.x,
+                        windOffsetMetres:[raw.weather.z,raw.weather.w],localInCloud:resolve.atmosphere.x,cloudTop:raw.weather.y,
                         rawSize:[textures.raw.width,textures.raw.height],resolveSize:[resolved.width,resolved.height])
                 } else {temporal=nil}
             }

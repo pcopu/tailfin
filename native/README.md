@@ -540,7 +540,13 @@ That value drives turbulence and is reported as `originalBodyCloud`
 in covered preflight controls; it is neither the rendered cloud alpha
 nor the camera's smoothed exposure probe. A clear scene has zero
 body density; full IMC uses the source 0.96 before flight. This does
-not claim the GPU's moving cloud history as validated. Geographic wind/hero state is isolated from
+not claim the GPU's moving cloud history as validated.
+The covered HDR draw uses the distinct **post-step** column height for
+each warmup and picture, including the original high-coverage Golden
+Cumulus rise. The same encoded field must report the planned height
+and wind before output is admitted; the live and legacy renderers
+still use their previous column inputs. The cross-source test verifies
+the planned CPU values, not a rendered Apple readback. Geographic wind/hero state is isolated from
 terrain, water, and kinematic coordinate origins. Unknown region cuts or
 missing local archives fail before export. Leave the option off to
 reproduce the prior native weather behavior; the legacy path does not

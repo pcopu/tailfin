@@ -5,6 +5,7 @@ import Foundation
 public enum ShowcaseCloudPhase {
     public struct Sample: Encodable, Sendable, Equatable {
         public let wind,hero:SIMD2<Double>
+        public let cloudTop:Double
     }
     /// The original aircraft reads the previous atmospheric state before
     /// flight. The distinct post-step sample drives the rendered atmosphere.
@@ -159,7 +160,7 @@ public enum ShowcaseCloudPhase {
             else {throw ShowcasePlan.Issue.unsupported}
             func sample()throws->Sample {
                 guard let offset=current.offset(renderOrigin:.zero) else {throw ShowcasePlan.Issue.detail}
-                return Sample(wind:offset,hero:current.hero+heroSpawn)
+                return Sample(wind:offset,hero:current.hero+heroSpawn,cloudTop:cloudTop)
             }
             func tick(_ seconds:Double)throws->Sample {
                 current.advance(seconds:seconds,wind:wind(weather));advanceStyle(seconds)

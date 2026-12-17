@@ -5369,7 +5369,11 @@ private final class FlightView: MTKView, MTKViewDelegate {
         last=now
         let axes=FlightKeyboard.axes(keys.sample(dt:dt,paused:flightPaused))
         let rawCoverage=flybyCoverage ?? 0.51
-        let adjustedStyle=liveTurrets?.advance(weather:weather,rawCoverage:rawCoverage,seconds:dt)
+        // A covered original take already advanced the source style once.
+        // Never tick the interactive turret clock again for that same draw.
+        let adjustedStyle:WeatherStyle?
+        if let directedCloudSample {adjustedStyle=weather.style.withCloudTop(directedCloudSample.cloudTop)}
+        else {adjustedStyle=liveTurrets?.advance(weather:weather,rawCoverage:rawCoverage,seconds:dt)}
         let style=adjustedStyle ?? weather.style
         let visible=layers.plan(weather:weather,coverage:rawCoverage,reduceFlashes:reducedFlashes,rain:style.rainIntensity)
         let coverage=visible.clouds ? min(0.98,max(0.06,rawCoverage*style.coverageScale+style.coverageBias)) : 0
@@ -6498,7 +6502,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 if let directedCloudSample {
                     let expectedWind=[Float(directedCloudSample.wind.x),Float(directedCloudSample.wind.y)]
                     guard detailField != nil,work.renderedClouds==visible.clouds,
-                          !work.renderedClouds || work.cloudTemporal?.windOffsetMetres==expectedWind
+                          !work.renderedClouds || (work.cloudTemporal?.windOffsetMetres==expectedWind &&
+                                                   work.cloudTemporal?.cloudTop==Float(directedCloudSample.cloudTop))
                     else {throw ShowcasePlan.Issue.detail}
                 }
                 if let scenery,work.renderedClouds != (scenery.cloudPhase != nil) {

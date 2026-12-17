@@ -108,7 +108,7 @@ function update(input) {
     ${windStep}
 }
 const phase=()=>({wind:[uniforms.uWindOffset.value.x*WEATHER_WORLD_SPAN,uniforms.uWindOffset.value.y*WEATHER_WORLD_SPAN],
-                  hero:[heroClearAnchorXZ.x,heroClearAnchorXZ.y]});
+                  hero:[heroClearAnchorXZ.x,heroClearAnchorXZ.y],cloudTop:currentStyle.cloudTop});
 const atmosphere={update};
 ${strip(launchSource)}
 Object.assign(atmosphere,{resetWeatherOrigin});
@@ -208,9 +208,14 @@ try {
  const cases=[...['lofoten','yellowstone','manhattan'].map(x=>JSON.parse(read('examples/'+x+'.json'))),
               authored,stock,pacific,coordinates,resetCase,automatic,cloudColumn];
  let frames=0,warmups=0,max=0,auto=0,manual=0,reset=0,stockReset=0,cloudTop=0,probes=0;
- const check=(got,want)=>{for(const k of ['wind','hero'])for(let i=0;i<2;i++){
-   const e=Math.abs(got[k][i]-want[k][i]);max=Math.max(max,e);assert(e<1e-8,k+' delta '+e);
- }};
+ let renderedTopInputs=0,maxTopInput=0;
+ const check=(got,want)=>{
+   for(const k of ['wind','hero'])for(let i=0;i<2;i++){
+     const e=Math.abs(got[k][i]-want[k][i]);max=Math.max(max,e);assert(e<1e-8,k+' delta '+e);
+   }
+   const e=Math.abs(got.cloudTop-want.cloudTop);maxTopInput=Math.max(maxTopInput,e);renderedTopInputs++;
+   assert(e<2e-10,'source encoded cloud-column top');
+ };
  const probe=(got,want)=>{
    check(got.phase,want.phase);
    cloudTop=Math.max(cloudTop,Math.abs(got.cloudTop-want.cloudTop));probes++;
@@ -368,5 +373,5 @@ try {
   {...coordinates,cues:[coordinates.cues[0],{at:0,call:'setRegion',args:['swiss-alps']},...coordinates.cues.slice(1)]}
  ];
  for(const p of bad){const r=spawnSync(cli,arg(make(p),60));assert.notEqual(r.status,0);assert.equal(r.stdout.length,0);}
- console.log(`${frames} picture and ${warmups} fixed warmup weather ticks vs pinned browser; ${reset} geographic resets, ${auto}/${manual} automatic/manual settles, 5 refusals; max delta ${max} m. ${probes} pre-flight cloud column samples, max top delta ${cloudTop} m. Portable phase/dynamics only, no recorded or GPU evidence.`);
+ console.log(`${frames} picture and ${warmups} fixed warmup weather ticks vs pinned browser; ${reset} geographic resets, ${auto}/${manual} automatic/manual settles, 5 refusals; max delta ${max} m. ${probes} pre-flight cloud column samples, max top delta ${cloudTop} m. ${renderedTopInputs} source column-height and phase comparisons including predicted draw inputs, maximum top delta ${maxTopInput} m. Portable only, not GPU evidence.`);
 } finally {rmSync(dir,{recursive:true,force:true});}
