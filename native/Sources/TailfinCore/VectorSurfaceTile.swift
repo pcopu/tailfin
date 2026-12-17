@@ -53,6 +53,7 @@ public enum VectorSurfaceTile {
         public let featureID:UInt32?
         public let facadeColor:String?
         public let roadWidth,roadPower:Double
+        var sourceBuildingExtent:Double?=nil
     }
     static let streets:[String:(Double,Double)]=["motorway":(29,0.95),"trunk":(23,0.88),"primary":(18,0.77),
         "secondary":(14,0.64),"tertiary":(12,0.5),"minor":(8,0.32),"service":(6,0.21)]
@@ -179,7 +180,7 @@ public enum VectorSurfaceTile {
         }
         guard polygon ? closed:path.count>=2 else {throw Issue.invalid}
         paths.append(path)
-        return Shape(points:paths,isWater:water,bridge:brunnel=="bridge",oneWay:props["oneway"]?.active==true,buildingHeight:building ? height:nil,buildingBase:building ? max(0,base):nil,featureID:featureID,facadeColor:building ? props["colour"]?.text:nil,roadWidth:width,roadPower:power)
+        return Shape(points:paths,isWater:water,bridge:brunnel=="bridge",oneWay:props["oneway"]?.active==true,buildingHeight:building ? height:nil,buildingBase:building ? max(0,base):nil,featureID:featureID,facadeColor:building ? props["colour"]?.text:nil,roadWidth:width,roadPower:power,sourceBuildingExtent:building ? extent:nil)
     }
 }
 

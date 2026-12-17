@@ -13,6 +13,7 @@ struct LocalSurfaceInput:Sendable {
         let wideFarCoverage:Bool?
         let surfaceGrid:Int?
         let vectorSurfaceZoom:Int?
+        let vectorCityPriority:String?
         let waterCoverageZoom:Int?
     }
     let anchor:GeoAnchor
@@ -46,10 +47,13 @@ struct LocalSurfaceInput:Sendable {
             do {diskCache=try cache(for:root,parent:parent,revision:m.revision,alternates:m.offlineAlternates==true,create:true)}
             catch LocalTileDiskCache.Issue.busy {diskCache=nil}
         } else {diskCache=nil}
+        guard m.vectorCityPriority==nil || (m.vectorCityPriority=="original-browser" && m.vectorSurfaceZoom==CityFootprintPriority.zoom && !allowCascade)
+        else {throw SurfaceStream.Issue.invalid}
         let overlay:SurfaceStream.Overlay?
         if let zoom=m.vectorSurfaceZoom {
             guard !allowCascade,m.waterCoverageZoom==nil else {throw SurfaceStream.Issue.invalid}
-            let source=try LocalVectorSurface(root:root.appendingPathComponent("vectors",isDirectory:true),zoom:zoom)
+            let source=try LocalVectorSurface(root:root.appendingPathComponent("vectors",isDirectory:true),zoom:zoom,
+                                             originalCityLatitude:m.vectorCityPriority=="original-browser" ? m.latitude:nil)
             overlay={anchor,mesh,rgba in try source.paint(anchor:anchor,mesh:mesh,rgba:rgba)}
         } else if let zoom=m.waterCoverageZoom {
             guard !allowCascade,(0...22).contains(zoom) else {throw SurfaceStream.Issue.invalid}

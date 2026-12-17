@@ -5,11 +5,17 @@ public struct LocalVectorSurface: Sendable {
     public static let size=512
     public let root:URL
     public let zoom:Int
-    public init(root:URL,zoom:Int)throws {
+    private let sourceCityMeters:Double?
+    public init(root:URL,zoom:Int,originalCityLatitude:Double?=nil)throws {
         guard (0...18).contains(zoom),root.isFileURL,
               root.resolvingSymlinksInPath().path==root.path,
               (try? root.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true
         else {throw VectorSurfaceTile.Issue.invalid}
+        if let latitude=originalCityLatitude {
+            guard zoom==CityFootprintPriority.zoom,let metres=CityFootprintPriority.tileMeters(latitude:latitude)
+            else {throw VectorSurfaceTile.Issue.invalid}
+            sourceCityMeters=metres
+        } else {sourceCityMeters=nil}
         self.root=root;self.zoom=zoom
     }
 
@@ -65,7 +71,8 @@ public struct LocalVectorSurface: Sendable {
                   let bounds=anchor.worldBounds(tileX:address.x+Int(((center.x-Double(address.x))/Double(n)).rounded())*n,
                                                 tileY:address.y,zoom:zoom) else {return (rgba,[])}
             var roofPlants=[VectorBuildingMesh.Vertex](),roofCount=0
-            for shape in shapes {
+            let buildingsInView=sourceCityMeters.map {CityFootprintPriority.order(shapes,meters:$0)} ?? shapes
+            for shape in buildingsInView {
                 guard let height=shape.buildingHeight,let base=shape.buildingBase else {continue}
                 let count=shape.points.reduce(0) {$0+$1.count}
                 guard CityTileSeams.owner(shape.points)

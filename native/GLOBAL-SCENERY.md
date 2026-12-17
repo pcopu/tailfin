@@ -34,6 +34,22 @@ or write the text into a render, receipt or share link. Unknown, missing
 or unsafe credit files never acquire a guessed provider label. Credit
 text is not permission to use or republish provider data.
 
+## Source city-footprint priority (local opt-in)
+
+In a local `surface.json` at latitude ±74° or inside that already supplies
+z14 vectors (`"vectorSurfaceZoom":14`), `"vectorCityPriority":"original-browser"`
+visits building footprints in the stable height/physical-radius priority
+of the original browser. This uses the launch chart's tile size rather than
+replacing it with the latitude of each individual tile row.
+When native geometry, ownership and work limits are reached, the highest
+source-ranked footprints get first access instead of raw PBF order. This
+does not fetch a tile or add a provider. Tile seam ownership, topology
+checks, bridge/landmark protection, ground/water/road masks and current
+native memory limits are unchanged. The default still uses file order.
+
+This is the verified original admitted-footprint ranking only, not
+the original 22,000-indexed-vertex renderer, stock skyline or city motion.
+
 ## Fly the procedural poles
 
 The browser creates its own ice and sea-ice colors beyond 85.05° rather than
