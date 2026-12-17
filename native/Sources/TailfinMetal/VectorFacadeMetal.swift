@@ -56,7 +56,7 @@ enum VectorFacadeMetal {
         ,constant CoveredCityLight &coveredCityLight
     #endif
     #ifdef TAILFIN_COVERED_CITY_ROOF
-        ,float2 coveredRoofXZ,constant CoveredCityRoof &coveredRoof,texture2d<float> roofMid,texture2d<float> roofDetail
+        ,float3 coveredRoofWorld,float3 coveredRoofEye,constant CoveredCityRoof &coveredRoof,texture2d<float> roofMid,texture2d<float> roofDetail
     #endif
     ) {
         bool tagged=m.x<0.f, equipment=m.z==3.f;
@@ -90,7 +90,7 @@ enum VectorFacadeMetal {
         #ifdef TAILFIN_CITY_FACADES
         if(!equipment && roof>0.f) top=cityFacadeRoof(top,glazing,world.xz,lightState.bounds,photo);
         #elif defined(TAILFIN_COVERED_CITY_ROOF)
-        if(!equipment && roof>0.f) top=cityCoveredRoofPhoto(top,glazing,coveredRoofXZ,coveredRoof,roofMid,roofDetail);
+        if(!equipment && roof>0.f) top=cityCoveredRoofPhoto(top,glazing,coveredRoofWorld.xz,coveredRoof,roofMid,roofDetail);
         #endif
         float3 face=equipment ? patina*.79f:mix(albedo,top,roof);
         float bounce=mix(.21f,.96f,relative),direct=max(dot(normal,sunDir),0.f)*shadow;
@@ -101,10 +101,20 @@ enum VectorFacadeMetal {
         float distanceSquared=dot(delta,delta);
         if(distanceSquared>0.f) lit+=cityFacadeReflection(world,local.y,delta*rsqrt(distanceSquared),normal,sunDir,
             lightState.sun.xyz,lightState.sky.xyz,lightState.horizon.xyz,sky,stone,glass,shadow,
-            bounce,roof,glazing,facade,frame,visibility,equipment,lightState.bounds,photo);
+            bounce,roof,glazing,facade,frame,visibility,equipment,lightState.bounds,photo,false);
         lit+=face*lightState.sun.w*.34f;
         #elif defined(TAILFIN_COVERED_CITY_LIGHT)
         float3 lit=cityCoveredIrradiance(face,roof,bounce,direct,coveredCityLight);
+        #ifdef TAILFIN_COVERED_CITY_STREET
+        const float3 toEye=coveredRoofEye-coveredRoofWorld;
+        const float distanceSquared=dot(toEye,toEye);
+        if(distanceSquared>0.f) {
+            const float3 sky=cityFacadeSky(coveredCityLight.horizon.xyz,coveredCityLight.sky.xyz,bounce,roof);
+            lit+=cityFacadeReflection(coveredRoofWorld,local.y,toEye*rsqrt(distanceSquared),normal,sunDir,
+                coveredCityLight.sun.xyz,coveredCityLight.sky.xyz,coveredCityLight.horizon.xyz,sky,stone,glass,shadow,
+                bounce,roof,glazing,facade,frame,visibility,equipment,coveredRoof.detail,roofDetail,true);
+        }
+        #endif
         #else
         float3 lit=face*(float3(.56f,.65f,.77f)*bounce*(roof*.36f+.50f)+float3(1.f,.92f,.79f)*direct);
         #endif

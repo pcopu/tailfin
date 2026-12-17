@@ -706,7 +706,12 @@ same committed 4,096² sRGB middle and detail photo maps already bound
 by packed terrain. It reads middle mip 0 and detail mip 0.4 and mixes
 them by the original detail feather and roof/glazing term. It refuses
 incomplete, unsealed or mismatched city/terrain resources. No new
-imagery is fetched, and street/reflected-city lighting remains separate.
+imagery is fetched. `--director-city-street-reflection original-browser`
+also samples the same detail atlas at the original raw UV and mip 1.6
+for the visible glass street reflection. It requires the covered city
+curvature, irradiance and roof-photo options and reuses their geometry,
+palette and bound textures. Local paired facades keep their existing
+endpoint sampler, and the harbor mirror material is unchanged.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.

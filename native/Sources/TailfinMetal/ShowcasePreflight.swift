@@ -51,6 +51,7 @@ enum ShowcasePreflight {
         var plannedPackedCityGround:[Int:LocalCaptureAncillary.GroundEvidence]?=nil
         var plannedCityIrradianceVertices:[Int:Int]?=nil
         var plannedCityRoofVertices:[Int:Int]?=nil
+        var plannedCityStreetVertices:[Int:Int]?=nil
     }
 
     struct Take {
@@ -163,6 +164,14 @@ enum ShowcasePreflight {
             guard cutTerrain.values.allSatisfy({$0.rings.mid?.opacity==1 && $0.rings.detail?.opacity==1})
             else {throw ShowcaseRendering.Issue.mappedCityRoofPhoto}
             return try admittedCityVertices(.mappedCityRoofPhoto)
+        }
+        func cityStreetVertices()throws->[Int:Int] {
+            let counts=try admittedCityVertices(.mappedCityStreet)
+            guard counts==((try? cityRoofVertices()) ?? [:]),
+                  counts==((try? cityIrradianceVertices()) ?? [:]),
+                  counts==((try? cityCurvatureVertices()) ?? [:])
+            else {throw ShowcaseRendering.Issue.mappedCityStreet}
+            return counts
         }
         private func admittedCityVertices(_ issue:ShowcaseRendering.Issue)throws->[Int:Int] {
             guard !cutTerrain.isEmpty,Set(ancillary.keys)==Set(cutTerrain.keys),

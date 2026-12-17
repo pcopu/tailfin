@@ -69,7 +69,7 @@ final class CityFacadeReflectionMetal {
     float3 cityFacadeReflection(float3 world,float height,float3 view,float3 normal,float3 sunDir,
         float3 sunColor,float3 skyColor,float3 horizon,float3 sky,float3 stone,float3 glass,
         float shadow,float bounce,float roof,float glazing,float facade,float frame,float visibility,
-        bool equipment,float4 bounds,texture2d<float> photo) {
+        bool equipment,float4 bounds,texture2d<float> photo,bool rawRoadUV) {
         if(equipment || roof>=1.f || glazing<=0.f) return float3(0.f);
         constexpr sampler linearMip(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(16));
         float3 pane=reflect(-view,normal);
@@ -81,7 +81,8 @@ final class CityFacadeReflectionMetal {
         float blend=cityFacadeDetailWeight(uv);
         float3 streetLight=mix(stone,glass,.68f);
         if(blend>0.f) {
-            float3 road=photo.sample(linearMip,cityFacadeTexelUV(uv,bounds.w),level(1.6f)).rgb;
+            const float2 roadUV=rawRoadUV ? uv:cityFacadeTexelUV(uv,bounds.w);
+            float3 road=photo.sample(linearMip,roadUV,level(1.6f)).rgb;
             streetLight=mix(streetLight,road,blend*.81f);
         }
         float3 urban=streetLight*(sky+sunColor*.27f)*1.41f;

@@ -532,6 +532,12 @@ try {
  const {plannedCityCurvatureVertices,...curvedControl}=JSON.parse(execFileSync(cli,[...cityArgs,...curvature]));
  assert.deepEqual(curvedControl,cityControl);
  assert.deepEqual(plannedCityCurvatureVertices,{0:counts[3]});
+ const street=['--director-city-street-reflection','original-browser'];
+ const beforeStreet=JSON.parse(execFileSync(cli,[...cityArgs,...curvature,...roof,...light,...cityLight]));
+ const {plannedCityStreetVertices,...sameStreet}=JSON.parse(execFileSync(cli,[...cityArgs,...curvature,...roof,...light,...cityLight,...street]));
+ assert.deepEqual(sameStreet,beforeStreet);assert.deepEqual(plannedCityStreetVertices,{0:counts[3]});
+ assert.notEqual(spawnSync(cli,[...cityArgs,...curvature,...light,...cityLight,...street]).status,0);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...roof,...light,...cityLight,...street]).status,0);
  const curvedHaze=JSON.parse(execFileSync(cli,[...cityArgs,...cityOption,...curvature]));
  assert.deepEqual(curvedHaze.plannedCityAerialVertices,curvedHaze.plannedCityCurvatureVertices);
  const shadowFocus=['--director-city-shadow-focus','original-browser'];
@@ -590,6 +596,7 @@ try {
  assert.notEqual(spawnSync(cli,[...cityArgs,...cityOption]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...light,...cityLight]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...roof]).status,0);
+ assert.notEqual(spawnSync(cli,[...cityArgs,...curvature,...roof,...light,...cityLight,...street]).status,0);
  assert.notEqual(spawnSync(cli,[...cityArgs,...curvature]).status,0);
  assert.notEqual(spawnSync(cli,[...preflight,...cityBaseOptions,...curvature]).status,0);
  assert.equal(startup,named);
