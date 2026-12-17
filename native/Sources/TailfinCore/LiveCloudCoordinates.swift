@@ -13,14 +13,17 @@ public struct LiveCloudCoordinates: Sendable {
     private var normalizedWind:SIMD2<Double>
 
     public init?(location:SIMD2<Double>,local:SIMD2<Double>,renderOrigin:SIMD2<Double>,weatherWind:SIMD2<Double>,
-                 arrival:Arrival) {
+                 arrival:Arrival,preserveSourceChart:Bool=false) {
         guard local.x.isFinite,local.y.isFinite,renderOrigin.x.isFinite,renderOrigin.y.isFinite,
-              let seed=CloudLaunchPhase.originalFlyby(latitude:location.x,longitude:location.y,aircraft:.zero,
+              let seed=CloudLaunchPhase.originalFlyby(latitude:location.x,longitude:location.y,
+                                                      aircraft:preserveSourceChart ? local:.zero,
                                                       windMetresPerSecond:weatherWind)
         else {return nil}
         self.seed=seed
         self.arrival=arrival
-        localAtReset=local
+        // A factory launch preserves the original nonzero aircraft point
+        // in its native chart. Only relocated Flyby views recenter clouds.
+        localAtReset=preserveSourceChart ? .zero:local
         renderOriginAtReset=renderOrigin
         let initial=arrival == .restoredWeather ? seed.wind:seed.geographic
         normalizedWind=initial/seed.weatherTextureSpan

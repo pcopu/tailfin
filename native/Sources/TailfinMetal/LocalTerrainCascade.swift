@@ -128,26 +128,37 @@ enum LocalTerrainCascade {
                                 elevation.invalid.isEmpty && imagery.invalid.isEmpty)
     }
 
-    static func load(_ root:URL,start:SIMD2<Double>?=nil,cohesive:Bool=false)async throws->Prepared {
+    static func load(_ root:URL,start:SIMD2<Double>?=nil,cohesive:Bool=false,sourceAlpine:Bool=false)async throws->Prepared {
         let u=root.standardizedFileURL
         guard u.resolvingSymlinksInPath().path==u.path else {throw TerrainCascade.Issue.invalid}
         let dataset=try cohesive ? Dataset(u):nil
         let farFolder=u.appendingPathComponent("far",isDirectory:true)
         guard farFolder.resolvingSymlinksInPath().path==farFolder.path else {throw TerrainCascade.Issue.invalid}
         let far=try LocalSurfaceInput.open(farFolder,allowCascade:true,allowWideFar:true)
-        let point=try far.origin(start),a=far.anchor
-        guard let initial=TerrainCascade.Ring(try await far.initial(start).surface),initial.contains(point) else {throw TerrainCascade.Issue.invalid}
-        func layer(_ name:String)async->TerrainCascade.Ring? {
+        let a=far.anchor,windows=sourceAlpine ? SourceAlpineEntry.windows:[]
+        guard !sourceAlpine || (start==nil && cohesive && SourceAlpineEntry.admits(a))
+        else {throw SourceAlpineEntry.Issue.localCoverage}
+        let point=try sourceAlpine ? SourceAlpineEntry.start:far.origin(start)
+        func loadBand(_ input:LocalSurfaceInput,index:Int)async throws->SurfaceStream.Result {
+            if sourceAlpine {
+                let w=windows[index]
+                return try await input.stream.request(at:w.center,base:input.base,snap:w.snap)
+            }
+            return try await input.initial(start)
+        }
+        guard let initial=TerrainCascade.Ring(try await loadBand(far,index:0).surface),initial.contains(point)
+        else {throw TerrainCascade.Issue.invalid}
+        func layer(_ name:String,index:Int)async->TerrainCascade.Ring? {
             do {
                 try Task.checkCancellation()
                 let dir=u.appendingPathComponent(name,isDirectory:true)
                 guard dir.resolvingSymlinksInPath().path==dir.path else {return nil}
                 let source=try LocalSurfaceInput.open(dir,allowCascade:true)
                 guard source.anchor.coordinates(at:source.anchor.center)==a.coordinates(at:a.center) else {return nil}
-                return TerrainCascade.Ring(try await source.initial(start).surface)
+                return TerrainCascade.Ring(try await loadBand(source,index:index).surface)
             } catch {return nil}
         }
-        let mid=await layer("mid"),detail=await layer("detail")
+        let mid=await layer("mid",index:1),detail=await layer("detail",index:2)
         try Task.checkCancellation()
         let validMid=mid.flatMap { r in (try? TerrainCascade(far:initial,mid:r,detail:nil))?.mid }
         let validDetail=detail.flatMap { r in (try? TerrainCascade(far:initial,mid:validMid,detail:r))?.detail }

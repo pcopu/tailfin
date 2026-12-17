@@ -1,0 +1,95 @@
+/* Run the actual offline sealed startup path against byte-explicit local fixture tiles. */
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {stripTypeScriptTypes as strip} from 'node:module';
+
+const PIN='522c6550e0181cd64bef41434d4a724f6037a105',root=mkdtempSync(join(tmpdir(),'tailfin-alpine-entry-'));
+const read=path=>execFileSync('git',['show',PIN+':'+path],{encoding:'utf8'});
+const cut=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i+a.length);assert(i>=0&&j>i);return s.slice(i,j);};
+const globals=read('src/world/world-constants.ts'),regions=read('src/config/regions.catalog.ts'),
+      options=read('src/config/constants.ts'),catalog=read('src/config/fleet.catalog.ts'),
+      snippets=read('src/world/streaming/atlas-streamer.ts'),layout=read('src/world/streaming/tile-layout.ts'),
+      pump=read('src/world/streaming/cascade-pump.ts'),clock=read('src/app/scene-director.ts'),
+      driver=read('src/simulation/flight-dynamics.ts'),geom=read('src/world/geo-math.ts');
+const initial=new Function("DEFAULT_AIRCRAFT",strip(cut(options,"export const DEFAULT_FLIGHT_SETTINGS","\nexport {"))
+ .replace('export const','const')+';return DEFAULT_FLIGHT_SETTINGS;')(
+  catalog.match(/DEFAULT_AIRCRAFT: AircraftId = '([^']+)'/)[1]);
+const spec=new Function(strip(cut(regions,'export const REGION_SPAWNS','\nexport const SCENIC_TOUR_WAYPOINTS'))
+ .replaceAll('export const','const')+';return {spawn:REGION_SPAWNS[\'swiss-alps\'],route:GRAND_TOUR_WAYPOINTS};')();
+const settingLines=globals.split('\n').filter(s=>/^export const (?:DEFAULT_ORIGIN_|FAR_(?:WINDOW|FORWARD|SNAP)|MID_(?:WINDOW|FORWARD|SNAP)|DETAIL_(?:WINDOW|ALTITUDE|CLOSE_ALTITUDE|COLOR_ZOOM|FORWARD_BIAS|RECENTER|SNAP))/.test(s))
+ .join('\n').replaceAll('export const','const');
+const profile=strip(cut(layout,'const CLOSE =','export function tileLayout')).replaceAll('export ','');
+const snap=strip(cut(pump,'export function snapCoord','function overlapsTile')).replace('export ','');
+const {centers,span,anchor}=new Function('spawn','initial',settingLines+'\n'+profile+'\n'+snap+`
+ const initAcX=spawn.x,initAcZ=spawn.z,lastFwdX=-Math.sin(spawn.yaw),lastFwdZ=-Math.cos(spawn.yaw);
+ const profile=detailProfile(initial.targetAltitudeMeters);
+ const make=(bias,step)=>[snapCoord(initAcX+lastFwdX*bias,step),snapCoord(initAcZ+lastFwdZ*bias,step)];
+ return {centers:[make(FAR_FORWARD_BIAS_M,FAR_SNAP_METERS),make(MID_FORWARD_BIAS_M,MID_SNAP_METERS),make(profile.bias,DETAIL_SNAP_METERS)],
+         span:[FAR_WINDOW_METERS,MID_WINDOW_METERS,profile.window],anchor:[DEFAULT_ORIGIN_LAT,DEFAULT_ORIGIN_LON]};
+`)(spec.spawn,initial);
+assert.match(snippets,/initAcX \+ lastFwdX \* MID_FORWARD_BIAS_M/);
+assert.match(clock,/terrain\.setGlobalOrigin\(46\.58, 7\.98, 'Swiss Alps'\);[^]*?atmosphere\.resetWeatherOrigin\(flightDynamics\.aircraftPosition, 46\.58, 7\.98\);\s*settleWeather\(\)/);
+const landmark=(driver.match(/\{ x: (-?\d+), z: (-?\d+), elevation: (\d+), fov: (\d+) \}/)??[]).slice(1).map(Number);
+assert.equal(landmark.length,4);
+const geoConstants='const DEG2RAD=Math.PI/180,EARTH_CIRCUMFERENCE_M=40075016.68557849,METERS_PER_LAT_DEG=EARTH_CIRCUMFERENCE_M/360,MAX_WEB_MERCATOR_LAT=85.05112878,POLAR_FALLBACK_LAT=85.05;';
+const geo=new Function(geoConstants+strip(cut(geom,'export function clampCPU','export interface ArchipelagoMasks')+
+ cut(geom,'export function wrapLongitudeDeg','export function evaluatePolarElevation')).replaceAll('export function ','function ')+
+ ';return (origin,x,z)=>worldToGeo(createGlobalGeoTransform(...origin),x,z);')();
+const camera=read('src/camera/camera-rig.ts');
+const fov=Number((camera.match(/if \(cameraMode === 'chase'\) \{\s*targetFov = (\d+)/)??[])[1]);
+const base=(camera.match(/const baseLen = Math\.hypot\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)/)??[]).slice(1).map(Number);
+const lead=(camera.match(/\.set\(([-\d.]+) - overhead \* [\d.]+, ([-\d.]+), ([-\d.]+) \+ overhead \* [\d.]+\)/)??[]).slice(1).map(Number);
+assert.equal(base.length,3);assert.equal(lead.length,3);
+const rotate=(v,y)=>[v[0]*Math.cos(y)+v[2]*Math.sin(y),v[1],-v[0]*Math.sin(y)+v[2]*Math.cos(y)];
+const add=(a,b)=>a.map((x,i)=>x+b[i]);
+const check='native/.build/debug/TailfinMetal',args=['--check-alpine-entry',root],dirs=['far','mid','detail'];
+function ring(name,index,{lat=anchor[0],lon=anchor[1],revision='alpine-entry-source-test',size=span[index],height=1000}={}){
+ const dir=join(root,name);mkdirSync(dir,{recursive:true});
+ const count=index===0?257:129;
+ writeFileSync(join(dir,'surface.json'),JSON.stringify({latitude:lat,longitude:lon,spacing:size/(count-1),
+   baseDEM:0,baseColor:0,cascadeGrid:count,revision}));
+ for(const [layer,rgb] of [['elevation',[128+Math.floor(height/256),height%256,0]],['imagery',[110,117,123]]]){
+   const path=join(dir,layer,'0');mkdirSync(path,{recursive:true});
+   const bytes=Buffer.alloc(256*256*3);
+   for(let i=0;i<bytes.length;i+=3)bytes.set(rgb,i);
+   writeFileSync(join(path,'0-0.rgb'),bytes);
+ }
+}
+let refused=0;
+function fail(){
+ const r=spawnSync(check,args,{encoding:'utf8',timeout:50000});assert.equal(r.status,1);assert.equal(r.stdout,'');refused++;
+}
+try {
+ dirs.forEach((name,i)=>ring(name,i,{height:500+250*i}));
+ const passed=JSON.parse(execFileSync(check,args,{encoding:'utf8',timeout:90000}));
+ assert.equal(passed.rendered,false);assert.equal(passed.provider,false);
+ assert.equal(passed.airframe,initial.aircraft);assert.equal(passed.weather,initial.weather);
+ assert.equal(passed.autopilot,initial.autopilot);assert.equal(passed.selected,initial.targetAltitudeMeters);
+ assert.equal(passed.fov,fov);assert.equal(passed.yaw,spec.spawn.yaw);assert.equal(passed.coverage,initial.cloudCoverage);
+ assert.equal(passed.destination,'jungfrau-swiss-alps');
+ assert.deepEqual(passed.routeNames,spec.route.map(w=>w.name));assert.equal(passed.waypoint,spec.route[0].name);
+ assert.deepEqual(passed.centers,centers);assert.deepEqual(passed.spans,span);
+ assert.deepEqual(passed.landmark,[landmark[0],landmark[2],landmark[1],landmark[3]]);
+ assert.deepEqual(passed.sun,[initial.sunElevation,initial.sunAzimuth]);
+ assert.deepEqual(passed.position,[spec.spawn.x,initial.targetAltitudeMeters,spec.spawn.z]);
+ const expectedGeo=geo(anchor,spec.spawn.x,spec.spawn.z);
+ assert(Math.abs(passed.geographic[0]-expectedGeo.lat)<1e-10&&Math.abs(passed.geographic[1]-expectedGeo.lon)<1e-10);
+ const eye=add(passed.position,rotate([-base[0],base[1],base[2]],spec.spawn.yaw));
+ const target=add(passed.position,rotate(lead,spec.spawn.yaw));
+ assert(eye.every((v,i)=>Math.abs(v-passed.eye[i])<1e-9));
+ assert(target.every((v,i)=>Math.abs(v-passed.target[i])<1e-9));
+ assert(passed.hero.every((x,i)=>Math.abs(x-[spec.spawn.x,spec.spawn.z][i])<1e-7));
+ assert(passed.initialWind.every(x=>Math.abs(x)<1e-7));
+ assert(Math.abs(passed.resetWind[0]-12)<1e-7&&Math.abs(passed.resetWind[1]+8.4)<1e-7);
+ assert.equal(passed.resetSamples.length,6);
+ passed.resetSamples.forEach(([x,z],i)=>assert(Math.abs(x-2*(i+1))<1e-7&&Math.abs(z+1.4*(i+1))<1e-7));
+ rmSync(join(root,'detail','imagery','0','0-0.rgb'));fail();
+ ring('detail',2,{size:13900});fail();
+ ring('detail',2,{lon:anchor[1]+.016});fail();
+ ring('detail',2,{revision:'different-source'});fail();
+ console.log(JSON.stringify({rendered:false,provider:false,authorOwnedFlatFixture:true,centers,span,
+   sourceWaypoint:passed.waypoint,sourceResetWind:passed.resetWind,refusals:refused}));
+}finally{rmSync(root,{recursive:true,force:true});}

@@ -10,6 +10,38 @@ Scope: pinned browser upstream `522c6550e0181cd64bef41434d4a724f6037a105` and th
 | Primary imagery missing | Original legacy Esri World Imagery; on fetch failure, EOX Sentinel-2 cloudless at z≤14; coarser real parents can fill absent fine imagery (`tile-streamer.ts`, `atlas-compositor.ts`). | Authorized Esri live mode uses the documented authenticated service, not the original legacy public endpoint, and has no EOX runtime rail or automatic fallback to a different data provider. Fine-to-base and optional supplied local alternatives are independently tested; a real coarser pair can replace a missing fine pair where configured. A wholly missing imagery layer is not labeled satellite scenery. See [Scenery sources](SCENERY-SOURCES.md#authorized-daytime-imagery-macos-opt-in) for attribution, authorization and capture/storage exclusions. |
 | Offline and incomplete coverage | Retains cached real tiles, with source-specific procedural z≤10 fallback when enabled; procedural and real imagery are tracked separately. | The in-process reader retains a complete Mapzen mesh on loss, never admits a partial mesh and recovers when data returns. A cold offline launch needs a previously cached complete Mapzen window or a complete supplied local package; the Lofoten pilot only covers its named local extent. Original cold-start terrain synthesis and online paired imagery caching are not matched. |
 
+## Original Alpine startup on a sealed local scene
+
+The explicitly selected `--alpine-entry original-browser` opens the
+original Swiss Alps / Jungfrau default recipe only against a caller-supplied
+cohesive local cascade on the source chart. It admits the three exact source
+window centers at 220/64/28 km, verifies the initial eight-waypoint circuit
+and named peak are covered, and starts the original SR22T chase at the
+7000 m altitude selection in Golden Cumulus (12°/318°, coverage .51).
+It uses the source terrain safety selection and sets the original survey
+target without switching away from chase. Reset restores the held starting
+recipe and the original six clamped cloud updates with the source chart
+preserved. No bundled imagery, data download or stock rendering is implied.
+
+Supply the local cascade and the authorized original SR22T with the explicit
+HDR and cloud options, for example:
+
+```sh
+TailfinMetal --terrain-cascades-experimental LOCAL_CASCADE --terrain-clipmap experimental \
+  --alpine-entry original-browser --renderer experimental-hdr --cloud-field original \
+  --aircraft light --airframe LOCAL_SR22T.glb --airframe-rig enabled --airframe-optics experimental
+```
+
+The opt-in requires three complete regular local RGB/DEM rings with matching
+immutable manifest revision and the original 46.58°/7.98° chart origin. It
+enables cohesive moving windows; missing, mismatched or short scene inputs
+refuse rather than inventing coverage. It does not prove original rendered
+boot timing, provider bytes, continuous original-resolution LOD, or original
+Reset terrain-request cadence. `node native/scripts/check-alpine-entry.mjs`
+exercises the actual load and startup state with an explicitly synthetic
+constant-elevation fixture, including missing and mismatched input controls.
+
+
 ## Reproduce without network
 
 From the repo root, build the debug native Swift package, then run:
