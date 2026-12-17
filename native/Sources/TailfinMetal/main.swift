@@ -4483,6 +4483,13 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var rainWeather:Weather?,rainLocalCloud=0.0
     private var hdrPolicy=LiveHDRPolicy()
     private var offlineRenderer:OfflineFlightLibrary.Renderer = .legacy
+    private struct StrictSkyFrame {
+        let camera:NativeCloudCamera
+        let radiance:SkyRadiance.Input
+        let weather,detail:MTLTexture
+    }
+    private var strictSkyBackdrop:FlightDaylightSkyEncoder?
+    private var strictSkyPeak:(heightBuffer:MTLBuffer,maximum:Double)?
     private let strictDryPair:(pair:StrictOfflineDryMaterial.Pair,heights:MTLBuffer,photo:MTLTexture,mask:MTLTexture)?
     private var strictDryPSO:MTLRenderPipelineState?
 
@@ -4494,6 +4501,9 @@ private final class FlightView: MTKView, MTKViewDelegate {
             throw NSError(domain:"Strict offline launch needs a local paired scene and available original-cloud Metal HDR. No legacy frame was submitted.",code:3)
         }
         offlineRenderer=renderer
+        // Optional source background. A missing encoder keeps HDR, never
+        // enables the legacy fallback or changes the cloud graph.
+        if let gpu=device {strictSkyBackdrop=try? FlightDaylightSkyEncoder(device:gpu,celestial:true)}
         hdrStatus="\nStrict offline HDR · awaiting first completed frame"
     }
 
@@ -7725,7 +7735,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     _ land:MTLRenderPipelineState,_ sky:MTLRenderPipelineState,
                     _ modelPipeline:MTLRenderPipelineState?,_ palette:SkyLighting?,_ cloudSurface:CloudNativeCaches.View?=nil,_ harborView:HarborReflectionMetal.View?=nil,
                     prepareReflected:((HarborReflectionMetal.SunAtlas)throws->HarborReflectionMetal.View?)?=nil,
-                    preparedAtlas:CityShadowMetal.Params?=nil) throws {
+                    preparedAtlas:CityShadowMetal.Params?=nil,strictBackground:StrictSkyFrame?=nil) throws {
             // Reset on every invocation: an abandoned HDR encoder may already
             // have emitted geometry before the legacy retry uses a new buffer.
             encodedDraws=0;encodedOceanSegments=0;encodedAirbus=0;encodedAirbusCoats=0
@@ -7854,6 +7864,39 @@ private final class FlightView: MTKView, MTKViewDelegate {
                 encoder.setFragmentTexture(rolling?[1].value ?? terrainFineAtlases?.0 ?? terrainPlaceholder,index:19)
                 encoder.setFragmentTexture(rolling?[2].value ?? terrainFineAtlases?.1 ?? terrainPlaceholder,index:20)
             }
+            func encodeStrictBackdrop()->Bool {
+                guard offlineRenderer == .strictHDR,scenery==nil,let backdrop=strictSkyBackdrop,
+                      let frame=strictBackground,let palette,let surface,originalCloudField != nil,
+                      surface.heights === samples,blend==nil,
+                      let color=target.colorAttachments[0].texture,let depth=target.depthAttachment.texture,
+                      color.pixelFormat == .rgba16Float,depth.pixelFormat == .depth32Float,
+                      color.width==depth.width,color.height==depth.height,depth.device === color.device,
+                      frame.weather.device === color.device,frame.detail.device === color.device,
+                      frame.weather.mipmapLevelCount==1,frame.detail.mipmapLevelCount==1,
+                      StrictOfflineSkyBackdrop.upward(frame.camera),
+                      StrictOfflineSkyBackdrop.matches(frame.radiance,palette:palette,
+                          sun:Daylight.direction(for:solarAngles),wind:weatherTravel,elapsed:elapsed)
+                else {return false}
+                if strictSkyPeak?.heightBuffer !== surface.heights {
+                    guard let peak=surface.snapshot.mesh.heights.max(),peak.isFinite else {return false}
+                    strictSkyPeak=(surface.heights,Double(peak))
+                }
+                let camera=NativeCloudCamera(eye:SIMD3<Double>(eye),right:SIMD3<Double>(right),
+                    up:SIMD3<Double>(up),forward:SIMD3<Double>(forward),
+                    lens:SIMD2(Double(uniform.lens.x),Double(uniform.lens.y)))
+                guard let peak=strictSkyPeak?.maximum,
+                      StrictOfflineSkyBackdrop.eligible(strict:true,hdr:true,paired:true,completeInputs:true,
+                          transitioning:false,camera:frame.camera,scene:camera,sky:frame.radiance,
+                          planetCeiling:SceneryCapture.maximumTerrainHeightMetres,pairCeiling:peak)
+                else {return false}
+                // The exact same source encoder validates all resources
+                // before binding anything; a refused background keeps the base.
+                do {
+                    try backdrop.encode(encoder,camera:frame.camera,sky:frame.radiance,
+                        weather:frame.weather,detail:frame.detail)
+                    return true
+                } catch {return false}
+            }
             encoder.setDepthStencilState(skyDepth)
             if let sceneryDaylightSky,palette != nil || scenery != nil {
                 guard palette != nil,target.colorAttachments[0].texture?.pixelFormat == .rgba16Float,
@@ -7870,7 +7913,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
                     try sceneryDaylightSky.encode(encoder,camera:cam,sky:p.sky,weather:weatherTexture,detail:detailTexture)
                 } catch {encoder.endEncoding();throw error}
                 skyProof=FlightDaylightSkyMetal.Evidence(horizonDip:p.sky.dip,cirrusStrength:p.sky.cirrus,sunVisibility:p.sky.visibility)
-            } else {
+            } else if !encodeStrictBackdrop() {
             encoder.setRenderPipelineState(sky)
             if palette==nil {encoder.setFragmentTexture(cloudTexture,index:0)}
             if palette==nil,let baseTexture,let weatherTexture,let samplingTexture,let detailTexture {
@@ -8931,7 +8974,18 @@ private final class FlightView: MTKView, MTKViewDelegate {
                             prepareReflected:{try prepareHarbor(palette:palette,solar:$0)})
                     } else {
                         let reflected=sourcePackedHarborIrradiance==nil ? harborView:try prepareHarbor(palette:palette)
-                        try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,reflected)
+                        let background:StrictSkyFrame?
+                        if offlineRenderer == .strictHDR,strictSkyBackdrop != nil,
+                           bridge.eye.y>SceneryCapture.maximumTerrainHeightMetres,StrictOfflineSkyBackdrop.upward(bridge) {
+                            let source=AircraftEnvironment.Radiance(weather:settings.weather,enabled:settings.visible,
+                                effects:settings.weatherEffects,cockpit:settings.cockpit,coverage:settings.coverage,
+                                camera:bridge.eye,elevation:solarAngles.x,azimuth:solarAngles.y,
+                                elapsed:elapsed,wind:settings.wind,styleOverride:settings.styleOverride)
+                            let inputs=hdr.backdropTextures
+                            background=StrictSkyFrame(camera:bridge,radiance:source.sky,weather:inputs.weather,detail:inputs.detail)
+                        } else {background=nil}
+                        try render(command,target,hdrScenePSO,hdrSkyPSO,hdrAircraftPSO,palette,cloudSurface,reflected,
+                                   strictBackground:background)
                     }
                 }) else {throw CloudRenderGraph.Issue.encoder}
                 if let exposure=work.displayExposure,let displayLocalCloud {

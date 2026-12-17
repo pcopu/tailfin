@@ -74,6 +74,17 @@ the legacy renderer. Clear weather or a hidden cloud layer is still valid.
 This does not download scenery, modify preference selection, or certify
 global coverage or rendered parity.
 
+For a wholly upward view above the held 10 km Earth terrain envelope and
+the accepted local elevation maximum, strict HDR can use the existing
+original source backdrop (horizon/solar scattering and celestial/cirrus
+radiance). All four camera corners must point up with a positive margin.
+It borrows the same camera, solar palette and immutable noise textures as
+the admitted HDR frame. Any uncertified view, transition, or missing
+background input keeps the existing HDR background; it never substitutes
+legacy rendering. Below-limb gaps are not sky classification or restored
+terrain. Cloud history, cloud composition, and proof/capture modes are
+unchanged. This is a background selection, not rendered cloud evidence.
+
 To check the opening paired data before starting the strict renderer:
 
 ```sh

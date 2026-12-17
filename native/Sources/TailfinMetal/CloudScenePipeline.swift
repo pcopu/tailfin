@@ -29,6 +29,9 @@ import TailfinCore
     }
 
     var canEncode:Bool { !clouds.isEncoding && !caches.isEncoding }
+    // Borrow the exact immutable weather/cirrus inputs owned by this graph.
+    // This does not alter graph work, order, history or compositing.
+    var backdropTextures:(weather:MTLTexture,detail:MTLTexture) {(weather,detail)}
 
     init(gpu:MTLDevice,drawableFormat:MTLPixelFormat,lightning:Bool=false,glass:Bool=false,
          outputTransform:FlightDisplayTransform = .nativeLinear,sourceBloom:Bool=false,cockpitWisps:Bool=false)throws {
