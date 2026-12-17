@@ -175,6 +175,61 @@ Apple SDK cache/release optimizer transients are unmeasured. Reserve at least
 512 MiB of isolated staging/build space for the first attempt, independently
 of the device's free-space floor. This is not a measured Mac peak.
 
+### Live Flight Menu acceptance on Apple hardware
+
+This is separate from the frozen scenery operators: the portable oracles prove
+the input effects, not AppKit focus, a visible update while held, or output from
+an audio device. On a separately authorized Mac use an exact release build, a
+disposable flight-handling file in an owned writable test folder and an already
+admitted local world. Pick the appropriate offline fixture rather than a
+production album, settings file, or cache. For example:
+
+```sh
+"$BIN/TailfinMetal" --world-surface "$FIXTURE/world" \
+  --renderer experimental-hdr --cloud-field original \
+  --flight-handling "$FIXTURE/test-handling.json" --flight-audio enabled
+```
+
+Do not pass `--internet-radio` for this check. Optional local studio clips must
+already be authorized; absent clips are a deliberate refusal/recovery case,
+not reason to retrieve a stream.
+
+1. Before opening the menu, note the current location, active aircraft,
+   altitude, camera, weather and pause state. In **Conditions**, change weather,
+   coverage, sun and Atlas-on-arrival. The held aircraft must not move; the
+   viewport and readouts should respond before closing. Escape, reopen and
+   verify the edits survive without another weather settle. Clear skies must
+   disable coverage; M must keep the entered coverage when moving to the next
+   preset, and T must use the currently entered sun, not a stale preset.
+2. In **Graphics** switch the cloud and terrain layers independently, and
+   switch High → Auto → Balanced. Observe the actual scene rather than just
+   control labels, and verify choices are not applied again on dismissal. A
+   scene without admitted separate water must not invent an ocean option.
+   If the held local world has an admitted `CREDITS.txt`, open it once and
+   verify the text is selectable, inert and absent from captures or share
+   output; an absent file should not produce attribution labels.
+3. In **Flight**, change flaps, target altitude, rate, turn response, auto-level,
+   autopilot, camera and HUD without closing the menu. Repeat an already
+   selected view after orbiting and verify the camera pose is unchanged.
+   If a local Atlas catalog is supplied with `--atlas`, check Reset after an
+   admitted destination or pending move: the starting native recipe and label
+   must return, and a stale completion cannot relabel the scene. In all cases
+   confirm 1× rate and a held menu. Close the menu and verify the original
+   held/running state returns.
+4. In **Audio**, confirm the source catalog order, visible station status,
+   Next, Stop, mute/unmute, and gain changes. Without a matching local file,
+   show an unavailable state; retry a local entry or choose First Light from
+   a failed live preset without making a network request. If a pre-authorized
+   local file is available, check audible state separately; an on-air label
+   alone proves neither playback quality nor output routing.
+5. Verify keyboard focus in all menu paths. For actual lightning, use a
+   separate admitted `--storm-lightning experimental` run with a disposable
+   `--album`. Compare reduced/full flashes and disarm a previously armed
+   shutter when it becomes ineligible. Restart with the same disposable
+   handling file to check explicit graphics, flash and handling settings. Keep all actual preference, camera and GPU
+   receipts separately; do not count this as a scenery, provider or audio
+   parity result. Retain failures and clean only owned test artifacts.
+
 ### Cockpit on Apple hardware
 
 Use a private, authorized fleet with the two original models and real
