@@ -702,6 +702,16 @@ distinct. The portable `cohesive-cascade.mjs` fixture verifies moving
 terrain, stale and failed publications, real source-lattice packing
 and preserved exact feather weights across a chart relocation.
 
+The separate `--rolling-terrain-photo-filter original-browser`
+option takes the same sealed mount contract. All three complete local
+linear-light-authored mip chains join their DEM, color, and (when enabled)
+normal textures before any whole-source switch. A display-chart change
+keeps the original mip bytes and repositions the existing mesh; sampling
+derivatives and feather bounds use the current draw's positions. No
+mismatched generation, partial chain, progressive or packed/clipmap
+fallback is admitted. The alpha/classification from the ordinary
+paired raster, terrain relief, and legacy sampling are unchanged.
+
 ## Original macro normals on fixed local tiers
 
 The same complete fixed biome triplet separately accepts

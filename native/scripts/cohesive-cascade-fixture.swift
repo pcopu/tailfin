@@ -29,6 +29,8 @@ import TailfinCore
         precondition(!ordinary.sealedCohesive)
         let queued=try await loader.prepare(movement)!
         let initialNormals=try TerrainCascadeNormals.pack(initial.rings)
+        let initialMips=photography(initial.rings)
+        precondition(initialMips.map(\.count)==[9,8,8])
         precondition(initialNormals.map(\.side)==[257,129,129])
         precondition(initialNormals.map {$0.words.count}==[264196,66564,66564])
         let partial=try TerrainCascade(far:initial.rings.far,
@@ -41,6 +43,7 @@ import TailfinCore
         }
         let shifted=try TerrainOriginRebase.convert(initial.rings,origin:movement.position,scale:1.08)
         precondition(TerrainCascadeNormals.canRelocate(initial.rings,to:shifted))
+        precondition(photography(shifted)==initialMips)
         // Source coordinates and tier feather ratios stay the same; the
         // published 220km source texture must not be re-packed from a
         // stretched display footprint outside its source admission range.
@@ -65,8 +68,12 @@ import TailfinCore
         precondition(!revoked)
         let postFailureNormals=try TerrainCascadeNormals.pack(await loader.snapshot())
         precondition(zip(initialNormals,postFailureNormals).allSatisfy {a,b in a.words==b.words})
+        let heldMips=photography(await loader.snapshot())
+        precondition(heldMips==initialMips)
         let newest=try await loader.prepare(movement)!
         let stagedNormals=try TerrainCascadeNormals.pack(newest.rings)
+        let stagedMips=photography(newest.rings)
+        precondition(zip(stagedMips,initialMips).allSatisfy {a,b in a != b})
         let stale=await loader.admit(queued,at:movement.position)
         precondition(!stale)
         let cancelled=await Task {
@@ -80,6 +87,8 @@ import TailfinCore
         same(await loader.snapshot(),newest.rings)
         let admittedNormals=try TerrainCascadeNormals.pack(await loader.snapshot())
         precondition(zip(stagedNormals,admittedNormals).allSatisfy {a,b in a.words==b.words})
+        let admittedMips=photography(await loader.snapshot())
+        precondition(admittedMips==stagedMips)
         precondition(zip(initialNormals,admittedNormals).allSatisfy {a,b in a.words != b.words})
         precondition(!TerrainCascadeNormals.canRelocate(initial.rings,to:newest.rings))
         feather(newest.rings)
@@ -133,8 +142,23 @@ import TailfinCore
             let axes=stride(from:1,to:new.words.count-1,by:4)
             precondition(axes.contains {new.words[$0] != 0 && new.words[$0+1] != 0})
         }
+        print("Original rolling photography: full generated mip chains at 257/129/129 stayed byte-exact on relocation, remained unchanged on failure, and advanced as a group with the same terrain snapshot.")
         print("Original macro normals: six refreshed source tuples, both axes on authored slopes, 25 reprojected weight samples, missing/partial/stale/mixed placement fail closed.")
         print("Cohesive rolling: fixed and adaptive three-tier commits across the date line; manifest mutation, cancellation, stale tickets, cooldown and missing atlas upload retained all prior bytes.")
+    }
+
+    static func photography(_ rings:TerrainCascade)->[[String]] {
+        [rings.far,rings.mid!,rings.detail!].map { ring in
+            let levels=PairedPhotographyFootprint.levels(side:ring.mesh.count,rgba:ring.surface.rgba)!
+            let side=ring.mesh.count
+            precondition(levels.first?.side==side && levels.last?.side==1)
+            precondition(zip(levels,levels.dropFirst()).allSatisfy {a,b in b.side==max(1,a.side/2)})
+            return levels.map { level in
+                precondition(level.rgba.count==level.side*level.side*4)
+                precondition(stride(from:3,to:level.rgba.count,by:4).allSatisfy {level.rgba[$0]==255})
+                return LocalDigest.sha256(Data(level.rgba))
+            }
+        }
     }
 
     static func feather(_ rings:TerrainCascade) {

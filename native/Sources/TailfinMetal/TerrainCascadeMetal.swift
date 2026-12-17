@@ -12,9 +12,16 @@ struct TerrainCascadeMetal {
         self.rings=rings
         guard sourceNormals==nil || relocatedFrom==nil else {throw TerrainCascade.Issue.invalid}
         if let from=relocatedFrom {
-            guard TerrainCascadeNormals.canRelocate(from.rings,to:rings),let carried=from.sourceNormalTextures
+            guard TerrainCascadeNormals.canRelocate(from.rings,to:rings),
+                  from.sourceNormalTextures != nil || sourcePhotography,
+                  let nextMid=rings.mid,let nextDetail=rings.detail,
+                  let oldMid=from.mid,let oldDetail=from.detail,
+                  !sourcePhotography || (oldMid.photography != nil && oldDetail.photography != nil)
             else {throw TerrainCascade.Issue.invalid}
-            sourceNormalTextures=carried
+            sourceNormalTextures=from.sourceNormalTextures
+            mid=try oldMid.relocated(nextMid.surface,gpu:gpu)
+            detail=try oldDetail.relocated(nextDetail.surface,gpu:gpu)
+            return
         } else if let sourceNormals {
             guard TerrainCascadeNormals.canRelocate(sourceNormals,to:rings) else {throw TerrainCascade.Issue.invalid}
             sourceNormalTextures=try Self.normalTextures(TerrainCascadeNormals.pack(sourceNormals),gpu:gpu)

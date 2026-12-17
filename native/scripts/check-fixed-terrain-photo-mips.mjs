@@ -22,9 +22,13 @@ assert.ok(fragment.indexOf('terrainAtlasTaps(fixedDetailUV,rings.detail.w,fixedD
 assert.match(fragment,/const TerrainImageTaps mid=fixedMid;\s*#else/);
 assert.match(fragment,/const TerrainImageTaps detail=fixedDetail;\s*#else/);
 assert.match(fragment,/captureWaterClass\(packed,capturePhoto,far.center,baseWeight,tropical,slope,snow,mapped,wMid\)/);
+assert.match(host,/let hasTierSourceArm=hasFixedSourceArm \|\| rollingTerrainNormals \|\| rollingPhotoMips/);
 assert.match(host,/else if hasTierSourceArm \{\s+let staged=try makeScene\(wanted\.0,wanted\.1,true\)/);
 assert.match(host,/let surface,surface.heights===samples,let terrainCascade,\s+let far=surface.photography,let mid=terrainCascade.mid\?\.photography,let detail=terrainCascade.detail\?\.photography/);
 assert.match(host,/zip\(\[far,mid,detail\],TerrainImageTapsMetal.fixedMipSlots\)/);
+assert.match(host,/SurfaceMetal\(rings.far.surface,gpu:gpu,sourcePhotography:self.tierPhotoMips\)/);
+assert.match(host,/TerrainCascadeMetal\(rings,gpu:gpu,sourcePhotography:self.tierPhotoMips,/);
+assert.match(capture,/mid=try oldMid.relocated\(nextMid.surface,gpu:gpu\)/);
 assert.match(capture,/mid=try rings.mid.map \{try SurfaceMetal\(\$0.surface,gpu:gpu,sourcePhotography:sourcePhotography\)\}/);
 assert.match(capture,/detail=try rings.detail.map \{try SurfaceMetal\(\$0.surface,gpu:gpu,sourcePhotography:sourcePhotography\)\}/);
 const dir=mkdtempSync(join(tmpdir(),'tailfin-fixed-mips-'));

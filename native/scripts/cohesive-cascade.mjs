@@ -46,7 +46,7 @@ try{
  const atlas=join(root,'atlas');mkdirSync(atlas);
  const fixture=join(root,'journey'),objectDir=join(built,'TailfinCore.build');
  execFileSync(process.env.SWIFTC || 'swiftc',['-parse-as-library','-I',join(built,'Modules'),'-I',join(native,'Sources','CZlib'),
-  '-o',fixture,...['LocalSurfaceInput.swift','LocalTerrainCascade.swift'].map(file=>join(native,'Sources','TailfinMetal',file)),
+  '-o',fixture,...['LocalSurfaceInput.swift','LocalTerrainCascade.swift','PairedPhotographyFootprint.swift'].map(file=>join(native,'Sources','TailfinMetal',file)),
   join(native,'scripts','cohesive-cascade-fixture.swift'),
   ...readdirSync(objectDir).filter(n=>n.endsWith('.swift.o')).map(n=>join(objectDir,n))],{stdio:'inherit'});
  execFileSync(fixture,[initial,moved,atlas],{stdio:'inherit'});
