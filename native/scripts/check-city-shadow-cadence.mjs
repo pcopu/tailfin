@@ -6,10 +6,23 @@ import {stripTypeScriptTypes as strip} from 'node:module';
 const pin='522c6550e0181cd64bef41434d4a724f6037a105';
 const src=execFileSync('git',['show',pin+':src/world/city/city-shadows.ts'],{encoding:'utf8'});
 const source=src.slice(src.indexOf('  let stale ='),src.indexOf('  return {\n    render,'));
+const upstream=file=>execFileSync('git',['show',pin+':src/world/city/'+file],{encoding:'utf8'});
+assert.match(upstream('city.ts'),/const material = createCityMaterial\(params, shadows\)[\s\S]*?shadows.render\([\s\S]*?reflections.render\(/);
+assert.match(upstream('city-reflections.ts'),/renderer.render\(scene, eye\)/);
+assert.match(upstream('city-material.ts'),/shadows.sample\(wp\)/);
+const harbor=readFileSync('native/Sources/TailfinMetal/HarborReflectionMetal.swift','utf8');
+assert.match(harbor,/sourceSolar==\(solar != nil\)/);
+assert.match(harbor,/CityShadowMetal.receiver/);
+assert.match(harbor,/setFragmentBytes\(&solar.params,[^\n]+index:10\)[\s\S]*?setFragmentTexture\(solar.atlas,index:15\)/);
+assert.match(harbor,/cityShadowAmount\(p.world,mirrorSolar,mirrorCityAtlas\)[\s\S]*?city_facade\(p.local,n,p.paint,p.site,sun.xyz,directOcclusion/);
 const host=readFileSync('native/Sources/TailfinMetal/main.swift','utf8');
 assert.match(host,/CityShadowCadence\.action\(previous:completedCityShadow\?\.stamp/);
 assert.match(host,/case \.reuse\(let stamp\):[\s\S]*?completedCityShadow.stamp==stamp,[\s\S]*?shadow=completedCityShadow.params/);
 assert.match(host,/let cityShadowSnapshot,ok \{self.completedCityShadow=cityShadowSnapshot\}/);
+assert.match(host,/cityShadow.encode\(command:buffer,[\s\S]*?readyHarbor=try prepareReflected\(\.init\(params:shadow,atlas:cityShadow.atlas\)\)[\s\S]*?buffer.makeRenderCommandEncoder\(descriptor:target\)/);
+assert.match(host,/let reflected=sourcePackedHarborIrradiance==nil \? harborView:try prepareHarbor\(palette:palette\)/);
+const publishedFlags=host.slice(host.indexOf('let flags:Set<String>=["--director-cloud-phase"'),host.indexOf('let rendering=try ShowcaseRendering(options:([archive.path]+extras)'));
+assert.match(publishedFlags,/"--director-harbor-solar"/);
 const decl=`
 class Vector {
  set(x,y,z=0){Object.assign(this,{x,y,z});return this}

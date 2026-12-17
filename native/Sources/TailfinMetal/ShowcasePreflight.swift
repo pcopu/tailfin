@@ -55,6 +55,7 @@ enum ShowcasePreflight {
         var plannedHarborWetTiles:[Int:Int]?=nil
         var plannedHarborIrradianceVertices:[Int:Int]?=nil
         var plannedHarborPhotoVertices:[Int:Int]?=nil
+        var plannedHarborSolarVertices:[Int:Int]?=nil
     }
 
     struct Take {
@@ -199,6 +200,13 @@ enum ShowcasePreflight {
             guard Set(mirrors.keys)==Set(city.keys),
                   mirrors.allSatisfy({$0.value==0 || $0.value==city[$0.key]})
             else {throw ShowcaseRendering.Issue.mappedHarborPhotography}
+            return mirrors
+        }
+        func harborSolarVertices()throws->[Int:Int] {
+            try validateCityShadowCadence()
+            let mirrors=try harborPhotoVertices(),focus=try cityShadowFocus()
+            guard mirrors.allSatisfy({$0.value==0 || focus[$0.key] != nil})
+            else {throw ShowcaseRendering.Issue.mappedHarborSolar}
             return mirrors
         }
         private func admittedCityVertices(_ issue:ShowcaseRendering.Issue)throws->[Int:Int] {

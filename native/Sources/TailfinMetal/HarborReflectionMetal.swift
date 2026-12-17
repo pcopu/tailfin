@@ -17,6 +17,10 @@ import TailfinCore
         var bounds:TerrainCascadeMetal.Placement
         let mid,detail:MTLTexture
     }
+    struct SunAtlas {
+        var params:CityShadowMetal.Params
+        let atlas:MTLTexture
+    }
     struct View {
         var matrix:simd_float4x4
         var state:SIMD4<Float>
@@ -31,7 +35,7 @@ import TailfinCore
     private let target,depth:MTLTexture
     private let vertices:MTLBuffer?
     private var previousGeometry:Geometry?
-    private let count:Int,sourceIrradiance,sourcePhotography:Bool
+    private let count:Int,sourceIrradiance,sourcePhotography,sourceSolar:Bool
     private let pipeline:MTLRenderPipelineState
     private let depthState:MTLDepthStencilState
     private var timing=LocalHarbor.Timing(),last=matrix_identity_float4x4
@@ -39,10 +43,10 @@ import TailfinCore
     private(set) var available=false
     var texture:MTLTexture {target}
 
-    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false)throws {
-        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance)
+    init(gpu:MTLDevice,scene:LocalHarbor?,sourceIrradiance:Bool=false,sourcePhotography:Bool=false,sourceSolar:Bool=false)throws {
+        guard (!sourceIrradiance || scene==nil),(!sourcePhotography || sourceIrradiance),(!sourceSolar || sourcePhotography)
         else {throw CloudRenderGraph.Issue.layout}
-        self.sourceIrradiance=sourceIrradiance;self.sourcePhotography=sourcePhotography
+        self.sourceIrradiance=sourceIrradiance;self.sourcePhotography=sourcePhotography;self.sourceSolar=sourceSolar
         func texture(_ format:MTLPixelFormat, sampled:Bool)throws ->MTLTexture {
             let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:896,height:504,mipmapped:false)
             d.storageMode = .private;d.usage=sampled ? [.renderTarget,.shaderRead] : [.renderTarget]
@@ -61,7 +65,9 @@ import TailfinCore
         let lightSource=sourceIrradiance ? "\n#define TAILFIN_COVERED_CITY_LIGHT 1\n":""
         let photoSource=sourcePhotography ?
             "\n#define TAILFIN_COVERED_CITY_ROOF 1\n#define TAILFIN_COVERED_CITY_STREET 1\n"+CityFacadeReflectionMetal.source+"\n":""
-        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+VectorFacadeMetal.code+Self.citySource:""),options:nil)
+        let solarSource=sourceSolar ?
+            "\n#define TAILFIN_COVERED_HARBOR_SOLAR 1\n"+CityShadowMetal.receiver:""
+        let lib=try gpu.makeLibrary(source:Self.source+(scene==nil ? lightSource+photoSource+solarSource+VectorFacadeMetal.code+Self.citySource:""),options:nil)
         let p=MTLRenderPipelineDescriptor()
         p.vertexFunction=lib.makeFunction(name:scene==nil ? "cityHarborVertex":"harborVertex")
         p.fragmentFunction=lib.makeFunction(name:scene==nil ? "cityHarborFragment":"harborFragment")
@@ -77,9 +83,11 @@ import TailfinCore
     func invalidate() {serial &+= 1;timing.invalidate();available=false}
     func encode(_ command:MTLCommandBuffer,camera:NativeCloudCamera,elapsed:Double,fov:Double,aspect:Double,
                 visible:Bool,surface:SurfaceMetal?=nil,indexed:Indexed?=nil,sun:SIMD3<Float> = SIMD3(0,1,0),
-                irradiance:Irradiance?=nil,photos:Photos?=nil)throws -> View {
+                irradiance:Irradiance?=nil,photos:Photos?=nil,solar:SunAtlas?=nil)throws -> View {
         let dynamic=vertices==nil
-        guard sourceIrradiance==(irradiance != nil),sourcePhotography==(photos != nil),
+        guard sourceIrradiance==(irradiance != nil),sourcePhotography==(photos != nil),sourceSolar==(solar != nil),
+              solar.map({$0.atlas.pixelFormat == .r16Float && $0.atlas.width==Int(CityShadowProjection.pixels) &&
+                  $0.atlas.height==Int(CityShadowProjection.pixels) && $0.atlas.mipmapLevelCount==1}) ?? true,
               !sourceIrradiance || (dynamic && indexed != nil)
         else {throw CloudRenderGraph.Issue.layout}
         if dynamic {
@@ -111,6 +119,10 @@ import TailfinCore
             e.setFragmentBytes(&light,length:MemoryLayout<SIMD4<Float>>.stride,index:0)
             if var irradiance {
                 e.setFragmentBytes(&irradiance,length:MemoryLayout<Irradiance>.stride,index:13)
+            }
+            if var solar {
+                e.setFragmentBytes(&solar.params,length:MemoryLayout<CityShadowMetal.Params>.stride,index:10)
+                e.setFragmentTexture(solar.atlas,index:15)
             }
             if var photos {
                 var mirroredEye=SIMD4(SIMD3<Float>(mirror.eye),0)
@@ -170,11 +182,19 @@ import TailfinCore
         ,constant float4 &mirroredEye [[buffer(2)]],constant CoveredCityRoof &mirrorRoof [[buffer(5)]],
          texture2d<float> mirrorMid [[texture(19)]],texture2d<float> mirrorDetail [[texture(20)]]
     #endif
+    #ifdef TAILFIN_COVERED_HARBOR_SOLAR
+        ,constant CityShadowParams &mirrorSolar [[buffer(10)]],texture2d<float> mirrorCityAtlas [[texture(15)]]
+    #endif
     ) {
         const float3 n=normalize(p.normal);
         float3 light=float3(.35);
         if(p.paint.z==1) light=pow(city_paint(p.paint.x),float3(2.2f))*(.42f+.58f*max(0.f,dot(n,sun.xyz)));
-        if(p.paint.z>=2) light=city_facade(p.local,n,p.paint,p.site,sun.xyz,1.f
+    #ifdef TAILFIN_COVERED_HARBOR_SOLAR
+        const float directOcclusion=cityShadowAmount(p.world,mirrorSolar,mirrorCityAtlas);
+    #else
+        const float directOcclusion=1.f;
+    #endif
+        if(p.paint.z>=2) light=city_facade(p.local,n,p.paint,p.site,sun.xyz,directOcclusion
         #ifdef TAILFIN_COVERED_CITY_LIGHT
             ,mirrorLight
         #endif

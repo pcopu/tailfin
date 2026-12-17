@@ -731,6 +731,14 @@ material, using the position of the actual mirror eye for the street
 ray. It requires the covered visible street path and original wet
 harbor irradiance. It does not replace imagery or alter reflected
 shadowing or aerial transfer.
+`--director-harbor-solar original-browser` samples the exact current
+city-solar atlas in the reflected facade at its curved world position.
+It requires the reflected photo option plus the original complete city
+survey focus and solar cadence. After any due caster draw, the mirror
+uses the same atlas and parameters as the visible city in the same
+command buffer; a valid retained atlas keeps its original parameters.
+Below the source solar cutoff the receiver stays unshadowed. This does
+not add reflected cloud attenuation or aerial perspective.
 These options do not extend terrain coverage or verify Apple pixels.
 Geographic wind/hero state is isolated from terrain, water, and
 kinematic coordinate origins.
