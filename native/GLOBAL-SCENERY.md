@@ -241,11 +241,20 @@ advance an unrecentered chart through the physical pole. The explicit companion 
 an entirely analytic continuation to the original dedicated polar chart
 after the source 30 km threshold. The complete local analytic cap and its
 GPU buffers are staged before shifting the aircraft and chart together.
-No measured window is replaced by this arm. Failed, near-origin or
-too-low candidates retain the prior chart; returning to the measured
-chart in flight remains open (Reset restores the launch). The cache-only
-checker accepts the same flag and reports a concrete handoff only when
-it can prove both complete inputs. Linked `check-mapzen-polar-handoff.mjs`
+No measured window is replaced by the forward arm. A returning aircraft
+can take the guarded inverse transition after the original rebase
+threshold only when every bilinear tap of a new 16 km measured window
+lies inside Mercator. An asynchronous request uses the same already
+admitted Mapzen provider and cache, then atomically admits the complete
+DEM and the aircraft's current geodetic position, retaining its motion.
+Missing/coarse substitute, mixed, too-low, or reset-superseded scenes
+leave the previous complete cap; Reset restores the launch. The
+`--check-mapzen-polar-return` plan uses no provider and its optional
+`--from-cache` run is cache-only. Linked
+`check-mapzen-polar-return.mjs` verifies both hemispheres and both
+date-line sides, partial-cache recovery and terrain-height refusal.
+Stock mixed-band transition timing remains open. The forward cache-only
+checker reports a concrete handoff only when it can prove both inputs. Linked `check-mapzen-polar-handoff.mjs`
 compares the original shifts and both procedural texture hashes across
 both hemispheres and both date-line sides. This is portable evidence;
 Apple rendering, stock imagery and global map parity remain open.

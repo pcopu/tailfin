@@ -67,6 +67,59 @@ if CommandLine.arguments.dropFirst().first=="--check-polar-rebase" {
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
 }
 
+// No public-provider requests: absent cache argument is a pure plan, and
+// execution accepts only the regular owned cache with explicit source scope.
+if CommandLine.arguments.dropFirst().first=="--check-mapzen-polar-return" {
+    do {
+        let a=CommandLine.arguments
+        guard [6,8].contains(a.count),let origin=TerrainStart.parse(a[2],allowPolar:true),
+              let chart=PolarChart(latitude:origin.x,longitude:origin.y),
+              let x=Double(a[3]),let z=Double(a[4]),abs(x)<=1_000_000,abs(z)<=1_000_000,
+              let altitude=Double(a[5]),(0...12_000).contains(altitude),
+              a.count==6 || a[6]=="--from-cache" else {throw TerrainStream.Issue.configuration}
+        struct ReturnReport:Encodable {
+            let rendered=false
+            let entered:Bool,target:[Double]?,addresses:[[Int]]?,projected:[Double]?,aircraft:[Double]?
+            let ground:Double?,heightSHA256:String?,preservedMotion:Bool?
+        }
+        func output(intent:PolarSurface.ReturnIntent?,stage:PolarSurface.PreparedReturn?=nil,
+                    prior:FixedWing?=nil,admitted:FixedWing?=nil)throws->Never {
+            let mesh=admitted == nil ? nil:stage?.window.mesh
+            let coordinates=admitted.map {SIMD2($0.position.x,$0.position.z)}
+            let position=admitted.map {[$0.position.x,$0.position.y,$0.position.z]}
+            let kept=admitted.flatMap { next in prior.map { old in
+                next.yaw==old.yaw && next.bank==old.bank && next.velocity==old.velocity &&
+                next.selectedAltitude==old.selectedAltitude && next.engine.rpm==old.engine.rpm
+            } }
+            let expected=try intent?.plan().map {[$0.zoom,$0.x,$0.y]}
+            let report=ReturnReport(entered:admitted != nil,target:intent.map {[$0.location.x,$0.location.y]},
+                addresses:expected,projected:prior.flatMap {intent?.project(SIMD2($0.position.x,$0.position.z))}
+                    .map {[$0.x,$0.y]},aircraft:position,ground:coordinates.flatMap {mesh?.height(at:$0)},
+                heightSHA256:mesh.map { $0.heights.withUnsafeBytes { LocalDigest.sha256(Data($0)) } },
+                preservedMotion:kept)
+            FileHandle.standardOutput.write(try JSONEncoder().encode(report));exit(0)
+        }
+        let kind:PolarSurface=chart.north ? .arctic:.antarctic
+        let at=SIMD2(x,z),snapshot=try kind.generate(at:PolarSurface.center(near:at),generation:1)
+        let intent=PolarSurface.ReturnIntent(chart:chart,holding:snapshot.mesh,at:at)
+        if a.count==6 || intent==nil {try output(intent:intent)}
+        if let intent {
+            let parent=URL(fileURLWithPath:a[7],isDirectory:true)
+            let source=try TerrainStreamInput.mapzen(center:intent.location,cache:parent,cacheOnly:true,
+                                                     polarBoundary:.originalBrowserContinuation)
+            let staged:PolarSurface.PreparedReturn
+            do {staged=try await intent.prepare(from:source.stream)}
+            catch TerrainStream.Issue.missing(_) {try output(intent:intent)}
+            // Model a small real movement during the asynchronous request.
+            let prior=FixedWing(tuning:FlightAirframe.light.tuning,position:SIMD3(x+18,altitude,z+22),
+                               yaw:0.4,altitude:altitude)
+            let admitted=staged.admit(prior,holding:snapshot.mesh)
+            try output(intent:intent,stage:staged,prior:prior,admitted:admitted)
+        }
+        throw TerrainStream.Issue.configuration
+    } catch {FileHandle.standardError.write(Data(("Mapzen return unavailable: "+String(describing:error)+"\n").utf8));exit(1)}
+}
+
 if CommandLine.arguments.dropFirst().first=="--check-framed-motion" {
     do {
         let motion=try await FramedMotion.prepare(Array(CommandLine.arguments.dropFirst(2)))
@@ -3750,6 +3803,10 @@ private final class FlightView: MTKView, MTKViewDelegate {
     private var mapzenPolarSamples=0
     private var mapzenChartEntered=false
     private var mapzenChartSeed:(kind:PolarSurface,patch:SurfaceStream.Snapshot)?
+    private var mapzenChartStream:TerrainStream?
+    private var mapzenReturnTask:Task<Void,Never>?,nextMapzenReturn=0.0
+    private var mapzenReturnStage:(stage:PolarSurface.PreparedReturn,buffer:MTLBuffer)?
+
 
     fileprivate func enableMapzenPolarChart(north:Bool) {
         let kind:PolarSurface=north ? .arctic:.antarctic
@@ -5341,6 +5398,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
         navigationStatus=initialNavigationStatus;atlasWeatherPolicy=AtlasWeatherPolicy();updateNavigationBadge()
         airframeTask?.cancel();mesh=initialMesh;samples=initialSamples
         showMapzenPolarEdge(samples:initialPolarSamples)
+        mapzenReturnTask?.cancel();mapzenReturnStage=nil;nextMapzenReturn=0
+        if mapzenChartStream != nil {streamTask?.cancel();mapzenChartStream=nil}
         if mapzenChartEntered {
             mapzenChartEntered=false;proceduralPole=nil;startPolarChart=nil;poleRebase=false
         }
@@ -5417,6 +5476,7 @@ private final class FlightView: MTKView, MTKViewDelegate {
 
     /// A frame boundary is the only place where a new world basis becomes visible.
     private func shiftRollingOrigin() {
+        if commitMapzenReturn() {return}
         if !mapzenChartEntered,proceduralPole==nil,worldTask==nil,streamTask==nil,!photographInFlight,
            let seed=mapzenChartSeed,let previous=geoAnchor,let mesh,let gpu=device {
             do {
@@ -5556,7 +5616,50 @@ private final class FlightView: MTKView, MTKViewDelegate {
             }
         }
     }
+    private func prepareMapzenReturn(_ point:SIMD2<Double>,now:Double) {
+        guard mapzenChartEntered,mapzenReturnStage==nil,mapzenReturnTask==nil,now>=nextMapzenReturn,
+              let chart=poleChart,let mesh,let source=mapzenChartStream ?? terrainStream,let gpu=device,
+              let intent=PolarSurface.ReturnIntent(chart:chart,holding:mesh,at:point) else {return}
+        let token=resetGeneration
+        nextMapzenReturn=now+1.5
+        mapzenReturnTask=Task { [weak self] in
+            defer {self?.mapzenReturnTask=nil}
+            do {
+                let stage=try await intent.prepare(from:source)
+                guard let self,self.resetGeneration==token,!Task.isCancelled,self.mapzenChartEntered,
+                      self.poleChart?.origin==chart.origin else {return}
+                let buffer=stage.window.mesh.heights.withUnsafeBytes {
+                    gpu.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+                }
+                if let buffer {self.mapzenReturnStage=(stage,buffer)}
+            } catch { /* keep the admitted analytic chart, including missing real tiles */ }
+        }
+    }
+
+    private func commitMapzenReturn()->Bool {
+        guard let ready=mapzenReturnStage,worldTask==nil,streamTask==nil,!photographInFlight else {return false}
+        mapzenReturnStage=nil
+        let stage=ready.stage,intent=stage.intent
+        guard mapzenChartEntered,poleChart?.origin==intent.previous.origin,let mesh,
+              let shifted=stage.admit(flight,holding:mesh) else {return false}
+        mapzenChartStream=stage.stream
+        self.mesh=stage.window.mesh;samples=ready.buffer;flight=shifted;geoAnchor=intent.anchor
+        surface=nil;oldSurface=nil;surfaceBlend=nil
+        mapzenChartEntered=false;proceduralPole=nil;startPolarChart=nil;poleChart=nil;poleRebase=false
+        polarPatchChangedChart=false
+        surveySubject=surveySubject.flatMap { subject in
+            intent.project(subject.point).map {.init(point:$0,elevation:subject.elevation,fov:subject.fov)}
+        }
+        let shift=intent.request
+        cloudOrigin+=shift;thunder.shiftOrigin(by:shift);precipitation.shiftOrigin(shift)
+        if let center=lightningCell?.center {lightningCell?.center=center-SIMD3(shift.x,0,shift.y)}
+        showMapzenPolarEdge(samples:0)
+        invalidateLayerHistory=true;terrainIssue=false;nextStreamRequest=0
+        return true
+    }
+
     private func preparePole(_ kind:PolarSurface,around point:SIMD2<Double>,now:Double) {
+        prepareMapzenReturn(point,now:now)
         guard let surface,worldTask==nil,now>=nextStreamRequest,let gpu=device else {return}
         let mesh=surface.snapshot.mesh
         let oldCenter=mesh.origin+SIMD2(repeating:Double(mesh.count-1)*mesh.spacing/2)
@@ -5645,7 +5748,8 @@ private final class FlightView: MTKView, MTKViewDelegate {
     }
 
     private func prepareRollingTerrain(around p:SIMD2<Double>,now:Double) {
-        guard proceduralPole==nil,let terrainStream,let mesh,streamTask==nil,now>=nextStreamRequest else { return }
+        guard proceduralPole==nil,let terrainStream=mapzenChartStream ?? terrainStream,let mesh,
+              streamTask==nil,now>=nextStreamRequest else { return }
         let span=Double(mesh.count-1)*mesh.spacing,center=mesh.origin+SIMD2(repeating:span/2)
         let d=p-center
         guard max(abs(d.x),abs(d.y))>=span*0.23 else { return }

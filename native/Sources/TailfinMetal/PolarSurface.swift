@@ -107,6 +107,64 @@ enum PolarSurface: String, Sendable {
         return .init(origin:at,chart:chart,flight:shifted,surface:seed)
     }
 
+    /// The guarded inverse handoff. Prepare all real raster taps in the
+    /// new chart before replacing the active procedural cap. Stock can
+    /// switch earlier through a mixed band, which this arm leaves open.
+    struct ReturnIntent:Sendable {
+        let previous:PolarChart,location:SIMD2<Double>,anchor:GeoAnchor,request:SIMD2<Double>
+        static let grid=129,step=125.0,z=10,capacity=36
+        private static var radius:Double {Double(grid/2)*step}
+
+        init?(chart:PolarChart,holding old:GroundMesh,at point:SIMD2<Double>) {
+            guard hypot(point.x,point.y)>30_000,old.height(at:point) != nil,
+                  let location=chart.coordinates(at:point),abs(location.x)<=85.05,
+                  let next=GeoAnchor(latitude:location.x,longitude:location.y),
+                  // Require the whole 16 km base window and bilinear apron
+                  // inside real Mercator rows, not just its center.
+                  let addresses=try? Self.addresses(in:next),!addresses.isEmpty
+            else {return nil}
+            self.previous=chart;self.location=location;anchor=next;request=point
+        }
+
+        private static func addresses(in anchor:GeoAnchor)throws->[TerrainStream.Address] {
+            let edge=SIMD2(repeating:radius)
+            return try TerrainStream.addresses(anchor:anchor,zoom:z,min:-edge,max:edge,limit:capacity)
+        }
+        func plan()throws->[TerrainStream.Address] {try Self.addresses(in:anchor)}
+        func project(_ point:SIMD2<Double>)->SIMD2<Double>? {
+            guard let coords=previous.coordinates(at:point) else {return nil}
+            return anchor.originalPolarContinuation(latitude:coords.x,longitude:coords.y)
+        }
+
+        func prepare(from original:TerrainStream)async throws->PreparedReturn {
+            let next=try await original.reanchored(at:anchor)
+            let window=try await next.update(around:.zero)
+            let expected=try plan()
+            guard window.proceduralPolarSamples==0,window.addresses==expected,
+                  window.mesh.origin == -SIMD2(repeating:Self.radius),
+                  window.mesh.count==Self.grid,window.mesh.spacing==Self.step
+            else {throw TerrainStream.Issue.coverage}
+            return PreparedReturn(intent:self,stream:next,window:window)
+        }
+    }
+
+    struct PreparedReturn:Sendable {
+        let intent:ReturnIntent,stream:TerrainStream,window:TerrainStream.Window
+
+        /// A completing async window cannot move the camera/flight back to
+        /// the request position. Transfer the plane's current measured
+        /// coordinate only if both complete scenes cover it at safe height.
+        func admit(_ flight:FixedWing,holding prior:GroundMesh)->FixedWing? {
+            let point=SIMD2(flight.position.x,flight.position.z)
+            guard let old=prior.height(at:point),let target=intent.project(point),
+                  let next=window.mesh.height(at:target),flight.position.y>max(0,old,next)
+            else {return nil}
+            var shifted=flight
+            shifted.shiftOrigin(by:point-target)
+            return shifted
+        }
+    }
+
     static func center(near point: SIMD2<Double>) -> SIMD2<Double> {
         let unit = strideMeters
         return SIMD2((point.x/unit).rounded(), (point.y/unit).rounded()) * unit

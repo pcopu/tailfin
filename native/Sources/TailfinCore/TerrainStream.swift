@@ -37,6 +37,14 @@ public actor TerrainStream {
         shift=Double(max(1,count/4))*spacing
     }
 
+    /// A new orthogonal chart uses the same admitted provider and disk
+    /// cache, but never inherits the previous chart's in-flight requests
+    /// or assembled terrain window.
+    public func reanchored(at anchor:GeoAnchor)throws->TerrainStream {
+        try TerrainStream(anchor:anchor,zoom:zoom,count:count,spacing:spacing,capacity:capacity,
+                          polarBoundary:polarBoundary,provider:provider)
+    }
+
     private func footprint(around center:SIMD2<Double>) throws -> (origin:SIMD2<Double>,addresses:[Address]) {
         guard center.x.isFinite,center.y.isFinite else { throw Issue.configuration }
         let c=SIMD2(floor(center.x/shift+0.5),floor(center.y/shift+0.5))*shift
